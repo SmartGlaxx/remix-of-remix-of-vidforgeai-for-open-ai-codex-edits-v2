@@ -31,7 +31,7 @@ export async function advanceFilm(s:FilmServices) {
     let shot=shots.find(x=>x.index===candidate.index);
     if(!shot)continue;
     const previous=shots.find(x=>x.index===shot.index-1);
-    assertPreparedShot(shot,previous);
+    if (shot.direction) assertPreparedShot(shot);
     if(requiresExtraction(shot)) {
       if(!previous?.video_path)continue;
       const frame=await s.frame(shot,previous);

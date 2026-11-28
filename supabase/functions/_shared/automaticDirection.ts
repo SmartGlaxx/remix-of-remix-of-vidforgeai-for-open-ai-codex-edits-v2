@@ -86,12 +86,19 @@ export function sharesBoundary(shot: Shot, previous?: Shot) {
 export function requiresExtraction(shot: Shot) {
   return shot.transition === "continue" && shot.direction?.continuity !== "shared";
 }
-export function assertPreparedShot(shot: Shot, previous?: Shot) {
-  if (!shot.direction) return; // Legacy films keep the actual-final-frame continuation contract.
+// Historical review work is never retried. Other interrupted provider calls still need reconciliation.
+export function retiredReviewPhase(preparation: Preparation) {
+  return preparation.phase === "review" || preparation.phase === "replan";
+}
+export function hasPreparedFrames(shot: Shot) {
+  return Boolean(shot.board_start_path && (independentShot(shot) || shot.board_end_path));
+}
+export function assertPreparedShot(shot: Shot) {
+  if (!shot.direction) throw new Error("Shot direction is incomplete.");
   if (shot.direction.continuity === "independent" && !independentShot(shot)) throw new Error("Independent explainer shots require a cut.");
-  if (!shot.board_start_path || (!independentShot(shot) && !shot.board_end_path) || !checkPassed(shot.frame_check)) throw new Error("Continuity review must pass before video submission.");
-  if (shot.direction.continuity === "shared" && shot.transition === "continue" && !sharesBoundary(shot, previous)) throw new Error("The continuation does not share the preceding ending image and scene state.");
-  if (!shot.direction.movements.length || shot.direction.movements.length > 5 || shot.duration < 2 || shot.duration > 10) throw new Error("Split the action into achievable 2–10 second shots.");
+  if (!hasPreparedFrames(shot)) throw new Error("Required storyboard frames are missing.");
+  const count = shot.direction.movements?.length ?? 0;
+  if (count < 1 || count > 5 || !Number.isInteger(shot.duration) || shot.duration < 2 || shot.duration > 10) throw new Error("Split the action into achievable 2–10 second shots.");
 }
 export function sceneFramePrompt(scene: SceneRecord, direction: EventDirection, side: "start" | "end") {
   return `${JSON.stringify(scene)}\nWorld coordinates are authoritative, not screen-left/right. Camera: ${direction.camera}. ${side === "start" ? direction.start_state : direction.end_state}. Show ONLY the ${side === "start" ? direction.start_pose : direction.end_pose}. ${side === "end" ? "Edit this attached opening frame as the ending of the SAME take. Only the directed character/prop movement changes; lock lens, scale, camera, landmarks, lighting, clothes and background geometry." : "Place the camera using the fixed world-space landmarks. This is one opening composition, not an action sequence."}`;

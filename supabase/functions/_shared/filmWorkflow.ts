@@ -1,5 +1,5 @@
 import { planCharacterFilm, stitchInputs } from "./characterFilmPlan.ts";
-import { checkPassed, sharesBoundary } from "./automaticDirection.ts";
+import { hasPreparedFrames, requiresExtraction } from "./automaticDirection.ts";
 import type { Shot } from "./filmEngine.ts";
 export type FilmDirection = {index:number; chapter:number; duration:number; line:string; purpose:string; visual:string; action:string; transition:"cut"|"continue"; image_path:string};
 export type Assembly = {key:string; indices:number[]; state:string; job_id?:string; video_path?:string; error?:string; output_url?:string};
@@ -15,7 +15,10 @@ export function draftDirections(script:string, seconds:number, image_path=""):Fi
 }
 export function readyShots(shots:Shot[],limit=2) {
   const active=shots.filter(s=>["submitting","checking","queued","generating","saving"].includes(s.state)).length;
-  return shots.filter(s=>s.state==="pending"&&(!s.direction||checkPassed(s.frame_check))&&(s.transition!=="continue"||sharesBoundary(s,shots.find(p=>p.index===s.index-1))||shots.find(p=>p.index===s.index-1)?.state==="ready")).slice(0,Math.max(0,limit-active));
+  return shots.filter(shot => {
+    if (shot.state !== "pending" || (shot.direction && !hasPreparedFrames(shot))) return false;
+    return !requiresExtraction(shot) || shots.some(previous => previous.index === shot.index - 1 && previous.state === "ready");
+  }).slice(0, Math.max(0, limit - active));
 }
 export function assemblies(seconds:number):Assembly[] {
   return planCharacterFilm(seconds).chapters.map(c=>({key:`chapter-${c.chapterIndex}`,indices:c.shots.map(s=>s.index),state:"pending"}));
