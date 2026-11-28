@@ -9,7 +9,7 @@ export interface PreparationServices {
   shot(id: string, values: Partial<Shot>): Promise<void>;
   script(topic: string, seconds: number): Promise<string>;
   observe(path: string, script: string): Promise<SceneRecord>;
-  plan(lines: string[], seconds: number, scenes: SceneRecord[], previous?: Shot): Promise<DirectedChapter>;
+  plan(lines: string[], seconds: number, scenes: SceneRecord[], previous?: Shot, maxShots?: number): Promise<DirectedChapter>;
   replan(shots: Shot[], scene: SceneRecord, check: FrameCheck): Promise<DirectedChapter>;
   install(chapter: number, plan: DirectedChapter): Promise<void>;
   draw(source: string, target: string, prompt: string, region?: FrameCheck["edit_region"]): Promise<void | FrameEditReceipt>;
@@ -19,8 +19,8 @@ export interface PreparationServices {
 }
 
 // Only crop and pose can be waived. Preserve the raw review in preparation.evidence.
-function acceptOpeningVariation(shot: Shot, check?: FrameCheck | null): FrameCheck | undefined {
-  if (!independentShot(shot) || !shot.board_start_path || (shot.correction_attempts ?? 0) < 2
+function acceptOpeningVariation(shot: Shot, check?: FrameCheck | null, economy = false): FrameCheck | undefined {
+  if (!independentShot(shot) || !shot.board_start_path || (!economy && (shot.correction_attempts ?? 0) < 2)
     || check?.offending_frame !== "start" || !check.identity || !check.landmarks || !check.props
     || !check.lighting || !check.feasible || (check.camera && check.pose)) return;
   return { ...check, camera: true, pose: true, issues: [], correction: "" };
@@ -31,6 +31,7 @@ export async function prepareFilm(s: PreparationServices) {
   const { film, shots } = await s.load();
   const p = film.preparation;
   if (film.state !== "preparing" || !p) return;
+  const economy = p.image_policy === "economy" && p.shot_style === "cuts";
   if (p.task) throw new Error("Preparation was interrupted during " + p.task + ". No automatic duplicate request was sent; saved work is retained.");
   const edits = [...(p.edits ?? [])];
   const persist = async (next: Preparation) => s.film({ preparation: { ...next, edits } });
@@ -75,9 +76,10 @@ export async function prepareFilm(s: PreparationServices) {
     await persist({ ...p, task: "direction chapter " + (p.chapter + 1) });
     const chapterWords = line.split(/\s+/);
     const lines = group.map((_, i) => chapterWords.slice(Math.floor(i * chapterWords.length / group.length), Math.floor((i + 1) * chapterWords.length / group.length)).join(" "));
-    const directed = await s.plan(lines, chapterSeconds, film.scenes ?? [], previous);
+    const maxShots = Math.ceil(chapterSeconds / (economy ? 10 : 5));
+    const directed = await s.plan(lines, chapterSeconds, film.scenes ?? [], previous, economy ? maxShots : undefined);
     const plan = p.shot_style === "cuts" ? cutDirectedChapter(directed) : anchorDirectedChapter(directed, previous);
-    validateDirectedChapter(plan, chapterSeconds, Math.ceil(chapterSeconds / 5), previous, film.scenes);
+    validateDirectedChapter(plan, chapterSeconds, maxShots, previous, film.scenes);
     if (plan.shots.map(shot => shot.line).join(" ").replace(/\s+/g, " ").trim() !== line.replace(/\s+/g, " ").trim()) throw new Error("The director changed the narration. Saved script retained; no video submitted.");
     await s.install(p.chapter, plan);
     await persist({ ...p, chapter: p.chapter + 1, task: null });
@@ -140,7 +142,7 @@ export async function prepareFilm(s: PreparationServices) {
     }
   }
   if (p.phase === "frames") {
-    for (const scene of film.scenes ?? []) {
+    for (const scene of economy ? [] : film.scenes ?? []) {
       if (!scene.reference_path) throw new Error("The location has no canonical reference path.");
       if (!(await s.exists(scene.reference_path))) {
         const budget = reservePreparationCall(p.budget, "image");
@@ -163,7 +165,7 @@ export async function prepareFilm(s: PreparationServices) {
         if (!shared && shot.index !== 0 && !(await s.exists(target))) {
           const budget = reservePreparationCall(p.budget, "image");
           await persist({ ...p, budget, task: "opening frame " + shot.id });
-          await draw(scene.reference_path ?? film.image_path ?? "", target, sceneFramePrompt(scene, shot.direction, "start"));
+          await draw(economy ? film.image_path ?? "" : scene.reference_path ?? film.image_path ?? "", target, sceneFramePrompt(scene, shot.direction, "start"));
           await persist({ ...p, budget, task: null });
         }
         await s.shot(shot.id, { image_path: target, board_start_path: target });
@@ -199,8 +201,8 @@ export async function prepareFilm(s: PreparationServices) {
     if (!scene || !shot.direction) throw new Error("Cannot review a shot without its scene and event.");
     const lastReview = p.evidence?.filter(entry => entry.shot_id === shot.id).at(-1);
     if (lastReview && lastReview.start === shot.board_start_path && lastReview.attempt === shot.correction_attempts) {
-      const accepted = acceptOpeningVariation(shot, lastReview.check);
-      if (accepted && acceptOpeningVariation(shot, shot.frame_check)) {
+      const accepted = acceptOpeningVariation(shot, lastReview.check, economy);
+      if (accepted && acceptOpeningVariation(shot, shot.frame_check, economy)) {
         await s.shot(shot.id, { frame_check: accepted });
         return;
       }
@@ -209,12 +211,13 @@ export async function prepareFilm(s: PreparationServices) {
     await persist({ ...p, budget, task: "continuity review " + shot.id });
     const check = await s.review(shot, scene);
     if (independentShot(shot) && check.offending_frame !== "start") throw new Error("Opening-frame review returned an invalid result. No video was submitted.");
-    const effective = acceptOpeningVariation(shot, check) ?? check;
+    const effective = acceptOpeningVariation(shot, check, economy) ?? check;
     await s.shot(shot.id, { frame_check: effective });
     const evidence = [...(p.evidence ?? []), { shot_id: shot.id, start: shot.board_start_path ?? "", end: shot.board_end_path ?? "", attempt: shot.correction_attempts ?? 0, check }];
     const reviewed = { ...p, budget, evidence, task: null };
     await persist(reviewed);
     if (!checkPassed(effective)) {
+      if (economy) throw new Error("Scene image needs attention: " + check.issues.join("; ") + ". Automatic image corrections are off to protect your image budget. Saved images are retained; no video was submitted.");
       if (needsActionReplan(shot, check) && !(p.replans?.[shot.id])) {
         await persist({ ...reviewed, phase: "replan", recovery_shot: shot.id });
         return;

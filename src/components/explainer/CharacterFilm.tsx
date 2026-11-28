@@ -10,7 +10,7 @@ import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/contexts/AuthContext";
 import { planCharacterFilm } from "../../../supabase/functions/_shared/characterFilmPlan";
 import { ESTIMATED_COST, imageError } from "../../../supabase/functions/character-animation/contract";
-import { automaticBudget, checkPassed, independentShot, type Preparation, type SceneRecord, type EventDirection, type FrameCheck } from "../../../supabase/functions/_shared/automaticDirection";
+import { automaticBudget, openingImageEstimate, checkPassed, independentShot, type Preparation, type SceneRecord, type EventDirection, type FrameCheck } from "../../../supabase/functions/_shared/automaticDirection";
 
 type Shot = { direction?:EventDirection;frame_check?:FrameCheck;board_start_path?:string;board_end_path?:string; id: string; index: number; chapter: number; duration: number; line: string; purpose: string; visual: string; action: string; transition: "cut" | "continue"; state: string; error: string | null; video_path: string | null };
 type Chapter = { key: string; indices: number[]; state: string; error?: string };
@@ -178,7 +178,8 @@ function Builder({ owner,simple }: { owner: string; simple:boolean }) {
   }
 
   async function createVideo(prepareOnly = false) {
-    if(view?.film.preparation?.phase==="ready" && view.film.script===script.trim() && view.film.image_path===path && view.film.seconds===seconds && view.film.audio_mode===audioMode && !topic.trim() && !prepareOnly){await generate();return;}
+    const sameContent = topic.trim() ? view?.film.preparation?.topic === topic.trim() && !script.trim() : view?.film.script === script.trim();
+    if(view?.film.state==="draft" && view.film.preparation?.phase==="ready" && sameContent && view.film.image_path===path && view.film.seconds===seconds && view.film.audio_mode===audioMode){if(!prepareOnly)await generate();return;}
     setBusy(prepareOnly?"Preparing draft":"Creating video");setError("");
     const key=`film-create-${owner}`;
     try {
@@ -237,8 +238,10 @@ function Builder({ owner,simple }: { owner: string; simple:boolean }) {
   const running = view ? ["preparing", "running", "assembling"].includes(view.film.state) : false;
   const draft = view?.film.state === "draft";
   const estimate = plan_ ? plan_.shotCount * ESTIMATED_COST : 0;
-  const allowance=automaticBudget(seconds);
-  const prepared=view?.film.preparation?.phase==="ready" && view.film.script===script.trim() && view.film.image_path===path && view.film.seconds===seconds && !topic.trim();
+  const allowance=automaticBudget(seconds,"economy");
+  const imageEstimate=openingImageEstimate(seconds);
+  const sameContent=topic.trim()?view?.film.preparation?.topic===topic.trim()&&!script.trim():view?.film.script===script.trim();
+  const prepared=view?.film.state==="draft" && view.film.preparation?.phase==="ready" && sameContent && view.film.image_path===path && view.film.seconds===seconds && view.film.audio_mode===audioMode;
   const createEstimate=prepared&&view?view.shots.length*ESTIMATED_COST:allowance.max_video_clips*ESTIMATED_COST;
 
   if(simple) return <section className="space-y-4">
@@ -250,6 +253,7 @@ function Builder({ owner,simple }: { owner: string; simple:boolean }) {
     <div className="flex flex-wrap gap-2"><Button disabled={(!topic.trim()&&!script.trim())||running||!!busy} onClick={()=>createVideo()}>Generate video · up to US${createEstimate.toFixed(2)}</Button>
     <Button variant="outline" disabled={(!topic.trim()&&!script.trim())||running||!!busy} onClick={()=>createVideo(true)}><Wand2 className="mr-2 h-4 w-4"/>Prepare scene-cut draft</Button>
     </div>
+    <p className="text-xs text-muted-foreground">New draft images: approximately US${imageEstimate.toFixed(2)} for up to {allowance.max_image_calls} medium-quality openings, plus reference-image input charges. Video and planning are separate. No automatic image corrections.</p>
     <p role="status">{busy||view?.film.error||view?.progress.phase}</p>{error&&<p role="alert">{error}</p>}
     {view?.film.final_video_url&&<><video controls src={view.film.final_video_url} className="w-full"/><Button onClick={download}>Download MP4</Button></>}
   </section>;
@@ -323,7 +327,8 @@ function Builder({ owner,simple }: { owner: string; simple:boolean }) {
           <p className="font-medium">Estimated US${estimate.toFixed(2)}</p>
           <p className="text-muted-foreground">{plan_ ? `${plan_.seconds}s runtime · ${plan_.shotCount} clips · ${plan_.chapters.length} chapter${plan_.chapters.length === 1 ? "" : "s"}` : "Choose a length from 30 to 1,800 seconds."}</p>
           <p className="text-xs text-muted-foreground">Automatic video allowance: up to {allowance.max_video_clips} clips · estimated US${(allowance.max_video_clips*ESTIMATED_COST).toFixed(2)}. Estimates are not a billing cap.</p>
-          <p className="text-xs text-muted-foreground">Separate charges: medium-quality images (up to {allowance.max_image_calls} requests including corrections), script planning, and Lovable AI continuity checks (up to {allowance.max_check_calls}). Billed by usage; no new music or narration generation. Saved work is reused.</p>
+          <p className="text-xs text-muted-foreground">New draft images: approximately US${imageEstimate.toFixed(2)} for up to {allowance.max_image_calls} medium-quality openings, plus reference-image input charges. No automatic image corrections or separate scene-reference images.</p>
+          <p className="text-xs text-muted-foreground">Separate charges: video, script planning and Lovable AI scene checks (up to {allowance.max_check_calls}). Estimates are not a dollar cap; existing drafts keep their saved allowance. Saved ready drafts are reused.</p>
         </div>
 
         <div className="flex flex-wrap gap-2">

@@ -123,7 +123,8 @@ Deno.serve(async request => {
       if(body.action==="create" && body.audio_mode==="uploaded")return json({error:"Plan a draft and attach chapter narration before creating the video."},400);
       const id = await insertFilm(owner, { script: body.script || (body.action==="create"?body.topic:""), seconds: body.seconds, image_path: body.image_path, audio_mode: body.audio_mode, request_id: body.request_id });
       if(body.action==="create"){
-        const {error}=await admin.from("character_films").update({state:"preparing",preparation:{phase:body.script?"scene":"script",chapter:0,authorized:!body.prepare_only,shot_style:"cuts",topic:body.topic,budget:automaticBudget(body.seconds)},estimated_usd:automaticBudget(body.seconds).max_video_clips*0.05}).eq("id",id).eq("owner_id",owner);
+        const budget=automaticBudget(body.seconds,"economy");
+        const {error}=await admin.from("character_films").update({state:"preparing",preparation:{phase:body.script?"scene":"script",chapter:0,authorized:!body.prepare_only,shot_style:"cuts",image_policy:"economy",topic:body.topic,budget},estimated_usd:budget.max_video_clips*0.05}).eq("id",id).eq("owner_id",owner);
         if(error)throw error;
         kick(id);
       }

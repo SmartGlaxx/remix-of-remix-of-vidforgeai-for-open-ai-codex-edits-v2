@@ -127,3 +127,15 @@ it("lets a blocked simple-screen draft prepare a new scene-cut draft without aut
   await waitFor(() => expect(invoke).toHaveBeenCalledWith("character-film", { body: expect.objectContaining({ action: "create", script: view.film.script, seconds: 30, prepare_only: true }) }));
   expect(invoke.mock.calls.filter(([, args]) => args.body.action === "generate")).toHaveLength(0);
 });
+
+it.each(["script", "topic"])("reuses a ready %s draft when preparation is clicked again instead of buying a new image batch", async source => {
+  invoke.mockResolvedValue({ data: { ...view, film: { ...view.film, preparation: { phase: "ready", authorized: false, topic: "How interest grows" } } }, error: null });
+  render(<CharacterFilm simple />);
+  const prepare = await screen.findByRole("button", { name: "Prepare scene-cut draft" });
+  await waitFor(() => expect(prepare).toBeEnabled());
+  if (source === "topic") fireEvent.change(screen.getByRole("textbox"), { target: { value: "How interest grows" } });
+  const callsBefore = invoke.mock.calls.length;
+  fireEvent.click(prepare);
+  expect(invoke.mock.calls.length).toBe(callsBefore);
+  expect(invoke.mock.calls.some(([, args]) => ["create", "generate"].includes(args.body.action))).toBe(false);
+});

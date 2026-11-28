@@ -1,7 +1,7 @@
 import { webcrypto } from "node:crypto";
 import { afterAll, beforeAll, vi, expect, it } from "vitest";
 import { advanceFilm, type Film, type Shot, type FilmServices } from "../../supabase/functions/_shared/filmEngine";
-import { anchorDirectedChapter, cutDirectedChapter, automaticBudget, assertPreparedShot, checkPassed, reservePreparationCall, sharesBoundary, validateDirectedChapter, type SceneRecord, type EventDirection, type FrameCheck, type DirectedChapter } from "../../supabase/functions/_shared/automaticDirection";
+import { anchorDirectedChapter, cutDirectedChapter, automaticBudget, openingImageEstimate, assertPreparedShot, checkPassed, reservePreparationCall, sharesBoundary, validateDirectedChapter, type SceneRecord, type EventDirection, type FrameCheck, type DirectedChapter } from "../../supabase/functions/_shared/automaticDirection";
 import { filmAnimationRequest } from "../../supabase/functions/_shared/filmAnimationRequest";
 import { prepareFilm, type PreparationServices } from "../../supabase/functions/_shared/filmPreparation";
 import { validateRecoveryPlan } from "../../supabase/functions/_shared/filmRecovery";
@@ -81,6 +81,66 @@ function preparationHarness(authorized = false) {
   const services: PreparationServices = { replan: async () => ({ scenes: [scene], shots: cafeShots() }), load: async () => ({ film: structuredClone(film), shots: structuredClone(shots) }), film: async values => { Object.assign(film, values); }, shot: async (id, values) => { const shot = shots.find(shot => shot.id === id); if (shot) Object.assign(shot, values); }, script: async () => "Sit down Lift mug Take a sip", observe: async()=>scene, plan: async () => { plans++; return { scenes: [scene], shots: cafeShots() }; }, install: async (_chapter, plan: DirectedChapter) => { shots.splice(0, shots.length, ...plan.shots.map((shot, i) => ({ ...shot, id: "s" + i, request_id: "r" + i, index: i, chapter: 0, state: "pending", image_path: "owner/original.png" }))); }, locate: async () => ({ x: 0.3, y: 0.4, width: 0.15, height: 0.1 }), draw: async (source, target, prompt, region) => { draws.push({ source, target, prompt, region }); images.add(target); return { source, target, prompt, edit_region: region ?? null, model: "test", quality: "test", status: 200, source_sha256: "test", provider_request_id: null }; }, exists: async path => images.has(path), review: async () => ({ ...passed }) };
   return { film, shots, services, draws, plans: () => plans };
 }
+function economyHarness() {
+  const h = preparationHarness();
+  if (!h.film.preparation) throw new Error("Missing preparation");
+  Object.assign(h.film.preparation, { shot_style: "cuts", image_policy: "economy", budget: automaticBudget(30, "economy") });
+  h.shots.splice(0, h.shots.length, ...Array.from({ length: 3 }, (_, i): Shot => ({ ...cafeShots()[0], id: "s" + i, index: i, duration: 10, transition: "cut", direction: { ...direction("standing", "gesturing"), continuity: "independent" }, board_start_path: undefined, board_end_path: undefined, frame_check: null })));
+  h.services.review = async () => ({ ...passed, offending_frame: "start" });
+  return h;
+}
+it("limits 30 seconds to two image calls ($0.10 output cost), leaving room for input charges", () => {
+  let budget = automaticBudget(30, "economy");
+  expect(budget).toMatchObject({ max_video_clips: 3, max_image_calls: 2, max_check_calls: 4 });
+  expect(openingImageEstimate(30)).toBe(0.10);
+  for (let i = 0; i < 2; i++) budget = reservePreparationCall(budget, "image");
+  expect(() => reservePreparationCall(budget, "image")).toThrow("allowance is exhausted");
+});
+it("prepares three 10-second shots with two images and reuses saved work after restart", async () => {
+  const h = economyHarness();
+  for (let i = 0; i < 30 && h.film.state === "preparing"; i++) await prepareFilm(h.services);
+  expect(h.shots.reduce((n, shot) => n + shot.duration, 0)).toBe(30);
+  expect(h.film).toMatchObject({ state: "draft", preparation: { phase: "ready", authorized: false, budget: { image_calls: 2 } } });
+  expect(h.shots[0].board_start_path).toBe("owner/original.png");
+  expect(h.draws).toHaveLength(2);
+  expect(h.shots.every(shot => !shot.board_end_path && checkPassed(shot.frame_check))).toBe(true);
+  await prepareFilm({ ...h.services });
+  expect(h.draws).toHaveLength(2);
+});
+it.each(["identity", "landmarks", "props"] as const)("economy pauses %s failures without buying correction images", async flag => {
+  const h = economyHarness();
+  h.services.review = async () => ({ ...passed, [flag]: false, offending_frame: "start", issues: ["Unsafe opening"], correction: "Fix image" });
+  await expect((async () => { for (let i = 0; i < 30; i++) await prepareFilm(h.services); })()).rejects.toThrow("Automatic image corrections are off");
+  expect(h.draws).toHaveLength(2);
+  expect(h.shots[0].correction_attempts).toBeUndefined();
+  expect(h.film.preparation?.authorized).toBe(false);
+  expect(checkPassed(h.shots[0].frame_check)).toBe(false);
+});
+it("economy accepts harmless pose and framing differences without image retries", async () => {
+  const h = economyHarness();
+  h.services.review = async () => ({ ...passed, camera: false, pose: false, offending_frame: "start", issues: ["Medium crop, relaxed fingers"] });
+  for (let i = 0; i < 30 && h.film.state === "preparing"; i++) await prepareFilm(h.services);
+  expect(h.film.preparation?.phase).toBe("ready");
+  expect(h.draws).toHaveLength(2);
+});
+it("economy does not render extra scene anchors and attaches the uploaded host directly", async () => {
+  const h = economyHarness();
+  h.film.scenes = [{ ...scene, reference_path: "owner/missing-scene.png" }];
+  for (let i = 0; i < 30 && h.film.state === "preparing"; i++) await prepareFilm(h.services);
+  expect(h.draws).toHaveLength(2);
+  expect(h.draws.every(draw => draw.source === "owner/original.png")).toBe(true);
+});
+it("economy passes its three-shot limit to the planner and rejects an excessive plan before drawing", async () => {
+  const h = economyHarness();
+  if (!h.film.preparation) throw new Error("Missing preparation");
+  Object.assign(h.film.preparation, { phase: "direction", chapter: 0 });
+  h.services.plan = async (_lines, _seconds, _scenes, _previous, maxShots) => {
+    expect(maxShots).toBe(3);
+    return { scenes: [scene], shots: Array.from({ length: 6 }, () => ({ ...cafeShots()[0], duration: 5 })) };
+  };
+  await expect(prepareFilm(h.services)).rejects.toThrow("clip allowance");
+  expect(h.draws).toHaveLength(0);
+});
 it("prepares the café across fresh worker ticks using original opening and attached-start edits, without video authorization", async () => {
   const h = preparationHarness();
   for (let i = 0; i < 20 && h.film.state === "preparing"; i++) await prepareFilm({ ...h.services });

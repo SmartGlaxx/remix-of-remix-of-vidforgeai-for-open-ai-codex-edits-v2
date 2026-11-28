@@ -24,3 +24,4 @@
 - Whiteboard sampling returns BoardStroke records with points and average source-ink color; reveal rendering consumes those records so colored artwork survives export.
 
 - New automatic explainers use independent single-opening-image shots with deliberate cuts and opening-frame safety review; preserve paired/shared contracts for existing continuous drafts so cut films avoid pixel-matched ending edits without bypassing identity checks.
+- Persist an economy image policy on new automatic cut drafts: use up to three shots and two generated openings per 30 seconds, reuse the uploaded reference without separate scene-anchor renders, and pause hard review failures without automatic image corrections, so image spending stays bounded while legacy drafts retain their original contracts.

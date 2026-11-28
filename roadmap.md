@@ -1,3 +1,8 @@
+# Lower-cost Character Animation images
+
+- [x] Limit new cut drafts to three shots / two generated openings per 30 seconds, reuse the upload, and stop automatic image corrections while preserving identity checks and legacy drafts. Output-image estimate is $0.10 plus variable reference-image input charges, leaving room toward the owner's ~$0.20 target; not a cash cap.
+- [x] Test limits and restart reuse; deploy generate-script, character-film and character-film-worker. Signed-in Preview displays the new allowance; prepare-only submission intercepted before any provider request. No paid generation, no public publish. Actual OpenAI charges and a real economy render remain unmeasured pending owner generation.
+
 # PR #33 saved-draft recovery
 
 - [x] Deployed character-film-worker from merged PR #33 (source SHA-256 a67fa1d2038a7dbaa445c6e002603429c3e67568397fa699126644768171f421). Resumed film fcdedc3b-d39a-4e08-b27e-d5922e8c4511 with authorized=false; all five saved openings passed and signed-in Preview shows Ready to render after reopening. Forty targeted regression tests passed; no animation IDs or video submissions. No public publish.
