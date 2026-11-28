@@ -61,7 +61,7 @@ export async function renderFilm(scenes: FilmScene[], progress: (seconds: number
       while (i > 0 && starts[i] > t) i--;
       const p = Math.min(1, (t - starts[i]) / (assets[i].audio.duration / rate));
       const image = assets[i].image;
-      if(format === "whiteboard"){ drawBoard(pen, assets[i].strokes, p); return; }
+      if(format === "whiteboard"){ drawBoard(pen, image, assets[i].strokes, p); return; }
       if(format === "comic"){ drawComic(pen,image,assets[i].last,p,scenes[i].line); return; }
       const scale = Math.max(1280 / image.width, 720 / image.height) * 1.08;
       const w = image.width * scale, h = image.height * scale;
