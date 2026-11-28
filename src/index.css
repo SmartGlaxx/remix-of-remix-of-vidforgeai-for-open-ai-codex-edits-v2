@@ -391,3 +391,7 @@
   border-color: rgb(34, 197, 94) !important;
   color: rgb(220, 252, 231) !important;
 }
+
+@layer components {
+  .explainer-panel { @apply min-w-0 rounded-2xl border border-border bg-card p-5 shadow-sm sm:p-6; }
+}

@@ -10,7 +10,7 @@ vi.mock("@/integrations/supabase/client",()=>({supabase:{from:()=>({
 afterEach(cleanup);
 it("queues the chosen type, topic and runtime without collecting artwork or opening an editor",async()=>{
   render(<MemoryRouter><FormatStudio/></MemoryRouter>);
-  fireEvent.change(screen.getByLabelText("Video type"),{target:{value:"whiteboard"}});
+  fireEvent.click(screen.getByRole("button",{name:/Whiteboard \/ Hand Reveal/}));
   fireEvent.change(screen.getByLabelText("Topic"),{target:{value:"What is inflation?"}});
   fireEvent.change(screen.getByLabelText("Length"),{target:{value:"180"}});
   fireEvent.click(screen.getByRole("button",{name:"Generate video"}));

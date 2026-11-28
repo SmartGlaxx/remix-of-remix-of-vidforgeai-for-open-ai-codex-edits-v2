@@ -4,22 +4,29 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { useAuth } from "@/contexts/AuthContext";
 import { supabase } from "@/integrations/supabase/client";
+import { Image, PenTool, Drama, PanelsTopLeft, Film } from "lucide-react";
 import CharacterFilm from "./CharacterFilm";
 
-const formats = { illustrated: "Illustrated Stories", whiteboard: "Whiteboard / Hand Reveal", character: "Character Animation", comic: "Motion Comics" };
+const formats = {
+  illustrated: [Image,"Illustrated Stories","Narrate a sequence of illustrations."],
+  whiteboard: [PenTool,"Whiteboard / Hand Reveal","Reveal each idea stroke by stroke."],
+  character: [Drama,"Character Animation","Bring a recurring host to life."],
+  comic: [PanelsTopLeft,"Motion Comics","Tell your story in moving panels."],
+} as const;
 type Format = keyof typeof formats;
-type Job = { id:string; topic:string; state:string; progress:string; output_path:string|null; error:string|null };
+type Job = { id:string; topic:string; state:string; progress:string; output_path:string|null; error:string|null; created_at:string };
 const field = "w-full rounded-md border bg-background px-3 py-2";
 export default function FormatStudio() {
   const [params,setParams] = useSearchParams();
   const selected = params.get("format");
   const format:Format = selected && Object.prototype.hasOwnProperty.call(formats,selected) ? selected as Format : "illustrated";
   const {user} = useAuth();
-  return <section className="mx-auto max-w-3xl space-y-5">
-    <h2 className="text-3xl font-bold">Explainer Studio</h2>
-    <label className="block">Video type<select className={field} value={format} onChange={e=>setParams({format:e.target.value})}>
-      {Object.entries(formats).map(([id,name])=><option key={id} value={id}>{name}</option>)}
-    </select></label>
+  return <section className="mx-auto w-full max-w-7xl space-y-6 p-3 sm:p-6">
+    <h2 className="text-3xl font-semibold tracking-tight">Explainer Studio</h2>
+    <fieldset><legend className="mb-3 font-medium">Video type</legend><div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-4">
+      {Object.entries(formats).map(([id,[Icon,name,description]])=><button key={id} type="button" aria-pressed={id===format} onClick={()=>setParams({format:id})} className="rounded-2xl border bg-card p-4 text-left transition hover:border-primary/50 focus-visible:ring-2 focus-visible:ring-primary aria-pressed:border-primary aria-pressed:bg-primary/10">
+        <Icon aria-hidden className="mb-2 size-5 text-primary"/><strong className="block text-sm">{name}</strong><span className="text-xs text-muted-foreground">{description}</span>
+      </button>)}</div></fieldset>
     {format==="character" ? <CharacterFilm simple/> : user && <ExportForm key={user.id+format} owner={user.id} format={format}/>}
   </section>;
 }
@@ -29,6 +36,7 @@ function ExportForm({owner,format}:{owner:string;format:Exclude<Format,"characte
   const [host,setHost]=useState("auto");
   const [jobs,setJobs]=useState<Job[]>([]);
   const [error,setError]=useState("");
+  const [loading,setLoading]=useState(true);
   const [sending,setSending]=useState(false);
   const [file,setFile]=useState("");
   const pending=useRef({signature:"",id:""});
@@ -36,7 +44,8 @@ function ExportForm({owner,format}:{owner:string;format:Exclude<Format,"characte
   useEffect(()=>{
     let active=true;
     async function refresh(){
-      const response=await supabase.from("explainer_exports" as never).select("id,topic,state,progress,output_path,error").eq("owner_id",owner).eq("format",format).order("created_at",{ascending:false}).limit(25);
+      const response=await supabase.from("explainer_exports" as never).select("id,topic,state,progress,output_path,error,created_at").eq("owner_id",owner).eq("format",format).order("created_at",{ascending:false}).limit(25);
+      if(active)setLoading(false);
       if(active && response.data)setJobs(response.data as Job[]);
       if(active && response.error)setError(response.error.message);
     }
@@ -55,7 +64,7 @@ function ExportForm({owner,format}:{owner:string;format:Exclude<Format,"characte
       const {error}=await table.insert({...input,id} as never);
       if(error && error.code!=="23505")throw error;
       pending.current={signature:"",id:""};setTopic("");
-      setJobs(old=>[{id,topic:input.topic,state:"queued",progress:"Queued",output_path:null,error:null},...old.filter(j=>j.id!==id)]);
+      setJobs(old=>[{id,topic:input.topic,created_at:new Date().toISOString(),state:"queued",progress:"Queued",output_path:null,error:null},...old.filter(j=>j.id!==id)]);
     }catch(e){setError((e as Error).message);}finally{setSending(false);}
   }
   async function open(path:string,download:boolean){
@@ -63,13 +72,15 @@ function ExportForm({owner,format}:{owner:string;format:Exclude<Format,"characte
     if(error){setError(error.message);return;}
     if(download)location.assign(data.signedUrl);else setFile(data.signedUrl);
   }
-  return <div className="space-y-4">
+  return <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]"><div className="explainer-panel space-y-5">
     <label className="block">Topic<Input value={topic} maxLength={300} onChange={e=>setTopic(e.target.value)} placeholder="What should the video explain?"/></label>
     <label className="block">Length<select className={field} value={seconds} onChange={e=>setSeconds(Number(e.target.value))}>{[30,60,180,300,600,900,1800].map(s=><option key={s} value={s}>{s<60?"30 seconds":s/60+" min"}</option>)}</select></label>
     {format!=="whiteboard" && <details><summary>Host preference</summary><select aria-label="Host" className={field} value={host} onChange={e=>setHost(e.target.value)}><option value="auto">Recommend a host</option><option value="studio">Studio presenter</option><option value="finance">Finance storyteller</option><option value="none">No host</option></select></details>}
     <Button disabled={sending||!topic.trim()} onClick={create}>{sending?"Submitting…":"Generate video"}</Button>
     {error&&<p role="alert">{error}</p>}
-    {jobs.length>0 && <section className="space-y-2"><h3>Your videos</h3>{jobs.map(job=><article key={job.id} className="rounded border p-3"><strong>{job.topic}</strong><p>{job.error||job.progress}</p>{job.output_path && <><Button variant="outline" onClick={()=>open(job.output_path!,false)}>Play</Button> <Button onClick={()=>open(job.output_path!,true)}>Download MP4</Button></>}</article>)}</section>}
-    {file && <video src={file} controls className="w-full"/>}
+    </div><section className="explainer-panel space-y-4"><h3 className="text-xl font-semibold">Your videos</h3>
+    {file && <video src={file} controls className="aspect-video w-full rounded-xl bg-black"/>}
+    {!jobs.length && <div role="status" className="grid min-h-44 place-content-center justify-items-center gap-3 rounded-xl bg-muted/40 text-sm text-muted-foreground"><Film/>{loading?"Loading videos…":"Your generated videos will appear here."}</div>}{jobs.map(job=><article key={job.id} className="space-y-2 rounded-xl border bg-background/50 p-4"><span className={`rounded-full px-2 py-1 text-xs ${job.error?"bg-destructive/15 text-destructive":job.state==="ready"?"bg-primary/15 text-primary":"bg-muted"}`}>{job.state}</span> <time className="text-xs text-muted-foreground">{new Intl.RelativeTimeFormat(undefined,{numeric:"auto"}).format(Math.min(0,Math.round((Date.parse(job.created_at)-Date.now())/60000)),"minute")}</time><strong className="block">{job.topic}</strong><p>{job.error||job.progress}</p>{job.output_path && <><Button variant="outline" onClick={()=>open(job.output_path!,false)}>Play</Button> <Button onClick={()=>open(job.output_path!,true)}>Download MP4</Button></>}</article>)}</section>
+
   </div>;
 }

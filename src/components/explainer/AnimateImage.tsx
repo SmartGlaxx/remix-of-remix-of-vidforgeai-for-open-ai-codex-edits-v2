@@ -73,7 +73,7 @@ export default function AnimateImage() {
     if(!job?.video_url)return;setDownloading(true);setError("");
     try{const response=await fetch(job.video_url);if(!response.ok)throw new Error("Could not download clip.");const blob=await response.blob();const link=document.createElement("a");link.href=URL.createObjectURL(blob);link.download=`character-${job.id}.mp4`;link.click();setTimeout(()=>URL.revokeObjectURL(link.href),1000);}catch(e){setError(e instanceof Error?e.message:"Download failed.");}finally{setDownloading(false);}
   }
-  return <section aria-label="Animate an image" className="space-y-5 border-b border-border pb-8">
+  return <section aria-label="Animate an image" className="explainer-panel space-y-5">
     <div className="flex flex-wrap items-center justify-between gap-2"><h3 className="text-xl font-semibold">Animate an image</h3><span className="text-xs text-muted-foreground">10 seconds · 720p · 24 fps · Draft · Generated audio</span></div>
     <div className="grid gap-6 lg:grid-cols-2">
       <div className="min-w-0 space-y-4">

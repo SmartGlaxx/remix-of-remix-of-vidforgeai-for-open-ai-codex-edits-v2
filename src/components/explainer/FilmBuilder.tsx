@@ -139,7 +139,7 @@ function Builder({storageKey,format: choice}: {storageKey: string;format:FormatC
   }
 
   const ready = draft.brief === brief.trim() && draft.scenes.length === 6 && draft.scenes.every(s => s.image && s.audio && (format==="whiteboard" || !s.endPrompt || s.endImage));
-  return <section className="workspace-card space-y-4">
+  return <section className="explainer-panel space-y-4">
     <h2 className="text-2xl font-semibold">Create a one-minute explainer</h2>
     <label htmlFor="film-brief">{automatic ? "What should your video explain?" : "Video brief"}</label>
     <Textarea id="film-brief" placeholder="Explain how rental income becomes monthly cash flow…" value={brief} disabled={busy} maxLength={5000} onChange={e => setBrief(e.target.value)}/>
