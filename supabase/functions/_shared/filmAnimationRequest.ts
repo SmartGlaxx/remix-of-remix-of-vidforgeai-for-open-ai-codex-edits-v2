@@ -1,9 +1,9 @@
 import type { Shot } from "./filmEngine.ts";
 import { assertPreparedShot, independentShot, requiresExtraction } from "./automaticDirection.ts";
 
-// Reviewed shared boundaries are eligible for parallel rendering; legacy continuation uses extracted output.
+// Prepared storyboard shots are eligible for parallel rendering; legacy continuation uses extracted output.
 export function filmAnimationRequest(shot: Shot, owner: string, audioMode: string, previous?: Shot) {
-  assertPreparedShot(shot, previous);
+  if (shot.direction) assertPreparedShot(shot);
   if (requiresExtraction(shot) && !shot.frame_path) throw new Error("Waiting for the preceding final frame");
   const image = requiresExtraction(shot) ? shot.frame_path : shot.board_start_path ?? shot.image_path;
   const continuity = shot.transition === "continue"

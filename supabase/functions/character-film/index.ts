@@ -9,7 +9,7 @@ import { admin, kick, loadFilm, serviceKey, signed } from "../_shared/filmRuntim
 import { openingTag, tightRegion } from "../_shared/frameMask.ts";
 import { locateMovement } from "../_shared/filmPreparationRuntime.ts";
 import { drawFrame } from "../_shared/shotBoard.ts";
-import { assertPreparedShot, automaticBudget } from "../_shared/automaticDirection.ts";
+import { assertPreparedShot, automaticBudget, retiredReviewPhase } from "../_shared/automaticDirection.ts";
 
 const json = (data: unknown, status = 200) => new Response(JSON.stringify(data), { status, headers: { ...corsHeaders, "Content-Type": "application/json" } });
 
@@ -201,7 +201,7 @@ Deno.serve(async request => {
       if (!file) return json({ error: "Upload your character illustration first." }, 400);
       const {shots}=await loadFilm(film.id);
       if(film.preparation && film.preparation.phase!=="ready")return json({error:"Automatic preparation must finish before video submission."},409);
-      for(const shot of shots)assertPreparedShot(shot,shots.find(previous=>previous.index===shot.index-1));
+      for (const shot of shots) if (shot.direction) assertPreparedShot(shot);
       if (film.audio_mode === "uploaded" && film.seconds >= 120 && !(film.narration ?? []).length) return json({ error: "Add the chapter narration audio before generating." }, 400);
       const { error } = await admin.from("character_films").update({ state: "running", error: null, updated_at: new Date().toISOString() }).eq("id", film.id).eq("owner_id", owner).eq("state", "draft");
       if (error) throw error;
@@ -216,7 +216,7 @@ Deno.serve(async request => {
     }
     if (body.action === "resume") {
       if (!["stopped", "attention", "billing_paused"].includes(film.state)) return json({ error: "This film does not need resuming." }, 409);
-      if(film.preparation?.task)return json({error:"An interrupted preparation request needs reconciliation before resuming. No duplicate request will be sent."},409);
+      if(film.preparation?.task && !retiredReviewPhase(film.preparation))return json({error:"An interrupted preparation request needs reconciliation before resuming. No duplicate request will be sent."},409);
       // Recovery stays inside the original allowance and cannot authorize video.
       const { error } = await admin.from("character_films").update({ state: film.preparation&&film.preparation.phase!=="ready"?"preparing":"running", error: null, updated_at: new Date().toISOString() }).eq("id", film.id).eq("owner_id", owner);
       if (error) throw error;

@@ -10,7 +10,7 @@ import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/contexts/AuthContext";
 import { planCharacterFilm } from "../../../supabase/functions/_shared/characterFilmPlan";
 import { ESTIMATED_COST, imageError } from "../../../supabase/functions/character-animation/contract";
-import { automaticBudget, openingImageEstimate, checkPassed, independentShot, type Preparation, type SceneRecord, type EventDirection, type FrameCheck } from "../../../supabase/functions/_shared/automaticDirection";
+import { automaticBudget, openingImageEstimate, independentShot, type Preparation, type SceneRecord, type EventDirection, type FrameCheck } from "../../../supabase/functions/_shared/automaticDirection";
 
 type Shot = { direction?:EventDirection;frame_check?:FrameCheck;board_start_path?:string;board_end_path?:string; id: string; index: number; chapter: number; duration: number; line: string; purpose: string; visual: string; action: string; transition: "cut" | "continue"; state: string; error: string | null; video_path: string | null };
 type Chapter = { key: string; indices: number[]; state: string; error?: string };
@@ -384,7 +384,7 @@ function Builder({ owner,simple }: { owner: string; simple:boolean }) {
         {shot && <div className="space-y-3 rounded-lg border border-border p-3">
           <div className="flex items-center justify-between"><h4 className="font-semibold">Shot {shot.index + 1}</h4><span className="text-xs text-muted-foreground">{shotLabels[shot.state] ?? shot.state}</span></div>
           <ShotBoard key={shot.id} id={shot.id} start={shot.board_start_path} end={shot.board_end_path} onSaved={async()=>{if(view)await load(view.film.id);}} continuation={shot.transition==="continue"} shared={shot.direction?.continuity==="shared"} independent={independentShot(shot)} enabled={!!draft && !busy}/>
-          {shot.direction&&<div className="space-y-1 text-sm"><p><strong>Opening:</strong> {shot.direction.start_pose}</p><p><strong>Ending:</strong> {shot.direction.end_pose}</p><p>{shot.direction.camera}</p><p>{shot.direction.motion_prompt}</p><p className={checkPassed(shot.frame_check)?"text-primary":"text-muted-foreground"}>{checkPassed(shot.frame_check)?"Continuity checked":"Continuity review pending"}</p></div>}
+          {shot.direction&&<div className="space-y-1 text-sm"><p><strong>Opening:</strong> {shot.direction.start_pose}</p><p><strong>Ending:</strong> {shot.direction.end_pose}</p><p>{shot.direction.camera}</p><p>{shot.direction.motion_prompt}</p></div>}
           {draft ? <div className="space-y-2">
             <Label htmlFor="shot-purpose">Purpose</Label>
             <Input id="shot-purpose" value={shot.purpose} maxLength={300} disabled={!!busy} onChange={e => setView(current=>current?{ ...current, shots: current.shots.map((s, i) => i === selected ? { ...s, purpose: e.target.value } : s) }:current)} />

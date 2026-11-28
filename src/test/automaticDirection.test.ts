@@ -25,10 +25,10 @@ it("reuses ONE asset as shot one's seated ending and shot two's opening", () => 
   expect(request.end_image_path).toBe("owner/end-1.png");
   expect(request.prompt).toContain("fingers close around the teal mug handle");
 });
-it("rejects a different camera at a shared boundary before submission", () => {
+it("allows a different camera at a shared boundary before submission", () => {
   const shots = cafeShots();
   const next = { ...shots[1], direction: { ...shots[1].direction as EventDirection, camera: "Reverse angle" } };
-  expect(() => assertPreparedShot(next, shots[0])).toThrow("does not share");
+  expect(() => assertPreparedShot(next)).not.toThrow();
 });
 it("makes scene-state sharing authoritative and puts camera changes between clips", () => {
   const shots = cafeShots();
@@ -40,11 +40,11 @@ it("makes scene-state sharing authoritative and puts camera changes between clip
   expect(anchored.shots[2].transition).toBe("cut");
   expect(() => validateDirectedChapter(anchored, 30, 6)).not.toThrow();
 });
-it.each(["identity", "pose", "camera", "lighting", "landmarks", "props", "feasible"] as const)("blocks video when the %s review fails", dimension => {
+it.each(["identity", "pose", "camera", "lighting", "landmarks", "props", "feasible"] as const)("allows video when the %s review fails", dimension => {
   const shots = cafeShots();
   const bad = { ...shots[0], frame_check: { ...passed, [dimension]: false } };
   expect(checkPassed(bad.frame_check)).toBe(false);
-  expect(() => filmAnimationRequest(bad, "owner", "native")).toThrow("review must pass");
+  expect(() => filmAnimationRequest(bad, "owner", "native")).not.toThrow();
 });
 it("permits shorter actions while requiring exactly 30 seconds within the allowance", () => {
   const shots = cafeShots();
@@ -64,6 +64,8 @@ it("bounds correction requests by the displayed preparation allowance", () => {
 it("starts eligible shared-boundary jobs together without waiting for a preceding render", async () => {
   const shots = cafeShots();
   const film: Film = { id: "film", owner_id: "owner", seconds: 30, audio_mode: "native", state: "running", chapters: [], narration: [] };
+  shots[1].board_start_path = "owner/different-camera.png";
+  shots[1].frame_check = { ...passed, camera: false };
   const submitted: string[] = [];
   const services: FilmServices = { load: async () => ({ film, shots }), film: async v => { Object.assign(film, v); }, shot: async (id, v) => { const shot = shots.find(s => s.id === id); if (shot) Object.assign(shot, v); }, animate: async shot => { submitted.push(shot.id); return { id: "job" + shot.id, state: "generating" }; }, frame: async () => { throw new Error("Shared shots must not extract"); }, stitch: async () => ({ state: "queued" }), save: async () => "", video: async () => "", audio: async () => "" };
   await advanceFilm(services);
@@ -103,24 +105,8 @@ it("prepares three 10-second shots with two images and reuses saved work after r
   expect(h.film).toMatchObject({ state: "draft", preparation: { phase: "ready", authorized: false, budget: { image_calls: 2 } } });
   expect(h.shots[0].board_start_path).toBe("owner/original.png");
   expect(h.draws).toHaveLength(2);
-  expect(h.shots.every(shot => !shot.board_end_path && checkPassed(shot.frame_check))).toBe(true);
+  expect(h.shots.every(shot => !shot.board_end_path && !shot.frame_check)).toBe(true);
   await prepareFilm({ ...h.services });
-  expect(h.draws).toHaveLength(2);
-});
-it.each(["identity", "landmarks", "props"] as const)("economy pauses %s failures without buying correction images", async flag => {
-  const h = economyHarness();
-  h.services.review = async () => ({ ...passed, [flag]: false, offending_frame: "start", issues: ["Unsafe opening"], correction: "Fix image" });
-  await expect((async () => { for (let i = 0; i < 30; i++) await prepareFilm(h.services); })()).rejects.toThrow("Automatic image corrections are off");
-  expect(h.draws).toHaveLength(2);
-  expect(h.shots[0].correction_attempts).toBeUndefined();
-  expect(h.film.preparation?.authorized).toBe(false);
-  expect(checkPassed(h.shots[0].frame_check)).toBe(false);
-});
-it("economy accepts harmless pose and framing differences without image retries", async () => {
-  const h = economyHarness();
-  h.services.review = async () => ({ ...passed, camera: false, pose: false, offending_frame: "start", issues: ["Medium crop, relaxed fingers"] });
-  for (let i = 0; i < 30 && h.film.state === "preparing"; i++) await prepareFilm(h.services);
-  expect(h.film.preparation?.phase).toBe("ready");
   expect(h.draws).toHaveLength(2);
 });
 it("economy does not render extra scene anchors and attaches the uploaded host directly", async () => {
@@ -152,13 +138,13 @@ it("prepares the café across fresh worker ticks using original opening and atta
   expect(h.draws[1].source).toBe(h.shots[0].board_end_path);
   expect(h.shots[1].board_start_path).toBe(h.shots[0].board_end_path);
   expect(h.shots[2].board_start_path).toBe(h.shots[1].board_end_path);
-  expect(h.shots.every(shot => checkPassed(shot.frame_check))).toBe(true);
+  expect(h.shots.every(shot => !shot.frame_check)).toBe(true);
 });
-it("only transitions to video rendering after explicit one-click authorization and all reviews pass", async () => {
+it("only transitions to video rendering after explicit one-click authorization and required boards are saved", async () => {
   const h = preparationHarness(true);
   for (let i = 0; i < 20 && h.film.state === "preparing"; i++) await prepareFilm(h.services);
   expect(h.film.state).toBe("running");
-  expect(h.shots.every(shot => checkPassed(shot.frame_check))).toBe(true);
+  expect(h.shots.every(shot => !shot.frame_check)).toBe(true);
 });
 it("never repeats an uncertain planner request after restart", async () => {
   const h = preparationHarness();
@@ -169,32 +155,6 @@ it("never repeats an uncertain planner request after restart", async () => {
   await expect(prepareFilm(h.services)).rejects.toThrow("Interrupted response");
   await expect(prepareFilm({ ...h.services })).rejects.toThrow("No automatic duplicate request");
   expect(h.plans()).toBe(0);
-});
-it("replans after two camera/location corrections and preserves the opening", async () => {
-  const h = preparationHarness();
-  let calls = 0;
-  h.services.review = async () => ++calls <= 3 ? { ...passed, camera: false, landmarks: false, issues: ["Camera changed"], correction: "Keep camera" } : { ...passed };
-  let replans = 0;
-  h.services.replan = async () => { replans++; return { scenes: [scene], shots: cafeShots() }; };
-  for (let i = 0; i < 40 && h.film.state === "preparing"; i++) await prepareFilm(h.services);
-  expect(replans).toBe(1);
-  expect(h.film.state).toBe("draft");
-  expect(h.shots[0].board_start_path).toBe("owner/original.png");
-  expect(h.film.preparation?.evidence?.filter(e => !e.check.camera)).toHaveLength(3);
-  expect(h.shots[1].board_start_path).toBe(h.shots[0].board_end_path);
-});
-it("does not repeat an uncertain recovery request or exceed its image allowance", async () => {
-  const h = preparationHarness();
-  if (!h.film.preparation) throw new Error("Missing preparation");
-  h.film.preparation.phase = "replan"; h.film.preparation.recovery_shot = "s0";
-  h.shots[0].board_start_path = "owner/original.png";
-  h.shots[0].frame_check = { ...passed, camera: false, landmarks: false };
-  let requests = 0;
-  h.services.replan = async () => { requests++; throw new Error("Interrupted replan"); };
-  await expect(prepareFilm(h.services)).rejects.toThrow("Interrupted replan");
-  await expect(prepareFilm(h.services)).rejects.toThrow("No automatic duplicate request");
-  expect(requests).toBe(1);
-  expect(h.film.preparation.budget.image_calls).toBe(0);
 });
 it("rejects recovery that invents a seated opening or changes narration", () => {
   const shots = cafeShots();
@@ -237,37 +197,6 @@ it("localizes a broad suggestion on the actual opening and blocks an invalid res
   expect(h.film.preparation?.budget.image_calls).toBe(0);
 });
 
-it("uses a tight mask even when the reviewer supplies no correction box", async () => {
-  const h = preparationHarness();
-  let reviews = 0;
-  h.services.review = async () => ++reviews === 1
-    ? { ...passed, pose: false, issues: ["Card tilted"], correction: "Translate it with the grip fixed", edit_region: null }
-    : passed;
-  for (let i = 0; i < 40 && h.film.state === "preparing"; i++) await prepareFilm(h.services);
-  const repair = h.draws.find(draw => draw.target.includes("-corrected-end"));
-  expect(repair?.region).toEqual(h.draws[0].region);
-  expect(h.shots[1].board_start_path).toBe(repair?.target);
-  expect(h.draws.some(draw => draw.source === repair?.target && draw.target === h.shots[1].board_end_path)).toBe(true);
-});
-
-it("resumes a rejected legacy ending at its correction limit and rebuilds only its shared chain", async () => {
-  const h = preparationHarness();
-  h.film.preparation!.phase = "review";
-  Object.assign(h.shots[0], { board_start_path: h.film.image_path, board_end_path: "owner/boards/s0-corrected-end-2-r0.png", correction_attempts: 2,
-    frame_check: { ...passed, camera: false, issues: ["Panoramic opening replaced by a closer view"] } });
-  Object.assign(h.shots[1], { board_start_path: h.shots[0].board_end_path, board_end_path: "owner/shared.png", frame_check: passed });
-  Object.assign(h.shots[2], { transition: "cut", board_start_path: "owner/cut.png", board_end_path: "owner/cut-end.png", frame_check: passed });
-  for (let i = 0; i < 20 && h.film.state === "preparing"; i++) await prepareFilm(h.services);
-  expect(h.film.state).toBe("draft");
-  expect(h.draws).toHaveLength(2);
-  expect(h.draws[0].source).toBe("owner/original.png");
-  expect(h.draws[1].source).toBe(h.draws[0].target);
-  expect(h.draws.every(edit => edit.region && edit.target.includes("-masked-"))).toBe(true);
-  expect(h.shots[0].correction_attempts).toBe(2);
-  expect(h.shots[2].board_end_path).toBe("owner/cut-end.png");
-  expect(h.film.preparation?.budget.image_calls).toBe(2);
-});
-
 it("directs new explainers as independent cuts without rewriting narration or durations", () => {
   const original = cafeShots();
   const plan = cutDirectedChapter({ scenes: [scene], shots: original });
@@ -296,41 +225,28 @@ it("prepares a 30-second cut draft using only openings and never masks an ending
   expect(h.shots.map(shot => filmAnimationRequest(shot, "owner", "native").end_image_path)).toEqual([undefined, undefined, undefined]);
 });
 
-it("keeps identity failures blocking single-image cut submissions", () => {
-  const shot = { ...cafeShots()[0], board_end_path: undefined, direction: { ...direction("standing", "gesturing"), continuity: "independent" as const }, frame_check: { ...passed, identity: false } };
-  expect(() => filmAnimationRequest(shot, "owner", "native")).toThrow("review must pass");
-  expect(() => assertPreparedShot({ ...shot, frame_check: passed, transition: "continue" })).toThrow("require a cut");
-});
 
-it("rejects a failed cut opening twice without submitting video or endless correction", async () => {
-  const h = preparationHarness();
-  h.shots.forEach(shot => { shot.transition = "cut"; if (shot.direction) shot.direction.continuity = "independent"; });
-  h.services.review = async () => ({ ...passed, identity: false, issues: ["Duplicated host"], correction: "One host only", offending_frame: "start" });
-  await expect((async () => { for (let i = 0; i < 30; i++) await prepareFilm(h.services); })()).rejects.toThrow("Continuity needs attention");
-  expect(h.film.preparation?.authorized).toBe(false);
-  expect(h.shots[0].correction_attempts).toBe(2);
-  expect(h.draws.filter(draw => draw.target.includes("corrected-start"))).toHaveLength(2);
-});
-
-it.each([true, false])("accepts framing and relaxed fingers at the retry limit (saved review: %s)", async saved => {
-  const h = preparationHarness();
-  const shot = h.shots[0];
-  h.shots.splice(1);
-  shot.direction!.continuity = "independent";
-  shot.transition = "cut";
-  shot.board_start_path = "owner/original.png";
-  shot.correction_attempts = 2;
-  const review: FrameCheck = { ...passed, offending_frame: "start", pose: false, camera: false, issues: ["Medium rather than close; fingers relaxed"] };
-  h.film.preparation!.phase = "review";
-  if (saved) {
-    shot.frame_check = review;
-    h.film.preparation!.evidence = [{ shot_id: shot.id, start: shot.board_start_path, end: "", attempt: 2, check: review }];
-  }
-  h.services.review = async () => { if (saved) throw new Error("Unexpected repeated review"); return review; };
+it.each(["review", "replan"] as const)("resumes an old %s without buying a review or redrawing saved boards", async phase => {
+  const h = preparationHarness(true);
+  h.film.preparation!.phase = phase;
+  h.film.preparation!.task = "interrupted historical review";
+  h.shots.splice(0, h.shots.length, ...cafeShots());
+  h.shots[1].board_start_path = "owner/different-opening.png";
+  h.shots[1].frame_check = { ...passed, camera: false };
+  h.services.review = vi.fn().mockRejectedValue(new Error("Unexpected review"));
+  h.services.replan = vi.fn().mockRejectedValue(new Error("Unexpected replan"));
   await prepareFilm(h.services);
   await prepareFilm(h.services);
-  expect(h.film).toMatchObject({ state: "draft", preparation: { phase: "ready" } });
-  expect(h.film.preparation!.evidence![0].check).toEqual(review);
-  expect(checkPassed(shot.frame_check)).toBe(true);
+  expect(h.film.state).toBe("running");
   expect(h.draws).toHaveLength(0);
+  expect(h.services.review).not.toHaveBeenCalled();
+  expect(h.services.replan).not.toHaveBeenCalled();
+});
+
+it("requires direction, complete paired boards, achievable motion and a valid duration", () => {
+  const shot = cafeShots()[0];
+  for (const change of [{ direction: undefined }, { board_start_path: undefined }, { board_end_path: undefined },
+    { duration: NaN }, { duration: 11 }, { direction: { ...shot.direction, movements: [] } }]) {
+    expect(() => assertPreparedShot({ ...shot, ...change })).toThrow();
+  }
 });
