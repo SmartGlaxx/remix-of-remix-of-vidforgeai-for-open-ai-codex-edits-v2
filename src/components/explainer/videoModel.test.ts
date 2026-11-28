@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { providerInput, VIDEO_MODELS } from "../../../supabase/functions/character-animation/contract";
+import { submissionOutcome, providerInput, VIDEO_MODELS } from "../../../supabase/functions/character-animation/contract";
 describe("video model choice",()=>{
   it("offers exactly Pruna and LTX-2.5, with Seedance removed",()=>{
     expect(Object.keys(VIDEO_MODELS)).toEqual(["pruna","ltx"]);
@@ -19,4 +19,11 @@ describe("video model choice",()=>{
 it("passes an approved ending image through to Pruna", () => {
   const input=providerInput("pruna",10,"https://frames.test/start.jpg","Sit and raise the mug","https://frames.test/end.jpg");
   expect(input).toMatchObject({image:"https://frames.test/start.jpg",last_frame_image:"https://frames.test/end.jpg"});
+});
+
+it("switches on definitive rejection and reconciles ambiguous submissions",()=>{
+  for (const status of [401,402,403,429]) expect(submissionOutcome(status)).toBe("fallback");
+  for (const status of [200,408,502,503]) expect(submissionOutcome(status)).toBe("reconcile");
+  expect(submissionOutcome(503,"accepted-id")).toBe("accepted");
+  expect(providerInput("ltx",5,"start","wave","end")).toMatchObject({duration_seconds:5,last_frame_url:"end"});
 });

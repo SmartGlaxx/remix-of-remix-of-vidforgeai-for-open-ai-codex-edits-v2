@@ -34,3 +34,9 @@ export function providerInput(model: VideoModel, duration: number, image: string
   if (model === "ltx") return { ...ltxInput(duration, image, prompt), last_frame_url: endImage || image };
   return { ...PRESET, duration, image, prompt, ...(endImage ? {last_frame_image:endImage} : {}) };
 }
+
+// A timeout or a server error can arrive after the provider has queued work.
+export function submissionOutcome(status: number, predictionId?: string) {
+  if (predictionId) return "accepted";
+  return status >= 400 && status < 500 && status !== 408 ? "fallback" : "reconcile";
+}
