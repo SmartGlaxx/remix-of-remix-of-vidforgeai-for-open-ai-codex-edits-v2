@@ -1,3 +1,7 @@
+# PR #33 saved-draft recovery
+
+- [x] Deployed character-film-worker from merged PR #33 (source SHA-256 a67fa1d2038a7dbaa445c6e002603429c3e67568397fa699126644768171f421). Resumed film fcdedc3b-d39a-4e08-b27e-d5922e8c4511 with authorized=false; all five saved openings passed and signed-in Preview shows Ready to render after reopening. Forty targeted regression tests passed; no animation IDs or video submissions. No public publish.
+
 # Cut-based Character Animation
 
 - [x] Default new automatic explainer drafts to independent single-image shots with opening-frame safety review; retain paired/shared contracts for existing films. Deployed generate-script, character-film and character-film-worker. 146 regression tests pass (8 opt-in live checks skipped); signed-in saved draft and prepare-only payload checked with submission intercepted before provider execution. No paid generation or public publish; actual generated cut-film MP4 remains unverified pending owner rendering.
