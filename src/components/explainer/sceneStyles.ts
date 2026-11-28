@@ -1,9 +1,10 @@
+import { whiteboardArt } from "./whiteboardArt.mjs";
 export type StoryFormat = "illustrated" | "whiteboard" | "comic";
 
 export const artDirections = {
   illustrated: "Editorial narrative illustration, readable silhouettes, natural light, consistent cast and palette.",
   comic: "Single cinematic inked graphic novel panel, expressive gesture, consistent costume and palette. No lettering or gutters.",
-  whiteboard: "One large recognizable subject as clean sparse colored marker line art on white paper. No text, shading or fills.",
+  whiteboard: whiteboardArt,
 };
 
 export interface BoardStroke {
@@ -42,28 +43,47 @@ export function boardStrokes(image: HTMLImageElement) {
   return strokes;
 }
 
-export function drawBoard(ctx: CanvasRenderingContext2D, strokes:BoardStroke[], progress:number) {
-  ctx.fillStyle="#fffdf7"; ctx.fillRect(0,0,1280,720);
-  let count=Math.ceil(strokes.reduce((n,s)=>n+s.points.length,0)*Math.min(1,progress*1.18));
-  let x=0,y=0;
-  ctx.lineWidth=3.5; ctx.lineCap="round";
-  for (const {points:stroke,color} of strokes) {
-    if(count<=0) break;
-    ctx.strokeStyle=color;
-    ctx.beginPath();
-    for(let i=0;i<Math.min(count,stroke.length);i++){
-      x=(stroke[i]%384)*3.32; y=Math.floor(stroke[i]/384)*3.32;
-      if(i===0){ctx.moveTo(x,y);ctx.lineTo(x+.1,y);} else ctx.lineTo(x,y);
+// The small ink map controls the pen order only. Every visible color comes from the original art.
+export function drawBoard(ctx: CanvasRenderingContext2D, image: HTMLImageElement, strokes: BoardStroke[], progress: number) {
+  const { width, height } = ctx.canvas;
+  ctx.fillStyle = "white";
+  ctx.fillRect(0, 0, width, height);
+  const scale = Math.min(width / image.naturalWidth, height / image.naturalHeight);
+  const w = image.naturalWidth * scale, h = image.naturalHeight * scale;
+  const left = (width - w) / 2, top = (height - h) / 2;
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = "high";
+  if (progress >= 0.85 || !strokes.length) {
+    ctx.drawImage(image, left, top, w, h);
+    return;
+  }
+  let count = Math.ceil(strokes.reduce((n, s) => n + s.points.length, 0) * progress / 0.85);
+  if (count <= 0) return;
+  const ink = ctx.createPattern(image, "no-repeat");
+  if (!ink) throw new Error("Could not reveal the whiteboard illustration.");
+  ink.setTransform(new DOMMatrix().translate(left, top).scale(scale));
+  ctx.strokeStyle = ink;
+  ctx.lineWidth = Math.hypot(w / 384, h / 216) + 1;
+  ctx.lineCap = "round";
+  ctx.lineJoin = "round";
+  ctx.beginPath();
+  let x = left, y = top;
+  for (const { points } of strokes) {
+    if (count <= 0) break;
+    for (let i = 0; i < Math.min(count, points.length); i++) {
+      x = left + (points[i] % 384 + 0.5) * w / 384;
+      y = top + (Math.floor(points[i] / 384) + 0.5) * h / 216;
+      if (i === 0) ctx.moveTo(x - 0.01, y);
+      ctx.lineTo(x, y);
     }
-    ctx.stroke(); count-=stroke.length;
+    count -= points.length;
   }
-  if(progress<.85 && strokes.length){
-    ctx.save(); ctx.translate(x,y); ctx.rotate(-.55);
-    ctx.fillStyle="#242a37"; ctx.fillRect(0,-3,76,8);
-    ctx.fillStyle="#da9b70"; ctx.beginPath();ctx.ellipse(59,12,26,14,.25,0,Math.PI*2);ctx.fill();
-    for(let i=0;i<3;i++){ctx.beginPath();ctx.ellipse(40+i*6,6+i*4,12,4,.35,0,Math.PI*2);ctx.fill();}
-    ctx.restore();
-  }
+  ctx.stroke();
+  ctx.save(); ctx.translate(x,y); ctx.rotate(-.55);
+  ctx.fillStyle="#242a37"; ctx.fillRect(0,-3,76,8);
+  ctx.fillStyle="#da9b70"; ctx.beginPath();ctx.ellipse(59,12,26,14,.25,0,Math.PI*2);ctx.fill();
+  for(let i=0;i<3;i++){ctx.beginPath();ctx.ellipse(40+i*6,6+i*4,12,4,.35,0,Math.PI*2);ctx.fill();}
+  ctx.restore();
 }
 
 export function drawComic(ctx:CanvasRenderingContext2D, first:HTMLImageElement, last:HTMLImageElement, p:number, line:string){

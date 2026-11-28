@@ -1,0 +1,1 @@
+export const whiteboardArt = "Crisp 2D vector-style explainer illustration on pure white. Use smooth closed contours, flat solid colors, and consistent dark outlines. Draw clear faces and hands with readable silhouettes. Keep props simple and separate. No watercolor washes, paper texture, pencil hatching, gradients, or text.";

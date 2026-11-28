@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from "vitest";
-import { boardStrokes } from "./sceneStyles";
+import { boardStrokes, drawBoard } from "./sceneStyles";
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -17,4 +17,11 @@ it("samples bright colored ink, excludes white paper, and records the average st
     { points: [0, 1], color: "rgb(255,210,10)" },
     { points: [400], color: "rgb(20,160,240)" },
   ]);
+});
+it("holds the original illustration at its native aspect ratio once the hand reveal finishes", () => {
+  const drawImage = vi.fn();
+  const ctx = { canvas: { width: 1280, height: 720 }, fillRect: vi.fn(), drawImage } as unknown as CanvasRenderingContext2D;
+  const image = { naturalWidth: 900, naturalHeight: 900 } as HTMLImageElement;
+  drawBoard(ctx, image, [{ points: [0, 1], color: "gray" }], 0.85);
+  expect(drawImage).toHaveBeenCalledWith(image, 280, 0, 720, 720);
 });
