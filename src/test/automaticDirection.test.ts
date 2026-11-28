@@ -251,3 +251,26 @@ it("rejects a failed cut opening twice without submitting video or endless corre
   expect(h.shots[0].correction_attempts).toBe(2);
   expect(h.draws.filter(draw => draw.target.includes("corrected-start"))).toHaveLength(2);
 });
+
+it.each([true, false])("accepts framing and relaxed fingers at the retry limit (saved review: %s)", async saved => {
+  const h = preparationHarness();
+  const shot = h.shots[0];
+  h.shots.splice(1);
+  shot.direction!.continuity = "independent";
+  shot.transition = "cut";
+  shot.board_start_path = "owner/original.png";
+  shot.correction_attempts = 2;
+  const review: FrameCheck = { ...passed, offending_frame: "start", pose: false, camera: false, issues: ["Medium rather than close; fingers relaxed"] };
+  h.film.preparation!.phase = "review";
+  if (saved) {
+    shot.frame_check = review;
+    h.film.preparation!.evidence = [{ shot_id: shot.id, start: shot.board_start_path, end: "", attempt: 2, check: review }];
+  }
+  h.services.review = async () => { if (saved) throw new Error("Unexpected repeated review"); return review; };
+  await prepareFilm(h.services);
+  await prepareFilm(h.services);
+  expect(h.film).toMatchObject({ state: "draft", preparation: { phase: "ready" } });
+  expect(h.film.preparation!.evidence![0].check).toEqual(review);
+  expect(checkPassed(shot.frame_check)).toBe(true);
+  expect(h.draws).toHaveLength(0);
+});

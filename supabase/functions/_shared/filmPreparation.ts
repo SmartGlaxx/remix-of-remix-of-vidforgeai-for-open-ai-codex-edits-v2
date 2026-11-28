@@ -18,6 +18,14 @@ export interface PreparationServices {
   review(shot: Shot, scene: SceneRecord): Promise<FrameCheck>;
 }
 
+// Only crop and pose can be waived. Preserve the raw review in preparation.evidence.
+function acceptOpeningVariation(shot: Shot, check?: FrameCheck | null): FrameCheck | undefined {
+  if (!independentShot(shot) || !shot.board_start_path || (shot.correction_attempts ?? 0) < 2
+    || check?.offending_frame !== "start" || !check.identity || !check.landmarks || !check.props
+    || !check.lighting || !check.feasible || (check.camera && check.pose)) return;
+  return { ...check, camera: true, pose: true, issues: [], correction: "" };
+}
+
 // One provider operation per durable tick. Intent and allowance are saved BEFORE each call.
 export async function prepareFilm(s: PreparationServices) {
   const { film, shots } = await s.load();
@@ -189,15 +197,24 @@ export async function prepareFilm(s: PreparationServices) {
     if (!shot) { await s.film({ state: p.authorized ? "running" : "draft", preparation: { ...p, edits, phase: "ready" }, error: undefined }); return; }
     const scene = film.scenes?.find(scene => scene.id === shot.direction?.scene_id);
     if (!scene || !shot.direction) throw new Error("Cannot review a shot without its scene and event.");
+    const lastReview = p.evidence?.filter(entry => entry.shot_id === shot.id).at(-1);
+    if (lastReview && lastReview.start === shot.board_start_path && lastReview.attempt === shot.correction_attempts) {
+      const accepted = acceptOpeningVariation(shot, lastReview.check);
+      if (accepted && acceptOpeningVariation(shot, shot.frame_check)) {
+        await s.shot(shot.id, { frame_check: accepted });
+        return;
+      }
+    }
     const budget = reservePreparationCall(p.budget, "check");
     await persist({ ...p, budget, task: "continuity review " + shot.id });
     const check = await s.review(shot, scene);
     if (independentShot(shot) && check.offending_frame !== "start") throw new Error("Opening-frame review returned an invalid result. No video was submitted.");
-    await s.shot(shot.id, { frame_check: check });
+    const effective = acceptOpeningVariation(shot, check) ?? check;
+    await s.shot(shot.id, { frame_check: effective });
     const evidence = [...(p.evidence ?? []), { shot_id: shot.id, start: shot.board_start_path ?? "", end: shot.board_end_path ?? "", attempt: shot.correction_attempts ?? 0, check }];
     const reviewed = { ...p, budget, evidence, task: null };
     await persist(reviewed);
-    if (!checkPassed(check)) {
+    if (!checkPassed(effective)) {
       if (needsActionReplan(shot, check) && !(p.replans?.[shot.id])) {
         await persist({ ...reviewed, phase: "replan", recovery_shot: shot.id });
         return;
