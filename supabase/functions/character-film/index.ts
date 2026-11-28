@@ -61,6 +61,9 @@ async function insertFilm(owner: string, values: { script: string; seconds: numb
 
 async function present(id: string) {
   const { film, shots } = await loadFilm(id);
+  const ids = shots.flatMap(shot => shot.animation_id ? [shot.animation_id] : []);
+  const {data: attempts} = ids.length ? await admin.from("character_animation_jobs").select("id,settings").eq("owner_id",film.owner_id).in("id",ids) : {data:[]};
+  const reasons = new Map((attempts ?? []).map(job => [job.id,job.settings?.fallback?.reason]));
   const chapters = film.chapters ?? [];
   const real = chapters.filter(a => a.key !== "final");
   const current = chapters.find(a => a.state !== "ready");
@@ -69,7 +72,7 @@ async function present(id: string) {
   const final_video_url = film.final_video_path ? await signed("film-media", film.final_video_path).catch(() => null) : null;
   return {
     film: { ...film, estimated_usd: Number(film.estimated_usd), final_video_url, mismatch: narrationMismatch(film.script, film.seconds), spoken_seconds: Math.round(narrationSeconds(film.script)) },
-    shots,
+    shots: shots.map(shot=>({...shot,fallback:reasons.get(shot.animation_id)})),
     progress: { saved, total: shots.length, chapter: current && current.key !== "final" ? real.findIndex(a => a.key === current.key) + 1 : real.length, chapters: real.length, phase },
   };
 }

@@ -69,6 +69,47 @@ export async function renderFilm(scenes: FilmScene[], progress: (seconds: number
       if(scenes[i].endImage && p>.65){
         pen.save(); pen.globalAlpha=Math.min(1,(p-.65)/.25); pen.drawImage(assets[i].last,0,0,1280,720); pen.restore();
       }
+      if (format === "data") {
+        const tokens = scenes[i].line.match(/[-+]?[$€£]?\d[\d,]*(?:\.\d+)?%?/g)?.slice(0,6) ?? [];
+        const values = tokens.map(token=>Number(token.replace(/[$€£,%]/g,"")));
+        pen.fillStyle="#101b2cef"; pen.fillRect(0,0,1280,720);
+        pen.fillStyle="#ffffff"; pen.font="bold 44px sans-serif";
+        pen.fillText(scenes[i].label,80,110,1100);
+        if (!tokens.length) { pen.font="30px sans-serif"; pen.fillText(scenes[i].line,80,360,1120); return; }
+        const max=Math.max(...values.map(Math.abs),1);
+        const step=1100/tokens.length;
+        const baseline=values.some(v=>v<0)?390:590;
+        const trend = /trend|rose|grew|fell|over time|from .+ to/i.test(scenes[i].line) && tokens.length > 1;
+        tokens.forEach((token,j)=>{
+          const reveal=Math.min(1,Math.max(0,p*tokens.length*1.5-j));
+          const h=(baseline===390?155:335)*values[j]/max*reveal;
+          const x=90+j*step;
+          pen.fillStyle="#4de1b8";
+          if (trend) {
+            const y=baseline-(baseline===390?155:335)*values[j]/max;
+            if (j>0 && reveal>0) {
+              const priorY=baseline-(baseline===390?155:335)*values[j-1]/max;
+              pen.strokeStyle="#4de1b8"; pen.lineWidth=6; pen.beginPath();
+              pen.moveTo(x-step,priorY); pen.lineTo(x-step+step*reveal,priorY+(y-priorY)*reveal); pen.stroke();
+            }
+            if (reveal===1) { pen.beginPath(); pen.arc(x,y,8,0,Math.PI*2); pen.fill(); }
+          } else {
+            pen.fillRect(x,baseline,step*.65,-h);
+          }
+          pen.fillStyle="#ffffff"; pen.font="bold 30px sans-serif";
+          if(reveal>0 && (!trend || reveal===1)) {
+            const label = !trend && reveal<1 ? token.replace(/[\d,]+(?:\.\d+)?/,String(Math.round(Math.abs(values[j])*reveal))) : token;
+            pen.fillText(label,x,baseline-h+(h<0?35:-15),step*.9);
+          }
+        });
+        return;
+      }
+      if(format==="motiongraphics"){
+        pen.save();
+        const phase=(p*3)%1;
+        pen.strokeStyle="rgba(98,235,201,"+(1-phase)*.75+")";
+        pen.lineWidth=5; pen.beginPath(); pen.arc(640,360,110+phase*170,0,Math.PI*2); pen.stroke(); pen.restore();
+      }
       const diagram = scenes[i].diagram;
       if (diagram) {
         pen.save();

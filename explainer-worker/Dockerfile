@@ -9,5 +9,6 @@ WORKDIR /worker
 RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg && rm -rf /var/lib/apt/lists/* && npm install playwright@1.56.1 @supabase/supabase-js@2
 COPY --from=bundle /bundle.js .
 COPY src/components/explainer/whiteboardArt.mjs /src/components/explainer/whiteboardArt.mjs
+COPY src/components/explainer/formatArt.mjs /src/components/explainer/formatArt.mjs
 COPY explainer-worker/worker.mjs .
 CMD ["node","worker.mjs"]
