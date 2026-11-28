@@ -65,7 +65,7 @@ async function applyPrediction(job: any, prediction: any) {
   if (job.state === "ready") return job;
   if (job.prediction_id && job.prediction_id !== prediction.id) throw new Error("Prediction does not match this attempt.");
   const output = typeof prediction.output === "string" ? prediction.output : null;
-  const next = await patch(job.id,{prediction_id:prediction.id,state:providerState(prediction.status),output_url:output ?? job.output_url,error:["failed","canceled"].includes(prediction.status) ? "Replicate generation failed: "+String(prediction.error ?? prediction.status).slice(0,500) : null});
+  const next = await patch(job.id,{prediction_id:prediction.id,...(job.settings?.fallback ? {settings:{...job.settings,fallback:null}} : {}),state:providerState(prediction.status),output_url:output ?? job.output_url,error:["failed","canceled"].includes(prediction.status) ? "Replicate generation failed: "+String(prediction.error ?? prediction.status).slice(0,500) : null});
   return prediction.status === "succeeded" ? save(next) : next;
 }
 async function refresh(job: any) {
@@ -189,17 +189,31 @@ Deno.serve(async req => {
         return json({job:await view(await patch(job.id,{state:"checking",error:"Checking submission after a network interruption. This attempt will not be charged again."}))});
       }
     }
+    let response: Response;
     try {
-      const response = await provider(`/models/${VIDEO_MODELS[body.model].endpoint}/predictions`,{method:"POST",body:JSON.stringify({input:providerInput(body.model,body.duration,signed.data.signedUrl,body.prompt,endUrl),webhook:`${url}/functions/v1/character-animation?webhook=1&job=${job.id}`,webhook_events_filter:["completed"]})});
-      if (!response.ok) {
-        const message = response.status === 402 ? "Replicate billing needs credit. Add credit to Replicate, then deliberately generate another take." : response.status === 401 || response.status === 403 ? "Replicate rejected the token. Replace it securely." : response.status === 422 ? "Replicate rejected the image or motion direction." : "Replicate is temporarily unavailable.";
-        // 5xx may have accepted work: remain uncertain, do not retry POST.
-        return json({job:await view(await patch(job.id,{state:response.status>=500 ? "checking":"failed",error:message}))});
-      }
-      const prediction = await response.json();
-      return json({job:await view(await applyPrediction(job,prediction))});
+      response = await provider(`/models/${VIDEO_MODELS[body.model].endpoint}/predictions`,{method:"POST",body:JSON.stringify({input:providerInput(body.model,body.duration,signed.data.signedUrl,body.prompt,endUrl),webhook:`${url}/functions/v1/character-animation?webhook=1&job=${job.id}`,webhook_events_filter:["completed"]})});
     } catch {
-      return json({job:await view(await patch(job.id,{state:"checking",error:"Checking submission after a network interruption. This attempt will not be charged again."}))});
+      if (Deno.env.get("REPLICATE_API_TOKEN")) return json({job:await view(await patch(job.id,{state:"checking",error:"Checking whether Replicate accepted this request."}))});
+      response = new Response(null,{status:401});
     }
+    const result = await response.json().catch(()=>null);
+    if (result?.id) return json({job:await view(await applyPrediction(job,result))});
+    if (response.ok || response.status >= 500 || response.status === 408) {
+      return json({job:await view(await patch(job.id,{state:"checking",error:"Checking whether Replicate accepted this request."}))});
+    }
+    const reason = `Replicate HTTP ${response.status}`;
+    const fallback = {from:"pruna",to:"ltx",reason};
+    // Only the successful unique request_id insert reaches this POST.
+    await patch(job.id,{settings:{...settings,fallback},state:"checking"});
+    let ltx;
+    try {
+      const input = providerInput("ltx",body.duration,signed.data.signedUrl,body.prompt,endUrl);
+      const response = await runpod("/run",{method:"POST",body:JSON.stringify({input})});
+      ltx = await response.json();
+      if (!response.ok || !ltx?.id) throw new Error();
+    } catch {
+      return json({job:await view(await patch(job.id,{state:"failed",error:reason+"; LTX submission could not be confirmed."}))});
+    }
+    return json({job:await view(await patch(job.id,{prediction_id:"runpod:"+ltx.id,state:runpodState(ltx.status??"IN_QUEUE"),error:null}))});
   } catch { return json({error:"Could not check or save the animation. Your input is preserved; try checking again."},503); }
 });
