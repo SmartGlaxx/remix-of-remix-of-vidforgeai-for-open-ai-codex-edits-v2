@@ -1,7 +1,9 @@
+import { formatArt } from "./formatArt.mjs";
 import { whiteboardArt } from "./whiteboardArt.mjs";
-export type StoryFormat = "illustrated" | "whiteboard" | "comic";
+export type StoryFormat = "illustrated" | "whiteboard" | "comic" | keyof typeof formatArt;
 
 export const artDirections = {
+  ...formatArt,
   illustrated: "Editorial narrative illustration, readable silhouettes, natural light, consistent cast and palette.",
   comic: "Single cinematic inked graphic novel panel, expressive gesture, consistent costume and palette. No lettering or gutters.",
   whiteboard: whiteboardArt,

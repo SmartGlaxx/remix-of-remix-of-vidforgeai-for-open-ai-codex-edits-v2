@@ -69,6 +69,32 @@ export async function renderFilm(scenes: FilmScene[], progress: (seconds: number
       if(scenes[i].endImage && p>.65){
         pen.save(); pen.globalAlpha=Math.min(1,(p-.65)/.25); pen.drawImage(assets[i].last,0,0,1280,720); pen.restore();
       }
+      if (format === "data") {
+        const tokens = scenes[i].line.match(/[-+]?[$€£]?\d[\d,]*(?:\.\d+)?%?/g)?.slice(0,6) ?? [];
+        const values = tokens.map(token=>Number(token.replace(/[$€£,%]/g,"")));
+        pen.fillStyle="#101b2cef"; pen.fillRect(0,0,1280,720);
+        pen.fillStyle="#ffffff"; pen.font="bold 44px sans-serif";
+        pen.fillText(scenes[i].label,80,110,1100);
+        if (!tokens.length) { pen.font="30px sans-serif"; pen.fillText(scenes[i].line,80,360,1120); return; }
+        const max=Math.max(...values.map(Math.abs),1);
+        const step=1100/tokens.length;
+        const baseline=values.some(v=>v<0)?390:590;
+        tokens.forEach((token,j)=>{
+          const reveal=Math.min(1,Math.max(0,p*tokens.length*1.5-j));
+          const h=(baseline===390?155:335)*values[j]/max*reveal;
+          const x=90+j*step;
+          pen.fillStyle="#4de1b8"; pen.fillRect(x,baseline,step*.65,-h);
+          pen.fillStyle="#ffffff"; pen.font="bold 30px sans-serif";
+          if(reveal>0) pen.fillText(token,x,baseline-h+(h<0?35:-15),step*.9);
+        });
+        return;
+      }
+      if(format==="motiongraphics"){
+        pen.save();
+        const phase=(p*3)%1;
+        pen.strokeStyle="rgba(98,235,201,"+(1-phase)*.75+")";
+        pen.lineWidth=5; pen.beginPath(); pen.arc(640,360,110+phase*170,0,Math.PI*2); pen.stroke(); pen.restore();
+      }
       const diagram = scenes[i].diagram;
       if (diagram) {
         pen.save();

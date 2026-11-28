@@ -4,7 +4,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { useAuth } from "@/contexts/AuthContext";
 import { supabase } from "@/integrations/supabase/client";
-import { Image, PenTool, Drama, PanelsTopLeft, Film } from "lucide-react";
+import { Image, PenTool, Drama, PanelsTopLeft, Film, Eclipse, Layers, Shapes, ChartColumn } from "lucide-react";
 import CharacterFilm from "./CharacterFilm";
 
 const formats = {
@@ -12,6 +12,10 @@ const formats = {
   whiteboard: [PenTool,"Whiteboard / Hand Reveal","Reveal each idea stroke by stroke."],
   character: [Drama,"Character Animation","Bring a recurring host to life."],
   comic: [PanelsTopLeft,"Motion Comics","Tell your story in moving panels."],
+  silhouette: [Eclipse,"Silhouette Animation","Stage shadow figures against a vivid sky."],
+  papercut: [Layers,"Paper Cutout","Build scenes from layers of textured paper."],
+  motiongraphics: [Shapes,"Motion Graphics","Animate icons and diagrams around one idea."],
+  data: [ChartColumn,"Data Animation","Bring narrated numbers into view."],
 } as const;
 type Format = keyof typeof formats;
 type Job = { id:string; topic:string; state:string; progress:string; output_path:string|null; error:string|null; created_at:string };
