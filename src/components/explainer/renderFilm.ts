@@ -79,13 +79,28 @@ export async function renderFilm(scenes: FilmScene[], progress: (seconds: number
         const max=Math.max(...values.map(Math.abs),1);
         const step=1100/tokens.length;
         const baseline=values.some(v=>v<0)?390:590;
+        const trend = /trend|rose|grew|fell|over time|from .+ to/i.test(scenes[i].line) && tokens.length > 1;
         tokens.forEach((token,j)=>{
           const reveal=Math.min(1,Math.max(0,p*tokens.length*1.5-j));
           const h=(baseline===390?155:335)*values[j]/max*reveal;
           const x=90+j*step;
-          pen.fillStyle="#4de1b8"; pen.fillRect(x,baseline,step*.65,-h);
+          pen.fillStyle="#4de1b8";
+          if (trend) {
+            const y=baseline-(baseline===390?155:335)*values[j]/max;
+            if (j>0 && reveal>0) {
+              const priorY=baseline-(baseline===390?155:335)*values[j-1]/max;
+              pen.strokeStyle="#4de1b8"; pen.lineWidth=6; pen.beginPath();
+              pen.moveTo(x-step,priorY); pen.lineTo(x-step+step*reveal,priorY+(y-priorY)*reveal); pen.stroke();
+            }
+            if (reveal===1) { pen.beginPath(); pen.arc(x,y,8,0,Math.PI*2); pen.fill(); }
+          } else {
+            pen.fillRect(x,baseline,step*.65,-h);
+          }
           pen.fillStyle="#ffffff"; pen.font="bold 30px sans-serif";
-          if(reveal>0) pen.fillText(token,x,baseline-h+(h<0?35:-15),step*.9);
+          if(reveal>0 && (!trend || reveal===1)) {
+            const label = !trend && reveal<1 ? token.replace(/[\d,]+(?:\.\d+)?/,String(Math.round(Math.abs(values[j])*reveal))) : token;
+            pen.fillText(label,x,baseline-h+(h<0?35:-15),step*.9);
+          }
         });
         return;
       }
