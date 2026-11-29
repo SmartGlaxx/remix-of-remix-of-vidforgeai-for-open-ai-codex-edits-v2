@@ -27,7 +27,7 @@ it.each([
   fireEvent.change(screen.getByLabelText("Topic"), { target: { value: "  " + topic + "  " } });
   fireEvent.click(screen.getByRole("button", { name: "Generate video" }));
   await waitFor(() => expect(screen.getByText("queued")).toBeInTheDocument());
-  expect(db.insert).toHaveBeenCalledWith({ id: expect.any(String), topic, format, host, presenter_mode:format==="whiteboard"?"voice_only":"illustrated_host", seconds: 60 });
+  expect(db.insert).toHaveBeenCalledWith({ id: expect.any(String), topic, format, host, voice:"af_heart", presenter_mode:format==="whiteboard"?"voice_only":"illustrated_host", seconds: 60 });
 });
 
 it("refreshes the selected format every five seconds and displays each job state", async () => {
@@ -55,4 +55,18 @@ it("queues an animated presenter using the saved reference", async () => {
   fireEvent.change(screen.getByLabelText("Topic"),{target:{value:"Compound interest"}});
   fireEvent.click(screen.getByRole("button",{name:"Generate video"}));
   await waitFor(()=>expect(db.insert).toHaveBeenCalledWith(expect.objectContaining({presenter_reference:"owner/host.png",presenter_mode:"animated_presenter",host:"none"})));
+});
+
+it("persists narrator and highlighted caption settings on the export", async () => {
+  db.limit.mockResolvedValue({data:[]});db.insert.mockResolvedValue({error:null});
+  render(<MemoryRouter initialEntries={["/?format=data"]}><FormatStudio/></MemoryRouter>);
+  fireEvent.change(screen.getByLabelText("Narrator voice"),{target:{value:"bm_george"}});
+  fireEvent.click(screen.getByLabelText("Enable captions"));
+  fireEvent.click(screen.getByLabelText("Burn captions into video"));
+  fireEvent.click(screen.getByLabelText("Highlight spoken word"));
+  fireEvent.change(screen.getByLabelText("Topic"),{target:{value:"Savings"}});
+  fireEvent.click(screen.getByRole("button",{name:"Generate video"}));
+  await waitFor(()=>expect(db.insert).toHaveBeenCalledWith(expect.objectContaining({
+    voice:"bm_george",caption_config:expect.objectContaining({enabled:true,burnIn:true,highlight:true})
+  })));
 });

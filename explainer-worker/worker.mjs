@@ -56,7 +56,7 @@ async function work(job,token){
           (secondPanel ? scene.endPrompt || scene.prompt : scene.prompt)).slice(0, 2500),
       }),
       speech: scene => invoke("generate-speech", {
-        text: scene.line, voice: "af_heart", job_id: scene.job_id, endpoint_id: scene.endpoint_id,
+        text: scene.line, voice: job.voice || "af_heart", job_id: scene.job_id, endpoint_id: scene.endpoint_id,
       }),
     });
     browser=await chromium.launch({args:["--autoplay-policy=no-user-gesture-required","--disable-dev-shm-usage","--no-sandbox"]});
