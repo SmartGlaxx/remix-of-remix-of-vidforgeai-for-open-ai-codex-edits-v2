@@ -21,7 +21,7 @@ export type FrameCheck = {
   edit_region?: { x: number; y: number; width: number; height: number } | null;
 };
 export type FrameEditReceipt = { source: string; target: string; model: string; quality: string; prompt: string; edit_region: FrameCheck["edit_region"]; source_sha256: string; provider_request_id: string | null; status: number };
-export type Preparation = { image_policy?: "economy"; shot_style?: "cuts"; phase: "script" | "scene" | "direction" | "frames" | "review" | "replan" | "ready"; chapter: number; authorized: boolean; topic?: string; budget: PreparationBudget; task?: string | null; recovery_shot?: string; frame_revision?: number; located_ending?: { target: string; region: NonNullable<FrameCheck["edit_region"]> }; edits?: FrameEditReceipt[]; replans?: Record<string, number>; evidence?: { shot_id: string; start: string; end: string; attempt: number; check: FrameCheck }[] };
+export type Preparation = { image_policy?: "economy" | "paired"; shot_style?: "cuts"; phase: "script" | "scene" | "direction" | "frames" | "review" | "replan" | "ready"; chapter: number; authorized: boolean; topic?: string; budget: PreparationBudget; task?: string | null; recovery_shot?: string; frame_revision?: number; located_ending?: { target: string; region: NonNullable<FrameCheck["edit_region"]> }; edits?: FrameEditReceipt[]; replans?: Record<string, number>; evidence?: { shot_id: string; start: string; end: string; attempt: number; check: FrameCheck }[] };
 export type DirectedEvent = { line: string; purpose: string; visual: string; action: string; transition: "cut" | "continue"; duration: number; direction: EventDirection };
 export type DirectedChapter = { scenes: SceneRecord[]; shots: DirectedEvent[] };
 // New explainers use independent single-image clips; existing paired drafts stay paired.
@@ -59,8 +59,9 @@ export type PreparationBudget = {
   max_video_clips: number; max_image_calls: number; image_calls: number;
   max_check_calls: number; check_calls: number;
 };
-export function automaticBudget(seconds: number, policy?: "economy"): PreparationBudget {
-  const clips = Math.ceil(seconds / (policy === "economy" ? 10 : 5));
+export function automaticBudget(seconds: number, policy?: "economy" | "paired"): PreparationBudget {
+  const clips = Math.ceil(seconds / (policy ? 10 : 5));
+  if (policy === "paired") return { max_video_clips: clips, max_image_calls: clips*2-1, image_calls:0, max_check_calls:clips+1,check_calls:0 };
   if (policy === "economy") return { max_video_clips: clips, max_image_calls: Math.max(0, clips - 1), image_calls: 0, max_check_calls: clips + 1, check_calls: 0 };
   return { max_video_clips: clips, max_image_calls: clips * 3 + 2, image_calls: 0, max_check_calls: clips * 3, check_calls: 0 };
 }

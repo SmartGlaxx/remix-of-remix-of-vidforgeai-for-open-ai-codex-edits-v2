@@ -65,7 +65,7 @@ it("finishes the 3-minute film as 18 clips, 2 chapter MP4s and one final MP4", a
     "https://saved.test/owner/film-film-1-chapter-1.mp4",
   ]);
   expect(result.film.final_video_path).toBe("owner/film-film-1-final.mp4");
-  expect(planCharacterFilm(180).estimatedUsd).toBe(0.9);
+  expect(planCharacterFilm(180).estimatedUsd).toBe(1.44);
 });
 
 it("drains the 30-minute / 180-clip plan with one paid prediction per shot and 16 saved MP4s", async () => {
@@ -74,7 +74,7 @@ it("drains the 30-minute / 180-clip plan with one paid prediction per shot and 1
   expect(result.submitted.size).toBe(180);
   expect(result.saves).toHaveLength(16);
   expect(result.film.final_video_path).toBe("owner/film-film-1-final.mp4");
-  expect(planCharacterFilm(1800).estimatedUsd).toBe(9);
+  expect(planCharacterFilm(1800).estimatedUsd).toBe(14.4);
 }, 60000);
 
 it("never pays for the same shot twice across repeated ticks or a worker restart", async () => {
@@ -134,4 +134,15 @@ it("stops a running film and refuses further submissions", async () => {
   const result = await run();
   expect(result.film.state).toBe("stopped");
   expect(result.submitted.size).toBeLessThanOrEqual(2);
+});
+
+it("submits prepared clips in a ten-minute film while later boards are missing", async()=>{
+  const {film,shots,services}=harness(600,{clipDelay:10});
+  film.state="preparing";
+  film.preparation={image_policy:"paired",phase:"frames",authorized:true,chapter:0,budget:{max_video_clips:60,max_image_calls:119,max_check_calls:61,image_calls:0,check_calls:0}};
+  for(const shot of shots.slice(0,2)) Object.assign(shot,{transition:"cut",direction:{continuity:"independent",movements:["wave"]},board_start_path:"start",board_end_path:"end"});
+  await advanceFilm(services);
+  expect(shots.slice(0,2).map(s=>s.state)).toEqual(["generating","generating"]);
+  expect(shots.slice(2).every(s=>s.state==="pending")).toBe(true);
+  expect(film.state).toBe("preparing");
 });

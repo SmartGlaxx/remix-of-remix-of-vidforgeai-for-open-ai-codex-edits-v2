@@ -1,11 +1,11 @@
 import { createClient } from "npm:@supabase/supabase-js@2";
 import { corsHeaders } from "npm:@supabase/supabase-js@2/cors";
 import { z } from "npm:zod@3";
-import { Webhook } from "npm:standardwebhooks@1.0.0";
-import { submissionOutcome, PRESET, VIDEO_MODELS, providerInput, LTX_ENDPOINT, isRunpodJob, runpodState, ownsImage, shouldSubmit, providerState, canSave, imageError } from "./contract.ts";
+import { runpod, warmCharacterEngine } from "../_shared/characterLtx.ts";
+import { BACKUP_ENDPOINT, PRESET, ltxInput, LTX_ENDPOINT, isRunpodJob, runpodState, ownsImage, shouldSubmit, canSave, imageError } from "./contract.ts";
 
 const schema = z.discriminatedUnion("action", [
-  z.object({action:z.literal("submit"),request_id:z.string().uuid(),duration:z.number().int().min(1).max(PRESET.duration).default(PRESET.duration),image_path:z.string().max(250),end_image_path:z.string().max(250).optional(),prompt:z.string().max(4000).refine(s=>s.trim().length>0),model:z.enum(["pruna","ltx"]).default("pruna"),owner_id:z.string().uuid().optional()}),
+  z.object({action:z.literal("submit"),request_id:z.string().uuid(),duration:z.number().int().min(1).max(PRESET.duration).default(PRESET.duration),image_path:z.string().max(250),end_image_path:z.string().max(250).optional(),prompt:z.string().max(4000).refine(s=>s.trim().length>0),model:z.enum(["pruna","ltx"]).default("ltx"),owner_id:z.string().uuid().optional()}),
   z.object({action:z.literal("list"),owner_id:z.string().uuid().optional()}),
   z.object({action:z.literal("status"),id:z.string().uuid(),owner_id:z.string().uuid().optional()}),
 ]);
@@ -14,25 +14,18 @@ const serviceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "";
 const admin = createClient(url, serviceKey);
 const table = "character_animation_jobs";
 const json = (data: unknown, status=200) => new Response(JSON.stringify(data), {status,headers:{...corsHeaders,"Content-Type":"application/json"}});
-async function provider(path: string, init: RequestInit = {}) {
-  const token = Deno.env.get("REPLICATE_API_TOKEN");
-  if (!token) throw new Error("Replicate token is missing. Add REPLICATE_API_TOKEN securely.");
-  return fetch("https://api.replicate.com/v1"+path, {...init,headers:{Authorization:`Bearer ${token}`,"Content-Type":"application/json",...init.headers},signal:AbortSignal.timeout(25000)});
-}
-async function runpod(path: string, init: RequestInit = {}) {
-  const key = Deno.env.get("RUNPOD_API_KEY");
-  if (!key) throw new Error("LTX engine is not configured.");
-  return fetch(`https://api.runpod.ai/v2/${LTX_ENDPOINT}`+path,{...init,headers:{Authorization:`Bearer ${key}`,"Content-Type":"application/json"},signal:AbortSignal.timeout(25000)});
-}
 async function applyRunpod(job: any, data: any) {
   const out = data.output?.output ?? data.output;
   const failed = ["FAILED","CANCELLED","TIMED_OUT"].includes(data.status);
-  const next = await patch(job.id,{state:runpodState(data.status),output_url:out?.video_url ?? job.output_url,error:failed ? (job.settings?.fallback ? job.settings.fallback.reason+"; " : "")+"LTX generation failed: "+String(data.error ?? data.status).slice(0,500) : null});
+  if ((failed || data.status==="COMPLETED" && !out?.video_url) && !job.settings?.failover) return backup(job,String(data.error??data.status).slice(0,180));
+  const next = await patch(job.id,{state:runpodState(data.status),output_url:out?.video_url ?? job.output_url,error:failed ? (job.settings?.failover ? job.settings.failover.reason+"; " : "")+"LTX generation failed: "+String(data.error ?? data.status).slice(0,500) : null},job.prediction_id);
   if (data.status === "COMPLETED" && !out?.video_url) return patch(job.id,{state:"failed",error:"LTX finished but returned no video."});
   return data.status === "COMPLETED" ? save(next) : next;
 }
-async function patch(id: string, values: Record<string, unknown>) {
-  const {data,error} = await admin.from(table).update({...values,updated_at:new Date().toISOString()}).eq("id",id).neq("state","ready").select().maybeSingle();
+async function patch(id: string, values: Record<string, unknown>, expectedPrediction?:string) {
+  const update = admin.from(table).update({...values,updated_at:new Date().toISOString()}).eq("id",id).neq("state","ready");
+  if(expectedPrediction)update.eq("prediction_id",expectedPrediction);
+  const {data,error}=await update.select().maybeSingle();
   if (error) throw new Error("Could not save animation status.");
   if (data) return data;
   const {data:ready,error:readError} = await admin.from(table).select().eq("id",id).single();
@@ -61,68 +54,44 @@ async function save(job: any) {
     return await patch(job.id,{state:"save_failed",error:"Generation completed, but saving failed. Retry saving this same video; no new generation charge."});
   }
 }
-async function applyPrediction(job: any, prediction: any) {
-  if (job.state === "ready") return job;
-  if (job.prediction_id && job.prediction_id !== prediction.id && !(job.settings?.fallback && isRunpodJob(job.prediction_id))) throw new Error("Prediction does not match this attempt.");
-  const output = typeof prediction.output === "string" ? prediction.output : null;
-  const next = await patch(job.id,{prediction_id:prediction.id,...(job.settings?.fallback ? {settings:{...job.settings,fallback:null}} : {}),state:providerState(prediction.status),output_url:output ?? (job.settings?.fallback ? null : job.output_url),error:["failed","canceled"].includes(prediction.status) ? "Replicate generation failed: "+String(prediction.error ?? prediction.status).slice(0,500) : null});
-  return prediction.status === "succeeded" ? save(next) : next;
+async function submitTo(endpoint:string,input:ReturnType<typeof ltxInput>) {
+  const response=await runpod(endpoint,"/run",{method:"POST",body:JSON.stringify({input})});
+  const result=await response.json();
+  if (!result?.id) throw new Error("LTX submission HTTP "+response.status);
+  return result;
 }
-async function refresh(job: any) {
-  if (job.state === "ready" || job.state === "failed") return job;
-  if (canSave(job)) return save(job);
-  if (isRunpodJob(job.prediction_id)) {
-    const response = await runpod(`/status/${encodeURIComponent(job.prediction_id.slice(7))}`);
-    if (response.ok) return applyRunpod(job,await response.json());
-    return job;
+async function backup(job:any,reason:string) {
+  const settings={...job.settings,endpoint:BACKUP_ENDPOINT,failover:{from:"ltx-2.5",to:"ltx-2.3",reason}};
+  // Atomically claim the sole backup attempt across browser and film worker polls.
+  const {data:claimed,error}=await admin.from(table).update({settings,state:"submitting",prediction_id:null})
+    .eq("id",job.id).is("settings->failover",null).neq("state","ready").select().maybeSingle();
+  if(error)throw error;
+  if(!claimed)return (await admin.from(table).select().eq("id",job.id).single()).data;
+  let result;
+  try {
+    result=await submitTo(BACKUP_ENDPOINT,ltxInput(settings.duration,job.signed_input_url,job.prompt,settings.end_url,"ltx-2.3"));
+  } catch(e) {
+    return patch(job.id,{state:"failed",error:"Primary LTX failed: "+reason+". Backup LTX submission failed: "+String(e)});
   }
-  if (job.prediction_id) {
-    const response = await provider(`/predictions/${job.prediction_id}`);
-    if (response.ok) return applyPrediction(job,await response.json());
-    return job;
-  }
-  // An uncertain submission is NEVER resubmitted. Recover the unique signed input or verified webhook instead.
-  if (job.settings?.model === "ltx") return job.state === "checking" ? job : patch(job.id,{state:"checking",error:"Checking submission. No second LTX job will be submitted for this attempt."});
-  if (job.signed_input_url && Date.now()-Date.parse(job.created_at)>30000) {
-    const response = await provider("/predictions");
-    if (response.ok) {
-      const list = await response.json();
-      const match = list.results?.find((p:any)=>p.input?.image===job.signed_input_url && p.input?.prompt===job.prompt);
-      if (match) return applyPrediction(job,match);
-    }
-    return patch(job.id,{state:"checking",error:"Checking submission. No second prediction will be submitted for this attempt."});
-  }
-  return job;
+  return applyRunpod(await patch(job.id,{prediction_id:"runpod:"+result.id}),{...result,status:result.status??"IN_QUEUE"});
+}
+async function refresh(job:any) {
+  if(job.state==="ready"||job.state==="failed")return job;
+  if(canSave(job))return save(job);
+  if(!job.prediction_id)return job;
+  if(!isRunpodJob(job.prediction_id))return patch(job.id,{state:"failed",error:"This previous engine has been retired. Start a new LTX take."});
+  const response=await runpod(job.settings?.endpoint??LTX_ENDPOINT,"/status/"+encodeURIComponent(job.prediction_id.slice(7)));
+  return response.ok?applyRunpod(job,await response.json()):job;
 }
 async function view(job: any) {
   const {signed_input_url,output_url,...safe} = job;
   const {data} = await admin.storage.from("character-inputs").createSignedUrl(job.image_path,3600);
   return {...safe,image_url:data?.signedUrl,video_url:job.state === "ready" ? admin.storage.from("videos").getPublicUrl(job.video_path).data.publicUrl : null};
 }
-let signingKey: string | undefined;
+
 Deno.serve(async req => {
   if (req.method === "OPTIONS") return new Response("ok",{headers:corsHeaders});
   try {
-    if (new URL(req.url).searchParams.get("webhook") === "1") {
-      const raw = await req.text();
-      if (!signingKey) {
-        const response = await provider("/webhooks/default/secret");
-        if (!response.ok) return json({error:"Webhook verification unavailable"},503);
-        signingKey = (await response.json()).key;
-      }
-      if (!signingKey) return json({error:"Webhook verification unavailable"},503);
-      let prediction: any;
-      try { prediction = new Webhook(signingKey).verify(raw,Object.fromEntries(req.headers)); }
-      catch { return json({error:"Invalid webhook signature"},401); }
-      const id = new URL(req.url).searchParams.get("job");
-      const {data:job} = await admin.from(table).select().eq("id",id).single();
-      if (!job || prediction.input?.prompt !== job.prompt || prediction.input?.image !== job.signed_input_url) return json({error:"Unknown prediction"},404);
-      const next = await applyPrediction(job,prediction);
-      // A finished clip is the next shot's prerequisite: wake its film instead of waiting for the next sweep.
-      const {data:linked} = await admin.from("character_film_shots").select("film_id").eq("request_id",job.request_id).maybeSingle();
-      if (linked?.film_id) EdgeRuntime.waitUntil(fetch(`${url}/functions/v1/character-film-worker`,{method:"POST",headers:{Authorization:`Bearer ${serviceKey}`,"Content-Type":"application/json"},body:JSON.stringify({id:linked.film_id}),signal:AbortSignal.timeout(120000)}).then(r=>r.text()).catch(()=>{}));
-      return json({ok:next.state !== "save_failed"},next.state === "save_failed" ? 503 : 200);
-    }
     const bearer = req.headers.get("Authorization")?.replace(/^Bearer /i,"");
     if (!bearer) return json({error:"Sign in to animate an image."},401);
     const parsed = schema.safeParse(await req.json());
@@ -168,7 +137,7 @@ Deno.serve(async req => {
       endUrl=(await bucket.createSignedUrl(body.end_image_path,86400)).data?.signedUrl;
       if(!endUrl)return json({error:"Could not prepare the ending frame"},503);
     }
-    const settings = {...PRESET,duration:body.duration,model:body.model,end_image_path:body.end_image_path};
+    const settings = {...PRESET,duration:body.duration,model:"ltx",endpoint:LTX_ENDPOINT,end_url:endUrl,end_image_path:body.end_image_path};
     const {data:job,error} = await admin.from(table).insert({owner_id:owner,request_id:body.request_id,image_path:body.image_path,prompt:body.prompt,settings,signed_input_url:signed.data.signedUrl}).select().single();
     if (error) {
       if (error.code === "23505") {
@@ -177,43 +146,14 @@ Deno.serve(async req => {
       }
       throw error;
     }
-    if (body.model === "ltx") {
-      try {
-        const response = await runpod("/run",{method:"POST",body:JSON.stringify({input:providerInput("ltx",body.duration,signed.data.signedUrl,body.prompt)})});
-        const data = await response.json().catch(()=>({}));
-        if (!response.ok || !data.id) return json({job:await view(await patch(job.id,{state:response.status>=500 ? "checking" : "failed",error:"The LTX engine is unavailable or paused. Check it is switched on, then generate another take."}))});
-        const started = await patch(job.id,{prediction_id:"runpod:"+data.id,state:runpodState(data.status ?? "IN_QUEUE")});
-        return json({job:await view(started)});
-      } catch {
-        return json({job:await view(await patch(job.id,{state:"checking",error:"Checking submission after a network interruption. This attempt will not be charged again."}))});
-      }
-    }
-    let response: Response;
+    if (bearer!==serviceKey) EdgeRuntime.waitUntil(warmCharacterEngine(signed.data.signedUrl).catch(console.warn));
+    let result;
     try {
-      response = await provider(`/models/${VIDEO_MODELS[body.model].endpoint}/predictions`,{method:"POST",body:JSON.stringify({input:providerInput(body.model,body.duration,signed.data.signedUrl,body.prompt,endUrl),webhook:`${url}/functions/v1/character-animation?webhook=1&job=${job.id}`,webhook_events_filter:["completed"]})});
-    } catch {
-      if (Deno.env.get("REPLICATE_API_TOKEN")) return json({job:await view(await patch(job.id,{state:"checking",error:"Checking whether Replicate accepted this request."}))});
-      response = new Response(null,{status:401});
+      result=await submitTo(LTX_ENDPOINT,ltxInput(body.duration,signed.data.signedUrl,body.prompt,endUrl));
+    } catch(e) {
+      return json({job:await view(await backup(job,String(e).slice(0,180)))});
     }
-    const result = await response.json().catch(()=>null);
-    const outcome = submissionOutcome(response.status,result?.id);
-    if (outcome === "accepted") return json({job:await view(await applyPrediction(job,result))});
-    if (outcome === "reconcile") {
-      return json({job:await view(await patch(job.id,{state:"checking",error:"Checking whether Replicate accepted this request."}))});
-    }
-    const reason = `Replicate HTTP ${response.status}`;
-    const fallback = {from:"pruna",to:"ltx",reason};
-    // Only the successful unique request_id insert reaches this POST.
-    await patch(job.id,{settings:{...settings,fallback},state:"checking"});
-    let ltx;
-    try {
-      const input = providerInput("ltx",body.duration,signed.data.signedUrl,body.prompt,endUrl);
-      const response = await runpod("/run",{method:"POST",body:JSON.stringify({input})});
-      ltx = await response.json();
-      if (!response.ok || !ltx?.id) throw new Error();
-    } catch {
-      return json({job:await view(await patch(job.id,{state:"failed",error:reason+"; LTX submission could not be confirmed."}))});
-    }
-    return json({job:await view(await patch(job.id,{prediction_id:"runpod:"+ltx.id,state:runpodState(ltx.status??"IN_QUEUE"),error:null}))});
+    const started=await patch(job.id,{prediction_id:"runpod:"+result.id});
+    return json({job:await view(await applyRunpod(started,{...result,status:result.status??"IN_QUEUE"}))});
   } catch { return json({error:"Could not check or save the animation. Your input is preserved; try checking again."},503); }
 });

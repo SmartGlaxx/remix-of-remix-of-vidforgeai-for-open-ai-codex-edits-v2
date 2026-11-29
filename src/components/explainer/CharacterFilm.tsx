@@ -239,8 +239,8 @@ function Builder({ owner,simple }: { owner: string; simple:boolean }) {
   const running = view ? ["preparing", "running", "assembling"].includes(view.film.state) : false;
   const draft = view?.film.state === "draft";
   const estimate = plan_ ? plan_.shotCount * ESTIMATED_COST : 0;
-  const allowance=automaticBudget(seconds,"economy");
-  const imageEstimate=openingImageEstimate(seconds);
+  const allowance=automaticBudget(seconds,"paired");
+  const imageEstimate=allowance.max_image_calls*0.05;
   const sameContent=topic.trim()?view?.film.preparation?.topic===topic.trim()&&!script.trim():view?.film.script===script.trim();
   const prepared=view?.film.state==="draft" && view.film.preparation?.phase==="ready" && sameContent && view.film.image_path===path && view.film.seconds===seconds && view.film.audio_mode===audioMode;
   const createEstimate=prepared&&view?view.shots.length*ESTIMATED_COST:allowance.max_video_clips*ESTIMATED_COST;
@@ -254,7 +254,7 @@ function Builder({ owner,simple }: { owner: string; simple:boolean }) {
     <div className="flex flex-wrap gap-2"><Button disabled={(!topic.trim()&&!script.trim())||running||!!busy} onClick={()=>createVideo()}>Generate video · up to US${createEstimate.toFixed(2)}</Button>
     <Button variant="outline" disabled={(!topic.trim()&&!script.trim())||running||!!busy} onClick={()=>createVideo(true)}><Wand2 className="mr-2 h-4 w-4"/>Prepare scene-cut draft</Button>
     </div>
-    <p className="text-xs text-muted-foreground">New draft images: approximately US${imageEstimate.toFixed(2)} for up to {allowance.max_image_calls} medium-quality openings, plus reference-image input charges. Video and planning are separate. No automatic image corrections.</p>
+    <p className="text-xs text-muted-foreground">New draft images: approximately US${imageEstimate.toFixed(2)} for up to {allowance.max_image_calls} storyboard images, plus reference-image input charges. Video and planning are separate. No automatic image corrections.</p>
     </div><div className="explainer-panel space-y-4"><h3 className="font-semibold">Film preview</h3>{!view?.film.final_video_url && <img alt="Selected host" src={image||host.image} className="aspect-video w-full rounded-xl bg-muted object-contain"/>}<FallbackNotice reason={view?.shots.find(s=>s.fallback)?.fallback} ready={view?.film.state==="ready"}/>
     <p role="status">{busy||view?.film.error||view?.progress.phase}</p>{error&&<p role="alert">{error}</p>}
     {view?.film.final_video_url&&<><video controls src={view.film.final_video_url} className="w-full"/><Button onClick={download}>Download MP4</Button></>}
@@ -329,7 +329,7 @@ function Builder({ owner,simple }: { owner: string; simple:boolean }) {
           <p className="font-medium">Estimated US${estimate.toFixed(2)}</p>
           <p className="text-muted-foreground">{plan_ ? `${plan_.seconds}s runtime · ${plan_.shotCount} clips · ${plan_.chapters.length} chapter${plan_.chapters.length === 1 ? "" : "s"}` : "Choose a length from 30 to 1,800 seconds."}</p>
           <p className="text-xs text-muted-foreground">Automatic video allowance: up to {allowance.max_video_clips} clips · estimated US${(allowance.max_video_clips*ESTIMATED_COST).toFixed(2)}. Estimates are not a billing cap.</p>
-          <p className="text-xs text-muted-foreground">New draft images: approximately US${imageEstimate.toFixed(2)} for up to {allowance.max_image_calls} medium-quality openings, plus reference-image input charges. No automatic image corrections or separate scene-reference images.</p>
+          <p className="text-xs text-muted-foreground">New draft images: approximately US${imageEstimate.toFixed(2)} for up to {allowance.max_image_calls} storyboard images, plus reference-image input charges. No automatic image corrections or separate scene-reference images.</p>
           <p className="text-xs text-muted-foreground">Separate charges: video, script planning and Lovable AI scene checks (up to {allowance.max_check_calls}). Estimates are not a dollar cap; existing drafts keep their saved allowance. Saved ready drafts are reused.</p>
         </div>
 

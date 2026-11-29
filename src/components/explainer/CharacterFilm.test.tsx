@@ -21,7 +21,7 @@ const shot = (index: number, over = {}) => ({
 const view = {
   film: {
     id: "film-1", state: "draft", seconds: 30, script: "A small habit can change your whole day.", audio_mode: "native",
-    image_path: "owner/reference.png", estimated_usd: 0.15, final_video_url: null, error: null, mismatch: false,
+    image_path: "owner/reference.png", estimated_usd: 0.24, final_video_url: null, error: null, mismatch: false,
     spoken_seconds: 9, narration: [], chapters: [{ key: "chapter-0", indices: [0, 1, 2], state: "pending" }],
   },
   shots: [shot(0), shot(1), shot(2)],
@@ -31,10 +31,10 @@ const view = {
 beforeEach(() => { localStorage.clear(); window.history.replaceState(null,"","/"); upload.mockReset(); convert.mockReset(); convert.mockResolvedValue(new Blob(["png"], { type: "image/png" })); invoke.mockReset(); invoke.mockResolvedValue({ data: view, error: null }); });
 afterEach(cleanup);
 
-it("opens a planned 30-second, three-shot film costing US$0.15", async () => {
+it("opens a planned 30-second, three-shot film costing US$0.24", async () => {
   render(<CharacterFilm />);
   expect(await screen.findByRole("heading", { name: "Create a film" })).toBeInTheDocument();
-  expect(await screen.findByText("Estimated US$0.15")).toBeInTheDocument();
+  expect(await screen.findByText("Estimated US$0.24")).toBeInTheDocument();
   expect(screen.getByText("30s runtime · 3 clips · 1 chapter")).toBeInTheDocument();
   expect(screen.getByRole("combobox", { name: "Shot" })).toHaveValue("0");
   expect(invoke).toHaveBeenCalledWith("character-film", { body: { action: "prepare" } });
@@ -52,7 +52,7 @@ it("authorizes one automatic request with topic or script and the selected durat
 it("keeps deliberate manual planning and paying available in director details", async () => {
   render(<CharacterFilm />);
   const plan = await screen.findByRole("button", { name: /Plan film/ });
-  const generate = screen.getByRole("button", { name: /Generate film · US\$0\.15/ });
+  const generate = screen.getByRole("button", { name: /Generate film · US\$0\.24/ });
   expect(plan).toBeEnabled();
   expect(generate).toBeEnabled();
   fireEvent.click(generate);
