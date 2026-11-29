@@ -1,3 +1,5 @@
+import { CaptionSettings } from "./CaptionSettings";
+import { defaultCaptions } from "./captions";
 import { useEffect, useRef, useState } from "react";
 import { z } from "zod";
 import { Button } from "@/components/ui/button";
@@ -13,12 +15,13 @@ const sceneSchema = z.object({
   label: z.string().trim().min(1).max(100),
   diagram: z.object({kind:z.enum(["flow","comparison","sequence"]), labels:z.array(z.string().min(1).max(32)).length(3)}).optional(),
   endPrompt: z.string().optional(), transitionText: z.string().optional(), endImage:z.string().url().optional(),
+  chart:z.object({type:z.enum(["bar","line","comparison","metric_counter"]),title:z.string(),unit:z.string().optional(),highlight_metric:z.string().optional(),cue_phrase:z.string(),series:z.array(z.object({label:z.string(),value:z.number()})).min(1)}).optional(),
   image: z.string().url().optional(),
   audio: z.string().url().optional(), job_id: z.string().optional(), endpoint_id: z.string().optional(),
 });
 const draftSchema = z.object({brief: z.string(), scenes: z.array(sceneSchema).length(6)});
 const scenePlanSchema = z.object({
-  scenes: z.array(sceneSchema.pick({line: true, prompt: true, label: true, diagram: true,endPrompt:true,transitionText:true})).length(6),
+  scenes: z.array(sceneSchema.pick({line: true, prompt: true, label: true, chart:true, diagram: true,endPrompt:true,transitionText:true})).length(6),
 });
 const plannerDeploymentError = "The deployed script function needs the Explainer update. Deploy generate-script from the latest main branch, then retry.";
 type Draft = {brief: string; scenes: FilmScene[]};
@@ -62,8 +65,9 @@ function Builder({storageKey,format: choice}: {storageKey: string;format:FormatC
   const automatic = choice === "auto";
   const format = automatic ? selectFormat(brief) : choice;
   const [status, setStatus] = useState("");
+  const [captions,setCaptions]=useState(defaultCaptions);
   const [busy, setBusy] = useState(false);
-  const [result, setResult] = useState<{url: string; ext: string}>();
+  const [result, setResult] = useState<{url: string; ext: string; subtitles?:string}>();
   const task = useRef<AbortController>();
   useEffect(() => () => task.current?.abort(), []);
   useEffect(() => () => { if (result) URL.revokeObjectURL(result.url); }, [result]);
@@ -77,9 +81,10 @@ function Builder({storageKey,format: choice}: {storageKey: string;format:FormatC
     try {
       async function finish(scenes: FilmScene[]) {
         setStatus("Rendering. Keep this tab visible for one minute.");
-        const blob = await renderFilm(scenes, sec => setStatus("Rendering " + sec + " / 60 seconds. Keep this tab visible."), signal, format);
+        let subtitles:string|undefined;
+        const blob = await renderFilm(scenes, sec => setStatus("Rendering " + sec + " / 60 seconds. Keep this tab visible."), signal, format,60,captions,text=>{ subtitles=text; });
         signal.throwIfAborted();
-        setResult({url: URL.createObjectURL(blob), ext: blob.type.includes("mp4") ? "mp4" : "webm"});
+        setResult({url: URL.createObjectURL(blob), subtitles, ext: blob.type.includes("mp4") ? "mp4" : "webm"});
         setStatus("Your film is ready.");
       }
       if (render) {
@@ -106,15 +111,15 @@ function Builder({storageKey,format: choice}: {storageKey: string;format:FormatC
         save();
       }
       for (const [i, scene] of film.scenes.entries()) {
-        if (!scene.image) {
+        if (!scene.image && !(format==="data" && scene.chart)) {
           setStatus("Illustrating scene " + (i+1) + " of 6…");
-          const image = await invoke("generate-visual", {index:i, use_prompt_as_is:true, aspect_ratio:"16:9", prompt:artDirections[format]+" "+scene.prompt}, signal);
+          const image = await invoke("generate-visual", {image_quality:"low",index:i, use_prompt_as_is:true, aspect_ratio:"16:9", prompt:artDirections[format]+" "+scene.prompt}, signal);
           scene.image = z.string().url().parse(image.image_url);
           save();
         }
-        if(format!=="whiteboard" && scene.endPrompt && !scene.endImage){
+        if(!(format==="data" && scene.chart) && format!=="whiteboard" && scene.endPrompt && !scene.endImage){
           setStatus("Illustrating the ending of scene " + (i+1) + "…");
-          const end=await invoke("generate-visual",{index:i,use_prompt_as_is:true,aspect_ratio:"16:9",prompt:(artDirections[format]+" Same scene and cast. Opening: "+scene.prompt+" Ending: "+scene.endPrompt).slice(0,2500)},signal);
+          const end=await invoke("generate-visual",{image_quality:"low",index:i,use_prompt_as_is:true,aspect_ratio:"16:9",prompt:(artDirections[format]+" Same scene and cast. Opening: "+scene.prompt+" Ending: "+scene.endPrompt).slice(0,2500)},signal);
           scene.endImage=z.string().url().parse(end.image_url); save();
         }
         for (let poll = 0; !scene.audio; poll++) {
@@ -138,8 +143,8 @@ function Builder({storageKey,format: choice}: {storageKey: string;format:FormatC
     } finally { task.current = undefined; setBusy(false); }
   }
 
-  const ready = draft.brief === brief.trim() && draft.scenes.length === 6 && draft.scenes.every(s => s.image && s.audio && (format==="whiteboard" || !s.endPrompt || s.endImage));
-  return <section className="explainer-panel space-y-4">
+  const ready = draft.brief === brief.trim() && draft.scenes.length === 6 && draft.scenes.every(s => s.audio && (format==="data" && s.chart || s.image && (format==="whiteboard" || !s.endPrompt || s.endImage)));
+  return <section className="explainer-panel space-y-4"><CaptionSettings value={captions} onChange={setCaptions}/>
     <h2 className="text-2xl font-semibold">Create a one-minute explainer</h2>
     <label htmlFor="film-brief">{automatic ? "What should your video explain?" : "Video brief"}</label>
     <Textarea id="film-brief" placeholder="Explain how rental income becomes monthly cash flow…" value={brief} disabled={busy} maxLength={5000} onChange={e => setBrief(e.target.value)}/>
@@ -151,6 +156,6 @@ function Builder({storageKey,format: choice}: {storageKey: string;format:FormatC
       <p className="text-sm">{draft.scenes[selected].line}</p><p className="text-xs text-muted-foreground">{draft.scenes[selected].transitionText}</p></div>
       <div className="flex gap-2">{[draft.scenes[selected].image,draft.scenes[selected].endImage].map((url,i)=>url && <figure key={i} className="min-w-0 flex-1"><img className="aspect-video w-full rounded-md object-cover" src={url} alt={i?"Ending illustration":"Scene illustration"}/><figcaption className="text-xs text-muted-foreground">{i?"End frame":format==="whiteboard"?"Drawing":"Start frame"}</figcaption></figure>)}</div>
     </section>}
-    {result && <><video src={result.url} controls playsInline className="w-full rounded-xl"/><a className="underline" href={result.url} download={"explainer."+result.ext}>Download video</a></>}
+    {result && <><video src={result.url} controls playsInline className="w-full rounded-xl"/><a className="underline" href={result.url} download={"explainer."+result.ext}>Download video</a>{result.subtitles && <a download="subtitles.srt" href={"data:text/plain;charset=utf-8,"+encodeURIComponent(result.subtitles)}>Download SRT</a>}</>}
   </section>;
 }

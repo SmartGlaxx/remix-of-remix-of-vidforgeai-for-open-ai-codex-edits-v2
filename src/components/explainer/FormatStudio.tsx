@@ -1,3 +1,5 @@
+import { CaptionSettings } from "./CaptionSettings";
+import { defaultCaptions } from "./captions";
 import { useEffect, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { Button } from "@/components/ui/button";
@@ -18,7 +20,7 @@ const formats = {
   data: [ChartColumn,"Data Animation","Bring narrated numbers into view."],
 } as const;
 type Format = keyof typeof formats;
-type Job = { id:string; topic:string; state:string; progress:string; output_path:string|null; error:string|null; created_at:string };
+type Job = { id:string; topic:string; state:string; progress:string; output_path:string|null; error:string|null; created_at:string; caption_config?: {enabled?:boolean} | null };
 const field = "w-full rounded-md border bg-background px-3 py-2";
 export default function FormatStudio() {
   const [params,setParams] = useSearchParams();
@@ -41,6 +43,7 @@ function ExportForm({owner,format}:{owner:string;format:Exclude<Format,"characte
   const [jobs,setJobs]=useState<Job[]>([]);
   const [error,setError]=useState("");
   const [loading,setLoading]=useState(true);
+  const [captions,setCaptions]=useState(defaultCaptions);
   const [sending,setSending]=useState(false);
   const [file,setFile]=useState("");
   const pending=useRef({signature:"",id:""});
@@ -48,9 +51,9 @@ function ExportForm({owner,format}:{owner:string;format:Exclude<Format,"characte
   useEffect(()=>{
     let active=true;
     async function refresh(){
-      const response=await supabase.from("explainer_exports").select("id,topic,state,progress,output_path,error,created_at").eq("owner_id",owner).eq("format",format).order("created_at",{ascending:false}).limit(25);
+      const response=await supabase.from("explainer_exports").select("id,topic,state,progress,output_path,error,created_at,caption_config").eq("owner_id",owner).eq("format",format).order("created_at",{ascending:false}).limit(25);
       if(active)setLoading(false);
-      if(active && response.data)setJobs(response.data);
+      if(active && response.data)setJobs(response.data as Job[]);
       if(active && response.error)setError(response.error.message);
     }
     void refresh(); const timer=setInterval(refresh,5000);
@@ -63,9 +66,11 @@ function ExportForm({owner,format}:{owner:string;format:Exclude<Format,"characte
       const chosen=host==="auto" ? format==="whiteboard"?"none":/money|financ|budget|interest|debt/i.test(topic)?"finance":"studio" :host;
       const input={format,topic:topic.trim(),seconds,host:chosen};
       const signature=JSON.stringify(input);
-      if(signature!==pending.current.signature)pending.current={signature,id:crypto.randomUUID()};
+      const captionOptions=captions.enabled?{caption_config:{...captions}}:{};
+      const requestSignature=JSON.stringify([signature,captionOptions]);
+      if(requestSignature!==pending.current.signature)pending.current={signature:requestSignature,id:crypto.randomUUID()};
       const id=pending.current.id;
-      const {error}=await table.insert({...input,id});
+      const {error}=await table.insert({...input,...captionOptions,id});
       if(error && error.code!=="23505")throw error;
       pending.current={signature:"",id:""};setTopic("");
       setJobs(old=>[{id,topic:input.topic,created_at:new Date().toISOString(),state:"queued",progress:"Queued",output_path:null,error:null},...old.filter(j=>j.id!==id)]);
@@ -77,6 +82,7 @@ function ExportForm({owner,format}:{owner:string;format:Exclude<Format,"characte
     if(download)location.assign(data.signedUrl);else setFile(data.signedUrl);
   }
   return <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]"><div className="explainer-panel space-y-5">
+    <CaptionSettings value={captions} onChange={setCaptions}/>
     <label className="block">Topic<Input value={topic} maxLength={300} onChange={e=>setTopic(e.target.value)} placeholder="What should the video explain?"/></label>
     <label className="block">Length<select className={field} value={seconds} onChange={e=>setSeconds(Number(e.target.value))}>{[30,60,180,300,600,900,1800].map(s=><option key={s} value={s}>{s<60?"30 seconds":s/60+" min"}</option>)}</select></label>
     {format!=="whiteboard" && <details><summary>Host preference</summary><select aria-label="Host" className={field} value={host} onChange={e=>setHost(e.target.value)}><option value="auto">Recommend a host</option><option value="studio">Studio presenter</option><option value="finance">Finance storyteller</option><option value="none">No host</option></select></details>}
@@ -84,7 +90,7 @@ function ExportForm({owner,format}:{owner:string;format:Exclude<Format,"characte
     {error&&<p role="alert">{error}</p>}
     </div><section className="explainer-panel space-y-4"><h3 className="text-xl font-semibold">Your videos</h3>
     {file && <video src={file} controls className="aspect-video w-full rounded-xl bg-black"/>}
-    {!jobs.length && <div role="status" className="grid min-h-44 place-content-center justify-items-center gap-3 rounded-xl bg-muted/40 text-sm text-muted-foreground"><Film/>{loading?"Loading videos…":"Your generated videos will appear here."}</div>}{jobs.map(job=><article key={job.id} className="space-y-2 rounded-xl border bg-background/50 p-4"><span className={`rounded-full px-2 py-1 text-xs ${job.error?"bg-destructive/15 text-destructive":job.state==="ready"?"bg-primary/15 text-primary":"bg-muted"}`}>{job.state}</span> <time className="text-xs text-muted-foreground">{new Intl.RelativeTimeFormat(undefined,{numeric:"auto"}).format(Math.min(0,Math.round((Date.parse(job.created_at)-Date.now())/60000)),"minute")}</time><strong className="block">{job.topic}</strong><p>{job.error||job.progress}</p>{job.output_path && <><Button variant="outline" onClick={()=>open(job.output_path!,false)}>Play</Button> <Button onClick={()=>open(job.output_path!,true)}>Download MP4</Button></>}</article>)}</section>
+    {!jobs.length && <div role="status" className="grid min-h-44 place-content-center justify-items-center gap-3 rounded-xl bg-muted/40 text-sm text-muted-foreground"><Film/>{loading?"Loading videos…":"Your generated videos will appear here."}</div>}{jobs.map(job=><article key={job.id} className="space-y-2 rounded-xl border bg-background/50 p-4"><span className={`rounded-full px-2 py-1 text-xs ${job.error?"bg-destructive/15 text-destructive":job.state==="ready"?"bg-primary/15 text-primary":"bg-muted"}`}>{job.state}</span> <time className="text-xs text-muted-foreground">{new Intl.RelativeTimeFormat(undefined,{numeric:"auto"}).format(Math.min(0,Math.round((Date.parse(job.created_at)-Date.now())/60000)),"minute")}</time><strong className="block">{job.topic}</strong><p>{job.error||job.progress}</p>{job.output_path && <><Button variant="outline" onClick={()=>open(job.output_path!,false)}>Play</Button> <Button onClick={()=>open(job.output_path!,true)}>Download MP4</Button>{job.caption_config?.enabled && <Button onClick={async()=>{const {data,error}=await supabase.storage.from("film-media").createSignedUrl(job.output_path!.replace(/final\.mp4$/,"subtitles.srt"),3600,{download:"subtitles.srt"});if(error)setError(error.message);else location.assign(data.signedUrl);}}>Download SRT</Button>}</>}</article>)}</section>
 
   </div>;
 }

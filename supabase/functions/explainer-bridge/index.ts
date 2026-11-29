@@ -6,7 +6,7 @@ import { z } from "npm:zod@3";
 const db = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, { auth: { persistSession: false } });
 const json = (b: unknown, status = 200) => new Response(JSON.stringify(b), { status, headers: { "Content-Type": "application/json" } });
 const id = z.string().uuid();
-const path = z.string().regex(/^[0-9a-f-]{36}\/[0-9a-f-]{36}\/(scene-\d{1,4}|final)\.mp4$/);
+const path = z.string().regex(/^[0-9a-f-]{36}\/[0-9a-f-]{36}\/((scene-\d{1,4}|final)\.mp4|subtitles\.srt)$/);
 const Body = z.discriminatedUnion("action", [
   z.object({ action: z.literal("claim"), token: id }),
   z.object({ action: z.literal("save"), id, token: id, patch: z.object({
