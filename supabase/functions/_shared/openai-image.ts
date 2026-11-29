@@ -11,7 +11,7 @@ export function openaiSize(aspectRatio: string) {
 
 export type GenResult = { ok: true; url: string } | { ok: false; status: number; error: string };
 
-export async function generateAndStore(prompt: string, aspectRatio: string, bucket: string, prefix: string): Promise<GenResult> {
+export async function generateAndStore(prompt: string, aspectRatio: string, bucket: string, prefix: string, quality: "low" | "medium" = IMAGE_QUALITY): Promise<GenResult> {
   const key = Deno.env.get("OPENAI_API_KEY");
   if (!key) return { ok: false, status: 500, error: "Image generation is not configured" };
 
@@ -22,7 +22,7 @@ export async function generateAndStore(prompt: string, aspectRatio: string, buck
     res = await fetch("https://api.openai.com/v1/images/generations", {
       method: "POST",
       headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
-      body: JSON.stringify({ model, prompt: prompt.slice(0, 32000), size: openaiSize(aspectRatio), quality: IMAGE_QUALITY, n: 1 }),
+      body: JSON.stringify({ model, prompt: prompt.slice(0, 32000), size: openaiSize(aspectRatio), quality, n: 1 }),
     });
     body = await res.json().catch(() => ({}));
     if (res.ok) break;

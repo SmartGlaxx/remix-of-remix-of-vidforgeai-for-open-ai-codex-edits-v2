@@ -98,11 +98,4 @@ export function drawComic(ctx:CanvasRenderingContext2D, first:HTMLImageElement, 
   }
   panel(first,12,612,1+p*.05);
   ctx.save();ctx.globalAlpha=Math.min(1,Math.max(0,(p-.22)*5));panel(last,636,632,1.06-p*.05);ctx.restore();
-  const words=line.trim().split(/\s+/);
-  const chunk=Math.min(Math.ceil(words.length/9)-1,Math.floor(p*Math.ceil(words.length/9)));
-  const caption=words.slice(chunk*9,chunk*9+9).join(" ");
-  ctx.font="bold 30px sans-serif";const width=Math.min(1176,ctx.measureText(caption).width+48);
-  ctx.fillStyle="#fffaf0";ctx.beginPath();ctx.roundRect(46,555,width,76,24);ctx.fill();
-  ctx.beginPath();ctx.moveTo(98,555);ctx.lineTo(84,526);ctx.lineTo(142,555);ctx.fill();
-  ctx.fillStyle="#151520";ctx.fillText(caption,70,603,width-48);
 }

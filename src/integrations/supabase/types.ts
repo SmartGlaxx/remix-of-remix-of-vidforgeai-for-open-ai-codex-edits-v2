@@ -228,6 +228,7 @@ export type Database = {
       }
       explainer_exports: {
         Row: {
+          caption_config: Json | null
           created_at: string
           error: string | null
           format: string
@@ -245,6 +246,7 @@ export type Database = {
           topic: string
         }
         Insert: {
+          caption_config?: Json | null
           created_at?: string
           error?: string | null
           format: string
@@ -262,6 +264,7 @@ export type Database = {
           topic: string
         }
         Update: {
+          caption_config?: Json | null
           created_at?: string
           error?: string | null
           format?: string

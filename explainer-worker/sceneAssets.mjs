@@ -23,7 +23,7 @@ async function runBatch(tasks, scenes, save, operation) {
   else await dispatch();
 }
 
-export async function prepareSceneAssets({ scenes, comic, image, speech, save, operation, wait }) {
+export async function prepareSceneAssets({ scenes, data = false, comic, image, speech, save, operation, wait }) {
   const tasks = [];
   function imageTask(scene, number, secondPanel) {
     return {
@@ -49,7 +49,8 @@ export async function prepareSceneAssets({ scenes, comic, image, speech, save, o
   for (const [index, scene] of scenes.entries()) {
     if (scene.saved) continue;
     const number = index + 1;
-    if (!scene.image) tasks.push(imageTask(scene, number, false));
+    scene.image ??= scene.image_url;
+    if (!scene.image && !(data && scene.chart?.series?.length)) tasks.push(imageTask(scene, number, false));
     if (!scene.audio) tasks.push(speechTask(scene, number));
     if (comic && !scene.endImage) tasks.push(imageTask(scene, number, true));
   }

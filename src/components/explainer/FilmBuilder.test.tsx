@@ -62,7 +62,7 @@ it("uses one click to plan a whiteboard and export the six narrated scenes", asy
   render(<FilmBuilder format="auto"/>);
   fireEvent.change(screen.getByLabelText("What should your video explain?"), {target:{value:"Compound interest"}});
   fireEvent.click(screen.getByRole("button",{name:"Create explainer"}));
-  await waitFor(() => expect(renderFilm).toHaveBeenCalledWith(expect.arrayContaining([expect.objectContaining({audio:"https://example.com/audio.mp3"})]),expect.any(Function),expect.any(AbortSignal),"whiteboard"));
+  await waitFor(() => expect(renderFilm).toHaveBeenCalledWith(expect.arrayContaining([expect.objectContaining({audio:"https://example.com/audio.mp3"})]),expect.any(Function),expect.any(AbortSignal),"whiteboard",60,expect.objectContaining({enabled:false}),expect.any(Function)));
   expect(await screen.findByText("Download video")).toBeVisible();
 });
 vi.mock("./renderFilm", () => ({renderFilm:vi.fn(async () => new Blob(["video"],{type:"video/mp4"}))}));
