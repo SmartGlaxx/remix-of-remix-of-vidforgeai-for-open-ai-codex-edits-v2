@@ -19,7 +19,7 @@ describe("image-animation rules",()=>{
     await waitFor(()=>expect(upload).toHaveBeenCalledWith(expect.stringMatching(/^owner\/.+\.png$/),expect.objectContaining({type:"image/png"}),{contentType:"image/png"}));
     expect(convert).toHaveBeenCalledWith(file);
   });
-  it("keeps the exact $0.05 10-second 720p/24fps Draft/audio preset",()=>{expect(PRESET).toEqual({duration:10,resolution:"720p",fps:24,draft:true,save_audio:true,prompt_upsampling:false,disable_safety_filter:false});expect(ESTIMATED_COST).toBe(10*0.005);});
+  it("keeps the exact $0.08 10-second 720p/24fps Draft/audio preset",()=>{expect(PRESET).toEqual({duration:10,resolution:"720p",fps:24,draft:true,save_audio:true,prompt_upsampling:false,disable_safety_filter:false});expect(ESTIMATED_COST).toBe(0.08);});
   it("never starts another paid prediction for an existing uncertain attempt",()=>{expect(shouldSubmit({state:"checking",request_id:"same"})).toBe(false);expect(shouldSubmit(null)).toBe(true);});
   it("rejects another owner's image and path traversal",()=>{expect(ownsImage("owner","other/image.png")).toBe(false);expect(ownsImage("owner","owner/../other/image.png")).toBe(false);expect(ownsImage("owner","owner/image.png")).toBe(true);});
   it("limits images to supported formats and 10 MB",()=>{expect(imageError("image/gif",100)).not.toBe("");expect(imageError("image/png",10*1024*1024+1)).not.toBe("");expect(imageError("image/webp",100)).toBe("");});

@@ -1,3 +1,4 @@
+import { warmCharacterEngine } from "../_shared/characterLtx.ts";
 // Client API for the long-film workflow. Planning is free; only "generate" authorizes the displayed budget.
 import { corsHeaders } from "npm:@supabase/supabase-js@2/cors";
 import { z } from "npm:zod@3";
@@ -63,7 +64,7 @@ async function present(id: string) {
   const { film, shots } = await loadFilm(id);
   const ids = shots.flatMap(shot => shot.animation_id ? [shot.animation_id] : []);
   const {data: attempts} = ids.length ? await admin.from("character_animation_jobs").select("id,settings").eq("owner_id",film.owner_id).in("id",ids) : {data:[]};
-  const reasons = new Map((attempts ?? []).map(job => [job.id,job.settings?.fallback?.reason]));
+  const reasons = new Map((attempts ?? []).map(job => [job.id,job.settings?.failover?.reason]));
   const chapters = film.chapters ?? [];
   const real = chapters.filter(a => a.key !== "final");
   const current = chapters.find(a => a.state !== "ready");
@@ -126,9 +127,10 @@ Deno.serve(async request => {
       if(body.action==="create" && body.audio_mode==="uploaded")return json({error:"Plan a draft and attach chapter narration before creating the video."},400);
       const id = await insertFilm(owner, { script: body.script || (body.action==="create"?body.topic:""), seconds: body.seconds, image_path: body.image_path, audio_mode: body.audio_mode, request_id: body.request_id });
       if(body.action==="create"){
-        const budget=automaticBudget(body.seconds,"economy");
-        const {error}=await admin.from("character_films").update({state:"preparing",preparation:{phase:body.script?"scene":"script",chapter:0,authorized:!body.prepare_only,shot_style:"cuts",image_policy:"economy",topic:body.topic,budget},estimated_usd:budget.max_video_clips*0.05}).eq("id",id).eq("owner_id",owner);
+        const budget=automaticBudget(body.seconds,"paired");
+        const {error}=await admin.from("character_films").update({state:"preparing",preparation:{phase:body.script?"scene":"script",chapter:0,authorized:!body.prepare_only,shot_style:"cuts",image_policy:"paired",topic:body.topic,budget},estimated_usd:budget.max_video_clips*0.08}).eq("id",id).eq("owner_id",owner);
         if(error)throw error;
+        if(!body.prepare_only) EdgeRuntime.waitUntil(warmCharacterEngine(signed("character-inputs",body.image_path)).catch(console.warn));
         kick(id);
       }
       return json(await present(id));
@@ -206,8 +208,9 @@ Deno.serve(async request => {
       if(film.preparation && film.preparation.phase!=="ready")return json({error:"Automatic preparation must finish before video submission."},409);
       for (const shot of shots) if (shot.direction) assertPreparedShot(shot);
       if (film.audio_mode === "uploaded" && film.seconds >= 120 && !(film.narration ?? []).length) return json({ error: "Add the chapter narration audio before generating." }, 400);
-      const { error } = await admin.from("character_films").update({ state: "running", error: null, updated_at: new Date().toISOString() }).eq("id", film.id).eq("owner_id", owner).eq("state", "draft");
+      const { data: started, error } = await admin.from("character_films").update({ state: "running", error: null, updated_at: new Date().toISOString() }).eq("id", film.id).eq("owner_id", owner).eq("state", "draft").select("id").maybeSingle();
       if (error) throw error;
+      if (started) EdgeRuntime.waitUntil(warmCharacterEngine(signed("character-inputs", film.image_path)).catch(console.warn));
       kick(film.id);
       return json(await present(film.id));
     }

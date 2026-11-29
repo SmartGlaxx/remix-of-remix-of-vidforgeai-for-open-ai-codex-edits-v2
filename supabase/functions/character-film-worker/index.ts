@@ -13,12 +13,18 @@ Deno.serve(async request=>{
   let processed=0;
   for(const id of ids){
     const token=crypto.randomUUID();const {data:claimed}=await admin.rpc("claim_character_film",{p_id:id,p_token:token});if(!claimed)continue;
-    try {const {film}=await loadFilm(id);if(film.state==="preparing")await prepareFilm(preparationServices(id,film.owner_id,request.signal));else await advanceFilm(filmServices(id,film.owner_id));processed++;}
+    try {const {film}=await loadFilm(id);if(film.state==="preparing"){
+      await prepareFilm(preparationServices(id,film.owner_id,request.signal));
+      if(film.preparation?.phase==="frames" && film.preparation.authorized) await advanceFilm(filmServices(id,film.owner_id));
+    }else await advanceFilm(filmServices(id,film.owner_id));processed++;}
     catch(error) {const {film}=await loadFilm(id);await admin.from("character_films").update({...(film.state==="preparing"?{state:"attention"}:{}),error:error instanceof Error?error.message.slice(0,500):"Worker interrupted; saved attempts will be reconciled, never blindly resubmitted.",updated_at:new Date().toISOString()}).eq("id",id);}
     finally {await admin.from("character_films").update({lease_token:null,lease_until:null}).eq("id",id).eq("lease_token",token);}
     const {film,shots}=await loadFilm(id);
     const inFlight=shots.some(s=>["submitting","checking","queued","generating","saving"].includes(s.state));
-    if(film.state==="preparing"||film.state==="assembling"&&!film.chapters.some(c=>c.state==="queued")||film.state==="running"&&!inFlight&&shots.some(s=>s.state==="pending"&&!s.frame_job_id))kick(id);
+    if(film.state==="preparing"||film.state==="assembling"&&!film.chapters.some(c=>c.state==="queued")||film.state==="running"&&(inFlight||shots.some(s=>s.state==="pending"&&!s.frame_job_id))) {
+      if(inFlight && film.state==="running") await new Promise(resolve=>setTimeout(resolve,4000));
+      kick(id);
+    }
   }
   return Response.json({processed},{headers:corsHeaders});
 });

@@ -9,7 +9,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/contexts/AuthContext";
 import { imageError, VIDEO_MODELS, type VideoModel } from "../../../supabase/functions/character-animation/contract";
-export type AnimationJob = {settings?:{fallback?:{reason:string}};id:string; request_id:string; prompt:string; image_path:string; image_url:string; video_url:string|null; state:string; error:string|null; prediction_id:string|null; created_at:string};
+export type AnimationJob = {settings?:{failover?:{reason:string}};id:string; request_id:string; prompt:string; image_path:string; image_url:string; video_url:string|null; state:string; error:string|null; prediction_id:string|null; created_at:string};
 const labels: Record<string,string> = {submitting:"Submitting",checking:"Checking submission",queued:"Queued",generating:"Generating",saving:"Saving video",save_failed:"Saving failed",ready:"Ready",failed:"Failed"};
 export function restoreDraft(jobs: AnimationJob[]) { return jobs[0] ? {prompt:jobs[0].prompt,path:jobs[0].image_path,image:jobs[0].image_url} : undefined; }
 async function call(body: object) {
@@ -27,7 +27,7 @@ export default function AnimateImage() {
   const [prompt,setPrompt] = useState(""); const [image,setImage] = useState(""); const [path,setPath] = useState("");
   const [jobs,setJobs] = useState<AnimationJob[]>([]); const [selected,setSelected] = useState<string>();
   const [busy,setBusy] = useState(false); const [loading,setLoading] = useState(true); const [error,setError] = useState("");
-  const [request,setRequest] = useState<string>(); const [model,setModel] = useState<VideoModel>("pruna"); const [downloading,setDownloading] = useState(false);
+  const [request,setRequest] = useState<string>(); const [model,setModel] = useState<VideoModel>("ltx"); const [downloading,setDownloading] = useState(false);
   const input = useRef<HTMLInputElement>(null); const locked = useRef(false); const draftLoaded = useRef(false);
   useEffect(()=>{ draftLoaded.current=false; setJobs([]); setSelected(undefined); setError("");
     try {const d=JSON.parse(localStorage.getItem(key) ?? "null"); if(d){setPrompt(d.prompt ?? "");setPath(d.path ?? "");setImage(d.image ?? "");setRequest(d.request);draftLoaded.current=true;}} catch { /* Stored jobs remain authoritative. */ }
@@ -74,7 +74,7 @@ export default function AnimateImage() {
     try{const response=await fetch(job.video_url);if(!response.ok)throw new Error("Could not download clip.");const blob=await response.blob();const link=document.createElement("a");link.href=URL.createObjectURL(blob);link.download=`character-${job.id}.mp4`;link.click();setTimeout(()=>URL.revokeObjectURL(link.href),1000);}catch(e){setError(e instanceof Error?e.message:"Download failed.");}finally{setDownloading(false);}
   }
   return <section aria-label="Animate an image" className="explainer-panel space-y-5">
-    <div className="flex flex-wrap items-center justify-between gap-2"><h3 className="text-xl font-semibold">Animate an image</h3><span className="text-xs text-muted-foreground">10 seconds · 720p · 24 fps · Draft · Generated audio</span></div>
+    <div className="flex flex-wrap items-center justify-between gap-2"><h3 className="text-xl font-semibold">Animate an image</h3><span className="text-xs text-muted-foreground">10 seconds · 720p · Generated audio</span></div>
     <div className="grid gap-6 lg:grid-cols-2">
       <div className="min-w-0 space-y-4">
         <Label htmlFor="character-image">Character illustration</Label>
@@ -90,7 +90,7 @@ export default function AnimateImage() {
         {error&&<p role="alert" className="text-sm text-destructive">{error}</p>}
       </div>
       <div className="min-w-0 space-y-4">
-        <FallbackNotice reason={job?.settings?.fallback?.reason} ready={job?.state==="ready"}/>
+        <FallbackNotice reason={job?.settings?.failover?.reason} ready={job?.state==="ready"}/>
         <div role="status" className="flex items-center gap-2 text-sm">{loading?<><Loader2 className="h-4 w-4 animate-spin"/>Loading saved takes</>:job?<><span className={job.state==="ready"?"text-primary":""}>{labels[job.state] ?? job.state}</span> · {new Date(job.created_at).toLocaleString()}</>:"No takes yet"}</div>
         {job?.video_url?<video key={job.video_url} controls playsInline preload="metadata" src={job.video_url} className="max-h-96 w-full rounded-lg bg-muted object-contain" aria-label="Generated character clip" onError={()=>setError("The saved clip could not play. Try downloading it.")}/>:<div className="grid aspect-video place-items-center rounded-lg bg-muted text-muted-foreground"><Film className="h-12 w-12"/></div>}
         {job?.error&&<p role="alert" className="text-sm text-destructive">{job.error}</p>}

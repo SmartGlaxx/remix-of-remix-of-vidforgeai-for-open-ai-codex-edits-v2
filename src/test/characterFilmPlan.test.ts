@@ -10,8 +10,8 @@ it("covers every supported duration with ordered, stitchable chapters and no pad
       || film.chapters.some(c=>c.shots.length<2 || c.shots.length>12)) throw Error("Invalid plan at "+seconds);
   }
   expect(planCharacterFilm(31).chapters[0].shots.at(-1)?.duration).toBe(1);
-  expect(planCharacterFilm(1800)).toMatchObject({shotCount:180,estimatedUsd:9});
-  expect(planCharacterFilm(600).estimatedUsd).toBe(3);
+  expect(planCharacterFilm(1800)).toMatchObject({shotCount:180,estimatedUsd:14.4});
+  expect(planCharacterFilm(600).estimatedUsd).toBe(4.8);
   for(const invalid of [0,29,30.5,1801,NaN]) expect(()=>planCharacterFilm(invalid)).toThrow();
 });
 it("assembles in story order after out-of-order completion and refuses missing clips",()=>{

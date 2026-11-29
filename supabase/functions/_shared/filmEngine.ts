@@ -16,7 +16,8 @@ export interface FilmServices {
 // One bounded tick; authoritative state lives in the database, never in a browser loop.
 export async function advanceFilm(s:FilmServices) {
   let {film,shots}=await s.load();
-  if(!["running","assembling"].includes(film.state))return;
+  const generating = (f:Film) => f.state==="running" || (f.state==="preparing" && f.preparation?.phase==="frames" && f.preparation.authorized);
+  if(!generating(film) && film.state!=="assembling")return;
   // Inspect existing attempts first, but never create a new request ID during recovery.
   for(const shot of shots.filter(x=>["submitting","checking","queued","generating","saving"].includes(x.state)).slice(0,2)) {
     const job=await s.animate(shot);
@@ -26,10 +27,11 @@ export async function advanceFilm(s:FilmServices) {
     }
   }
   ({film,shots}=await s.load());
-  for(const candidate of readyShots(shots)) {
-    if((await s.load()).film.state!=="running")return;
+  for(const candidate of readyShots(shots,film.preparation?.image_policy==="paired"?6:2)) {
+    if(!generating((await s.load()).film))return;
     let shot=shots.find(x=>x.index===candidate.index);
     if(!shot)continue;
+    if(film.state==="preparing" && (!shot.direction || !shot.board_start_path || !shot.board_end_path))continue;
     const previous=shots.find(x=>x.index===shot.index-1);
     if (shot.direction) assertPreparedShot(shot);
     if(requiresExtraction(shot)) {
@@ -41,7 +43,7 @@ export async function advanceFilm(s:FilmServices) {
       shot={...shot,image_path:frame.path,frame_path:frame.path};
     }
     await s.shot(shot.id,{state:"submitting"});
-    if((await s.load()).film.state!=="running")return;
+    if(!generating((await s.load()).film))return;
     const job=await s.animate(shot);
     await s.shot(shot.id,{animation_id:job.id,state:job.state,video_path:job.video_path,error:job.error});
     if(["failed","save_failed"].includes(job.state)){await s.film({state:job.error?.toLowerCase().includes("billing")?"billing_paused":"attention",error:`Shot ${shot.index+1}: ${job.error??"Generation needs attention"}`});return;}
