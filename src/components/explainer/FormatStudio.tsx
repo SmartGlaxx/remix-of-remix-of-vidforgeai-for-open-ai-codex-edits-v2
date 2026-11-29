@@ -64,11 +64,13 @@ function ExportForm({owner,format}:{owner:string;format:Exclude<Format,"characte
     setSending(true);setError("");
     try{
       const chosen=host==="auto" ? format==="whiteboard"?"none":/money|financ|budget|interest|debt/i.test(topic)?"finance":"studio" :host;
-      const input={...(captions.enabled?{caption_config:{...captions}}:{}),format,topic:topic.trim(),seconds,host:chosen};
+      const input={format,topic:topic.trim(),seconds,host:chosen};
       const signature=JSON.stringify(input);
-      if(signature!==pending.current.signature)pending.current={signature,id:crypto.randomUUID()};
+      const captionOptions=captions.enabled?{caption_config:{...captions}}:{};
+      const requestSignature=JSON.stringify([signature,captionOptions]);
+      if(requestSignature!==pending.current.signature)pending.current={signature:requestSignature,id:crypto.randomUUID()};
       const id=pending.current.id;
-      const {error}=await table.insert({...input,id});
+      const {error}=await table.insert({...input,...captionOptions,id});
       if(error && error.code!=="23505")throw error;
       pending.current={signature:"",id:""};setTopic("");
       setJobs(old=>[{id,topic:input.topic,created_at:new Date().toISOString(),state:"queued",progress:"Queued",output_path:null,error:null},...old.filter(j=>j.id!==id)]);
@@ -80,10 +82,10 @@ function ExportForm({owner,format}:{owner:string;format:Exclude<Format,"characte
     if(download)location.assign(data.signedUrl);else setFile(data.signedUrl);
   }
   return <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]"><div className="explainer-panel space-y-5">
+    <CaptionSettings value={captions} onChange={setCaptions}/>
     <label className="block">Topic<Input value={topic} maxLength={300} onChange={e=>setTopic(e.target.value)} placeholder="What should the video explain?"/></label>
     <label className="block">Length<select className={field} value={seconds} onChange={e=>setSeconds(Number(e.target.value))}>{[30,60,180,300,600,900,1800].map(s=><option key={s} value={s}>{s<60?"30 seconds":s/60+" min"}</option>)}</select></label>
     {format!=="whiteboard" && <details><summary>Host preference</summary><select aria-label="Host" className={field} value={host} onChange={e=>setHost(e.target.value)}><option value="auto">Recommend a host</option><option value="studio">Studio presenter</option><option value="finance">Finance storyteller</option><option value="none">No host</option></select></details>}
-    <CaptionSettings value={captions} onChange={setCaptions}/>
     <Button disabled={sending||!topic.trim()} onClick={create}>{sending?"Submitting…":"Generate video"}</Button>
     {error&&<p role="alert">{error}</p>}
     </div><section className="explainer-panel space-y-4"><h3 className="text-xl font-semibold">Your videos</h3>
