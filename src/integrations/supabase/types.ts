@@ -231,6 +231,8 @@ export type Database = {
           created_at: string
           error: string | null
           format: string
+          presenter_reference: string | null
+          presenter_mode: string | null
           host: string
           id: string
           lease: string | null
@@ -248,6 +250,8 @@ export type Database = {
           created_at?: string
           error?: string | null
           format: string
+          presenter_reference?: string | null
+          presenter_mode?: string | null
           host: string
           id: string
           lease?: string | null
@@ -265,6 +269,8 @@ export type Database = {
           created_at?: string
           error?: string | null
           format?: string
+          presenter_reference?: string | null
+          presenter_mode?: string | null
           host?: string
           id?: string
           lease?: string | null
