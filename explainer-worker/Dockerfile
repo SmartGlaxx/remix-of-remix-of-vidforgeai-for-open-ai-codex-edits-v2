@@ -10,5 +10,5 @@ RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg && rm -r
 COPY --from=bundle /bundle.js .
 COPY src/components/explainer/whiteboardArt.mjs /src/components/explainer/whiteboardArt.mjs
 COPY src/components/explainer/formatArt.mjs /src/components/explainer/formatArt.mjs
-COPY explainer-worker/worker.mjs .
+COPY explainer-worker/worker.mjs explainer-worker/sceneAssets.mjs ./
 CMD ["node","worker.mjs"]

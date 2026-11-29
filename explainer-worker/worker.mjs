@@ -1,3 +1,4 @@
+import { prepareSceneAssets } from "./sceneAssets.mjs";
 import { formatArt } from "../src/components/explainer/formatArt.mjs";
 import { whiteboardArt } from "../src/components/explainer/whiteboardArt.mjs";
 import { chromium } from "playwright";
@@ -47,6 +48,17 @@ async function work(job,token){
       scenes.push(...plan.scenes.slice(0,count-scenes.length));
       await save({scenes,operation:null});
     }
+    await prepareSceneAssets({
+      scenes, comic: job.format === "comic", save, operation, wait,
+      image: (scene, secondPanel) => invoke("generate-visual", {
+        use_prompt_as_is: true,
+        prompt: (art[job.format] + ". " + hosts[job.host] + ". " +
+          (secondPanel ? scene.endPrompt || scene.prompt : scene.prompt)).slice(0, 2500),
+      }),
+      speech: scene => invoke("generate-speech", {
+        text: scene.line, voice: "af_heart", job_id: scene.job_id, endpoint_id: scene.endpoint_id,
+      }),
+    });
     browser=await chromium.launch({args:["--autoplay-policy=no-user-gesture-required","--disable-dev-shm-usage","--no-sandbox"]});
     for(const [i,s] of scenes.entries()){
       const clipPath=job.owner_id+"/"+job.id+"/scene-"+i+".mp4";
@@ -54,25 +66,6 @@ async function work(job,token){
       if(s.saved){
         const {data,error}=await bucket.download(clipPath);if(error)throw error;
         await writeFile(local,Buffer.from(await data.arrayBuffer()));continue;
-      }
-      if(!s.image){
-        const img=await operation("Drawing scene "+(i+1),()=>invoke("generate-visual",{use_prompt_as_is:true,prompt:(art[job.format]+". "+hosts[job.host]+". "+s.prompt).slice(0,2500)}));
-        if(!img.image_url)throw new Error("Missing illustration");
-        s.image=img.image_url;await save({scenes,operation:null});
-      }
-      if(job.format==="comic" && !s.endImage){
-        const image=await operation("Drawing second panel "+(i+1),()=>invoke("generate-visual",{use_prompt_as_is:true,prompt:(art.comic+". "+hosts[job.host]+". "+(s.endPrompt||s.prompt)).slice(0,2500)}));
-        if(!image.image_url)throw new Error("Missing second comic panel");
-        s.endImage=image.image_url;await save({scenes,operation:null});
-      }
-      while(!s.audio){
-        const body={text:s.line,voice:"af_heart",job_id:s.job_id,endpoint_id:s.endpoint_id};
-        const speech=s.job_id?await invoke("generate-speech",body):await operation("Narrating scene "+(i+1),()=>invoke("generate-speech",body));
-        if(speech.audio_url)s.audio=speech.audio_url;
-        else if(speech.job_id){s.job_id=speech.job_id;s.endpoint_id=speech.endpoint_id;}
-        else throw new Error("Missing narration");
-        await save({scenes,operation:null});
-        if(!s.audio)await wait(3000);
       }
       await save({progress:"Rendering scene "+(i+1)+" of "+count});
       const page=await browser.newPage();
@@ -83,7 +76,7 @@ async function work(job,token){
           return await new Promise(resolve=>{const reader=new FileReader();reader.onload=()=>resolve(String(reader.result).slice(String(reader.result).indexOf(";base64,")+8));reader.readAsDataURL(blob);});
         },{scene:s,format:job.format,length:job.seconds/count});
         const recording=join(dir,"recording");await writeFile(recording,Buffer.from(bytes,"base64"));
-        execFileSync("ffmpeg",["-loglevel","error","-y","-i",recording,"-c:v","libx264","-pix_fmt","yuv420p","-c:a","aac","-ar","48000","-r","30",local]);
+        execFileSync("ffmpeg",["-loglevel","error","-y","-i",recording,"-c:v","libx264","-preset","veryfast","-threads","0","-pix_fmt","yuv420p","-c:a","aac","-ar","48000","-r","30",local]);
       }finally{await page.close();}
       const {error}=await bucket.upload(clipPath,await readFile(local),{contentType:"video/mp4",upsert:true});if(error)throw error;
       s.saved=true;await save({scenes});
