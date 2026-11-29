@@ -1,3 +1,4 @@
+import { VoiceSettings } from "./VoiceSettings";
 import { CaptionSettings } from "./CaptionSettings";
 import { defaultCaptions } from "./captions";
 import { useEffect, useRef, useState } from "react";
@@ -66,6 +67,7 @@ function Builder({storageKey,format: choice}: {storageKey: string;format:FormatC
   const format = automatic ? selectFormat(brief) : choice;
   const [status, setStatus] = useState("");
   const [captions,setCaptions]=useState(defaultCaptions);
+  const [voice,setVoice]=useState("af_heart");
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<{url: string; ext: string; subtitles?:string}>();
   const task = useRef<AbortController>();
@@ -125,7 +127,7 @@ function Builder({storageKey,format: choice}: {storageKey: string;format:FormatC
         for (let poll = 0; !scene.audio; poll++) {
           if (poll >= 12) throw new Error("Voice generation is still queued. Resume to check again.");
           setStatus("Narrating scene " + (i+1) + " of 6…");
-          const speech = await invoke("generate-speech", {text:scene.line, voice:"af_heart", job_id:scene.job_id, endpoint_id:scene.endpoint_id}, signal);
+          const speech = await invoke("generate-speech", {text:scene.line, voice, job_id:scene.job_id, endpoint_id:scene.endpoint_id}, signal);
           if (speech.status === "processing" && speech.job_id) {
             scene.job_id = speech.job_id;
             scene.endpoint_id = speech.endpoint_id;
@@ -144,7 +146,7 @@ function Builder({storageKey,format: choice}: {storageKey: string;format:FormatC
   }
 
   const ready = draft.brief === brief.trim() && draft.scenes.length === 6 && draft.scenes.every(s => s.audio && (format==="data" && s.chart || s.image && (format==="whiteboard" || !s.endPrompt || s.endImage)));
-  return <section className="explainer-panel space-y-4"><CaptionSettings value={captions} onChange={setCaptions}/>
+  return <section className="explainer-panel space-y-4"><VoiceSettings value={voice} onChange={setVoice} disabled={busy || draft.scenes.some(scene=>!!scene.audio || !!scene.job_id)}/><CaptionSettings value={captions} onChange={setCaptions}/>
     <h2 className="text-2xl font-semibold">Create a one-minute explainer</h2>
     <label htmlFor="film-brief">{automatic ? "What should your video explain?" : "Video brief"}</label>
     <Textarea id="film-brief" placeholder="Explain how rental income becomes monthly cash flow…" value={brief} disabled={busy} maxLength={5000} onChange={e => setBrief(e.target.value)}/>

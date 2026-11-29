@@ -1,3 +1,4 @@
+import { VoiceSettings } from "./VoiceSettings";
 import { CaptionSettings } from "./CaptionSettings";
 import { defaultCaptions } from "./captions";
 import { useEffect, useRef, useState } from "react";
@@ -53,6 +54,7 @@ function ExportForm({owner,format}:{owner:string;format:Exclude<Format,"characte
   const [error,setError]=useState("");
   const [loading,setLoading]=useState(true);
   const [captions,setCaptions]=useState(defaultCaptions);
+  const [voice,setVoice]=useState("af_heart");
   const [sending,setSending]=useState(false);
   const [file,setFile]=useState("");
   const pending=useRef({signature:"",id:""});
@@ -79,7 +81,7 @@ function ExportForm({owner,format}:{owner:string;format:Exclude<Format,"characte
         if(!response.ok)throw new Error("Could not load presenter");
         image=await storeReference(await response.blob(),owner+"/studio-presenter.png");
       }
-      const input={format,topic:topic.trim(),seconds,host:mode==="illustrated_host"?chosen:"none",
+      const input={voice,format,topic:topic.trim(),seconds,host:mode==="illustrated_host"?chosen:"none",
         presenter_mode:mode,
         ...(mode==="animated_presenter"?{presenter_reference:image}:{})};
       const signature=JSON.stringify(input);
@@ -99,6 +101,7 @@ function ExportForm({owner,format}:{owner:string;format:Exclude<Format,"characte
     if(download)location.assign(data.signedUrl);else setFile(data.signedUrl);
   }
   return <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]"><div className="explainer-panel space-y-5">
+    <VoiceSettings value={voice} onChange={setVoice}/>
     <CaptionSettings value={captions} onChange={setCaptions}/>
     <label className="block">Topic<Input value={topic} maxLength={300} onChange={e=>setTopic(e.target.value)} placeholder="What should the video explain?"/></label>
     <label className="block">Length<select className={field} value={seconds} onChange={e=>setSeconds(Number(e.target.value))}>{[30,60,180,300,600,900,1800].map(s=><option key={s} value={s}>{s<60?"30 seconds":s/60+" min"}</option>)}</select></label>
