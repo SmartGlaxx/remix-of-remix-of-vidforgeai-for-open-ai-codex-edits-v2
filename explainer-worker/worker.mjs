@@ -67,6 +67,17 @@ async function work(job,token){
         const {data,error}=await bucket.download(clipPath);if(error)throw error;
         await writeFile(local,Buffer.from(await data.arrayBuffer()));continue;
       }
+      if(job.presenter_mode==="animated_presenter" && !s.presenter_url){
+        if(!s.presenter_request){s.presenter_request=crypto.randomUUID();await save({scenes});}
+        for(;;){
+          const result=await bridge({action:"presenter",id:job.id,token,index:i,request_id:s.presenter_request,job_id:s.presenter_id});
+          const take=result.job;
+          if(!take?.id || ["failed","save_failed"].includes(take.state))throw new Error(take?.error||"Presenter unavailable");
+          s.presenter_id=take.id;s.presenter_url=take.video_url;await save({scenes,progress:"Animating presenter "+(i+1)});
+          if(s.presenter_url)break;
+          await wait(4000);
+        }
+      }
       await save({progress:"Rendering scene "+(i+1)+" of "+count});
       const page=await browser.newPage();
       try{
@@ -76,7 +87,16 @@ async function work(job,token){
           return await new Promise(resolve=>{const reader=new FileReader();reader.onload=()=>resolve(String(reader.result).slice(String(reader.result).indexOf(";base64,")+8));reader.readAsDataURL(blob);});
         },{scene:s,format:job.format,captions:job.caption_config,length:job.seconds/count});
         const recording=join(dir,"recording");await writeFile(recording,Buffer.from(bytes,"base64"));
-        execFileSync("ffmpeg",["-loglevel","error","-y","-i",recording,"-c:v","libx264","-preset","veryfast","-threads","0","-pix_fmt","yuv420p","-c:a","aac","-ar","48000","-r","30",local]);
+        const presenterArgs=[];
+        if(s.presenter_url){
+          const response=await fetch(s.presenter_url);
+          if(!response.ok)throw new Error("Could not download saved presenter");
+          const hostFile=join(dir,"presenter.mp4");await writeFile(hostFile,Buffer.from(await response.arrayBuffer()));
+          presenterArgs.push("-stream_loop","-1","-i",hostFile,"-filter_complex",
+            "[0:v]scale=880:496,pad=880:720:0:112:color=0x101923[content];[1:v]scale=400:720:force_original_aspect_ratio=increase,crop=400:720[host];[content][host]hstack=shortest=1[v]",
+            "-map","[v]","-map","0:a:0","-shortest");
+        }
+        execFileSync("ffmpeg",["-loglevel","error","-y","-i",recording,...presenterArgs,"-c:v","libx264","-preset","veryfast","-threads","0","-pix_fmt","yuv420p","-c:a","aac","-ar","48000","-r","30",local]);
       }finally{await page.close();}
       const {error}=await bucket.upload(clipPath,await readFile(local),{contentType:"video/mp4",upsert:true});if(error)throw error;
       s.saved=true;await save({scenes});

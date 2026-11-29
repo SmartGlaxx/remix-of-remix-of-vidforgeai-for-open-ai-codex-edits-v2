@@ -7,6 +7,7 @@ import { Input } from "@/components/ui/input";
 import { useAuth } from "@/contexts/AuthContext";
 import { supabase } from "@/integrations/supabase/client";
 import { Image, PenTool, Drama, PanelsTopLeft, Film, Eclipse, Layers, Shapes, ChartColumn } from "lucide-react";
+import { referencePng } from "./referencePng";
 import CharacterFilm from "./CharacterFilm";
 
 const formats = {
@@ -37,6 +38,14 @@ export default function FormatStudio() {
   </section>;
 }
 function ExportForm({owner,format}:{owner:string;format:Exclude<Format,"character">}) {
+  const [mode,setMode]=useState(format==="whiteboard"?"voice_only":"illustrated_host");
+  const [reference,setReference]=useState(()=>localStorage.getItem("presenter:"+owner)??"");
+  const [uploading,setUploading]=useState(false);
+  async function storeReference(blob:Blob,path:string){
+    const {error}=await supabase.storage.from("character-inputs").upload(path,await referencePng(blob),{contentType:"image/png"});
+    if(error && !/already exists|duplicate/i.test(error.message))throw error;
+    localStorage.setItem("presenter:"+owner,path);setReference(path);return path;
+  }
   const [topic,setTopic]=useState("");
   const [seconds,setSeconds]=useState(60);
   const [host,setHost]=useState("auto");
@@ -64,7 +73,15 @@ function ExportForm({owner,format}:{owner:string;format:Exclude<Format,"characte
     setSending(true);setError("");
     try{
       const chosen=host==="auto" ? format==="whiteboard"?"none":/money|financ|budget|interest|debt/i.test(topic)?"finance":"studio" :host;
-      const input={format,topic:topic.trim(),seconds,host:chosen};
+      let image=reference;
+      if(mode==="animated_presenter" && !image){
+        const response=await fetch("/explainer/studio-host.webp");
+        if(!response.ok)throw new Error("Could not load presenter");
+        image=await storeReference(await response.blob(),owner+"/studio-presenter.png");
+      }
+      const input={format,topic:topic.trim(),seconds,host:mode==="illustrated_host"?chosen:"none",
+        presenter_mode:mode,
+        ...(mode==="animated_presenter"?{presenter_reference:image}:{})};
       const signature=JSON.stringify(input);
       const captionOptions=captions.enabled?{caption_config:{...captions}}:{};
       const requestSignature=JSON.stringify([signature,captionOptions]);
@@ -85,8 +102,15 @@ function ExportForm({owner,format}:{owner:string;format:Exclude<Format,"characte
     <CaptionSettings value={captions} onChange={setCaptions}/>
     <label className="block">Topic<Input value={topic} maxLength={300} onChange={e=>setTopic(e.target.value)} placeholder="What should the video explain?"/></label>
     <label className="block">Length<select className={field} value={seconds} onChange={e=>setSeconds(Number(e.target.value))}>{[30,60,180,300,600,900,1800].map(s=><option key={s} value={s}>{s<60?"30 seconds":s/60+" min"}</option>)}</select></label>
-    {format!=="whiteboard" && <details><summary>Host preference</summary><select aria-label="Host" className={field} value={host} onChange={e=>setHost(e.target.value)}><option value="auto">Recommend a host</option><option value="studio">Studio presenter</option><option value="finance">Finance storyteller</option><option value="none">No host</option></select></details>}
-    <Button disabled={sending||!topic.trim()} onClick={create}>{sending?"Submitting…":"Generate video"}</Button>
+    <label>Presenter mode<select className={field} value={mode} onChange={e=>setMode(e.target.value)}>
+      <option value="voice_only">Voice only</option>{format!=="whiteboard" && <option value="illustrated_host">Illustrated host</option>}
+      <option value="animated_presenter">Animated presenter</option></select></label>
+    {mode==="animated_presenter" && <div><label>Presenter reference<select className={field} value={reference && !reference.endsWith("/studio-presenter.png")?"custom":"studio"} onChange={()=>{localStorage.removeItem("presenter:"+owner);setReference("");}}>
+      <option value="studio">Studio presenter</option>{reference && <option value="custom">Saved reference</option>}</select></label>
+      <label>Upload your host<input type="file" accept="image/png,image/jpeg,image/webp" disabled={uploading||sending} onChange={async e=>{const file=e.target.files?.[0];if(!file)return;setUploading(true);try{await storeReference(file,owner+"/"+crypto.randomUUID()+".png");}catch(err){setError(String(err));}finally{setUploading(false);}}}/></label>
+      <p>Estimated US$0.08 per presenter clip. This film uses {Math.ceil(seconds/10)} clips.</p></div>}
+    {mode==="illustrated_host" && format!=="whiteboard" && <details><summary>Host preference</summary><select aria-label="Host" className={field} value={host} onChange={e=>setHost(e.target.value)}><option value="auto">Recommend a host</option><option value="studio">Studio presenter</option><option value="finance">Finance storyteller</option><option value="none">No host</option></select></details>}
+    <Button disabled={uploading||sending||!topic.trim()} onClick={create}>{sending?"Submitting…":"Generate video"}</Button>
     {error&&<p role="alert">{error}</p>}
     </div><section className="explainer-panel space-y-4"><h3 className="text-xl font-semibold">Your videos</h3>
     {file && <video src={file} controls className="aspect-video w-full rounded-xl bg-black"/>}

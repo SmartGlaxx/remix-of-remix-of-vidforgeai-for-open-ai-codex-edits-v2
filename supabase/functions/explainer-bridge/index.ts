@@ -8,6 +8,7 @@ const json = (b: unknown, status = 200) => new Response(JSON.stringify(b), { sta
 const id = z.string().uuid();
 const path = z.string().regex(/^[0-9a-f-]{36}\/[0-9a-f-]{36}\/((scene-\d{1,4}|final)\.mp4|subtitles\.srt)$/);
 const Body = z.discriminatedUnion("action", [
+  z.object({ action:z.literal("presenter"),id,token,index:z.number().int().min(0).max(179),request_id:id,job_id:id.optional() }),
   z.object({ action: z.literal("claim"), token: id }),
   z.object({ action: z.literal("save"), id, token: id, patch: z.object({
     scenes: z.array(z.any()).max(400).optional(), progress: z.string().max(200).optional(),
@@ -38,7 +39,7 @@ Deno.serve(async (req) => {
     return error ? json({ error: error.message }, 500) : json({ job: data?.[0] ?? null });
   }
   // Every other action requires the caller to hold the job's live lease.
-  const { data: job } = await db.from("explainer_exports").select("id,owner_id,lease,lease_until").eq("id", b.id).maybeSingle();
+  const { data: job } = await db.from("explainer_exports").select("id,owner_id,lease,lease_until,presenter_mode,presenter_reference,scenes").eq("id", b.id).maybeSingle();
   if (!job || job.lease !== b.token || new Date(job.lease_until) < new Date()) return json({ error: "Lost export lease" }, 409);
 
   if (b.action === "save") {
@@ -46,6 +47,13 @@ Deno.serve(async (req) => {
       .update({ ...b.patch, lease_until: new Date(Date.now() + 300000).toISOString() })
       .eq("id", b.id).eq("lease", b.token).select("id").maybeSingle();
     return error || !data ? json({ error: "Lost export lease" }, 409) : json({ ok: true });
+  }
+  if(b.action==="presenter"){
+    const scene=job.scenes?.[b.index];
+    if(job.presenter_mode!=="animated_presenter" || !scene || scene.presenter_request!==b.request_id || !job.presenter_reference?.startsWith(job.owner_id+"/")) return json({error:"Invalid presenter request"},400);
+    const body=b.job_id?{action:"status",id:b.job_id}:{action:"submit",model:"ltx",request_id:b.request_id,duration:10,image_path:job.presenter_reference,prompt:"The same presenter in a steady medium shot, making subtle conversational gestures. "+String(scene.line).slice(0,600)};
+    const {data,error}=await db.functions.invoke("character-animation",{body:{...body,owner_id:job.owner_id}});
+    return error||data?.error?json({error:"Presenter job unavailable"},502):json(data);
   }
   if (b.action === "invoke") {
     const { data, error } = await db.functions.invoke(b.name, { body: b.body });
