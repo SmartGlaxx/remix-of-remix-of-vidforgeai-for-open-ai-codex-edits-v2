@@ -1,6 +1,7 @@
+import type { ExplainerExportFormat } from "@/integrations/supabase/types";
 import { formatArt } from "./formatArt.mjs";
 import { whiteboardArt } from "./whiteboardArt.mjs";
-export type StoryFormat = "illustrated" | "whiteboard" | "comic" | keyof typeof formatArt;
+export type StoryFormat = ExplainerExportFormat;
 
 export const artDirections = {
   ...formatArt,

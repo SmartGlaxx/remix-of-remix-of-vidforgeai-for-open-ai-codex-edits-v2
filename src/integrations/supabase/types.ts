@@ -6,6 +6,15 @@ export type Json =
   | { [key: string]: Json | undefined }
   | Json[]
 
+export type ExplainerExportFormat =
+  | "illustrated"
+  | "whiteboard"
+  | "comic"
+  | "silhouette"
+  | "papercut"
+  | "motiongraphics"
+  | "data"
+
 export type Database = {
   // Allows to automatically instantiate createClient with right options
   // instead of createClient<Database, { PostgrestVersion: 'XX' }>(URL, KEY)
@@ -230,7 +239,7 @@ export type Database = {
         Row: {
           created_at: string
           error: string | null
-          format: string
+          format: ExplainerExportFormat
           host: string
           id: string
           lease: string | null
@@ -247,7 +256,7 @@ export type Database = {
         Insert: {
           created_at?: string
           error?: string | null
-          format: string
+          format: ExplainerExportFormat
           host: string
           id: string
           lease?: string | null
@@ -264,7 +273,7 @@ export type Database = {
         Update: {
           created_at?: string
           error?: string | null
-          format?: string
+          format?: ExplainerExportFormat
           host?: string
           id?: string
           lease?: string | null
@@ -294,7 +303,7 @@ export type Database = {
         Returns: {
           created_at: string
           error: string | null
-          format: string
+          format: ExplainerExportFormat
           host: string
           id: string
           lease: string | null
