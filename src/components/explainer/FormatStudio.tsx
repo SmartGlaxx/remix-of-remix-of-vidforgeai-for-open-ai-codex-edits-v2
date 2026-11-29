@@ -44,13 +44,13 @@ function ExportForm({owner,format}:{owner:string;format:Exclude<Format,"characte
   const [sending,setSending]=useState(false);
   const [file,setFile]=useState("");
   const pending=useRef({signature:"",id:""});
-  const table=supabase.from("explainer_exports" as never);
+  const table=supabase.from("explainer_exports");
   useEffect(()=>{
     let active=true;
     async function refresh(){
-      const response=await supabase.from("explainer_exports" as never).select("id,topic,state,progress,output_path,error,created_at").eq("owner_id",owner).eq("format",format).order("created_at",{ascending:false}).limit(25);
+      const response=await supabase.from("explainer_exports").select("id,topic,state,progress,output_path,error,created_at").eq("owner_id",owner).eq("format",format).order("created_at",{ascending:false}).limit(25);
       if(active)setLoading(false);
-      if(active && response.data)setJobs(response.data as Job[]);
+      if(active && response.data)setJobs(response.data);
       if(active && response.error)setError(response.error.message);
     }
     void refresh(); const timer=setInterval(refresh,5000);
@@ -65,7 +65,7 @@ function ExportForm({owner,format}:{owner:string;format:Exclude<Format,"characte
       const signature=JSON.stringify(input);
       if(signature!==pending.current.signature)pending.current={signature,id:crypto.randomUUID()};
       const id=pending.current.id;
-      const {error}=await table.insert({...input,id} as never);
+      const {error}=await table.insert({...input,id});
       if(error && error.code!=="23505")throw error;
       pending.current={signature:"",id:""};setTopic("");
       setJobs(old=>[{id,topic:input.topic,created_at:new Date().toISOString(),state:"queued",progress:"Queued",output_path:null,error:null},...old.filter(j=>j.id!==id)]);
