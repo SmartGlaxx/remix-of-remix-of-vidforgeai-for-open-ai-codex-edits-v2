@@ -1,5 +1,7 @@
 # Project rules
 
+- Keep explainer format unions in application code, not generated database types, so schema regeneration cannot break renderer imports.
+
 - Normalize character uploads and host references to PNG with the shared browser converter before storage; validate PNG signatures before masked decoding so JPEG/WebP inputs cannot reach the PNG-only decoder.
 
 - Every Studio shot needs both a start and an end frame (HTTPS only, enforced in the client and the shared studio-clip/contract.ts schema), because shots render independently between keyframes; chaining reuses a shot's end as the next start with no render wait. Primary is the default; StudioClipPanel auto-resubmits the identical 9-field payload (same seed) to backup only when primary fails or is unavailable, because backup has one worker. Shots hold multiple takes that are never overwritten; approving sets the active take used for stitching and re-anchors the next unapproved shot; started-but-failed jobs are kept as video-less takes so their cost is counted. Cost = worker execution seconds × one editable pool rate. Keep validation, QC and cost math in studioClipUtils so it is testable without GPU jobs.

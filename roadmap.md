@@ -1,5 +1,9 @@
 # Lower-cost Character Animation images
 
+# PR #38 live format support
+
+- [x] Applied the existing format migration to the live database; all seven values allowed. Four new-format inserts passed inside a rolled-back transaction; zero test jobs persisted. Owner-only SELECT/INSERT policies and the five input-column insert grants remain intact; no authenticated update/delete or anonymous read privileges. Eight format/renderer tests and preview build passed. Authenticated live submission and cross-owner denial were not re-exercised in this turn; Railway speed/scaling and completed MP4 verification remain Muse's work, not proven by this migration.
+
 - [x] Limit new cut drafts to three shots / two generated openings per 30 seconds, reuse the upload, and stop automatic image corrections while preserving identity checks and legacy drafts. Output-image estimate is $0.10 plus variable reference-image input charges, leaving room toward the owner's ~$0.20 target; not a cash cap.
 - [x] Test limits and restart reuse; deploy generate-script, character-film and character-film-worker. Signed-in Preview displays the new allowance; prepare-only submission intercepted before any provider request. No paid generation, no public publish. Actual OpenAI charges and a real economy render remain unmeasured pending owner generation.
 
