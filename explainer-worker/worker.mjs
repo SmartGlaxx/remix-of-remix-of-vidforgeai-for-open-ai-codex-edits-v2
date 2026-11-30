@@ -24,7 +24,17 @@ async function work(job,token){
   const invoke=(name,body)=>bridge({action:"invoke",id:job.id,token,name,body});
   const bucket={
     async download(path){const {url}=await bridge({action:"download_url",id:job.id,token,path});const r=await fetch(url);return r.ok?{data:r}:{error:new Error("Download HTTP "+r.status)};},
-    async upload(path,bytes,{contentType}){const {url}=await bridge({action:"upload_url",id:job.id,token,path});const r=await fetch(url,{method:"PUT",headers:{"Content-Type":contentType,"x-upsert":"true"},body:bytes});return r.ok?{}:{error:new Error("Upload HTTP "+r.status)};},
+    async upload(path, bytes, {contentType}) {
+      const {url} = await bridge({action:"upload_url", id:job.id, token, path});
+      const response = await fetch(url, {
+        method: "PUT",
+        headers: {"Content-Type": contentType, "x-upsert": "true"},
+        body: bytes,
+      });
+      if (response.ok) return {};
+      const detail = (await response.text()).replace(/([?&]token=)[^&\s"']+/gi, "$1[redacted]").trim();
+      return {error: new Error(`Upload HTTP ${response.status} (${path.split("/").pop()}): ${detail || response.statusText}`)};
+    },
   };
   const dir=await mkdtemp(join(tmpdir(),"explainer-"));
   const scenes=job.scenes;
