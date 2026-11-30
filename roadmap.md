@@ -1,5 +1,10 @@
 # Lower-cost Character Animation images
 
+# Saved export upload recovery
+
+- [x] Allow text/plain subtitles in film-media without changing privacy or existing media types; confirmed all three Banks scene MP4s exist with nonzero sizes, saved=true, and ready presenter jobs, with no pending operation.
+- [x] Requeued export 5cd7e59e-acb0-4b80-a98e-082b48226692 exactly once with saved scenes unchanged; worker completed with no pending operation or error. Confirmed final.mp4 (1,470,040 bytes, video/mp4) and subtitles.srt (423 bytes, text/plain) in storage; signed-in Your videos shows Ready with MP4/SRT download controls. No new generation submitted.
+
 # Presenter job repair
 
 - [x] Forward explicit server authorization for presenter and sibling bridge calls; expose sanitized downstream errors. Deployed explainer-bridge; 10 mocked regression tests pass and live unauthorized/expired-lease probes return 401/409. Both failed presenter exports remain in attention with expired leases; no claim, retry, job update, or paid render was started. Successful rendered presenter output remains unverified until an owner-authorized render.
