@@ -3,7 +3,8 @@
 import { createClient } from "npm:@supabase/supabase-js@2";
 import { z } from "npm:zod@3";
 
-const db = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, { auth: { persistSession: false } });
+const serviceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "";
+const db = createClient(Deno.env.get("SUPABASE_URL") ?? "", serviceKey, { auth: { persistSession: false } });
 const json = (b: unknown, status = 200) => new Response(JSON.stringify(b), { status, headers: { "Content-Type": "application/json" } });
 const id = z.string().uuid();
 const path = z.string().regex(/^[0-9a-f-]{36}\/[0-9a-f-]{36}\/((scene-\d{1,4}|final)\.mp4|subtitles\.srt)$/);
@@ -24,6 +25,26 @@ function safeEqual(a: string, b: string) {
   if (a.length !== b.length) return false;
   let r = 0; for (let i = 0; i < a.length; i++) r |= a.charCodeAt(i) ^ b.charCodeAt(i);
   return r === 0;
+}
+
+async function invokeInternal(name: string, body: Record<string, unknown>) {
+  const { data, error } = await db.functions.invoke(name, {
+    headers: { Authorization: `Bearer ${serviceKey}` }, body,
+  });
+  if (!error && !data?.error) return json(data);
+  // FunctionsHttpError stores the downstream JSON response in context.
+  let detail = data?.error;
+  if (!detail && error?.context instanceof Response) {
+    const response = await error.context.clone().json().catch(() => null);
+    detail = response?.error;
+  }
+  const message = typeof detail === "string" ? detail : error?.message ?? "Internal service unavailable";
+  // Never expose either server credential, even if a downstream error echoes it.
+  let safeMessage = message;
+  for (const secret of [serviceKey, Deno.env.get("EXPLAINER_WORKER_TOKEN")]) {
+    if (secret) safeMessage = safeMessage.split(secret).join("[redacted]");
+  }
+  return json({ error: safeMessage.slice(0, 500) }, 502);
 }
 
 Deno.serve(async (req) => {
@@ -53,12 +74,10 @@ Deno.serve(async (req) => {
     const scene=job.scenes?.[b.index];
     if(job.presenter_mode!=="animated_presenter" || !scene || scene.presenter_request!==b.request_id || !job.presenter_reference?.startsWith(job.owner_id+"/")) return json({error:"Invalid presenter request"},400);
     const body=b.job_id?{action:"status",id:b.job_id}:{action:"submit",model:"ltx",request_id:b.request_id,duration:10,image_path:job.presenter_reference,prompt:"The same presenter in a steady medium shot, making subtle conversational gestures. "+String(scene.line).slice(0,600)};
-    const {data,error}=await db.functions.invoke("character-animation",{body:{...body,owner_id:job.owner_id}});
-    return error||data?.error?json({error:"Presenter job unavailable"},502):json(data);
+    return invokeInternal("character-animation",{...body,owner_id:job.owner_id});
   }
   if (b.action === "invoke") {
-    const { data, error } = await db.functions.invoke(b.name, { body: b.body });
-    return error || data?.error ? json({ error: data?.error || error?.message }, 502) : json(data);
+    return invokeInternal(b.name, b.body);
   }
   if (!b.path.startsWith(`${job.owner_id}/${job.id}/`)) return json({ error: "Path outside job" }, 403);
   const bucket = db.storage.from("film-media");

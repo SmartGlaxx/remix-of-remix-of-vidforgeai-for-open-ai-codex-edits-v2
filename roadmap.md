@@ -1,5 +1,9 @@
 # Lower-cost Character Animation images
 
+# Presenter job repair
+
+- [x] Forward explicit server authorization for presenter and sibling bridge calls; expose sanitized downstream errors. Deployed explainer-bridge; 10 mocked regression tests pass and live unauthorized/expired-lease probes return 401/409. Both failed presenter exports remain in attention with expired leases; no claim, retry, job update, or paid render was started. Successful rendered presenter output remains unverified until an owner-authorized render.
+
 # Live Explainer caption schema repair
 
 - [x] Applied the existing caption, presenter, and voice migrations byte-for-byte; refreshed the API schema cache. Authenticated input-column grants exist; owner-only SELECT/INSERT RLS remains enabled and ownership/state/lease inserts remain denied. Fixed the bridge's undefined presenter lease-token schema and deployed it successfully.
