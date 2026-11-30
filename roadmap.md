@@ -1,5 +1,10 @@
 # Lower-cost Character Animation images
 
+# Live Explainer caption schema repair
+
+- [x] Applied the existing caption, presenter, and voice migrations byte-for-byte; refreshed the API schema cache. Authenticated input-column grants exist; owner-only SELECT/INSERT RLS remains enabled and ownership/state/lease inserts remain denied. Fixed the bridge's undefined presenter lease-token schema and deployed it successfully.
+- [x] Signed-in Animated Presenter selected; Your videos returned HTTP 200 before and after refresh and displayed both saved Paper Cutout jobs without errors. No generation requests made. Eight form tests and Preview build passed; no new export since the earlier completed job on November 29 at 02:56 UTC.
+
 # PR #38 live format support
 
 - [x] Applied the existing format migration to the live database; all seven values allowed. Four new-format inserts passed inside a rolled-back transaction; zero test jobs persisted. Owner-only SELECT/INSERT policies and the five input-column insert grants remain intact; no authenticated update/delete or anonymous read privileges. Eight format/renderer tests and preview build passed. Authenticated live submission and cross-owner denial were not re-exercised in this turn; Railway speed/scaling and completed MP4 verification remain Muse's work, not proven by this migration.

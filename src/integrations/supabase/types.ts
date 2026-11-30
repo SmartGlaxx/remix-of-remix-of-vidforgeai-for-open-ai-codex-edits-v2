@@ -228,6 +228,7 @@ export type Database = {
       }
       explainer_exports: {
         Row: {
+          caption_config: Json | null
           created_at: string
           error: string | null
           format: string
@@ -238,13 +239,17 @@ export type Database = {
           operation: string | null
           output_path: string | null
           owner_id: string
+          presenter_mode: string | null
+          presenter_reference: string | null
           progress: string
           scenes: Json
           seconds: number
           state: string
           topic: string
+          voice: string
         }
         Insert: {
+          caption_config?: Json | null
           created_at?: string
           error?: string | null
           format: string
@@ -255,13 +260,17 @@ export type Database = {
           operation?: string | null
           output_path?: string | null
           owner_id?: string
+          presenter_mode?: string | null
+          presenter_reference?: string | null
           progress?: string
           scenes?: Json
           seconds: number
           state?: string
           topic: string
+          voice?: string
         }
         Update: {
+          caption_config?: Json | null
           created_at?: string
           error?: string | null
           format?: string
@@ -272,11 +281,14 @@ export type Database = {
           operation?: string | null
           output_path?: string | null
           owner_id?: string
+          presenter_mode?: string | null
+          presenter_reference?: string | null
           progress?: string
           scenes?: Json
           seconds?: number
           state?: string
           topic?: string
+          voice?: string
         }
         Relationships: []
       }
@@ -292,6 +304,7 @@ export type Database = {
       claim_explainer_export: {
         Args: { token: string }
         Returns: {
+          caption_config: Json | null
           created_at: string
           error: string | null
           format: string
@@ -302,11 +315,14 @@ export type Database = {
           operation: string | null
           output_path: string | null
           owner_id: string
+          presenter_mode: string | null
+          presenter_reference: string | null
           progress: string
           scenes: Json
           seconds: number
           state: string
           topic: string
+          voice: string
         }[]
         SetofOptions: {
           from: "*"

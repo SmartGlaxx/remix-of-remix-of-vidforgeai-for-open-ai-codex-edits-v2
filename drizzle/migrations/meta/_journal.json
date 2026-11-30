@@ -64,6 +64,34 @@
       "when": 1795917320934,
       "tag": "0008_explainer_formats",
       "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1796000837298,
+      "tag": "0009_explainer_caption_config",
+      "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1796000853316,
+      "tag": "0010_explainer_presenter",
+      "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1796000874887,
+      "tag": "0011_explainer_voice",
+      "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "7",
+      "when": 1796000893448,
+      "tag": "0012_refresh_explainer_api_schema",
+      "breakpoints": true
     }
   ]
 }

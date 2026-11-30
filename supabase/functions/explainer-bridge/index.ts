@@ -8,7 +8,7 @@ const json = (b: unknown, status = 200) => new Response(JSON.stringify(b), { sta
 const id = z.string().uuid();
 const path = z.string().regex(/^[0-9a-f-]{36}\/[0-9a-f-]{36}\/((scene-\d{1,4}|final)\.mp4|subtitles\.srt)$/);
 const Body = z.discriminatedUnion("action", [
-  z.object({ action:z.literal("presenter"),id,token,index:z.number().int().min(0).max(179),request_id:id,job_id:id.optional() }),
+  z.object({ action:z.literal("presenter"),id,token:id,index:z.number().int().min(0).max(179),request_id:id,job_id:id.optional() }),
   z.object({ action: z.literal("claim"), token: id }),
   z.object({ action: z.literal("save"), id, token: id, patch: z.object({
     scenes: z.array(z.any()).max(400).optional(), progress: z.string().max(200).optional(),
@@ -16,7 +16,8 @@ const Body = z.discriminatedUnion("action", [
     error: z.string().max(500).optional(), output_path: path.optional(),
   }).strict() }),
   z.object({ action: z.literal("invoke"), id, token: id, name: z.enum(["generate-script", "generate-visual", "generate-speech"]), body: z.record(z.any()) }),
-  z.object({ action: z.enum(["upload_url", "download_url"]), id, token: id, path }),
+  z.object({ action: z.literal("upload_url"), id, token: id, path }),
+  z.object({ action: z.literal("download_url"), id, token: id, path }),
 ]);
 
 function safeEqual(a: string, b: string) {
