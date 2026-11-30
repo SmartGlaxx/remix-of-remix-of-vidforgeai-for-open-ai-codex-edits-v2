@@ -228,13 +228,9 @@ export type Database = {
       }
       explainer_exports: {
         Row: {
-          voice: string
-          caption_config: Json | null
           created_at: string
           error: string | null
           format: string
-          presenter_reference: string | null
-          presenter_mode: string | null
           host: string
           id: string
           lease: string | null
@@ -249,13 +245,9 @@ export type Database = {
           topic: string
         }
         Insert: {
-          voice?: string
-          caption_config?: Json | null
           created_at?: string
           error?: string | null
           format: string
-          presenter_reference?: string | null
-          presenter_mode?: string | null
           host: string
           id: string
           lease?: string | null
@@ -270,13 +262,9 @@ export type Database = {
           topic: string
         }
         Update: {
-          voice?: string
-          caption_config?: Json | null
           created_at?: string
           error?: string | null
           format?: string
-          presenter_reference?: string | null
-          presenter_mode?: string | null
           host?: string
           id?: string
           lease?: string | null
