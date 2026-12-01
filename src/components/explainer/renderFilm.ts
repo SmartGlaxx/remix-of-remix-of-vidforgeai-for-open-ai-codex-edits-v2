@@ -1,11 +1,13 @@
 import { drawCaption, defaultCaptions, type CaptionConfig } from "./captions";
-import { drawChart, type Chart } from "./drawChart";
+import { drawChart, drawOperations, type DataOperation, type DataBeat, type Chart } from "./drawChart";
 import { boardStrokes, drawBoard, drawComic, type StoryFormat } from "./sceneStyles";
 export interface FilmScene {
   line: string;
   prompt: string;
   label: string;
   chart?: Chart;
+  dataBeat?: DataBeat;
+  priorOperations?: DataOperation[];
   diagram?: {kind: "flow" | "comparison" | "sequence"; labels: string[]};
   image?: string;
   endImage?: string;
@@ -71,6 +73,18 @@ export async function renderFilm(scenes: FilmScene[], progress: (seconds: number
       const chart = scenes[i].chart;
       if (format === "data" && chart) {
         const line = scenes[i].line;
+        const beat = scenes[i].dataBeat;
+        if (beat) {
+          let history = scenes[i].priorOperations ?? [];
+          if (!scenes[i].priorOperations) for (const previous of scenes.slice(0,i)) {
+            const b = previous.dataBeat;
+            history = b ? [...(b.carry_forward ? history : []), ...b.operations] : [];
+          }
+          const lead = line.slice(0,Math.max(0,line.indexOf(beat.cue_phrase))).trim();
+          const start = lead ? lead.split(/\s+/).length / line.trim().split(/\s+/).length : 0;
+          drawOperations(pen, beat.carry_forward ? history : [], beat.operations, Math.min(1,Math.max(0,(p-start)*4)), chart.unit ?? "");
+          return;
+        }
         const prefix = line.slice(0, Math.max(0, line.indexOf(chart.cue_phrase))).trim();
         const cue = (prefix ? prefix.split(/\s+/).length : 0) / line.trim().split(/\s+/).length;
         drawChart(pen, chart, Math.max(0, (p-cue)/(1-cue)));
