@@ -11,5 +11,5 @@ COPY --from=bundle /bundle.js .
 COPY src/components/explainer/whiteboardArt.mjs /src/components/explainer/whiteboardArt.mjs
 COPY src/components/explainer/dataPresentation.mjs /src/components/explainer/dataPresentation.mjs
 COPY src/components/explainer/formatArt.mjs /src/components/explainer/formatArt.mjs
-COPY explainer-worker/worker.mjs explainer-worker/sceneAssets.mjs ./
+COPY explainer-worker/worker.mjs explainer-worker/sceneAssets.mjs explainer-worker/planContext.mjs explainer-worker/exportQuality.mjs ./
 CMD ["node","worker.mjs"]

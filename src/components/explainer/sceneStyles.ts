@@ -88,7 +88,7 @@ export function drawBoard(ctx: CanvasRenderingContext2D, image: HTMLImageElement
   ctx.restore();
 }
 
-export function drawComic(ctx:CanvasRenderingContext2D, first:HTMLImageElement, last:HTMLImageElement, p:number, line:string){
+export function drawComic(ctx:CanvasRenderingContext2D, first:HTMLImageElement, last:HTMLImageElement, p:number, line:string,treatment?:string){
   ctx.fillStyle="#131318";ctx.fillRect(0,0,1280,720);
   function panel(image:HTMLImageElement,x:number,w:number,zoom:number){
     ctx.save();ctx.beginPath();ctx.rect(x,12,w,696);ctx.clip();
@@ -96,6 +96,8 @@ export function drawComic(ctx:CanvasRenderingContext2D, first:HTMLImageElement, 
     ctx.drawImage(image,x+(w-image.width*scale)/2,12+(696-image.height*scale)/2,image.width*scale,image.height*scale);
     ctx.restore();
   }
-  panel(first,12,612,1+p*.05);
-  ctx.save();ctx.globalAlpha=Math.min(1,Math.max(0,(p-.22)*5));panel(last,636,632,1.06-p*.05);ctx.restore();
+  const split=treatment==="reaction"?460:treatment==="discovery"?750:624;
+  const reveal=treatment==="reaction"?.5:treatment==="discovery"?.68:.22;
+  panel(first,12,split-12,1+p*.05);
+  ctx.save();ctx.globalAlpha=Math.min(1,Math.max(0,(p-reveal)*5));panel(last,split+12,1256-split,1.06-p*.05);ctx.restore();
 }

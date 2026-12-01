@@ -1,3 +1,5 @@
+import { inspectExport } from "./exportQuality.mjs";
+import { planContext } from "./planContext.mjs";
 import { choosePresentation } from "../src/components/explainer/dataPresentation.mjs";
 import { prepareSceneAssets } from "./sceneAssets.mjs";
 import { formatArt } from "../src/components/explainer/formatArt.mjs";
@@ -57,11 +59,14 @@ async function work(job,token){
     if(job.operation)throw new Error("Interrupted during "+job.operation+". Check provider history before retrying.");
     const count=job.format==="data" && job.seconds===30 ? 4 : Math.ceil(job.seconds/10);
     while(scenes.length<count){
-      const brief=job.topic+". Part "+(Math.floor(scenes.length/6)+1)+" of "+Math.ceil(count/6)+". Prior takeaways: "+scenes.map(s=>s.label).join(", ").slice(-2800);
-      const sceneCount=job.format==="data" ? Math.min(6,count-scenes.length) : 6;
-      const plan=await operation("Planning scenes",()=>invoke("generate-script",{explainerBrief:brief,format:job.format,sceneCount}));
-      if(!Array.isArray(plan.scenes)||plan.scenes.length!==sceneCount||plan.scenes.some(s=>!s.line||!s.prompt||!s.label))throw new Error("Incomplete scene plan");
-      scenes.push(...plan.scenes.slice(0,count-scenes.length));
+      const sceneCount=Math.min(6,count-scenes.length);
+      const context=planContext(scenes,count,job.seconds);
+      const plan=await operation("Planning scenes",()=>invoke("generate-script",{
+        explainerBrief:job.topic,format:job.format,sceneCount,productionContext:context,
+      }));
+      if(!Array.isArray(plan.scenes)||plan.scenes.length!==sceneCount||plan.scenes.some(s=>(!s.line && s.direction?.sound!=="silence")||!s.prompt||!s.label))throw new Error("Incomplete scene plan");
+      if(!context.production && plan.production)plan.scenes[0].production=plan.production;
+      scenes.push(...plan.scenes);
       await save({scenes,operation:null});
     }
     await prepareSceneAssets({
@@ -72,7 +77,7 @@ async function work(job,token){
           (secondPanel ? scene.endPrompt || scene.prompt : scene.prompt)).slice(0, 2500),
       }),
       speech: scene => invoke("generate-speech", {
-        text: scene.line, voice: job.voice || "af_heart", job_id: scene.job_id, endpoint_id: scene.endpoint_id,
+        text: scene.line, voice: scene.direction?.voice || job.voice || "af_heart", job_id: scene.job_id, endpoint_id: scene.endpoint_id,
       }),
     });
     browser=await chromium.launch({args:["--autoplay-policy=no-user-gesture-required","--disable-dev-shm-usage","--no-sandbox"]});
@@ -103,7 +108,7 @@ async function work(job,token){
         }
         await save({scenes,operation:null});
       }
-      if(job.presenter_mode==="animated_presenter" && !s.presenter_url){
+      if(s.direction?.sound!=="silence" && job.presenter_mode==="animated_presenter" && !s.presenter_url){
         if(!s.presenter_request){s.presenter_request=crypto.randomUUID();await save({scenes});}
         for(;;){
           const result=await bridge({action:"presenter",id:job.id,token,index:i,request_id:s.presenter_request,job_id:s.presenter_id});
@@ -148,13 +153,16 @@ async function work(job,token){
       const cues=scenes.map((scene,i)=>{
         const duration=Number(execFileSync("ffprobe",["-v","error","-show_entries","format=duration","-of","csv=p=0",join(dir,i+".mp4")]));
         const start=elapsed; elapsed+=duration;
+        if(!scene.line.trim())return null;
         return [i+1,stamp(start)+" --> "+stamp(elapsed),scene.line].join("\n");
-      });
-      const {error}=await bucket.upload(job.owner_id+"/"+job.id+"/subtitles.srt",Buffer.from(cues.join("\n\n")+"\n"),{contentType:"text/plain"});
+      }).filter(Boolean);
+      const {error}=await bucket.upload(job.owner_id+"/"+job.id+"/subtitles.srt",Buffer.from(cues.length ? cues.join("\n\n")+"\n" : ""),{contentType:"text/plain"});
       if(error)throw error;
     }
     const out=join(dir,"final.mp4");
     execFileSync("ffmpeg",["-loglevel","error","-y","-f","concat","-safe","1","-i",join(dir,"clips"),"-c","copy","-movflags","+faststart",out]);
+    const metadata=JSON.parse(execFileSync("ffprobe",["-v","error","-show_format","-show_streams","-of","json",out],{encoding:"utf8"}));
+    inspectExport(metadata);
     const path=job.owner_id+"/"+job.id+"/final.mp4";
     const {error}=await bucket.upload(path,await readFile(out),{contentType:"video/mp4",upsert:true});if(error)throw error;
     await save({state:"done",progress:"Ready",output_path:path});

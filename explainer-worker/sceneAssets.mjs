@@ -49,7 +49,7 @@ export async function prepareSceneAssets({ scenes, data = false, comic, image, s
   // Keep separate receipts for narration on either side of a visual cue. The
   // decoder measures the prefix duration, so no word-rate estimate is needed.
   function voices(scene, number) {
-    if (scene.audio || scene.saved) return [];
+    if (scene.direction?.sound==="silence" || scene.audio || scene.saved) return [];
     const phrase = scene.dataBeat?.cue_phrase;
     const split = data && phrase ? scene.line.indexOf(phrase) : -1;
     if (split > 0 && scene.line.slice(0,split).trim() && !scene.job_id) {

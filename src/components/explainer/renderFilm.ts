@@ -1,8 +1,11 @@
+import type { BeatDirection } from "../../../supabase/functions/_shared/explainerDirection";
+import { paintDirected, revealOrder } from "./directedScene";
 import { dataCueSeconds } from "./dataCue";
 import { drawCaption, defaultCaptions, type CaptionConfig } from "./captions";
 import { drawChart, drawOperations, type DataOperation, type DataBeat, type Chart } from "./drawChart";
 import { boardStrokes, drawBoard, drawComic, type StoryFormat } from "./sceneStyles";
 export interface FilmScene {
+  direction?: BeatDirection;
   line: string;
   prompt: string;
   label: string;
@@ -51,7 +54,7 @@ export async function renderFilm(scenes: FilmScene[], progress: (seconds: number
       }
       const [image, chunks] = await Promise.all([
         format === "data" && scene.chart && scene.presentation?.family!=="illustration" ? null : loadImage(scene.image!),
-        Promise.all((scene.voiceParts?.map(part=>part.audio) ?? [scene.audio!]).map(decode)),
+        scene.direction?.sound==="silence" ? Promise.resolve([ctx.createBuffer(1,Math.max(1,Math.round(ctx.sampleRate*scene.direction.seconds)),ctx.sampleRate)]) : Promise.all((scene.voiceParts?.map(part=>part.audio) ?? [scene.audio!]).map(decode)),
       ]);
       const beat = scene.dataBeat;
       const pause = Math.min(3,Math.max(0,beat?.pause_seconds || 0));
@@ -69,7 +72,7 @@ export async function renderFilm(scenes: FilmScene[], progress: (seconds: number
       const last = scene.endImage ? await loadImage(scene.endImage) : image;
       const cueSeconds = chunks.length>1 ? chunks[0].duration :
         beat && scene.srt ? dataCueSeconds(scene.srt,beat.cue_phrase) : undefined;
-      return {image, audio, last, cueSeconds, strokes: format === "whiteboard" && image ? boardStrokes(image) : []};
+      return {image, audio, last, cueSeconds, strokes: format === "whiteboard" && image ? revealOrder(boardStrokes(image),scene.direction) : []};
     }));
     signal.throwIfAborted();
     const total = assets.reduce((sum, asset) => sum + asset.audio.duration, 0);
@@ -88,7 +91,7 @@ export async function renderFilm(scenes: FilmScene[], progress: (seconds: number
     }
     if(onSubtitles && captionConfig.enabled){
       const stamp=(seconds:number)=>new Date(Math.round(seconds*1000)).toISOString().slice(11,23).replace(".",",");
-      onSubtitles(scenes.map((scene,i)=>[i+1,stamp(starts[i])+" --> "+stamp(starts[i]+assets[i].audio.duration),scene.line].join("\n")).join("\n\n")+"\n");
+      onSubtitles(scenes.flatMap((scene,i)=>scene.line ? [[i+1,stamp(starts[i])+" --> "+stamp(starts[i]+assets[i].audio.duration),scene.line].join("\n")] : []).join("\n\n")+"\n");
     }
     function paintScene(t: number) {
       let i = starts.length - 1;
@@ -131,7 +134,16 @@ export async function renderFilm(scenes: FilmScene[], progress: (seconds: number
       }
       if (!image) return;
       if(format === "whiteboard"){ drawBoard(pen, image, assets[i].strokes, p); return; }
-      if(format === "comic"){ drawComic(pen,image,assets[i].last ?? image,p,scenes[i].line); return; }
+      if(format === "comic"){ drawComic(pen,image,assets[i].last ?? image,p,scenes[i].line,scenes[i].direction?.treatment); return; }
+      const direction=scenes[i].direction;
+      if(direction){
+        paintDirected(pen,image,direction,p);
+        if(scenes[i].endImage && assets[i].last && p>.72){
+          pen.save();pen.globalAlpha=Math.min(1,(p-.72)/.2);
+          paintDirected(pen,assets[i].last!,direction,p);pen.restore();
+        }
+        return;
+      }
       const scale = Math.max(1280 / image.width, 720 / image.height) * 1.08;
       const w = image.width * scale, h = image.height * scale;
       pen.drawImage(image, (1280-w)*(.35+.3*(i%2 ? 1-p : p)), (720-h)/2, w, h);
@@ -149,7 +161,7 @@ export async function renderFilm(scenes: FilmScene[], progress: (seconds: number
       paintScene(t);
       if(captionConfig?.enabled && captionConfig.burnIn){
         let i=starts.length-1;while(i>0 && starts[i]>t)i--;
-        drawCaption(pen,scenes[i].line,(t-starts[i])/assets[i].audio.duration,captionConfig);
+        if(scenes[i].line)drawCaption(pen,scenes[i].line,(t-starts[i])/assets[i].audio.duration,captionConfig);
       }
     }
     draw(0);
