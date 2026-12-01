@@ -27,3 +27,13 @@ import {dataStructure} from "../../supabase/functions/_shared/dataStructure";
 it("directs the budget planner to use categories and deltas",()=>{
   expect(dataStructure("Compare a $3,000 monthly budget between renting and buying")).toContain("paired expenses and signed deltas");
 });
+
+import {finishDataScenes} from "../../supabase/functions/_shared/dataStructure";
+it("renders the budget response as a category comparison with a computed expense delta",()=>{
+  const budget={line:"Compare the monthly housing costs.",chart:{type:"bar" as const,
+    unit:"$",series:[{label:"Rent",value:1500},{label:"Buy",value:1800}]},
+    dataBeat:{cue_phrase:"Compare",operations:[{kind:"split_growth"}]}};
+  expect(finishDataScenes("Compare a $3,000 monthly budget between renting and buying",[budget])).toBe(true);
+  expect(budget.chart).toMatchObject({type:"comparison",highlight_metric:"Buy Δ +$300"});
+  expect(budget).not.toHaveProperty("dataBeat");
+});

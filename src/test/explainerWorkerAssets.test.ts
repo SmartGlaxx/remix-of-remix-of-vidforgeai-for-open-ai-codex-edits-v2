@@ -91,3 +91,17 @@ describe("explainer worker asset preparation", () => {
     expect(restarted.speech).not.toHaveBeenCalled();
   });
 });
+
+it("reuses the saved prefix while polling the remaining phrase of a split narration",async()=>{
+  const scene={line:"The principal earned ten. Interest earned one.", image:"saved",
+    dataBeat:{cue_phrase:"Interest earned one."},voiceParts:[
+      {line:"The principal earned ten.",audio:"first.wav"},
+      {line:"Interest earned one.",job_id:"existing"}]};
+  const job=setup([scene]);
+  await prepareSceneAssets({...job,data:true});
+  expect(job.operations).toEqual([]);
+  expect(job.speech).toHaveBeenCalledTimes(1);
+  expect(job.speech).toHaveBeenCalledWith(expect.objectContaining({job_id:"existing"}));
+  expect(job.stored()[0]).toMatchObject({audio:"first.wav",voiceParts:[
+    {audio:"first.wav"},{audio:"Interest earned one.-voice"}]});
+});
