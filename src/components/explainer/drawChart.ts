@@ -50,3 +50,50 @@ export function drawChart(ctx: CanvasRenderingContext2D, chart: Chart, progress:
   for(const pt of points){ctx.beginPath();ctx.arc(pt.x,pt.y,5,0,2*Math.PI);ctx.fill();}
   ctx.restore();
 }
+
+type Datum = {label:string; value:number};
+export type DataOperation =
+  | {kind:"comparison"; left:Datum; right:Datum; delta_highlight?:string}
+  | ({kind:"anchor_block"; id:string; color?:string} & Datum)
+  | ({kind:"attach_block"; id:string; to_id:string; total_label:string} & Datum)
+  | {kind:"split_growth"; parent_id:string; primary_growth:Datum; secondary_growth:Datum & {spotlight:boolean}}
+  | {kind:"resolution"; total:number; highlighted_callout:string};
+export interface DataBeat {
+  carry_forward:boolean; cue_phrase:string; operations:DataOperation[];
+  purpose:string; before:string; during:string; after:string; pause_seconds:number;
+}
+
+export function drawOperations(ctx:CanvasRenderingContext2D, history:DataOperation[], current:DataOperation[], progress:number, unit:string) {
+  const positions = new Map<string,number>();
+  const fmt = (n:number) => ["$","£","€"].includes(unit) ? unit+n : n+unit;
+  ctx.save();
+  ctx.fillStyle="#0b1928"; ctx.fillRect(0,0,1280,720);
+  const label=(value:string,x:number,y:number,size=32)=>{
+    ctx.fillStyle="#fff"; ctx.font="bold "+size+"px sans-serif"; ctx.fillText(value,x,y,500);
+  };
+  function paint(op:DataOperation,t:number) {
+    if(op.kind==="comparison"){
+      [op.left,op.right].forEach((side,i)=>{label(side.label,80+610*i,82);label(fmt(side.value),80+610*i,155,60)});
+      if(op.delta_highlight) label(op.delta_highlight,690,203,26);
+    } else if(op.kind==="anchor_block" || op.kind==="attach_block"){
+      const x=op.kind==="anchor_block"?80:(positions.get(op.to_id)??80)+425;
+      positions.set(op.id,x);
+      ctx.fillStyle=op.kind==="anchor_block"?(op.color||"#21587b"):"#28775e";
+      ctx.fillRect(x,310,405*t,98);
+      if(t>.5){label(op.label+" "+fmt(op.value),x+12,369);if(op.kind==="attach_block")label(op.total_label,x,292)}
+    } else if(op.kind==="split_growth"){
+      const parent=positions.get(op.parent_id)??505;
+      const anchor=positions.values().next().value??80;
+      [op.primary_growth,op.secondary_growth].forEach((part,i)=>{
+        const x=i?parent:anchor, y=405+88*t;
+        ctx.fillStyle=i&&op.secondary_growth.spotlight?"#ffd16d":"#68bde3";
+        ctx.fillRect(x,y,i?32:88,32);
+        if(t>.35)label(part.label+" "+fmt(part.value),x,y+72,28);
+        if(i&&t>.7){ctx.strokeStyle="#ffd16d";ctx.strokeRect(x-5,y-5,42,42)}
+      });
+    } else {label(fmt(op.total),930,345,58);label(op.highlighted_callout,930,405,27)}
+  }
+  history.forEach(op=>paint(op,1));
+  current.forEach((op,i)=>{const t=Math.min(1,Math.max(0,progress*current.length-i));if(t>0)paint(op,t*t*(3-2*t))});
+  ctx.restore();
+}
