@@ -95,7 +95,10 @@ async function work(job,token){
         const bytes=await page.evaluate(async ({scene,format,length,captions})=>{
           const blob=await Studio.renderFilm([scene],()=>{},new AbortController().signal,format,length,captions);
           return await new Promise(resolve=>{const reader=new FileReader();reader.onload=()=>resolve(String(reader.result).slice(String(reader.result).indexOf(";base64,")+8));reader.readAsDataURL(blob);});
-        },{scene:s,format:job.format,captions:job.caption_config,length:job.seconds/count});
+        },{scene:s.dataBeat ? {...s,priorOperations:scenes.slice(0,i).reduce((history,previous)=>{
+          const beat=previous.dataBeat;
+          return beat ? [...(beat.carry_forward ? history : []),...beat.operations] : [];
+        },[])} : s,format:job.format,captions:job.caption_config,length:job.seconds/count});
         const recording=join(dir,"recording");await writeFile(recording,Buffer.from(bytes,"base64"));
         const presenterArgs=[];
         if(s.presenter_url){
