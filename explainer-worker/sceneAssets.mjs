@@ -46,12 +46,28 @@ export async function prepareSceneAssets({ scenes, data = false, comic, image, s
       },
     };
   }
+  // Keep separate receipts for narration on either side of a visual cue. The
+  // decoder measures the prefix duration, so no word-rate estimate is needed.
+  function voices(scene, number) {
+    if (scene.audio || scene.saved) return [];
+    const phrase = scene.dataBeat?.cue_phrase;
+    const split = data && phrase ? scene.line.indexOf(phrase) : -1;
+    if (split > 0 && scene.line.slice(0,split).trim() && !scene.job_id) {
+      scene.voiceParts ??= [
+        {line:scene.line.slice(0,split).trim()},
+        {line:scene.line.slice(split).trim()},
+      ];
+    }
+    if (!scene.voiceParts) return [speechTask(scene, number)];
+    return scene.voiceParts.flatMap((part,i) =>
+      part.audio ? [] : [speechTask(part, number + "." + (i+1))]);
+  }
   for (const [index, scene] of scenes.entries()) {
     if (scene.saved) continue;
     const number = index + 1;
     scene.image ??= scene.image_url;
     if (!scene.image && !(data && scene.chart?.series?.length)) tasks.push(imageTask(scene, number, false));
-    if (!scene.audio) tasks.push(speechTask(scene, number));
+    tasks.push(...voices(scene, number));
     if (comic && !scene.endImage) tasks.push(imageTask(scene, number, true));
   }
   async function run(tasks) {
@@ -62,8 +78,15 @@ export async function prepareSceneAssets({ scenes, data = false, comic, image, s
   }
   await run(tasks);
   for (;;) {
-    const polls = scenes.flatMap((scene, i) => scene.saved || scene.audio ? [] : [speechTask(scene, i + 1)]);
-    if (!polls.length) return;
+    const polls = scenes.flatMap((scene, i) => voices(scene, i + 1));
+    if (!polls.length) {
+      // The renderer consumes each part. audio remains the first URL for
+      // compatibility with asset checks on resumed jobs.
+      const completed = scenes.filter(scene => !scene.audio && scene.voiceParts?.every(part=>part.audio));
+      for (const scene of completed) scene.audio = scene.voiceParts[0].audio;
+      if (completed.length) await save({scenes, operation:null});
+      return;
+    }
     await wait(3000);
     await run(polls);
   }

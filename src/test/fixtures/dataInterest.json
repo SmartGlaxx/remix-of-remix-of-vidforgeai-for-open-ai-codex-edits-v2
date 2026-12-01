@@ -1,0 +1,6 @@
+[
+ {"start":0,"end":6,"speech":["Same deposit. Same rate. Why did year two earn one dollar more?"],"operations":[{"kind":"comparison","left":{"label":"Year one earned","value":10},"right":{"label":"Year two earned","value":11},"delta_highlight":"One extra dollar. Why?"}]},
+ {"start":6,"end":14,"speech":["Start with one hundred dollars. At ten percent, year one adds ten dollars. The balance is one hundred ten."],"operations":[{"kind":"anchor_block","id":"principal","label":"Principal","value":100},{"kind":"attach_block","to_id":"principal","id":"interest","label":"Year one interest","value":10,"total_label":"Balance  $110"}]},
+ {"start":14,"end":24,"speech":["In year two the principal earns ten again. Watch the smaller block.","The interest itself earned a dollar."],"operations":[{"kind":"split_growth","parent_id":"interest","primary_growth":{"label":"On principal","value":10},"secondary_growth":{"label":"On interest","value":1,"spotlight":true}}]},
+ {"start":24,"end":30,"speech":["That brings the balance to one hundred twenty one dollars. The extra dollar is interest on interest."],"operations":[{"kind":"resolution","total":121,"highlighted_callout":"Interest on interest"}]}
+]

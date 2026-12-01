@@ -26,14 +26,18 @@ async function work(job,token){
     async download(path){const {url}=await bridge({action:"download_url",id:job.id,token,path});const r=await fetch(url);return r.ok?{data:r}:{error:new Error("Download HTTP "+r.status)};},
     async upload(path, bytes, {contentType}) {
       const {url} = await bridge({action:"upload_url", id:job.id, token, path});
+      for(let attempt=0;attempt<3;attempt++){
       const response = await fetch(url, {
         method: "PUT",
         headers: {"Content-Type": contentType, "x-upsert": "true"},
         body: bytes,
-      });
+      }).catch(error=>{if(attempt===2)throw error;return null;});
+      if(!response || (attempt<2 && (response.status===429 || response.status>=500))){await response?.body?.cancel();await wait(1000*2**attempt);continue;}
       if (response.ok) return {};
       const detail = (await response.text()).replace(/([?&]token=)[^&\s"']+/gi, "$1[redacted]").trim();
       return {error: new Error(`Upload HTTP ${response.status} (${path.split("/").pop()}): ${detail || response.statusText}`)};
+      }
+      throw new Error("Upload retries exhausted");
     },
   };
   const dir=await mkdtemp(join(tmpdir(),"explainer-"));
@@ -50,11 +54,12 @@ async function work(job,token){
   let browser;
   try{
     if(job.operation)throw new Error("Interrupted during "+job.operation+". Check provider history before retrying.");
-    const count=Math.ceil(job.seconds/10);
+    const count=job.format==="data" && job.seconds===30 ? 4 : Math.ceil(job.seconds/10);
     while(scenes.length<count){
       const brief=job.topic+". Part "+(Math.floor(scenes.length/6)+1)+" of "+Math.ceil(count/6)+". Prior takeaways: "+scenes.map(s=>s.label).join(", ").slice(-2800);
-      const plan=await operation("Planning scenes",()=>invoke("generate-script",{explainerBrief:brief,format:job.format}));
-      if(!Array.isArray(plan.scenes)||plan.scenes.length!==6||plan.scenes.some(s=>!s.line||!s.prompt||!s.label))throw new Error("Incomplete scene plan");
+      const sceneCount=job.format==="data" ? Math.min(6,count-scenes.length) : 6;
+      const plan=await operation("Planning scenes",()=>invoke("generate-script",{explainerBrief:brief,format:job.format,sceneCount}));
+      if(!Array.isArray(plan.scenes)||plan.scenes.length!==sceneCount||plan.scenes.some(s=>!s.line||!s.prompt||!s.label))throw new Error("Incomplete scene plan");
       scenes.push(...plan.scenes.slice(0,count-scenes.length));
       await save({scenes,operation:null});
     }
@@ -95,7 +100,10 @@ async function work(job,token){
         const bytes=await page.evaluate(async ({scene,format,length,captions})=>{
           const blob=await Studio.renderFilm([scene],()=>{},new AbortController().signal,format,length,captions);
           return await new Promise(resolve=>{const reader=new FileReader();reader.onload=()=>resolve(String(reader.result).slice(String(reader.result).indexOf(";base64,")+8));reader.readAsDataURL(blob);});
-        },{scene:s,format:job.format,captions:job.caption_config,length:job.seconds/count});
+        },{scene:s.dataBeat ? {...s,priorOperations:scenes.slice(0,i).reduce((history,previous)=>{
+          const beat=previous.dataBeat;
+          return beat ? [...(beat.carry_forward ? history : []),...beat.operations] : [];
+        },[])} : s,format:job.format,captions:job.caption_config,length:job.seconds/count});
         const recording=join(dir,"recording");await writeFile(recording,Buffer.from(bytes,"base64"));
         const presenterArgs=[];
         if(s.presenter_url){
@@ -129,7 +137,17 @@ async function work(job,token){
     const path=job.owner_id+"/"+job.id+"/final.mp4";
     const {error}=await bucket.upload(path,await readFile(out),{contentType:"video/mp4",upsert:true});if(error)throw error;
     await save({state:"done",progress:"Ready",output_path:path});
-  }catch(e){await save({state:"attention",error:String(e.message).slice(0,450)});}
+    await bridge({action:"cleanup",id:job.id,token}).catch(()=>console.warn("Temporary clip cleanup deferred"));
+  }catch(e){
+    const detail=String(e.message).slice(0,450);
+    // Only replay assembly from fully saved clips; never replay a paid operation.
+    const attempt=job.assembly_retries??0;
+    if(attempt<2 && scenes.length && scenes.every(scene=>scene.saved) && !job.operation && /Upload HTTP (408|429|5\d\d)|fetch failed|network/i.test(detail)){
+      await save({assembly_retries:attempt+1,state:"running",progress:"Retrying delivery after lease expiry"});
+    }else{
+      await save({state:"attention",error:detail});
+    }
+  }
   finally{await browser?.close();await rm(dir,{recursive:true,force:true});}
 }
 while(true){

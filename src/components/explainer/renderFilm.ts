@@ -1,11 +1,16 @@
+import { dataCueSeconds } from "./dataCue";
 import { drawCaption, defaultCaptions, type CaptionConfig } from "./captions";
-import { drawChart, type Chart } from "./drawChart";
+import { drawChart, drawOperations, type DataOperation, type DataBeat, type Chart } from "./drawChart";
 import { boardStrokes, drawBoard, drawComic, type StoryFormat } from "./sceneStyles";
 export interface FilmScene {
   line: string;
   prompt: string;
   label: string;
   chart?: Chart;
+  dataBeat?: DataBeat;
+  srt?: string;
+  voiceParts?: {line:string; audio:string}[];
+  priorOperations?: DataOperation[];
   diagram?: {kind: "flow" | "comparison" | "sequence"; labels: string[]};
   image?: string;
   endImage?: string;
@@ -38,11 +43,32 @@ export async function renderFilm(scenes: FilmScene[], progress: (seconds: number
   try {
     await ctx.resume();
     const assets = await Promise.all(scenes.map(async scene => {
-      const [image, response] = await Promise.all([format === "data" && scene.chart ? null : loadImage(scene.image!), fetch(scene.audio!, {signal})]);
-      if (!response.ok) throw new Error("Could not load the saved narration.");
-      const audio = await ctx.decodeAudioData(await response.arrayBuffer());
+      async function decode(url:string) {
+        const response = await fetch(url,{signal});
+        if (!response.ok) throw new Error("Could not load the saved narration.");
+        return ctx.decodeAudioData(await response.arrayBuffer());
+      }
+      const [image, chunks] = await Promise.all([
+        format === "data" && scene.chart ? null : loadImage(scene.image!),
+        Promise.all((scene.voiceParts?.map(part=>part.audio) ?? [scene.audio!]).map(decode)),
+      ]);
+      const beat = scene.dataBeat;
+      const pause = Math.min(3,Math.max(0,beat?.pause_seconds || 0));
+      let audio = chunks[0];
+      if(chunks.length>1 || pause){
+        const frames=chunks.reduce((n,part)=>n+part.length,0)+Math.round(ctx.sampleRate*pause);
+        audio=ctx.createBuffer(Math.max(...chunks.map(part=>part.numberOfChannels)),frames,ctx.sampleRate);
+        let offset=0;
+        for(const part of chunks){
+          for(let c=0;c<audio.numberOfChannels;c++)
+            audio.copyToChannel(part.getChannelData(Math.min(c,part.numberOfChannels-1)),c,offset);
+          offset+=part.length;
+        }
+      }
       const last = scene.endImage ? await loadImage(scene.endImage) : image;
-      return {image, audio, last, strokes: format === "whiteboard" && image ? boardStrokes(image) : []};
+      const cueSeconds = chunks.length>1 ? chunks[0].duration :
+        beat && scene.srt ? dataCueSeconds(scene.srt,beat.cue_phrase) : undefined;
+      return {image, audio, last, cueSeconds, strokes: format === "whiteboard" && image ? boardStrokes(image) : []};
     }));
     signal.throwIfAborted();
     const total = assets.reduce((sum, asset) => sum + asset.audio.duration, 0);
@@ -71,6 +97,18 @@ export async function renderFilm(scenes: FilmScene[], progress: (seconds: number
       const chart = scenes[i].chart;
       if (format === "data" && chart) {
         const line = scenes[i].line;
+        const beat = scenes[i].dataBeat;
+        if (beat) {
+          let history = scenes[i].priorOperations ?? [];
+          if (!scenes[i].priorOperations) for (const previous of scenes.slice(0,i)) {
+            const b = previous.dataBeat;
+            history = b ? [...(b.carry_forward ? history : []), ...b.operations] : [];
+          }
+          const lead = line.slice(0,Math.max(0,line.indexOf(beat.cue_phrase))).trim();
+          const start = assets[i].cueSeconds !== undefined ? assets[i].cueSeconds! / assets[i].audio.duration : lead ? lead.split(/\s+/).length / line.trim().split(/\s+/).length : 0;
+          drawOperations(pen, beat.carry_forward ? history : [], beat.operations, Math.min(1,Math.max(0,(p-start)/Math.min(.25,Math.max(.001,1-start)))), chart.unit ?? "");
+          return;
+        }
         const prefix = line.slice(0, Math.max(0, line.indexOf(chart.cue_phrase))).trim();
         const cue = (prefix ? prefix.split(/\s+/).length : 0) / line.trim().split(/\s+/).length;
         drawChart(pen, chart, Math.max(0, (p-cue)/(1-cue)));
