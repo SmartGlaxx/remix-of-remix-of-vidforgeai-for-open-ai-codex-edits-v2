@@ -26,12 +26,13 @@ export type Database = {
           prediction_id: string | null
           prompt: string
           request_id: string
-          settings: Json
+          settings: NonNullable<Json>
           signed_input_url: string | null
           state: string
           updated_at: string
           video_path: string | null
         }
+        ComputedFields: never
         Insert: {
           completed_at?: string | null
           created_at?: string
@@ -43,7 +44,7 @@ export type Database = {
           prediction_id?: string | null
           prompt: string
           request_id: string
-          settings?: Json
+          settings?: NonNullable<Json>
           signed_input_url?: string | null
           state?: string
           updated_at?: string
@@ -60,7 +61,7 @@ export type Database = {
           prediction_id?: string | null
           prompt?: string
           request_id?: string
-          settings?: Json
+          settings?: NonNullable<Json>
           signed_input_url?: string | null
           state?: string
           updated_at?: string
@@ -95,6 +96,7 @@ export type Database = {
           video_path: string | null
           visual: string
         }
+        ComputedFields: never
         Insert: {
           action: string
           animation_id?: string | null
@@ -160,7 +162,7 @@ export type Database = {
       character_films: {
         Row: {
           audio_mode: string
-          chapters: Json
+          chapters: NonNullable<Json>
           created_at: string
           error: string | null
           estimated_usd: number
@@ -169,20 +171,21 @@ export type Database = {
           image_path: string
           lease_token: string | null
           lease_until: string | null
-          narration: Json
+          narration: NonNullable<Json>
           owner_id: string
           preparation: Json | null
           request_id: string
-          scenes: Json
+          scenes: NonNullable<Json>
           script: string
           seconds: number
           state: string
           title: string
           updated_at: string
         }
+        ComputedFields: never
         Insert: {
           audio_mode: string
-          chapters?: Json
+          chapters?: NonNullable<Json>
           created_at?: string
           error?: string | null
           estimated_usd: number
@@ -191,11 +194,11 @@ export type Database = {
           image_path: string
           lease_token?: string | null
           lease_until?: string | null
-          narration?: Json
+          narration?: NonNullable<Json>
           owner_id: string
           preparation?: Json | null
           request_id: string
-          scenes?: Json
+          scenes?: NonNullable<Json>
           script: string
           seconds: number
           state?: string
@@ -204,7 +207,7 @@ export type Database = {
         }
         Update: {
           audio_mode?: string
-          chapters?: Json
+          chapters?: NonNullable<Json>
           created_at?: string
           error?: string | null
           estimated_usd?: number
@@ -213,11 +216,11 @@ export type Database = {
           image_path?: string
           lease_token?: string | null
           lease_until?: string | null
-          narration?: Json
+          narration?: NonNullable<Json>
           owner_id?: string
           preparation?: Json | null
           request_id?: string
-          scenes?: Json
+          scenes?: NonNullable<Json>
           script?: string
           seconds?: number
           state?: string
@@ -242,12 +245,13 @@ export type Database = {
           presenter_mode: string | null
           presenter_reference: string | null
           progress: string
-          scenes: Json
+          scenes: NonNullable<Json>
           seconds: number
           state: string
           topic: string
           voice: string
         }
+        ComputedFields: never
         Insert: {
           caption_config?: Json | null
           created_at?: string
@@ -263,7 +267,7 @@ export type Database = {
           presenter_mode?: string | null
           presenter_reference?: string | null
           progress?: string
-          scenes?: Json
+          scenes?: NonNullable<Json>
           seconds: number
           state?: string
           topic: string
@@ -284,7 +288,7 @@ export type Database = {
           presenter_mode?: string | null
           presenter_reference?: string | null
           progress?: string
-          scenes?: Json
+          scenes?: NonNullable<Json>
           seconds?: number
           state?: string
           topic?: string
@@ -318,7 +322,7 @@ export type Database = {
           presenter_mode: string | null
           presenter_reference: string | null
           progress: string
-          scenes: Json
+          scenes: NonNullable<Json>
           seconds: number
           state: string
           topic: string
