@@ -7,13 +7,16 @@ export interface Chart {
   cue_phrase: string;
 }
 
-export function drawChart(ctx: CanvasRenderingContext2D, chart: Chart, progress: number) {
+export function drawChart(ctx: CanvasRenderingContext2D, chart: Chart, progress: number, variant=0) {
   const {series, unit = ""} = chart;
   const format = (value: number) => {
     const number = value.toLocaleString("en-US", {maximumFractionDigits: 2});
     return ["$", "€", "£"].includes(unit) ? unit + number : number + unit;
   };
   ctx.save();
+  ctx.fillStyle="#08131f";ctx.fillRect(0,0,1280,720);
+  const accent=variant ? "hsl("+((160+variant*137.5)%360)+" 80% 64%)" : "#4de1b8";
+  if(variant){const scale=.8+.15*((variant*.618)%1);ctx.translate(640*(1-scale),360*(1-scale));ctx.scale(scale,scale);}
   const bg = ctx.createLinearGradient(0,0,1280,720);
   bg.addColorStop(0,"#102b41"); bg.addColorStop(1,"#050d19");
   ctx.fillStyle=bg; ctx.fillRect(0,0,1280,720);
@@ -25,6 +28,21 @@ export function drawChart(ctx: CanvasRenderingContext2D, chart: Chart, progress:
     ctx.fillStyle="#164c49";ctx.beginPath();ctx.roundRect(895,40,320,54,27);ctx.fill();
     ctx.fillStyle="#74ffd1";ctx.font="bold 24px sans-serif";ctx.fillText(chart.highlight_metric,922,75,266);
   }
+  if(chart.type==="metric_counter"){
+    ctx.fillStyle=accent;ctx.font="30px sans-serif";ctx.fillText(series.at(-1)!.label,66,216,1080);
+    ctx.restore();return;
+  }
+  if(chart.type==="comparison"){
+    const max=Math.max(1,...series.map(s=>Math.abs(s.value)));
+    series.forEach((s,i)=>{
+      const row=224+i*330/series.length;
+      ctx.fillStyle="#e4eff3";ctx.font="24px sans-serif";ctx.fillText(s.label,66,row,220);
+      const dx=370*s.value/max*phase;
+      ctx.fillStyle=accent;ctx.fillRect(680+Math.min(0,dx),row-16,Math.abs(dx),18);
+      ctx.fillStyle="#fff";ctx.fillText(format(s.value),1100,row,140);
+    });
+    ctx.restore();return;
+  }
   const low=Math.min(0,...series.map(s=>s.value)), high=Math.max(0,...series.map(s=>s.value));
   const y=(v:number)=>530-(v-low)/(high-low||1)*305;
   const step=1080/series.length;
@@ -34,14 +52,15 @@ export function drawChart(ctx: CanvasRenderingContext2D, chart: Chart, progress:
     const x=90+step*(i+.5), shown=Math.max(0,Math.min(1,phase*series.length-i));
     const top=y(s.value*shown);
     const fill=ctx.createLinearGradient(0,225,0,530);
-    fill.addColorStop(0,"#4de1b8");fill.addColorStop(1,"#167374");
+    fill.addColorStop(0,accent);fill.addColorStop(1,"#167374");
     if(chart.type!=="line"){ctx.fillStyle=fill;ctx.fillRect(x-step*.27,y(0),step*.54,top-y(0));}
     ctx.fillStyle="#dae9ef";ctx.textAlign="center";ctx.font="22px sans-serif";
     ctx.fillText(s.label,x,566,step*.95);
     if(shown===1)ctx.fillText(format(s.value),x,top-15,step*.95);
     return {x,y:top,shown};
   }).filter(point=>point.shown>0);
-  ctx.strokeStyle="#82ffd1";ctx.fillStyle=ctx.strokeStyle;ctx.lineWidth=3;
+  if(chart.type!=="line"){ctx.restore();return;}
+  ctx.strokeStyle=accent;ctx.fillStyle=ctx.strokeStyle;ctx.lineWidth=3;
   ctx.beginPath();points.forEach((pt,i)=>{
     if(!i){ctx.moveTo(pt.x,pt.y);return;}
     const prev=points[i-1], mid=(prev.x+pt.x)/2;
