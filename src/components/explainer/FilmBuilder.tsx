@@ -12,7 +12,8 @@ import { renderFilm, type FilmScene } from "./renderFilm";
 import { artDirections, type StoryFormat } from "./sceneStyles";
 
 const sceneSchema = z.object({
-  line: z.string().trim().min(1).max(600), prompt: z.string().trim().min(1).max(2200),
+  direction:z.object({purpose:z.string(),subject:z.string(),location:z.string(),before:z.string(),after:z.string(),treatment:z.string(),focus:z.tuple([z.number(),z.number()]),destination:z.tuple([z.number(),z.number()]),seconds:z.number().positive(),voice:z.enum(["af_heart","af_bella","am_adam","bf_emma","bm_george"]).optional(),sound:z.enum(["speech","silence"])}).optional(),
+  line: z.string().trim().max(600), prompt: z.string().trim().min(1).max(2200),
   label: z.string().trim().min(1).max(100),
   diagram: z.object({kind:z.enum(["flow","comparison","sequence"]), labels:z.array(z.string().min(1).max(32)).length(3)}).optional(),
   endPrompt: z.string().optional(), transitionText: z.string().optional(), endImage:z.string().url().optional(),
@@ -22,7 +23,7 @@ const sceneSchema = z.object({
 });
 const draftSchema = z.object({brief: z.string(), scenes: z.array(sceneSchema).length(6)});
 const scenePlanSchema = z.object({
-  scenes: z.array(sceneSchema.pick({line: true, prompt: true, label: true, chart:true, diagram: true,endPrompt:true,transitionText:true})).length(6),
+  scenes: z.array(sceneSchema.pick({direction:true,line: true, prompt: true, label: true, chart:true, diagram: true,endPrompt:true,transitionText:true})).length(6),
 });
 const plannerDeploymentError = "The deployed script function needs the Explainer update. Deploy generate-script from the latest main branch, then retry.";
 type Draft = {brief: string; scenes: FilmScene[]};
@@ -124,10 +125,10 @@ function Builder({storageKey,format: choice}: {storageKey: string;format:FormatC
           const end=await invoke("generate-visual",{image_quality:"low",index:i,use_prompt_as_is:true,aspect_ratio:"16:9",prompt:(artDirections[format]+" Same scene and cast. Opening: "+scene.prompt+" Ending: "+scene.endPrompt).slice(0,2500)},signal);
           scene.endImage=z.string().url().parse(end.image_url); save();
         }
-        for (let poll = 0; !scene.audio; poll++) {
+        for (let poll = 0; !scene.audio && scene.direction?.sound!=="silence"; poll++) {
           if (poll >= 12) throw new Error("Voice generation is still queued. Resume to check again.");
           setStatus("Narrating scene " + (i+1) + " of 6…");
-          const speech = await invoke("generate-speech", {text:scene.line, voice, job_id:scene.job_id, endpoint_id:scene.endpoint_id}, signal);
+          const speech = await invoke("generate-speech", {text:scene.line, voice:scene.direction?.voice ?? voice, job_id:scene.job_id, endpoint_id:scene.endpoint_id}, signal);
           if (speech.status === "processing" && speech.job_id) {
             scene.job_id = speech.job_id;
             scene.endpoint_id = speech.endpoint_id;
@@ -145,11 +146,11 @@ function Builder({storageKey,format: choice}: {storageKey: string;format:FormatC
     } finally { task.current = undefined; setBusy(false); }
   }
 
-  const ready = draft.brief === brief.trim() && draft.scenes.length === 6 && draft.scenes.every(s => s.audio && (format==="data" && s.chart || s.image && (format==="whiteboard" || !s.endPrompt || s.endImage)));
+  const ready = draft.brief === brief.trim() && draft.scenes.length === 6 && draft.scenes.every(s => (s.audio || s.direction?.sound==="silence") && (format==="data" && s.chart || s.image && (format==="whiteboard" || !s.endPrompt || s.endImage)));
   return <section className="explainer-panel space-y-4"><VoiceSettings value={voice} onChange={setVoice} disabled={busy || draft.scenes.some(scene=>!!scene.audio || !!scene.job_id)}/><CaptionSettings value={captions} onChange={setCaptions}/>
     <h2 className="text-2xl font-semibold">Create a one-minute explainer</h2>
     <label htmlFor="film-brief">{automatic ? "What should your video explain?" : "Video brief"}</label>
-    <Textarea id="film-brief" placeholder="Explain how rental income becomes monthly cash flow…" value={brief} disabled={busy} maxLength={5000} onChange={e => setBrief(e.target.value)}/>
+    <Textarea id="film-brief" placeholder="Describe your story, audience and what you want them to see…" value={brief} disabled={busy} maxLength={5000} onChange={e => setBrief(e.target.value)}/>
     {automatic && <p className="text-sm text-muted-foreground">{brief.trim() ? (format === "whiteboard" ? "Whiteboard / Hand Reveal" : "Illustrated Stories") + " · " : ""}1 minute · 6 narrated scenes. Generation uses your connected services. Keep this tab open through export.</p>}
     <Button disabled={busy || !brief.trim()} onClick={() => run(ready)}>{automatic ? (busy ? "Creating explainer…" : ready ? "Export again" : draft.brief === brief.trim() && draft.scenes.length ? "Resume explainer" : "Create explainer") : ready ? "Render video" : draft.brief === brief.trim() && draft.scenes.length ? "Resume generation" : "Generate film"}</Button>
     <p role="status">{status}</p>

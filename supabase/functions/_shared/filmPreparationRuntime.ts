@@ -58,7 +58,7 @@ export function preparationServices(id: string, owner: string, signal?: AbortSig
   return {
     load: () => loadFilm(id), film: persisted.film, shot: persisted.shot,
     async script(topic, seconds) {
-      const data = await planner({ title: topic, duration: `${seconds} seconds; approximately ${Math.round(seconds * 2.5)} spoken words`, tone: "Warm and clear", hook: "Plain opening", language: "English" });
+      const data = await planner({ characterScript:true, title: topic, duration: `${seconds} seconds; approximately ${Math.round(seconds * 2.5)} spoken words`, tone: "Warm and clear", hook: "Plain opening", language: "English" });
       const text = (data.sections ?? []).map((section: { text: string }) => section.text).join(" ").trim();
       if (!text || text.length > 20000) throw new Error("The writer returned an invalid script.");
       return text;

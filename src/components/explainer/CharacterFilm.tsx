@@ -123,7 +123,7 @@ function Builder({ owner,simple }: { owner: string; simple:boolean }) {
     if (!topic.trim()) return;
     setBusy("Writing"); setError("");
     try {
-      const { data, error: failed } = await supabase.functions.invoke("generate-script", { body: { title: topic.trim(), duration: `${Math.round(seconds / 60) || 1} minutes`, tone: "Warm and clear", hook: "Plain opening", language: "English" } });
+      const { data, error: failed } = await supabase.functions.invoke("generate-script", { body: { characterScript:true, title: topic.trim(), duration: `${seconds} seconds`, tone: "Warm and clear", hook: "Plain opening", language: "English" } });
       if (failed || data?.error) throw new Error(data?.error ?? failed?.message ?? "The writer is unavailable.");
       const text = (data.sections ?? []).map((s: { text: string }) => s.text).join(" ");
       if (!text.trim()) throw new Error("The writer returned no script.");
