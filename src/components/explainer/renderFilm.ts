@@ -7,6 +7,7 @@ export interface FilmScene {
   prompt: string;
   label: string;
   chart?: Chart;
+  presentation?: {family:string; variant:number};
   dataBeat?: DataBeat;
   srt?: string;
   voiceParts?: {line:string; audio:string}[];
@@ -49,7 +50,7 @@ export async function renderFilm(scenes: FilmScene[], progress: (seconds: number
         return ctx.decodeAudioData(await response.arrayBuffer());
       }
       const [image, chunks] = await Promise.all([
-        format === "data" && scene.chart ? null : loadImage(scene.image!),
+        format === "data" && scene.chart && scene.presentation?.family!=="illustration" ? null : loadImage(scene.image!),
         Promise.all((scene.voiceParts?.map(part=>part.audio) ?? [scene.audio!]).map(decode)),
       ]);
       const beat = scene.dataBeat;
@@ -95,6 +96,20 @@ export async function renderFilm(scenes: FilmScene[], progress: (seconds: number
       const p = Math.min(1, (t - starts[i]) / (assets[i].audio.duration / rate));
       const image = assets[i].image;
       const chart = scenes[i].chart;
+      if(format==="data" && chart && scenes[i].presentation?.family==="illustration" && image){
+        const v=scenes[i].presentation!.variant;
+        const scale=Math.max(1280/image.width,720/image.height)*(1+.07*(v%2?p:1-p));
+        const w=image.width*scale,h=image.height*scale;
+        pen.drawImage(image,(1280-w)*(v%3===0?p:1-p),(720-h)/2,w,h);
+        // Keep factual labels separate from the generated artwork.
+        if(chart.highlight_metric && p>.45){
+          pen.save();
+          pen.font="bold 32px sans-serif";pen.fillStyle="white";
+          pen.shadowColor="black";pen.shadowBlur=8;
+          pen.fillText(chart.highlight_metric,60,85,1060);pen.restore();
+        }
+        return;
+      }
       if (format === "data" && chart) {
         const line = scenes[i].line;
         const beat = scenes[i].dataBeat;
@@ -111,7 +126,7 @@ export async function renderFilm(scenes: FilmScene[], progress: (seconds: number
         }
         const prefix = line.slice(0, Math.max(0, line.indexOf(chart.cue_phrase))).trim();
         const cue = (prefix ? prefix.split(/\s+/).length : 0) / line.trim().split(/\s+/).length;
-        drawChart(pen, chart, Math.max(0, (p-cue)/(1-cue)));
+        drawChart(pen, chart, Math.max(0, (p-cue)/(1-cue)),scenes[i].presentation?.variant);
         return;
       }
       if (!image) return;

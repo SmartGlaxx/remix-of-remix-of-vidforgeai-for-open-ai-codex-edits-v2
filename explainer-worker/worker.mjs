@@ -1,3 +1,4 @@
+import { choosePresentation } from "../src/components/explainer/dataPresentation.mjs";
 import { prepareSceneAssets } from "./sceneAssets.mjs";
 import { formatArt } from "../src/components/explainer/formatArt.mjs";
 import { whiteboardArt } from "../src/components/explainer/whiteboardArt.mjs";
@@ -75,12 +76,32 @@ async function work(job,token){
       }),
     });
     browser=await chromium.launch({args:["--autoplay-policy=no-user-gesture-required","--disable-dev-shm-usage","--no-sandbox"]});
+    const history=[];
+    let elapsed=0;
+    function remember(scene,local){
+      if(job.format!=="data")return;
+      elapsed+=Number(execFileSync("ffprobe",["-v","error","-show_entries","format=duration","-of","csv=p=0",local]));
+      history.push({...scene.presentation,family:scene.presentation?.family??scene.chart?.type,variant:scene.presentation?.variant??0,end:elapsed});
+    }
     for(const [i,s] of scenes.entries()){
       const clipPath=job.owner_id+"/"+job.id+"/scene-"+i+".mp4";
       const local=join(dir,i+".mp4");
       if(s.saved){
         const {data,error}=await bucket.download(clipPath);if(error)throw error;
-        await writeFile(local,Buffer.from(await data.arrayBuffer()));continue;
+        await writeFile(local,Buffer.from(await data.arrayBuffer()));remember(s,local);continue;
+      }
+      if(job.format==="data" && s.chart && !s.dataBeat){
+        s.presentation ??= choosePresentation(s,history,elapsed);
+        if(s.presentation.family==="illustration" && !s.image){
+          const earlier=scenes.slice(0,i).filter(sc=>sc.presentation?.family==="illustration").slice(-3);
+          const result=await operation("Illustrating scene "+(i+1),()=>invoke("generate-visual",{
+            image_quality:"low",use_prompt_as_is:true,
+            prompt:("Create crisp editorial explainer artwork. Depict the event or objects themselves. Exclude charts, text, numbers and dashboard frames. "+s.prompt+" Narration: "+s.line+" Earlier compositions to avoid: "+earlier.map(sc=>sc.label).join(", ")).slice(0,2500)
+          }));
+          if(!result.image_url)throw new Error("Missing scene illustration");
+          s.image=result.image_url;
+        }
+        await save({scenes,operation:null});
       }
       if(job.presenter_mode==="animated_presenter" && !s.presenter_url){
         if(!s.presenter_request){s.presenter_request=crypto.randomUUID();await save({scenes});}
@@ -117,7 +138,7 @@ async function work(job,token){
         execFileSync("ffmpeg",["-loglevel","error","-y","-i",recording,...presenterArgs,"-c:v","libx264","-preset","veryfast","-threads","0","-pix_fmt","yuv420p","-c:a","aac","-ar","48000","-r","30",local]);
       }finally{await page.close();}
       const {error}=await bucket.upload(clipPath,await readFile(local),{contentType:"video/mp4",upsert:true});if(error)throw error;
-      s.saved=true;await save({scenes});
+      s.saved=true;await save({scenes});remember(s,local);
     }
     await save({progress:"Saving final MP4"});
     await writeFile(join(dir,"clips"),scenes.map((_,i)=> "file '"+i+".mp4'").join("\n"));
