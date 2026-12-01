@@ -1,7 +1,7 @@
 import { createClient } from "npm:@supabase/supabase-js@2";
 
-// Images are generated with OpenAI gpt-image-1 at MEDIUM quality (billed to OPENAI_API_KEY). Never use "high".
-export const IMAGE_MODELS = ["gpt-image-1.5", "gpt-image-1", "gpt-image-1-mini"];
+// OpenAI account image models; preserve low explainer / medium storyboard quality. Never use "high".
+export const IMAGE_MODELS = ["gpt-image-2.5-flare", "gpt-image-2"];
 export const IMAGE_MODEL = IMAGE_MODELS[0];
 export const IMAGE_QUALITY = "medium";
 

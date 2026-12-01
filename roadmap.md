@@ -1,5 +1,10 @@
 # Lower-cost Character Animation images
 
+# Image model availability repair
+
+- [x] Replace retired image model fallbacks with gpt-image-2.5-flare / gpt-image-2; both verified in the account catalog. Eight model/asset regression tests pass; generate-visual and generate-thumbnail deployed. Low explainer / medium storyboard quality preserved.
+- [x] Requeue the two model-rejected exports exactly once using guarded expired-lease updates; saved scripts and narration unchanged. Signed-in format-specific Your videos confirms comic running and silhouette queued; comic has new image receipts, proving the repaired live image path works. Final MP4/SRT completion remains dependent on the Railway worker, not yet verified.
+
 # Saved export upload recovery
 
 - [x] Allow text/plain subtitles in film-media without changing privacy or existing media types; confirmed all three Banks scene MP4s exist with nonzero sizes, saved=true, and ready presenter jobs, with no pending operation.
