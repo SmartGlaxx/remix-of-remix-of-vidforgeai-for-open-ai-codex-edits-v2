@@ -10,8 +10,10 @@ const id = z.string().uuid();
 const path = z.string().regex(/^[0-9a-f-]{36}\/[0-9a-f-]{36}\/((scene-\d{1,4}|final)\.mp4|subtitles\.srt)$/);
 const Body = z.discriminatedUnion("action", [
   z.object({ action:z.literal("presenter"),id,token:id,index:z.number().int().min(0).max(179),request_id:id,job_id:id.optional() }),
+  z.object({action:z.literal("cleanup"),id,token:id}),
   z.object({ action: z.literal("claim"), token: id }),
   z.object({ action: z.literal("save"), id, token: id, patch: z.object({
+    assembly_retries:z.number().int().min(1).max(2).optional(),
     scenes: z.array(z.any()).max(400).optional(), progress: z.string().max(200).optional(),
     operation: z.string().max(200).nullable().optional(), state: z.enum(["running", "done", "attention"]).optional(),
     error: z.string().max(500).optional(), output_path: path.optional(),
@@ -61,9 +63,16 @@ Deno.serve(async (req) => {
     return error ? json({ error: error.message }, 500) : json({ job: data?.[0] ?? null });
   }
   // Every other action requires the caller to hold the job's live lease.
-  const { data: job } = await db.from("explainer_exports").select("id,owner_id,lease,lease_until,presenter_mode,presenter_reference,scenes").eq("id", b.id).maybeSingle();
+  const { data: job } = await db.from("explainer_exports").select("id,owner_id,state,output_path,lease,lease_until,presenter_mode,presenter_reference,scenes").eq("id", b.id).maybeSingle();
   if (!job || job.lease !== b.token || new Date(job.lease_until) < new Date()) return json({ error: "Lost export lease" }, 409);
 
+  if(b.action==="cleanup"){
+    const prefix=job.owner_id+"/"+job.id+"/";
+    if(job.state!=="done" || job.output_path!==prefix+"final.mp4")return json({error:"Final export required"},409);
+    const paths=(job.scenes??[]).map((_:unknown,i:number)=>prefix+"scene-"+i+".mp4");
+    const {error}=await db.storage.from("film-media").remove(paths);
+    return error?json({error:error.message},500):json({ok:true});
+  }
   if (b.action === "save") {
     const { data, error } = await db.from("explainer_exports")
       .update({ ...b.patch, lease_until: new Date(Date.now() + 300000).toISOString() })

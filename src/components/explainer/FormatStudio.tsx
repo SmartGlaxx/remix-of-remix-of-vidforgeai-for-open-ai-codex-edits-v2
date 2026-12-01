@@ -41,11 +41,13 @@ export default function FormatStudio() {
 function ExportForm({owner,format}:{owner:string;format:Exclude<Format,"character">}) {
   const [mode,setMode]=useState(format==="whiteboard"?"voice_only":"illustrated_host");
   const [reference,setReference]=useState(()=>localStorage.getItem("presenter:"+owner)??"");
+  const [uploaded,setUploaded]=useState<string[]>([]);
+  useEffect(()=>{if(mode!=="animated_presenter")return;let active=true;void supabase.storage?.from("character-inputs").list(owner,{limit:100,sortBy:{column:"created_at",order:"desc"}}).then(({data})=>{if(active)setUploaded((data??[]).filter(item=>item.id && /\.png$/i.test(item.name)).map(item=>owner+"/"+item.name));});return ()=>{active=false};},[owner,mode]);
   const [uploading,setUploading]=useState(false);
   async function storeReference(blob:Blob,path:string){
     const {error}=await supabase.storage.from("character-inputs").upload(path,await referencePng(blob),{contentType:"image/png"});
     if(error && !/already exists|duplicate/i.test(error.message))throw error;
-    localStorage.setItem("presenter:"+owner,path);setReference(path);return path;
+    localStorage.setItem("presenter:"+owner,path);setReference(path);setUploaded(old=>[path,...old.filter(item=>item!==path)]);return path;
   }
   const [topic,setTopic]=useState("");
   const [seconds,setSeconds]=useState(60);
@@ -108,8 +110,8 @@ function ExportForm({owner,format}:{owner:string;format:Exclude<Format,"characte
     <label>Presenter mode<select className={field} value={mode} onChange={e=>setMode(e.target.value)}>
       <option value="voice_only">Voice only</option>{format!=="whiteboard" && <option value="illustrated_host">Illustrated host</option>}
       <option value="animated_presenter">Animated presenter</option></select></label>
-    {mode==="animated_presenter" && <div><label>Presenter reference<select className={field} value={reference && !reference.endsWith("/studio-presenter.png")?"custom":"studio"} onChange={()=>{localStorage.removeItem("presenter:"+owner);setReference("");}}>
-      <option value="studio">Studio presenter</option>{reference && <option value="custom">Saved reference</option>}</select></label>
+    {mode==="animated_presenter" && <div><label>Presenter reference<select className={field} value={reference} onChange={e=>{setReference(e.target.value);localStorage.setItem("presenter:"+owner,e.target.value);}}>
+      <option value="">Studio presenter</option>{Array.from(new Set([reference,...uploaded])).filter(Boolean).map(path=><option key={path} value={path}>{path.split("/").pop()}</option>)}</select></label>
       <label>Upload your host<input type="file" accept="image/png,image/jpeg,image/webp" disabled={uploading||sending} onChange={async e=>{const file=e.target.files?.[0];if(!file)return;setUploading(true);try{await storeReference(file,owner+"/"+crypto.randomUUID()+".png");}catch(err){setError(String(err));}finally{setUploading(false);}}}/></label>
       <p>Estimated US$0.08 per presenter clip. This film uses {Math.ceil(seconds/10)} clips.</p></div>}
     {mode==="illustrated_host" && format!=="whiteboard" && <details><summary>Host preference</summary><select aria-label="Host" className={field} value={host} onChange={e=>setHost(e.target.value)}><option value="auto">Recommend a host</option><option value="studio">Studio presenter</option><option value="finance">Finance storyteller</option><option value="none">No host</option></select></details>}

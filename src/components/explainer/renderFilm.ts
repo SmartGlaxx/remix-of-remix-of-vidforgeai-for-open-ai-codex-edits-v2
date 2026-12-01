@@ -1,3 +1,4 @@
+import { dataCueSeconds } from "./dataCue";
 import { drawCaption, defaultCaptions, type CaptionConfig } from "./captions";
 import { drawChart, drawOperations, type DataOperation, type DataBeat, type Chart } from "./drawChart";
 import { boardStrokes, drawBoard, drawComic, type StoryFormat } from "./sceneStyles";
@@ -7,6 +8,7 @@ export interface FilmScene {
   label: string;
   chart?: Chart;
   dataBeat?: DataBeat;
+  srt?: string;
   priorOperations?: DataOperation[];
   diagram?: {kind: "flow" | "comparison" | "sequence"; labels: string[]};
   image?: string;
@@ -44,7 +46,8 @@ export async function renderFilm(scenes: FilmScene[], progress: (seconds: number
       if (!response.ok) throw new Error("Could not load the saved narration.");
       const audio = await ctx.decodeAudioData(await response.arrayBuffer());
       const last = scene.endImage ? await loadImage(scene.endImage) : image;
-      return {image, audio, last, strokes: format === "whiteboard" && image ? boardStrokes(image) : []};
+      const cueSeconds = scene.dataBeat && scene.srt ? dataCueSeconds(scene.srt,scene.dataBeat.cue_phrase) : undefined;
+      return {image, audio, last, cueSeconds, strokes: format === "whiteboard" && image ? boardStrokes(image) : []};
     }));
     signal.throwIfAborted();
     const total = assets.reduce((sum, asset) => sum + asset.audio.duration, 0);
@@ -81,7 +84,7 @@ export async function renderFilm(scenes: FilmScene[], progress: (seconds: number
             history = b ? [...(b.carry_forward ? history : []), ...b.operations] : [];
           }
           const lead = line.slice(0,Math.max(0,line.indexOf(beat.cue_phrase))).trim();
-          const start = lead ? lead.split(/\s+/).length / line.trim().split(/\s+/).length : 0;
+          const start = assets[i].cueSeconds !== undefined ? assets[i].cueSeconds! / assets[i].audio.duration : lead ? lead.split(/\s+/).length / line.trim().split(/\s+/).length : 0;
           drawOperations(pen, beat.carry_forward ? history : [], beat.operations, Math.min(1,Math.max(0,(p-start)*4)), chart.unit ?? "");
           return;
         }
