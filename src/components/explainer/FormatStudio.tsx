@@ -7,7 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { useAuth } from "@/contexts/AuthContext";
 import { supabase } from "@/integrations/supabase/client";
-import { Image, PenTool, Drama, PanelsTopLeft, Film, Eclipse, Layers, Shapes, ChartColumn } from "lucide-react";
+import { Image, PenTool, Drama, PanelsTopLeft, Film, Eclipse, Layers, Shapes, ChartColumn, Type, MapPinned } from "lucide-react";
 import { referencePng } from "./referencePng";
 import CharacterFilm from "./CharacterFilm";
 
@@ -20,6 +20,8 @@ const formats = {
   papercut: [Layers,"Paper Cutout","Build scenes from layers of textured paper."],
   motiongraphics: [Shapes,"Motion Graphics","Animate icons and diagrams around one idea."],
   data: [ChartColumn,"Data Animation","Bring narrated numbers into view."],
+  kinetic: [Type,"Kinetic Typography","Choreograph words to the voice."],
+  maps: [MapPinned,"Maps and Timelines","Trace places, journeys, and dated events."],
 } as const;
 type Format = keyof typeof formats;
 type Job = { id:string; topic:string; state:string; progress:string; output_path:string|null; error:string|null; created_at:string; caption_config?: {enabled?:boolean} | null };
