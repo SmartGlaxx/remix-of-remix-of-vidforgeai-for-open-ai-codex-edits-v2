@@ -19,7 +19,7 @@ globalThis.fetch=async (_url,init)=>{
 };
 await import("data:text/javascript;base64,"+Buffer.from(outputFiles[0].contents).toString("base64"));
 const cases=[
-  ["comic","dialogue-driven roommate sitcom","reaction"],["illustrated","romantic short in French","inspect"],
+  ["comic","dialogue-driven roommate sitcom","reaction"],["kinetic","spoken poetry","phrase_reveal"],["maps","fictional voyage","route_trace"],["illustrated","romantic short in French","inspect"],
   ["silhouette","silent mystery on a pier","negative_space"],["illustrated","historical documentary","establish"],
   ["motiongraphics","scientific explanation of rain","connect"],["papercut","children’s cartoon","tableau"],
   ["whiteboard","technical tutorial on a bicycle gear","trace_down"],["data","financial explainer using supplied amounts","evidence"],
@@ -32,6 +32,8 @@ for(const [format,brief,treatment] of cases){
   modelReply={production:{genre:brief,audience:"general",language:"chosen in brief",arc:"discovery then resolution",world:"lighthouse on pier",style:"ink"},
     scenes:[{line,prompt:"A lamp",endPrompt:"A lit lamp",label:"Signal",transitionText:"Lamp lights",
       direction:{purpose:"Reveal the source",subject:"lamp",location:"pier",before:"dark",after:"lit",focus:[.4,.5],destination:[.7,.4],seconds:4,treatment,sound:silent?"silence":"speech"},
+      ...(format==="kinetic"?{typography:{text:"Look again"}}:{}),
+      ...(format==="maps"?{map:{kind:"route",points:[{label:"Pier",x:.2,y:.5},{label:"Light",x:.7,y:.3}]}}:{}),
       ...(format==="data"?{chart:{type:"comparison",title:"Comparison",series:[{label:"A",value:4},{label:"B",value:6}],cue_phrase:"again"}}:{})}]};
   const res=await handler(new Request("http://localhost",{method:"POST",body:JSON.stringify({explainerBrief:brief,sceneCount:1,format})}));
   const result=await res.json();

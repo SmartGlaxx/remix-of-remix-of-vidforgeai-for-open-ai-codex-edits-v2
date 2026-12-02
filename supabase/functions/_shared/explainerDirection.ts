@@ -7,6 +7,8 @@ export const treatments = {
   comic: ["exchange", "reaction", "discovery"],
   motiongraphics: ["locate", "connect", "isolate"],
   data: ["evidence", "mechanism", "consequence"],
+  kinetic: ["word_stack", "phrase_reveal", "contrast_words"],
+  maps: ["route_trace", "location_reveal", "timeline_reveal"],
 } as const;
 export type WorkerFormat = keyof typeof treatments;
 export interface BeatDirection {
@@ -39,6 +41,8 @@ const briefs: Record<WorkerFormat,string> = {
   whiteboard: "Arrange actual ink in reading order. Choose a horizontal process, vertical hierarchy, or radial explanation. Put the cause at the reveal origin and the consequence last.",
   comic: "Compose two single panels per beat: setup and reply, held reaction, or clue revealed. Specify each panel separately in prompt/endPrompt. Maintain eyelines, hand ownership and screen direction across the gutter.",
   motiongraphics: "Plan a single spatial relationship per scene. Place the subject at focus and its related object at destination in normalized image coordinates. Locate draws attention to a point; connect traces a relationship; isolate frames a detail.",
+  kinetic: "Select a short exact phrase from the spoken line as typography with a text field quoting the exact spoken words. Use word_stack for a vertical stack, phrase_reveal for sequential words, contrast_words for a two-part contrast. Let the voice and negative space determine the pace. Preserve exact spelling and script; avoid reproducing the whole narration as a title.",
+  maps: "For spatial stories return map with kind route and ordered points containing label,x,y. For chronology return map with kind timeline and ordered points containing label,x,y. Points must have normalized coordinates 0 to 1. Return map.points in order with grounded place labels, normalized coordinates, and route_trace or location_reveal. For chronology return map.points with dates, timeline_reveal. Use coordinates and dates only from the user brief or well-established knowledge; where facts cannot be grounded, choose a fictional place and make that clear in the narration. Preserve places and dates across chapters.",
   data: "Choose the comparison that establishes the claim. Use common units and actual supplied data or named worked assumptions. Use cumulative operations only for a mechanism; allow a concrete consequence to use artwork.",
 };
 export const performanceBrief = "Stage one motivated performance in the available seconds. Use movements to time anticipation, contact, reaction and settle where appropriate. Specify who acts, who notices, gaze direction, prop ownership and the resulting state. Play comedy through a held reaction, suspense through a withheld reveal, instruction through a legible action. Honor the genre of the actual brief.";
