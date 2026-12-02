@@ -13,7 +13,7 @@ from playwright.sync_api import sync_playwright
 out = Path(sys.argv[1]).resolve()
 out.mkdir(parents=True, exist_ok=True)
 formats = {"illustrated":"inspect","whiteboard":"trace_down","comic":"discovery","silhouette":"negative_space",
-           "papercut":"paper_slide","motiongraphics":"connect","data":"evidence","kinetic":"phrase_reveal","maps":"route_trace"}
+           "papercut":"paper_slide","motiongraphics":"connect","data":"evidence"}
 
 def plate(light):
     svg = f'''<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="720">
@@ -37,8 +37,6 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
             subject="lamp",location="harbour",before="dark",after="lit",treatment=treatment,
             focus=[.285,.30],destination=[.76,.18],sound="silence",seconds=2))
         if fmt=="comic": scene.update(image=plate("#1f2938"),endImage=plate("#fff29a"))
-        if fmt=="kinetic": scene.update(line="Find the signal",typography={"text":"Find the signal"})
-        if fmt=="maps": scene["map"]={"kind":"route","points":[{"label":"Pier","x":.2,"y":.5},{"label":"Light","x":.65,"y":.3}]}
         if fmt=="data": scene["chart"]=dict(type="comparison",title="Signals counted",cue_phrase="",series=[dict(label="West",value=4),dict(label="East",value=6)])
         encoded=page.evaluate("""async ([s,f])=>{
           const blob=await Studio.renderFilm([s],()=>{},new AbortController().signal,f,2,{enabled:false});

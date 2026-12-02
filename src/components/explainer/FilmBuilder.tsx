@@ -13,7 +13,6 @@ import { artDirections, type StoryFormat } from "./sceneStyles";
 
 const sceneSchema = z.object({
   direction:z.object({purpose:z.string(),subject:z.string(),location:z.string(),before:z.string(),after:z.string(),treatment:z.string(),focus:z.tuple([z.number(),z.number()]),destination:z.tuple([z.number(),z.number()]),seconds:z.number().positive(),voice:z.enum(["af_heart","af_bella","am_adam","bf_emma","bm_george"]).optional(),sound:z.enum(["speech","silence"])}).optional(),
-  typography:z.object({text:z.string()}).optional(),map:z.object({kind:z.enum(["route","timeline"]),points:z.array(z.object({label:z.string(),x:z.number(),y:z.number()}))}).optional(),
   line: z.string().trim().max(600), prompt: z.string().trim().min(1).max(2200),
   label: z.string().trim().min(1).max(100),
   diagram: z.object({kind:z.enum(["flow","comparison","sequence"]), labels:z.array(z.string().min(1).max(32)).length(3)}).optional(),
@@ -24,7 +23,7 @@ const sceneSchema = z.object({
 });
 const draftSchema = z.object({brief: z.string(), scenes: z.array(sceneSchema).length(6)});
 const scenePlanSchema = z.object({
-  scenes: z.array(sceneSchema.pick({direction:true,typography:true,map:true,line: true, prompt: true, label: true, chart:true, diagram: true,endPrompt:true,transitionText:true})).length(6),
+  scenes: z.array(sceneSchema.pick({direction:true,line: true, prompt: true, label: true, chart:true, diagram: true,endPrompt:true,transitionText:true})).length(6),
 });
 const plannerDeploymentError = "The deployed script function needs the Explainer update. Deploy generate-script from the latest main branch, then retry.";
 type Draft = {brief: string; scenes: FilmScene[]};
