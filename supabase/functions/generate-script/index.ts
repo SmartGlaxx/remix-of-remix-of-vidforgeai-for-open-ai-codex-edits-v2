@@ -85,7 +85,7 @@ Deno.serve(async (req) => {
     const userPrompt = automatic ? `${performanceBrief} Direct this chapter as discrete, achievable physical events. Return strict JSON {scenes:[{id,layout,materials,lighting,cast:[{id,appearance,position,facing}],props:[{id,position,owner,hand}],landmarks:[{id,position}]}],shots:[{line,purpose,visual,action,transition,duration,direction:{scene_id,camera,start_pose,end_pose,movements:[string],motion_prompt,start_state,end_state,continuity}}]}. All fields required. Reuse existing scene IDs/layout/landmarks/cast; only add new scenes when needed. Use world-space locations and stable IDs for every important character/prop (who holds it, in which hand). Establish a location once; props/poses change only through actions. Each shot has ONE event, with 1–5 chronologically ordered physical movements and its own motion_prompt. Durations are whole seconds from 2 to 10 and must sum EXACTLY to ${chapterSeconds}; at most ${shotAllowance} shots. ${maxShots !== undefined ? "Use only existing scene records; do not create separate reference images. This is a low-cost single-opening storyboard. " : ""} Prefer fewer shots when the action fits; holds can fill a short action's remaining time. Preserve the narration EXACTLY, split across shot lines in order with no rewriting. No image words/letters, panels or duplicated characters. One continuous camera per clip; change angles BETWEEN clips using a cut and the scene's world-space layout. For explainer shots use transition:"cut" and continuity:"independent" EVERY time. Each shot animates from ONE opening image with a simple gesture or small movement, not a pixel-matched ending image. Use deliberate scene cuts, close-ups and explanatory compositions between clips. Do not require the previous ending pose as the next opening. end_pose/end_state describe intended motion only; never demand a generated ending keyframe. The first opening must match the observed uploaded image. Never interpolate camera moves inside a clip. Existing scenes: ${JSON.stringify(sceneRecords)}. Previous event: ${JSON.stringify(previousBeat)}. Narration: ${JSON.stringify(shotLines)}` : directing ? `Direct these voiced storyboard beats as one coherent YouTube explainer chapter. Keep narration unchanged. Give each line its own specific opening composition (visual), editorial purpose and physical action including the transition and exact ending pose. Preserve cast, props and locations; use meaningful close-ups and intentional cuts. Use deliberate cuts between every explainer shot, including chapter boundaries; each clip animates one opening image. Return JSON {shots:[{visual,purpose,action,transition:"cut" or "continue"}]} with exactly one entry per line, in order. Previous chapter ending: ${String(previousBeat??"Opening").slice(0,650)}. Lines: ${JSON.stringify(shotLines)}` : shortFilm ? `Write a ${count===4 && format==="data"?"30-second":"short"} explainer based on this creative brief:
 ${explainerBrief.slice(0, 5000)}
 ${format === "data" ? `For each independent data beat, direct a unique concrete visual: an object demonstration, real setting, process cutaway or visual metaphor that explains this specific line. Describe its subject, viewpoint, scale, and palette in prompt. Prefer visual_mode illustration for causes and consequences; use chart for numerical evidence. Supply reprise_reason only when returning to the same chart serves a specific comparison. Honor the requested visual style. For data calculations, explain where each change comes from in one evolving composition. Alongside chart, emit dataBeat with purpose, before, during, after, carry_forward, cue_phrase copied from line, pause_seconds, and operations. Start with comparison(left,right,delta_highlight), establish anchor_block(id,label,value), attach_block(to_id,id,label,value,total_label), split_growth(parent_id,primary_growth,secondary_growth with spotlight), then resolution(total,highlighted_callout). Each comparison side and growth has label and numeric value. Keep existing block IDs across beats. For category comparisons such as renting versus buying, choose paired category values and expense deltas instead. For a four-scene calculation use comparison, anchor and attachment together, split, then resolution. Ground values in supplied figures or explicitly identified assumptions. ${dataStructure(explainerBrief)}` : ""}
-Return exactly ${count} scenes with line, prompt (precise opening composition, no lettering), label, endPrompt (last pose or second panel), transitionText (visible change), and direction. For kinetic include typography:{text} quoting an exact consecutive phrase from line. For maps include map:{kind:"route"|"timeline",points:[{label,x,y}]} with 2–8 grounded points. Include diagram only when useful. Fit the brief and production context. ${directingBrief(workerFormat)}
+Return exactly ${count} scenes with line, prompt (precise opening composition, no lettering), label, endPrompt (last pose or second panel), transitionText (visible change), and direction. For kinetic include typography:{text} quoting an exact consecutive phrase from line. For maps include map:{kind:"route"|"timeline",points:[{label,x,y}]} with 2–8 grounded points (x,y normalized 0–1) on EVERY scene; direction.treatment "timeline_reveal" requires kind "timeline", while "route_trace" and "location_reveal" require kind "route". Include diagram only when useful. Fit the brief and production context. ${directingBrief(workerFormat)}
 Existing production context (data): ${JSON.stringify(context ?? {})}
 ${format==="data"?'Build each scene around one comparison, trend or worked example. Use only figures supplied by the brief or explicitly identify a hypothetical worked example in the narration. Include chart {type: bar|line|metric_counter|comparison, title, unit, cue_phrase: exact phrase in line, series:[{label,value:number}], highlight_metric?:string}. Convert spoken numbers to numeric values: one hundred and ten dollars becomes value 110 with unit $. Use one unit per chart.':""}` : characterScript===true ? `Write this creative request for animated performance: ${String(title).slice(0,5000)}. Runtime ${duration}. Honor the requested language, genre and audience. Choose the arc and dialogue or narration the brief calls for. Return {sections:[{section,text}]}; text contains playable lines. ${performanceBrief}` : `Title: """${String(title).slice(0, 300)}"""
 Tone: ${tone || "Engaging & Dramatic"}
@@ -155,6 +155,7 @@ Each section text should be a punchy paragraph. Respect the requested total spok
           if(format==="data" && (!scene.chart || (d?.sound!=="silence" && !scene.line.includes(scene.chart.cue_phrase))))ctx.addIssue({code:"custom",path:["scenes",i,"chart"],message:"Provide chart and exact spoken cue"});
         }
       });
+      if(format==="maps")reconcileMaps(parsed);
       let result=schema.safeParse(parsed);
       if(!result.success){
         // One planning repair only. No generated media or provider job is replayed.
@@ -162,6 +163,7 @@ Each section text should be a punchy paragraph. Respect the requested total spok
           {role:"user",content:"Repair the following fields and return the entire JSON plan: "+JSON.stringify(result.error.issues.slice(0,12))});
         response=await completion();
         if(response instanceof Response)return response;
+        if(format==="maps")reconcileMaps(response.parsed);
         result=schema.safeParse(response.parsed);
         if(!result.success)return json({error:"The planner could not repair the scene direction: "+result.error.issues[0].path.join(".")},502);
       }
@@ -176,6 +178,7 @@ Each section text should be a punchy paragraph. Respect the requested total spok
           cast.set(beat.speaker,beat.voice);
         }else delete beat.voice;
         beat.treatment=resolveTreatment(workerFormat,beat,history);
+        if(format==="maps"&&scene.map)scene.map.kind=beat.treatment==="timeline_reveal"?"timeline":"route";
         history.push(beat);
         const bible=context?.production ?? result.data.production!;
         const world=bible.style+". "+bible.world;
@@ -192,6 +195,21 @@ Each section text should be a punchy paragraph. Respect the requested total spok
     return json({ error: String((e as Error).message) }, 500);
   }
 });
+
+// Align map kind with treatment and supply a minimal two-point path when a scene omits its map.
+function reconcileMaps(plan: any) {
+  if (!plan || !Array.isArray(plan.scenes)) return;
+  for (const scene of plan.scenes) {
+    if (!scene || typeof scene !== "object") continue;
+    const timeline = scene.direction?.treatment === "timeline_reveal";
+    const kind = timeline ? "timeline" : "route";
+    const pts = Array.isArray(scene.map?.points) ? scene.map.points.filter((p: any) => p && typeof p.x === "number" && typeof p.y === "number").map((p: any) => ({ ...p, label: String(p.label ?? "").trim().slice(0, 48) || "Point", x: Math.min(1, Math.max(0, p.x)), y: Math.min(1, Math.max(0, p.y)) })).slice(0, 8) : [];
+    if (pts.length >= 2) { scene.map = { ...scene.map, kind, points: pts }; continue; }
+    const from = String(scene.direction?.location ?? scene.label ?? "Start").trim().slice(0, 48) || "Start";
+    const to = String(scene.label ?? scene.direction?.subject ?? "Destination").trim().slice(0, 48) || "Destination";
+    scene.map = { kind, points: [{ label: from, x: 0.25, y: 0.55 }, { label: to === from ? "Next" : to, x: 0.75, y: 0.45 }] };
+  }
+}
 
 function json(data: unknown, status = 200) {
   return new Response(JSON.stringify(data), { status, headers: { ...corsHeaders, "Content-Type": "application/json" } });
