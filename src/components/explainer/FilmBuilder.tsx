@@ -13,6 +13,8 @@ import { artDirections, type StoryFormat } from "./sceneStyles";
 
 const sceneSchema = z.object({
   direction:z.object({purpose:z.string(),subject:z.string(),location:z.string(),before:z.string(),after:z.string(),treatment:z.string(),focus:z.tuple([z.number(),z.number()]),destination:z.tuple([z.number(),z.number()]),seconds:z.number().positive(),voice:z.enum(["af_heart","af_bella","am_adam","bf_emma","bm_george"]).optional(),sound:z.enum(["speech","silence"])}).optional(),
+  technical:z.object({title:z.string(),parts:z.array(z.object({id:z.string(),label:z.string(),x:z.number(),y:z.number(),shape:z.enum(["circle","box","blade","gear","pipe","vessel"])})),links:z.array(z.object({from:z.string(),to:z.string()}))}).optional(),
+  depth:z.object({planes:z.tuple([z.object({kind:z.enum(["ridge","architecture","foliage"]),color:z.string(),height:z.number(),offset:z.number()}),z.object({kind:z.enum(["ridge","architecture","foliage"]),color:z.string(),height:z.number(),offset:z.number()})])}).optional(),
   typography:z.object({text:z.string()}).optional(),map:z.object({kind:z.enum(["route","timeline"]),points:z.array(z.object({label:z.string(),x:z.number(),y:z.number()}))}).optional(),
   line: z.string().trim().max(600), prompt: z.string().trim().min(1).max(2200),
   label: z.string().trim().min(1).max(100),
@@ -24,7 +26,7 @@ const sceneSchema = z.object({
 });
 const draftSchema = z.object({brief: z.string(), scenes: z.array(sceneSchema).length(6)});
 const scenePlanSchema = z.object({
-  scenes: z.array(sceneSchema.pick({direction:true,typography:true,map:true,line: true, prompt: true, label: true, chart:true, diagram: true,endPrompt:true,transitionText:true})).length(6),
+  scenes: z.array(sceneSchema.pick({direction:true,technical:true,depth:true,typography:true,map:true,line: true, prompt: true, label: true, chart:true, diagram: true,endPrompt:true,transitionText:true})).length(6),
 });
 const plannerDeploymentError = "The deployed script function needs the Explainer update. Deploy generate-script from the latest main branch, then retry.";
 type Draft = {brief: string; scenes: FilmScene[]};
@@ -115,13 +117,13 @@ function Builder({storageKey,format: choice}: {storageKey: string;format:FormatC
         save();
       }
       for (const [i, scene] of film.scenes.entries()) {
-        if (!scene.image && !(format==="data" && scene.chart)) {
+        if (!scene.image && !(format==="data" && scene.chart) && !(format==="scientific" && scene.technical)) {
           setStatus("Illustrating scene " + (i+1) + " of 6…");
           const image = await invoke("generate-visual", {image_quality:"low",index:i, use_prompt_as_is:true, aspect_ratio:"16:9", prompt:artDirections[format]+" "+scene.prompt}, signal);
           scene.image = z.string().url().parse(image.image_url);
           save();
         }
-        if(!(format==="data" && scene.chart) && format!=="whiteboard" && scene.endPrompt && !scene.endImage){
+        if(!(format==="data" && scene.chart) && !["whiteboard","scientific","parallax"].includes(format) && scene.endPrompt && !scene.endImage){
           setStatus("Illustrating the ending of scene " + (i+1) + "…");
           const end=await invoke("generate-visual",{image_quality:"low",index:i,use_prompt_as_is:true,aspect_ratio:"16:9",prompt:(artDirections[format]+" Same scene and cast. Opening: "+scene.prompt+" Ending: "+scene.endPrompt).slice(0,2500)},signal);
           scene.endImage=z.string().url().parse(end.image_url); save();
@@ -147,7 +149,7 @@ function Builder({storageKey,format: choice}: {storageKey: string;format:FormatC
     } finally { task.current = undefined; setBusy(false); }
   }
 
-  const ready = draft.brief === brief.trim() && draft.scenes.length === 6 && draft.scenes.every(s => (s.audio || s.direction?.sound==="silence") && (format==="data" && s.chart || s.image && (format==="whiteboard" || !s.endPrompt || s.endImage)));
+  const ready = draft.brief === brief.trim() && draft.scenes.length === 6 && draft.scenes.every(s => (s.audio || s.direction?.sound==="silence") && (format==="data" && s.chart || format==="scientific" && s.technical || s.image && (["whiteboard","parallax"].includes(format) || !s.endPrompt || s.endImage)));
   return <section className="explainer-panel space-y-4"><VoiceSettings value={voice} onChange={setVoice} disabled={busy || draft.scenes.some(scene=>!!scene.audio || !!scene.job_id)}/><CaptionSettings value={captions} onChange={setCaptions}/>
     <h2 className="text-2xl font-semibold">Create a one-minute explainer</h2>
     <label htmlFor="film-brief">{automatic ? "What should your video explain?" : "Video brief"}</label>

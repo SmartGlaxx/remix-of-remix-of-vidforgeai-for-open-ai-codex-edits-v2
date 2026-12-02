@@ -9,6 +9,8 @@ export const treatments = {
   data: ["evidence", "mechanism", "consequence"],
   kinetic: ["word_stack", "phrase_reveal", "contrast_words"],
   maps: ["route_trace", "location_reveal", "timeline_reveal"],
+  scientific: ["assemble", "cutaway", "flow"],
+  parallax: ["push_depth", "lateral_depth", "reveal_depth"],
 } as const;
 export type WorkerFormat = keyof typeof treatments;
 export interface BeatDirection {
@@ -43,6 +45,8 @@ const briefs: Record<WorkerFormat,string> = {
   motiongraphics: "Plan a single spatial relationship per scene. Place the subject at focus and its related object at destination in normalized image coordinates. Locate draws attention to a point; connect traces a relationship; isolate frames a detail.",
   kinetic: "Select a short exact phrase from the spoken line as typography with a text field quoting the exact spoken words. Use word_stack for a vertical stack, phrase_reveal for sequential words, contrast_words for a two-part contrast. Let the voice and negative space determine the pace. Preserve exact spelling and script; avoid reproducing the whole narration as a title.",
   maps: "For spatial stories return map with kind route and ordered points containing label,x,y. For chronology return map with kind timeline and ordered points containing label,x,y. Points must have normalized coordinates 0 to 1. Return map.points in order with grounded place labels, normalized coordinates, and route_trace or location_reveal. For chronology return map.points with dates, timeline_reveal. Use coordinates and dates only from the user brief or well-established knowledge; where facts cannot be grounded, choose a fictional place and make that clear in the narration. Preserve places and dates across chapters.",
+  scientific: "Plan an evidence-led demonstration. Emit technical:{title,parts:[{id,label,x,y,shape}],links:[{from,to}]}. Parts describe the actual process or mechanism. Choose each shape from circle, box, blade, gear, pipe, vessel to match its function; positions are normalized. Stage assemble one part at a time, cutaway a connected inner part, or flow along the directed links. Use supplied facts and units; do not invent measurements.",
+  parallax: "Plan depth in a distant scenic background and two nearer procedural silhouette planes. Emit depth:{planes:[{kind,color,height,offset}]} with exactly two planes, midground then foreground; heights normalized 0–1, offset in 0–1. Describe the subject and ground silhouettes in visual terms. Choose a camera movement motivated by the scene, then keep near planes moving more than the far plane. Keep shapes and lighting coherent across adjacent cuts.",
   data: "Choose the comparison that establishes the claim. Use common units and actual supplied data or named worked assumptions. Use cumulative operations only for a mechanism; allow a concrete consequence to use artwork.",
 };
 export const performanceBrief = "Stage one motivated performance in the available seconds. Use movements to time anticipation, contact, reaction and settle where appropriate. Specify who acts, who notices, gaze direction, prop ownership and the resulting state. Play comedy through a held reaction, suspense through a withheld reveal, instruction through a legible action. Honor the genre of the actual brief.";
