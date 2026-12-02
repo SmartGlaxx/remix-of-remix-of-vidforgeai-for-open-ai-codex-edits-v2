@@ -4,5 +4,7 @@ export const formatArt = {
   motiongraphics: "Clear flat geometric artwork. Place subjects and related objects in the directed positions on a quiet background.",
   kinetic: "Quiet abstract graphic backdrop with generous negative space for separately rendered typography. No text, letters or fake writing.",
   maps: "Clean illustrated map or chronological landscape. Accurate location relationships from the supplied brief, no labels or fake writing; route and labels are rendered separately.",
+  scientific: "Accurate clean technical illustration, one system at a time, ample space for separately rendered labels and diagram parts. No text or measurements in image.",
+  parallax: "Wide illustrated distant background landscape only, no foreground objects, characters, large trees or near-field structures. Maintain consistent horizon and lighting across the scene.",
   data: "Futuristic dark analytics dashboard with precise geometric shapes, sharp contrast, neon cyan and amber accents.",
 };

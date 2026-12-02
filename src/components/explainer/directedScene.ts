@@ -83,3 +83,84 @@ export function drawMap(ctx:CanvasRenderingContext2D,image:HTMLImageElement|null
     ctx.fillStyle="#fff";ctx.fillText(point.label,x+15,y-16,250);
   });ctx.restore();
 }
+
+export interface TechnicalVisual {
+  title:string;
+  parts:{id:string;label:string;x:number;y:number;shape:"circle"|"box"|"blade"|"gear"|"pipe"|"vessel"}[];
+  links:{from:string;to:string}[];
+}
+
+export function drawTechnical(ctx:CanvasRenderingContext2D,image:HTMLImageElement|null,visual:TechnicalVisual,p:number,treatment="assemble"){
+  background(ctx,null);
+  const parts=visual.parts,lookup=new Map(parts.map(part=>[part.id,part]));
+  const visible=p*parts.length;
+  ctx.save();ctx.textAlign="center";ctx.textBaseline="middle";
+  ctx.font="700 32px sans-serif";ctx.fillStyle="#f5f6f8";ctx.fillText(visual.title,640,70,1100);
+  ctx.strokeStyle="#385665";ctx.lineWidth=2;ctx.strokeRect(76,104,1128,512);
+  for(const link of visual.links){
+    const from=lookup.get(link.from),to=lookup.get(link.to);
+    if(!from||!to)continue;
+    const a=parts.indexOf(from),b=parts.indexOf(to),step=Math.max(0,Math.min(1,visible-Math.max(a,b)));
+    if(!step)continue;
+    ctx.strokeStyle="#54dbbc";ctx.lineWidth=4;ctx.beginPath();
+    ctx.moveTo(120+from.x*1040,120+from.y*460);
+    ctx.lineTo(120+(from.x+(to.x-from.x)*step)*1040,120+(from.y+(to.y-from.y)*step)*460);ctx.stroke();
+    if(treatment==="flow" && step===1){
+      const t=(p*parts.length)%1;
+      ctx.fillStyle="#f1c77c";ctx.beginPath();ctx.arc(120+(from.x+(to.x-from.x)*t)*1040,120+(from.y+(to.y-from.y)*t)*460,8,0,Math.PI*2);ctx.fill();
+    }
+  }
+  for(const [index,part] of parts.entries()){
+    if(index>visible)break;
+    const x=120+part.x*1040,y=120+part.y*460;
+    ctx.globalAlpha=Math.min(1,Math.max(.1,visible-index));
+    ctx.fillStyle=treatment==="cutaway"&&index===parts.length-1?"#df9c65":"#1f5c68";
+    ctx.strokeStyle="#7de5ce";ctx.lineWidth=3;
+    ctx.save();ctx.translate(x,y);
+    if(part.shape==="blade"){
+      for(let arm=0;arm<3;arm++){ctx.save();ctx.rotate(arm*Math.PI*2/3+p*.35);ctx.beginPath();ctx.moveTo(0,-8);ctx.quadraticCurveTo(26,-62,11,-84);ctx.quadraticCurveTo(-7,-69,0,-8);ctx.fill();ctx.stroke();ctx.restore();}
+      ctx.beginPath();ctx.arc(0,0,12,0,Math.PI*2);ctx.fill();ctx.stroke();
+    }else if(part.shape==="gear"){
+      ctx.beginPath();for(let tooth=0;tooth<24;tooth++){const a=tooth*Math.PI/12,r=tooth%3===0?54:44;if(tooth)ctx.lineTo(Math.cos(a)*r,Math.sin(a)*r);else ctx.moveTo(Math.cos(a)*r,Math.sin(a)*r);}ctx.closePath();ctx.fill();ctx.stroke();
+      ctx.beginPath();ctx.arc(0,0,17,0,Math.PI*2);ctx.fillStyle="#101925";ctx.fill();ctx.stroke();
+    }else{
+      ctx.beginPath();
+      if(part.shape==="circle")ctx.arc(0,0,48,0,Math.PI*2);
+      else if(part.shape==="pipe")ctx.roundRect(-76,-20,152,40,12);
+      else if(part.shape==="vessel")ctx.roundRect(-49,-53,98,106,18);
+      else ctx.roundRect(-66,-42,132,84,9);
+      ctx.fill();ctx.stroke();
+      if(part.shape==="vessel"){ctx.beginPath();ctx.moveTo(-37,10);ctx.lineTo(37,10);ctx.stroke();}
+    }
+    ctx.restore();ctx.fillStyle="#fff";ctx.font="600 24px sans-serif";
+    ctx.fillText(part.label,x,y+68,180);
+  }
+  ctx.restore();
+}
+
+export interface DepthVisual {planes:[{kind:"ridge"|"architecture"|"foliage";color:string;height:number;offset:number},{kind:"ridge"|"architecture"|"foliage";color:string;height:number;offset:number}]}
+export function drawParallax(ctx:CanvasRenderingContext2D,image:HTMLImageElement|null,visual:DepthVisual,p:number,treatment="push_depth"){
+  const {width:w,height:h}=ctx.canvas;
+  background(ctx,null);
+  if(image){
+    const scale=Math.max(w/image.width,h/image.height)*1.12;
+    const iw=image.width*scale,ih=image.height*scale;
+    const travel=treatment==="lateral_depth"?p-.5:treatment==="reveal_depth"?.5-p:0;
+    ctx.drawImage(image,(w-iw)/2+travel*25,(h-ih)/2+(treatment==="push_depth"?-.015*p*h:0),iw,ih);
+  }
+  visual.planes.forEach((plane,index)=>{
+    // The nearer plane travels farther, while both planes stay below the subject.
+    const baseline=h*(index===0 ? .7-plane.height*.1 : .84-plane.height*.12), speed=(index+1)*70;
+    const dx=(treatment==="reveal_depth"?-1:1)*(p-.5)*speed+plane.offset*40;
+    ctx.save();ctx.translate(dx,0);ctx.fillStyle=plane.color;ctx.beginPath();
+    ctx.moveTo(-speed, h);ctx.lineTo(-speed,baseline+20);
+    if(plane.kind==="ridge"){
+      for(let x=-speed;x<w+speed;x+=45){const y=baseline+Math.sin(x*.011+index)*22+Math.cos(x*.025)*9;ctx.lineTo(x,y);}
+    }else if(plane.kind==="foliage"){
+      for(let x=-speed;x<w+speed;x+=35){ctx.lineTo(x,baseline+8);ctx.lineTo(x+12,baseline-30-(x%4)*11);ctx.lineTo(x+25,baseline+8);}
+    }else{
+      for(let x=-speed;x<w+speed;x+=90){ctx.lineTo(x,baseline);ctx.lineTo(x,baseline-30-(x%5)*9);ctx.lineTo(x+55,baseline-30-(x%5)*9);ctx.lineTo(x+55,baseline);}
+    }
+    ctx.lineTo(w+speed,h);ctx.closePath();ctx.fill();ctx.restore();
+  });
+}

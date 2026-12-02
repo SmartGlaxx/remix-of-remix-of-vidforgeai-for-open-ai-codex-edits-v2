@@ -1,5 +1,5 @@
 import type { BeatDirection } from "../../../supabase/functions/_shared/explainerDirection";
-import { drawKinetic, drawMap, paintDirected, revealOrder } from "./directedScene";
+import { drawKinetic, drawMap, drawTechnical, drawParallax, paintDirected, revealOrder } from "./directedScene";
 import { dataCueSeconds } from "./dataCue";
 import { drawCaption, defaultCaptions, type CaptionConfig } from "./captions";
 import { drawChart, drawOperations, type DataOperation, type DataBeat, type Chart } from "./drawChart";
@@ -10,6 +10,8 @@ export interface FilmScene {
   prompt: string;
   label: string;
   chart?: Chart;
+  technical?: {title:string;parts:{id:string;label:string;x:number;y:number;shape:"circle"|"box"|"blade"|"gear"|"pipe"|"vessel"}[];links:{from:string;to:string}[]};
+  depth?: {planes:[{kind:"ridge"|"architecture"|"foliage";color:string;height:number;offset:number},{kind:"ridge"|"architecture"|"foliage";color:string;height:number;offset:number}]};
   typography?: {text:string};
   map?: {kind:"route"|"timeline";points:{label:string;x:number;y:number}[]};
   presentation?: {family:string; variant:number};
@@ -55,7 +57,7 @@ export async function renderFilm(scenes: FilmScene[], progress: (seconds: number
         return ctx.decodeAudioData(await response.arrayBuffer());
       }
       const [image, chunks] = await Promise.all([
-        format === "data" && scene.chart && scene.presentation?.family!=="illustration" ? null : loadImage(scene.image!),
+        format === "data" && scene.chart && scene.presentation?.family!=="illustration" || format === "scientific" && scene.technical ? null : loadImage(scene.image!),
         scene.direction?.sound==="silence" ? Promise.resolve([ctx.createBuffer(1,Math.max(1,Math.round(ctx.sampleRate*scene.direction.seconds)),ctx.sampleRate)]) : Promise.all((scene.voiceParts?.map(part=>part.audio) ?? [scene.audio!]).map(decode)),
       ]);
       const beat = scene.dataBeat;
@@ -134,6 +136,8 @@ export async function renderFilm(scenes: FilmScene[], progress: (seconds: number
         drawChart(pen, chart, Math.max(0, (p-cue)/(1-cue)),scenes[i].presentation?.variant);
         return;
       }
+      if(format==="scientific" && scenes[i].technical){drawTechnical(pen,image,scenes[i].technical!,p,scenes[i].direction?.treatment);return;}
+      if(format==="parallax" && scenes[i].depth){drawParallax(pen,image,scenes[i].depth!,p,scenes[i].direction?.treatment);return;}
       if(format==="kinetic") { drawKinetic(pen, image, scenes[i].typography?.text ?? scenes[i].line, p, scenes[i].direction?.treatment); return; }
       if(format==="maps" && scenes[i].map) { drawMap(pen,image,scenes[i].map!,p); return; }
       if (!image) return;

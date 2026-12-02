@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { prepareSceneAssets } from "../../explainer-worker/sceneAssets.mjs";
 
-type Scene = { line: string; image?: string; endImage?: string; job_id?: string; audio?: string; saved?: boolean };
+type Scene = { line: string; image?: string; endImage?: string; job_id?: string; audio?: string; saved?: boolean; technical?: object };
 function setup(scenes: Scene[]) {
   let stored = structuredClone(scenes), marker: string | null = null;
   const operations: string[] = [];
@@ -89,6 +89,14 @@ describe("explainer worker asset preparation", () => {
     await prepareSceneAssets({ ...restarted, comic: true });
     expect(restarted.image).not.toHaveBeenCalled();
     expect(restarted.speech).not.toHaveBeenCalled();
+  });
+
+  it("renders a specified technical diagram without buying an illustration", async () => {
+    const job = setup([{ line: "The shaft turns.", technical: { title: "Turbine", parts: [], links: [] } }]);
+    await prepareSceneAssets(job);
+    expect(job.image).not.toHaveBeenCalled();
+    expect(job.speech).toHaveBeenCalledOnce();
+    expect(job.stored()[0].audio).toBe("The shaft turns.-voice");
   });
 });
 

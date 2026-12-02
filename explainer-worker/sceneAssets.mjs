@@ -66,7 +66,7 @@ export async function prepareSceneAssets({ scenes, data = false, comic, image, s
     if (scene.saved) continue;
     const number = index + 1;
     scene.image ??= scene.image_url;
-    if (!scene.image && !(data && scene.chart?.series?.length)) tasks.push(imageTask(scene, number, false));
+    if (!scene.image && !scene.technical && !(data && scene.chart?.series?.length)) tasks.push(imageTask(scene, number, false));
     tasks.push(...voices(scene, number));
     if (comic && !scene.endImage) tasks.push(imageTask(scene, number, true));
   }
