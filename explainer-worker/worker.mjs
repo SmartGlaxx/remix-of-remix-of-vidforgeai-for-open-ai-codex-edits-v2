@@ -1,3 +1,4 @@
+import { prepareMusic } from "./music.mjs";
 import { inspectExport } from "./exportQuality.mjs";
 import { planContext } from "./planContext.mjs";
 import { choosePresentation } from "../src/components/explainer/dataPresentation.mjs";
@@ -49,14 +50,23 @@ async function assembleClips(dir,job,bucket,output){
   await writeFile(join(dir,"clips"),job.scenes.map((_,i)=> "file '"+i+".mp4'").join("\n"));
   const joined=join(dir,"joined.mp4");
   execFileSync("ffmpeg",["-loglevel","error","-y","-f","concat","-safe","1","-i",join(dir,"clips"),"-c","copy","-movflags","+faststart",joined]);
-  if(job.music_path){
-    const {data,error}=await bucket.download(job.music_path);if(error)throw error;
-    const music=join(dir,"music"+job.music_path.slice(job.music_path.lastIndexOf(".")));
-    await writeFile(music,Buffer.from(await data.arrayBuffer()));
-    execFileSync("ffmpeg",["-loglevel","error","-y","-i",joined,"-stream_loop","-1","-i",music,
-      "-filter_complex","[1:a:0]volume=0.22[m];[0:a:0][m]amix=inputs=2:duration=first:dropout_transition=0:normalize=0[a]",
-      "-map","0:v:0","-map","[a]","-c:v","copy","-c:a","aac","-b:a","160k","-movflags","+faststart",output]);
-  }else await writeFile(output,await readFile(joined));
+  const musicSource=job.music_path || (job.music_config?.enabled && job.music_url);
+  let mixed=false;
+  if(musicSource){
+    try{
+      const response=job.music_path ? await bucket.download(job.music_path) : {data:await fetch(job.music_url,{signal:AbortSignal.timeout(30000)})};
+      if(response.error || !response.data || response.data.ok===false)throw new Error("Music download failed");
+      const music=join(dir,"music.audio");
+      await writeFile(music,Buffer.from(await response.data.arrayBuffer()));
+      const seconds=Number(execFileSync("ffprobe",["-v","error","-show_entries","format=duration","-of","csv=p=0",joined]));
+      const gain=job.format==="whiteboard" ? 0.035 : 0.09;
+      execFileSync("ffmpeg",["-loglevel","error","-y","-i",joined,"-stream_loop","-1","-i",music,
+        "-filter_complex",`[0:a:0]asplit=2[voice][key];[1:a:0]volume=${gain},afade=t=in:d=1.5,afade=t=out:st=${Math.max(0,seconds-2)}:d=2[m];[m][key]sidechaincompress=threshold=0.02:ratio=8:attack=20:release=400[ducked];[voice][ducked]amix=inputs=2:duration=first:normalize=0[a]`,
+        "-map","0:v:0","-map","[a]","-c:v","copy","-c:a","aac","-movflags","+faststart",output]);
+      mixed=true;
+    }catch(error){console.warn("Music skipped:",String(error.message).slice(0,450));}
+  }
+  if(!mixed)await writeFile(output,await readFile(joined));
   const metadata=JSON.parse(execFileSync("ffprobe",["-v","error","-show_format","-show_streams","-of","json",output],{encoding:"utf8"}));
   inspectExport(metadata);
 }
@@ -184,6 +194,10 @@ async function work(job,token){
   }
   let browser;
   try{
+    if(job.operation==="Generating background music"){
+      job.music_attempted=true;job.operation=null;
+      await save({operation:null,music_attempted:true,music_note:"Interrupted music request skipped to avoid duplicate charges."});
+    }
     if(job.operation)throw new Error("Interrupted during "+job.operation+". Check provider history before retrying.");
     if(job.edit_request){await editWork();return;}
     const count=job.format==="data" && job.seconds===30 ? 4 : Math.ceil(job.seconds/10);
@@ -191,13 +205,17 @@ async function work(job,token){
       const sceneCount=Math.min(6,count-scenes.length);
       const context=planContext(scenes,count,job.seconds);
       const plan=await operation("Planning scenes",()=>invoke("generate-script",{
-        explainerBrief:job.topic,format:job.format,sceneCount,productionContext:context,
+        explainerBrief:[job.topic,job.prompt].filter(Boolean).join("\n"),format:job.format,sceneCount,productionContext:context,
       }));
       if(!Array.isArray(plan.scenes)||plan.scenes.length!==sceneCount||plan.scenes.some(s=>(!s.line && s.direction?.sound!=="silence")||!s.prompt||!s.label))throw new Error("Incomplete scene plan");
       if(!context.production && plan.production)plan.scenes[0].production=plan.production;
+      if(!job.music_brief && plan.music_brief){
+        job.music_brief=plan.music_brief;await save({music_brief:job.music_brief});
+      }
       scenes.push(...plan.scenes);
       await save({scenes,operation:null});
     }
+    await prepareMusic(job,{save,invoke,wait,operation});
     await prepareSceneAssets({
       scenes, data: job.format === "data", comic: job.format === "comic", save, operation, wait,
       image: (scene, secondPanel) => invoke("generate-visual", {
