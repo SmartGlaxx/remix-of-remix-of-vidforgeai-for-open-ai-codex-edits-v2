@@ -47,14 +47,11 @@ it("refreshes the selected format every five seconds and displays each job state
   expect(db.eq).toHaveBeenCalledWith("format", "data");
 });
 
-it("queues an animated presenter using the saved reference", async () => {
-  localStorage.setItem("presenter:owner","owner/host.png");
+it("offers only voice only and illustrated host as presenter modes", async () => {
   db.limit.mockResolvedValue({data:[]});db.insert.mockResolvedValue({error:null});
-  render(<MemoryRouter><FormatStudio/></MemoryRouter>);
-  fireEvent.change(screen.getByLabelText("Presenter mode"),{target:{value:"animated_presenter"}});
-  fireEvent.change(screen.getByLabelText("Topic"),{target:{value:"Compound interest"}});
-  fireEvent.click(screen.getByRole("button",{name:"Generate video"}));
-  await waitFor(()=>expect(db.insert).toHaveBeenCalledWith(expect.objectContaining({presenter_reference:"owner/host.png",presenter_mode:"animated_presenter",host:"none"})));
+  render(<MemoryRouter initialEntries={["/?format=data"]}><FormatStudio/></MemoryRouter>);
+  const select = screen.getByLabelText("Presenter mode") as HTMLSelectElement;
+  expect(Array.from(select.options).map(option=>option.value)).toEqual(["voice_only","illustrated_host"]);
 });
 
 it("persists narrator and highlighted caption settings on the export", async () => {
