@@ -128,7 +128,7 @@ export async function renderFilm(scenes: FilmScene[], progress: (seconds: number
           }
           const lead = line.slice(0,Math.max(0,line.indexOf(beat.cue_phrase))).trim();
           const start = assets[i].cueSeconds !== undefined ? assets[i].cueSeconds! / assets[i].audio.duration : lead ? lead.split(/\s+/).length / line.trim().split(/\s+/).length : 0;
-          drawOperations(pen, beat.carry_forward ? history : [], beat.operations, Math.min(1,Math.max(0,(p-start)/Math.min(.25,Math.max(.001,1-start)))), chart.unit ?? "");
+          drawOperations(pen, beat.carry_forward ? history : [], beat.operations, Math.min(1,Math.max(0,(p-start)/Math.min(.25,Math.max(.001,1-start)))), chart.unit ?? "",scenes[i].presentation?.variant);
           return;
         }
         const prefix = line.slice(0, Math.max(0, line.indexOf(chart.cue_phrase))).trim();

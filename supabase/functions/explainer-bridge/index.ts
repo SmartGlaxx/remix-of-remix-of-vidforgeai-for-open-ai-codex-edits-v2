@@ -7,7 +7,7 @@ const serviceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "";
 const db = createClient(Deno.env.get("SUPABASE_URL") ?? "", serviceKey, { auth: { persistSession: false } });
 const json = (b: unknown, status = 200) => new Response(JSON.stringify(b), { status, headers: { "Content-Type": "application/json" } });
 const id = z.string().uuid();
-const path = z.string().regex(/^[0-9a-f-]{36}\/[0-9a-f-]{36}\/((scene-\d{1,4}|final)\.mp4|subtitles\.srt)$/);
+const path = z.string().regex(/^[0-9a-f-]{36}\/[0-9a-f-]{36}\/((scene-\d{1,4}(-(take-[0-9a-f-]{36}|recovered))?|final(-[0-9a-f-]{36})?)\.mp4|subtitles\.srt|music-[0-9a-f-]{36}\.(mp3|wav|m4a))$/);
 const Body = z.discriminatedUnion("action", [
   z.object({ action:z.literal("presenter"),id,token:id,index:z.number().int().min(0).max(179),request_id:id,job_id:id.optional() }),
   z.object({action:z.literal("cleanup"),id,token:id}),
@@ -17,6 +17,8 @@ const Body = z.discriminatedUnion("action", [
     scenes: z.array(z.any()).max(400).optional(), progress: z.string().max(200).optional(),
     operation: z.string().max(200).nullable().optional(), state: z.enum(["running", "done", "attention"]).optional(),
     error: z.string().max(500).optional(), output_path: path.optional(),
+    edit_request: z.record(z.any()).nullable().optional(),
+    output_history: z.array(path).max(100).optional(),
   }).strict() }),
   z.object({ action: z.literal("invoke"), id, token: id, name: z.enum(["generate-script", "generate-visual", "generate-speech"]), body: z.record(z.any()) }),
   z.object({ action: z.literal("upload_url"), id, token: id, path }),
@@ -67,11 +69,8 @@ Deno.serve(async (req) => {
   if (!job || job.lease !== b.token || new Date(job.lease_until) < new Date()) return json({ error: "Lost export lease" }, 409);
 
   if(b.action==="cleanup"){
-    const prefix=job.owner_id+"/"+job.id+"/";
-    if(job.state!=="done" || job.output_path!==prefix+"final.mp4")return json({error:"Final export required"},409);
-    const paths=(job.scenes??[]).map((_:unknown,i:number)=>prefix+"scene-"+i+".mp4");
-    const {error}=await db.storage.from("film-media").remove(paths);
-    return error?json({error:error.message},500):json({ok:true});
+    // Retakes need these clips later. Older workers may still call cleanup.
+    return json({ok:true,retained:true});
   }
   if (b.action === "save") {
     const { data, error } = await db.from("explainer_exports")

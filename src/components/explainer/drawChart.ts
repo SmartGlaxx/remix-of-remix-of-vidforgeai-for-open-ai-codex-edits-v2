@@ -82,11 +82,12 @@ export interface DataBeat {
   purpose:string; before:string; during:string; after:string; pause_seconds:number;
 }
 
-export function drawOperations(ctx:CanvasRenderingContext2D, history:DataOperation[], current:DataOperation[], progress:number, unit:string) {
+export function drawOperations(ctx:CanvasRenderingContext2D, history:DataOperation[], current:DataOperation[], progress:number, unit:string, variant=0) {
   const positions = new Map<string,number>();
   const fmt = (n:number) => ["$","£","€"].includes(unit) ? unit+n : n+unit;
+  const hue=(160+variant*137.5)%360;
   ctx.save();
-  ctx.fillStyle="#0b1928"; ctx.fillRect(0,0,1280,720);
+  ctx.fillStyle=variant%2?"#171526":"#0b1928"; ctx.fillRect(0,0,1280,720);
   const label=(value:string,x:number,y:number,size=32)=>{
     ctx.fillStyle="#fff"; ctx.font="bold "+size+"px sans-serif"; ctx.fillText(value,x,y,500);
   };
@@ -97,7 +98,7 @@ export function drawOperations(ctx:CanvasRenderingContext2D, history:DataOperati
     } else if(op.kind==="anchor_block" || op.kind==="attach_block"){
       const x=op.kind==="anchor_block"?80:(positions.get(op.to_id)??80)+425;
       positions.set(op.id,x);
-      ctx.fillStyle=op.kind==="anchor_block"?(op.color||"#21587b"):"#28775e";
+      ctx.fillStyle=variant?`hsl(${hue+(op.kind==="anchor_block"?0:35)} 52% 38%)`:op.kind==="anchor_block"?(op.color||"#21587b"):"#28775e";
       ctx.fillRect(x,310,405*t,98);
       if(t>.5){label(op.label+" "+fmt(op.value),x+12,369);if(op.kind==="attach_block")label(op.total_label,x,292)}
     } else if(op.kind==="split_growth"){
@@ -105,7 +106,7 @@ export function drawOperations(ctx:CanvasRenderingContext2D, history:DataOperati
       const anchor=positions.values().next().value??80;
       [op.primary_growth,op.secondary_growth].forEach((part,i)=>{
         const x=i?parent:anchor, y=405+88*t;
-        ctx.fillStyle=i&&op.secondary_growth.spotlight?"#ffd16d":"#68bde3";
+        ctx.fillStyle=i&&op.secondary_growth.spotlight?"#ffd16d":variant?`hsl(${hue} 72% 65%)`:"#68bde3";
         ctx.fillRect(x,y,i?32:88,32);
         if(t>.35)label(part.label+" "+fmt(part.value),x,y+72,28);
         if(i&&t>.7){ctx.strokeStyle="#ffd16d";ctx.strokeRect(x-5,y-5,42,42)}

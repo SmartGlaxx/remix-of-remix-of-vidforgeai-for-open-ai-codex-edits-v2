@@ -9,6 +9,7 @@ import { useAuth } from "@/contexts/AuthContext";
 import { supabase } from "@/integrations/supabase/client";
 import { Image, PenTool, Drama, PanelsTopLeft, Film, Eclipse, Layers, Shapes, ChartColumn, Type, MapPinned, Microscope, Mountain } from "lucide-react";
 import CharacterFilm from "./CharacterFilm";
+import ExplainerEditPanel, { type EditableExport } from "./ExplainerEditPanel";
 
 const formats = {
   illustrated: [Image,"Illustrated Stories","Narrate a sequence of illustrations."],
@@ -25,7 +26,7 @@ const formats = {
   parallax: [Mountain,"2.5D Parallax","Move through layered illustrated scenes."],
 } as const;
 type Format = keyof typeof formats;
-type Job = { id:string; topic:string; state:string; progress:string; output_path:string|null; error:string|null; created_at:string; caption_config?: {enabled?:boolean} | null };
+type Job = EditableExport & { topic:string; progress:string; error:string|null; created_at:string; caption_config?: {enabled?:boolean} | null };
 const field = "w-full rounded-md border bg-background px-3 py-2";
 export default function FormatStudio() {
   const [params,setParams] = useSearchParams();
@@ -47,6 +48,8 @@ function ExportForm({owner,format}:{owner:string;format:Exclude<Format,"characte
   const [seconds,setSeconds]=useState(60);
   const [host,setHost]=useState("auto");
   const [jobs,setJobs]=useState<Job[]>([]);
+  const [editorId,setEditorId]=useState<string|null>(null);
+  const [refreshKey,setRefreshKey]=useState(0);
   const [error,setError]=useState("");
   const [loading,setLoading]=useState(true);
   const [captions,setCaptions]=useState(defaultCaptions);
@@ -58,14 +61,14 @@ function ExportForm({owner,format}:{owner:string;format:Exclude<Format,"characte
   useEffect(()=>{
     let active=true;
     async function refresh(){
-      const response=await supabase.from("explainer_exports").select("id,topic,state,progress,output_path,error,created_at,caption_config").eq("owner_id",owner).eq("format",format).order("created_at",{ascending:false}).limit(25);
+      const response=await supabase.from("explainer_exports").select("id,topic,seconds,state,progress,output_path,error,created_at,caption_config,scenes,edit_request,music_path,output_history").eq("owner_id",owner).eq("format",format).order("created_at",{ascending:false}).limit(25);
       if(active)setLoading(false);
       if(active && response.data)setJobs(response.data as Job[]);
       if(active && response.error)setError(response.error.message);
     }
     void refresh(); const timer=setInterval(refresh,5000);
     return ()=>{active=false;clearInterval(timer);};
-  },[owner,format]);
+  },[owner,format,refreshKey]);
   async function create(){
     if(sending||!topic.trim())return;
     setSending(true);setError("");
@@ -81,7 +84,7 @@ function ExportForm({owner,format}:{owner:string;format:Exclude<Format,"characte
       const {error}=await table.insert({...input,...captionOptions,id});
       if(error && error.code!=="23505")throw error;
       pending.current={signature:"",id:""};setTopic("");
-      setJobs(old=>[{id,topic:input.topic,created_at:new Date().toISOString(),state:"queued",progress:"Queued",output_path:null,error:null},...old.filter(j=>j.id!==id)]);
+      setJobs(old=>[{id,topic:input.topic,seconds,scenes:[],created_at:new Date().toISOString(),state:"queued",progress:"Queued",output_path:null,error:null},...old.filter(j=>j.id!==id)]);
     }catch(e){setError((e as Error).message);}finally{setSending(false);}
   }
   async function open(path:string,download:boolean){
@@ -101,7 +104,7 @@ function ExportForm({owner,format}:{owner:string;format:Exclude<Format,"characte
     {error&&<p role="alert">{error}</p>}
     </div><section className="explainer-panel space-y-4"><h3 className="text-xl font-semibold">Your videos</h3>
     {file && <video src={file} controls className="aspect-video w-full rounded-xl bg-black"/>}
-    {!jobs.length && <div role="status" className="grid min-h-44 place-content-center justify-items-center gap-3 rounded-xl bg-muted/40 text-sm text-muted-foreground"><Film/>{loading?"Loading videos…":"Your generated videos will appear here."}</div>}{jobs.map(job=><article key={job.id} className="space-y-2 rounded-xl border bg-background/50 p-4"><span className={`rounded-full px-2 py-1 text-xs ${job.error?"bg-destructive/15 text-destructive":job.state==="ready"?"bg-primary/15 text-primary":"bg-muted"}`}>{job.state}</span> <time className="text-xs text-muted-foreground">{new Intl.RelativeTimeFormat(undefined,{numeric:"auto"}).format(Math.min(0,Math.round((Date.parse(job.created_at)-Date.now())/60000)),"minute")}</time><strong className="block">{job.topic}</strong><p>{job.error||job.progress}</p>{job.output_path && <><Button variant="outline" onClick={()=>open(job.output_path!,false)}>Play</Button> <Button onClick={()=>open(job.output_path!,true)}>Download MP4</Button>{job.caption_config?.enabled && <Button onClick={async()=>{const {data,error}=await supabase.storage.from("film-media").createSignedUrl(job.output_path!.replace(/final\.mp4$/,"subtitles.srt"),3600,{download:"subtitles.srt"});if(error)setError(error.message);else location.assign(data.signedUrl);}}>Download SRT</Button>}</>}</article>)}</section>
+    {!jobs.length && <div role="status" className="grid min-h-44 place-content-center justify-items-center gap-3 rounded-xl bg-muted/40 text-sm text-muted-foreground"><Film/>{loading?"Loading videos…":"Your generated videos will appear here."}</div>}{jobs.map(job=><article key={job.id} className="space-y-2 rounded-xl border bg-background/50 p-4"><span className={`rounded-full px-2 py-1 text-xs ${job.error?"bg-destructive/15 text-destructive":job.state==="done"?"bg-primary/15 text-primary":"bg-muted"}`}>{job.state}</span> <time className="text-xs text-muted-foreground">{new Intl.RelativeTimeFormat(undefined,{numeric:"auto"}).format(Math.min(0,Math.round((Date.parse(job.created_at)-Date.now())/60000)),"minute")}</time><strong className="block">{job.topic}</strong><p>{job.error||job.progress}</p>{job.output_path && <><Button variant="outline" onClick={()=>open(job.output_path!,false)}>Play</Button> <Button onClick={()=>open(job.output_path!,true)}>Download MP4</Button>{job.caption_config?.enabled && <Button onClick={async()=>{const path=job.output_path!.replace(/final(?:-[0-9a-f-]{36})?\.mp4$/,"subtitles.srt");const {data,error}=await supabase.storage.from("film-media").createSignedUrl(path,3600,{download:"subtitles.srt"});if(error)setError(error.message);else location.assign(data.signedUrl);}}>Download SRT</Button>} <Button variant="outline" aria-expanded={editorId===job.id} onClick={()=>setEditorId(editorId===job.id?null:job.id)}>{editorId===job.id?"Close editor":"Edit scenes & music"}</Button>{editorId===job.id&&<ExplainerEditPanel job={job} onChanged={()=>setRefreshKey(v=>v+1)}/>}</>}</article>)}</section>
 
   </div>;
 }
