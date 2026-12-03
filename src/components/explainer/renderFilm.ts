@@ -1,3 +1,4 @@
+import { silhouettePlate } from "./silhouettePlate";
 import type { BeatDirection } from "../../../supabase/functions/_shared/explainerDirection";
 import { drawKinetic, drawMap, drawTechnical, drawParallax, paintDirected, revealOrder } from "./directedScene";
 import { dataCueSeconds } from "./dataCue";
@@ -76,7 +77,9 @@ export async function renderFilm(scenes: FilmScene[], progress: (seconds: number
       const last = scene.endImage ? await loadImage(scene.endImage) : image;
       const cueSeconds = chunks.length>1 ? chunks[0].duration :
         beat && scene.srt ? dataCueSeconds(scene.srt,beat.cue_phrase) : undefined;
-      return {image, audio, last, cueSeconds, strokes: format === "whiteboard" && image ? revealOrder(boardStrokes(image),scene.direction) : []};
+      const shadow = format === "silhouette" && image ? silhouettePlate(image) : undefined;
+      const shadowEnd = shadow && last && last !== image ? silhouettePlate(last) : shadow;
+      return {image, shadow, shadowEnd, audio, last, cueSeconds, strokes: format === "whiteboard" && image ? revealOrder(boardStrokes(image),scene.direction) : []};
     }));
     signal.throwIfAborted();
     const total = assets.reduce((sum, asset) => sum + asset.audio.duration, 0);
@@ -145,18 +148,18 @@ export async function renderFilm(scenes: FilmScene[], progress: (seconds: number
       if(format === "comic"){ drawComic(pen,image,assets[i].last ?? image,p,scenes[i].line,scenes[i].direction?.treatment); return; }
       const direction=scenes[i].direction;
       if(direction){
-        paintDirected(pen,image,direction,p);
+        paintDirected(pen,assets[i].shadow ?? image,direction,p);
         if(scenes[i].endImage && assets[i].last && p>.72){
           pen.save();pen.globalAlpha=Math.min(1,(p-.72)/.2);
-          paintDirected(pen,assets[i].last!,direction,p);pen.restore();
+          paintDirected(pen,assets[i].shadowEnd ?? assets[i].last!,direction,p);pen.restore();
         }
         return;
       }
       const scale = Math.max(1280 / image.width, 720 / image.height) * 1.08;
       const w = image.width * scale, h = image.height * scale;
-      pen.drawImage(image, (1280-w)*(.35+.3*(i%2 ? 1-p : p)), (720-h)/2, w, h);
+      pen.drawImage(assets[i].shadow ?? image, (1280-w)*(.35+.3*(i%2 ? 1-p : p)), (720-h)/2, w, h);
       if(scenes[i].endImage && p>.65){
-        pen.save(); pen.globalAlpha=Math.min(1,(p-.65)/.25); pen.drawImage(assets[i].last ?? image,0,0,1280,720); pen.restore();
+        pen.save(); pen.globalAlpha=Math.min(1,(p-.65)/.25); pen.drawImage(assets[i].shadowEnd ?? assets[i].last ?? image,0,0,1280,720); pen.restore();
       }
       if(format==="motiongraphics"){
         pen.save();

@@ -8,3 +8,20 @@ export const formatArt = {
   parallax: "Wide illustrated distant background landscape only, no foreground objects, characters, large trees or near-field structures. Maintain consistent horizon and lighting across the scene.",
   data: "Futuristic dark analytics dashboard with precise geometric shapes, sharp contrast, neon cyan and amber accents.",
 };
+
+// The visual constraints precede shot text so the endpoint's prompt limit cannot trim them.
+export function sceneArtPrompt(format, direction, host, production, shot) {
+  const silhouette = format === "silhouette";
+  const cast = silhouette
+    ? (host && !host.startsWith("Use props") ? "Keep the recurring subject identifiable only by its outer hairstyle, proportions and costume contour." : "Keep subject contours readable.")
+    : host;
+  const world = typeof production?.world === "string" ? production.world : JSON.stringify(production?.world ?? "");
+  return [
+    direction,
+    silhouette && "Use one shadow-theatre palette for the film: solid black foreground figures and props, bright amber backlight, muted violet distant shapes. No interior strokes, eyes, skin tones, fabric colors or front lighting. Scene descriptions govern action only.",
+    cast,
+    !silhouette && production?.style && "Film art style: " + String(production.style).slice(0,200),
+    world && "Recurring cast, setting and props (interpret in the selected medium): " + world.slice(0,500),
+    "Shot: " + shot,
+  ].filter(Boolean).join(" ").slice(0,2500);
+}

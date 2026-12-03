@@ -1,3 +1,4 @@
+import { sceneArtPrompt } from "./formatArt.mjs";
 import { VoiceSettings, defaultVoice } from "./VoiceSettings";
 import { CaptionSettings } from "./CaptionSettings";
 import { defaultCaptions } from "./captions";
@@ -24,12 +25,12 @@ const sceneSchema = z.object({
   image: z.string().url().optional(),
   audio: z.string().url().optional(), job_id: z.string().optional(), endpoint_id: z.string().optional(),
 });
-const draftSchema = z.object({brief: z.string(), scenes: z.array(sceneSchema).length(6)});
+const draftSchema = z.object({brief: z.string(), production:z.object({style:z.string(),world:z.string()}).optional(), scenes: z.array(sceneSchema).length(6)});
 const scenePlanSchema = z.object({
   scenes: z.array(sceneSchema.pick({direction:true,technical:true,depth:true,typography:true,map:true,line: true, prompt: true, label: true, chart:true, diagram: true,endPrompt:true,transitionText:true})).length(6),
 });
 const plannerDeploymentError = "The deployed script function needs the Explainer update. Deploy generate-script from the latest main branch, then retry.";
-type Draft = {brief: string; scenes: FilmScene[]};
+type Draft = {brief: string; production?: {world?:string;style?:string}; scenes: FilmScene[]};
 
 function load(key: string): Draft {
   try { return draftSchema.parse(JSON.parse(localStorage.getItem(key) || "")) as Draft; }
@@ -112,6 +113,7 @@ function Builder({storageKey,format: choice}: {storageKey: string;format:FormatC
         const plan = scenePlanSchema.safeParse(response);
         if (!plan.success) throw new Error("The planner returned an incomplete scene list. Click Generate film to try again.");
         film.scenes = plan.data.scenes as FilmScene[];
+        film.production = response.production;
         film.brief = brief.trim();
         setResult(undefined);
         save();
@@ -119,13 +121,13 @@ function Builder({storageKey,format: choice}: {storageKey: string;format:FormatC
       for (const [i, scene] of film.scenes.entries()) {
         if (!scene.image && !(format==="data" && scene.chart) && !(format==="scientific" && scene.technical)) {
           setStatus("Illustrating scene " + (i+1) + " of 6…");
-          const image = await invoke("generate-visual", {image_quality:"low",index:i, use_prompt_as_is:true, aspect_ratio:"16:9", prompt:artDirections[format]+" "+scene.prompt}, signal);
+          const image = await invoke("generate-visual", {image_quality:"low",index:i, use_prompt_as_is:true, aspect_ratio:"16:9", prompt:sceneArtPrompt(format,artDirections[format],"",film.production,scene.prompt)}, signal);
           scene.image = z.string().url().parse(image.image_url);
           save();
         }
         if(!(format==="data" && scene.chart) && !["whiteboard","scientific","parallax"].includes(format) && scene.endPrompt && !scene.endImage){
           setStatus("Illustrating the ending of scene " + (i+1) + "…");
-          const end=await invoke("generate-visual",{image_quality:"low",index:i,use_prompt_as_is:true,aspect_ratio:"16:9",prompt:(artDirections[format]+" Same scene and cast. Opening: "+scene.prompt+" Ending: "+scene.endPrompt).slice(0,2500)},signal);
+          const end=await invoke("generate-visual",{image_quality:"low",index:i,use_prompt_as_is:true,aspect_ratio:"16:9",prompt:sceneArtPrompt(format,artDirections[format],"",film.production,"Same scene and cast. Opening: "+scene.prompt+" Ending: "+scene.endPrompt)},signal);
           scene.endImage=z.string().url().parse(end.image_url); save();
         }
         for (let poll = 0; !scene.audio && scene.direction?.sound!=="silence"; poll++) {

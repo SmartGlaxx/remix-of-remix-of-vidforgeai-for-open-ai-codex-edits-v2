@@ -12,7 +12,7 @@ export function revealOrder(strokes:BoardStroke[],beat?:BeatDirection) {
   return [...strokes].sort((a,b)=>distance(a)-distance(b));
 }
 
-export function paintDirected(ctx:CanvasRenderingContext2D,image:HTMLImageElement,beat:BeatDirection,p:number) {
+export function paintDirected(ctx:CanvasRenderingContext2D,image:HTMLImageElement|HTMLCanvasElement,beat:BeatDirection,p:number) {
   const {width,height}=ctx.canvas;
   const t=p*p*(3-2*p);
   const [fx,fy]=beat.focus, [dx,dy]=beat.destination;
