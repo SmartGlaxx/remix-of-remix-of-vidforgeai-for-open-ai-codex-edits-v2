@@ -28,4 +28,4 @@
 - New automatic explainers use independent single-opening-image shots with deliberate cuts and opening-frame safety review; preserve paired/shared contracts for existing continuous drafts so cut films avoid pixel-matched ending edits without bypassing identity checks.
 - Persist an economy image policy on new automatic cut drafts: use up to three shots and two generated openings per 30 seconds, reuse the uploaded reference without separate scene-anchor renders, and pause hard review failures without automatic image corrections, so image spending stays bounded while legacy drafts retain their original contracts.
 
-- Narration voice IDs pick the engine: `stock_*` routes to PyAI (default) and Kokoro IDs route to RunPod, so the worker and saved exports need no separate provider field.
+- Voice IDs pick the TTS engine (`stock_*` = PyAI, else Kokoro), so no provider field is stored.
