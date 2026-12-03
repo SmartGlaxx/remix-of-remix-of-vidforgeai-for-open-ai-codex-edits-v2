@@ -45,6 +45,9 @@ export default function FormatStudio() {
 function ExportForm({owner,format}:{owner:string;format:Exclude<Format,"character">}) {
   const [mode,setMode]=useState(format==="whiteboard"?"voice_only":"illustrated_host");
   const [topic,setTopic]=useState("");
+  const [prompt,setPrompt]=useState("");
+  const [ideas,setIdeas]=useState<string[]>([]);
+  const [music,setMusic]=useState(true);
   const [seconds,setSeconds]=useState(60);
   const [host,setHost]=useState("auto");
   const [jobs,setJobs]=useState<Job[]>([]);
@@ -69,12 +72,28 @@ function ExportForm({owner,format}:{owner:string;format:Exclude<Format,"characte
     void refresh(); const timer=setInterval(refresh,5000);
     return ()=>{active=false;clearInterval(timer);};
   },[owner,format,refreshKey]);
-  async function create(){
-    if(sending||!topic.trim())return;
+  async function suggest(){
     setSending(true);setError("");
     try{
+      const {data,error}=await supabase.functions.invoke("explainer-ideas",{body:{title:topic,prompt,format}});
+      if(error||data?.error)throw new Error(data?.error||error?.message);
+      if(!topic.trim())setTopic(data.title);
+      setIdeas(data.ideas);
+    }catch(e){setError((e as Error).message);}finally{setSending(false);}
+  }
+  async function create(){
+    if(sending||!(topic.trim()||prompt.trim()))return;
+    if(topic.trim()&&!prompt.trim()){await suggest();return;}
+    setSending(true);setError("");
+    try{
+      let title=topic.trim();
+      if(!title){
+        const {data,error}=await supabase.functions.invoke("explainer-ideas",{body:{prompt,format}});
+        if(error||data?.error)throw new Error(data?.error||error?.message);
+        title=data.title;setTopic(title);
+      }
       const chosen=host==="auto" ? format==="whiteboard"?"none":/money|financ|budget|interest|debt/i.test(topic)?"finance":"studio" :host;
-      const input={voice,format,topic:topic.trim(),seconds,host:mode==="illustrated_host"?chosen:"none",
+      const input={voice,format,topic:title,prompt:prompt.trim(),music_config:{enabled:music},seconds,host:mode==="illustrated_host"?chosen:"none",
         presenter_mode:mode};
       const signature=JSON.stringify(input);
       const captionOptions=captions.enabled?{caption_config:{...captions}}:{};
@@ -83,7 +102,7 @@ function ExportForm({owner,format}:{owner:string;format:Exclude<Format,"characte
       const id=pending.current.id;
       const {error}=await table.insert({...input,...captionOptions,id});
       if(error && error.code!=="23505")throw error;
-      pending.current={signature:"",id:""};setTopic("");
+      pending.current={signature:"",id:""};setTopic("");setPrompt("");setIdeas([]);
       setJobs(old=>[{id,topic:input.topic,seconds,scenes:[],created_at:new Date().toISOString(),state:"queued",progress:"Queued",output_path:null,error:null},...old.filter(j=>j.id!==id)]);
     }catch(e){setError((e as Error).message);}finally{setSending(false);}
   }
@@ -95,12 +114,16 @@ function ExportForm({owner,format}:{owner:string;format:Exclude<Format,"characte
   return <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]"><div className="explainer-panel space-y-5">
     <VoiceSettings value={voice} onChange={setVoice}/>
     <CaptionSettings value={captions} onChange={setCaptions}/>
-    <label className="block">Topic<Input value={topic} maxLength={300} onChange={e=>setTopic(e.target.value)} placeholder="What should the video explain?"/></label>
+    <label className="block">Title<Input value={topic} maxLength={300} onChange={e=>setTopic(e.target.value)} placeholder="Give your video a title (optional)"/></label>
+    <label className="block">Prompt<textarea className={field} rows={5} maxLength={4500} value={prompt} onChange={e=>setPrompt(e.target.value)} placeholder="Describe the story, audience, scenes, style and what viewers should learn…"/></label>
+    <Button variant="outline" disabled={sending||!(topic.trim()||prompt.trim())} onClick={suggest}>Suggest ideas</Button>
+    {ideas.map((idea,i)=><button key={i} type="button" className="block w-full rounded-xl border p-3 text-left text-sm hover:border-primary" onClick={()=>{setPrompt(idea);setIdeas([]);}}>{idea}</button>)}
+    <label className="flex items-center gap-2"><input type="checkbox" checked={music} onChange={e=>setMusic(e.target.checked)}/>Generate background music</label>
     <label className="block">Length<select className={field} value={seconds} onChange={e=>setSeconds(Number(e.target.value))}>{[30,60,180,300,600,900,1800].map(s=><option key={s} value={s}>{s<60?"30 seconds":s/60+" min"}</option>)}</select></label>
     <label>Presenter mode<select className={field} value={mode} onChange={e=>setMode(e.target.value)}>
       <option value="voice_only">Voice only</option>{format!=="whiteboard" && <option value="illustrated_host">Illustrated host</option>}</select></label>
     {mode==="illustrated_host" && format!=="whiteboard" && <details><summary>Host preference</summary><select aria-label="Host" className={field} value={host} onChange={e=>setHost(e.target.value)}><option value="auto">Recommend a host</option><option value="studio">Studio presenter</option><option value="finance">Finance storyteller</option><option value="none">No host</option></select></details>}
-    <Button disabled={sending||!topic.trim()} onClick={create}>{sending?"Submitting…":"Generate video"}</Button>
+    <Button disabled={sending||!(topic.trim()||prompt.trim())} onClick={create}>{sending?"Submitting…":"Generate video"}</Button>
     {error&&<p role="alert">{error}</p>}
     </div><section className="explainer-panel space-y-4"><h3 className="text-xl font-semibold">Your videos</h3>
     {file && <video src={file} controls className="aspect-video w-full rounded-xl bg-black"/>}

@@ -13,6 +13,7 @@ const Body = z.discriminatedUnion("action", [
   z.object({action:z.literal("cleanup"),id,token:id}),
   z.object({ action: z.literal("claim"), token: id }),
   z.object({ action: z.literal("save"), id, token: id, patch: z.object({
+    music_brief:z.string().max(1200).optional(), music_url:z.string().url().optional(), music_job_id:z.string().optional(), music_attempted:z.boolean().optional(), music_note:z.string().max(450).optional(),
     assembly_retries:z.number().int().min(1).max(2).optional(),
     scenes: z.array(z.any()).max(400).optional(), progress: z.string().max(200).optional(),
     operation: z.string().max(200).nullable().optional(), state: z.enum(["running", "done", "attention"]).optional(),
@@ -20,7 +21,7 @@ const Body = z.discriminatedUnion("action", [
     edit_request: z.record(z.any()).nullable().optional(),
     output_history: z.array(path).max(100).optional(),
   }).strict() }),
-  z.object({ action: z.literal("invoke"), id, token: id, name: z.enum(["generate-script", "generate-visual", "generate-speech"]), body: z.record(z.any()) }),
+  z.object({ action: z.literal("invoke"), id, token: id, name: z.enum(["generate-script", "generate-visual", "generate-speech", "generate-music"]), body: z.record(z.any()) }),
   z.object({ action: z.literal("upload_url"), id, token: id, path }),
   z.object({ action: z.literal("download_url"), id, token: id, path }),
 ]);

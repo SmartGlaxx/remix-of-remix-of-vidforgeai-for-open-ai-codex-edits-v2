@@ -11,7 +11,8 @@ afterEach(cleanup);
 it("queues the chosen type, topic and runtime without collecting artwork or opening an editor",async()=>{
   render(<MemoryRouter><FormatStudio/></MemoryRouter>);
   fireEvent.click(screen.getByRole("button",{name:/Whiteboard \/ Hand Reveal/}));
-  fireEvent.change(screen.getByLabelText("Topic"),{target:{value:"What is inflation?"}});
+  fireEvent.change(screen.getByLabelText("Title"),{target:{value:"What is inflation?"}});
+  fireEvent.change(screen.getByLabelText("Prompt"),{target:{value:"Explain with concrete examples"}});
   fireEvent.change(screen.getByLabelText("Length"),{target:{value:"180"}});
   fireEvent.click(screen.getByRole("button",{name:"Generate video"}));
   expect(insert).toHaveBeenCalledWith(expect.objectContaining({format:"whiteboard",topic:"What is inflation?",seconds:180,host:"none"}));
@@ -20,7 +21,8 @@ it("queues the chosen type, topic and runtime without collecting artwork or open
 it.each([["Silhouette Animation","silhouette"],["Paper Cutout","papercut"],["Motion Graphics","motiongraphics"],["Data Animation","data"]])("queues a 30 second %s export", async (name,format)=>{
   render(<MemoryRouter><FormatStudio/></MemoryRouter>);
   fireEvent.click(screen.getByRole("button",{name:new RegExp(name)}));
-  fireEvent.change(screen.getByLabelText("Topic"),{target:{value:"Sales growth"}});
+  fireEvent.change(screen.getByLabelText("Title"),{target:{value:"Sales growth"}});
+  fireEvent.change(screen.getByLabelText("Prompt"),{target:{value:"Explain with concrete examples"}});
   fireEvent.change(screen.getByLabelText("Length"),{target:{value:"30"}});
   fireEvent.click(screen.getByRole("button",{name:"Generate video"}));
   expect(insert).toHaveBeenCalledWith(expect.objectContaining({format,seconds:30}));

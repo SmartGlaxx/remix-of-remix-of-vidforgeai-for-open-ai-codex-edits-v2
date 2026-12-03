@@ -4,11 +4,11 @@ import { afterEach, expect, it, vi } from "vitest";
 import FormatStudio from "./FormatStudio";
 
 const db = vi.hoisted(() => ({
-  insert: vi.fn(), limit: vi.fn(), eq: vi.fn().mockReturnThis(),
+  invoke:vi.fn(), insert: vi.fn(), limit: vi.fn(), eq: vi.fn().mockReturnThis(),
   select: vi.fn().mockReturnThis(), order: vi.fn().mockReturnThis(),
 }));
 vi.mock("@/contexts/AuthContext", () => ({ useAuth: () => ({ user: { id: "owner" } }) }));
-vi.mock("@/integrations/supabase/client", () => ({ supabase: { from: () => db } }));
+vi.mock("@/integrations/supabase/client", () => ({ supabase: { from: () => db, functions:{invoke:db.invoke} } }));
 vi.mock("./CharacterFilm", () => ({ default: () => null }));
 
 afterEach(() => { cleanup(); vi.useRealTimers(); vi.clearAllMocks(); });
@@ -24,10 +24,11 @@ it.each([
   db.insert.mockResolvedValue({ error: null });
   render(<MemoryRouter><FormatStudio /></MemoryRouter>);
   fireEvent.click(screen.getByRole("button", { name: new RegExp(label) }));
-  fireEvent.change(screen.getByLabelText("Topic"), { target: { value: "  " + topic + "  " } });
+  fireEvent.change(screen.getByLabelText("Title"), { target: { value: "  " + topic + "  " } });
+  fireEvent.change(screen.getByLabelText("Prompt"),{target:{value:"Explain with concrete examples"}});
   fireEvent.click(screen.getByRole("button", { name: "Generate video" }));
   await waitFor(() => expect(screen.getByText("queued")).toBeInTheDocument());
-  expect(db.insert).toHaveBeenCalledWith({ id: expect.any(String), topic, format, host, voice:"stock_ava_en_us", presenter_mode:format==="whiteboard"?"voice_only":"illustrated_host", seconds: 60 });
+  expect(db.insert).toHaveBeenCalledWith({ id: expect.any(String), prompt:"Explain with concrete examples", music_config:{enabled:true}, topic, format, host, voice:"stock_ava_en_us", presenter_mode:format==="whiteboard"?"voice_only":"illustrated_host", seconds: 60 });
 });
 
 it("refreshes the selected format every five seconds and displays each job state", async () => {
@@ -62,9 +63,29 @@ it("persists narrator and highlighted caption settings on the export", async () 
   fireEvent.click(screen.getByLabelText("Enable captions"));
   fireEvent.click(screen.getByLabelText("Burn captions into video"));
   fireEvent.click(screen.getByLabelText("Highlight spoken word"));
-  fireEvent.change(screen.getByLabelText("Topic"),{target:{value:"Savings"}});
+  fireEvent.change(screen.getByLabelText("Title"),{target:{value:"Savings"}});
+  fireEvent.change(screen.getByLabelText("Prompt"),{target:{value:"Explain with concrete examples"}});
   fireEvent.click(screen.getByRole("button",{name:"Generate video"}));
   await waitFor(()=>expect(db.insert).toHaveBeenCalledWith(expect.objectContaining({
     voice:"bm_george",caption_config:expect.objectContaining({enabled:true,burnIn:true,highlight:true})
   })));
+});
+it("offers three ideas for a title before submitting",async()=>{
+ db.limit.mockResolvedValue({data:[]});
+ db.invoke.mockResolvedValue({data:{title:"Oceans",ideas:["Explore tides","Follow a reef","Meet the deep ocean"]}});
+ render(<MemoryRouter><FormatStudio/></MemoryRouter>);
+ fireEvent.change(screen.getByLabelText("Title"),{target:{value:"Oceans"}});
+ fireEvent.click(screen.getByRole("button",{name:"Generate video"}));
+ fireEvent.click(await screen.findByRole("button",{name:"Explore tides"}));
+ expect(screen.getByLabelText("Prompt")).toHaveValue("Explore tides");
+ expect(db.insert).not.toHaveBeenCalled();
+});
+it("chooses a title from the prompt and persists the music-off choice",async()=>{
+ db.limit.mockResolvedValue({data:[]});db.insert.mockResolvedValue({error:null});
+ db.invoke.mockResolvedValue({data:{title:"Life beneath the waves",ideas:[]}});
+ render(<MemoryRouter><FormatStudio/></MemoryRouter>);
+ fireEvent.change(screen.getByLabelText("Prompt"),{target:{value:"Explain coral reefs to children"}});
+ fireEvent.click(screen.getByLabelText("Generate background music"));
+ fireEvent.click(screen.getByRole("button",{name:"Generate video"}));
+ await waitFor(()=>expect(db.insert).toHaveBeenCalledWith(expect.objectContaining({topic:"Life beneath the waves",prompt:"Explain coral reefs to children",music_config:{enabled:false}})));
 });
