@@ -2,7 +2,7 @@ import { inspectExport } from "./exportQuality.mjs";
 import { planContext } from "./planContext.mjs";
 import { choosePresentation } from "../src/components/explainer/dataPresentation.mjs";
 import { prepareSceneAssets } from "./sceneAssets.mjs";
-import { formatArt } from "../src/components/explainer/formatArt.mjs";
+import { formatArt, sceneArtPrompt } from "../src/components/explainer/formatArt.mjs";
 import { whiteboardArt } from "../src/components/explainer/whiteboardArt.mjs";
 import { chromium } from "playwright";
 import { mkdtemp, writeFile, readFile, rm } from "node:fs/promises";
@@ -83,6 +83,7 @@ async function work(job,token){
   };
   const dir=await mkdtemp(join(tmpdir(),"explainer-"));
   const scenes=job.scenes;
+  const artPrompt = (shot, style = art[job.format]) => sceneArtPrompt(job.format, style, hosts[job.host], scenes.find(scene => scene.production)?.production, shot);
   async function save(patch){
     await bridge({action:"save",id:job.id,token,patch});
   }
@@ -150,7 +151,7 @@ async function work(job,token){
       }
       else if(!edit.image){
         const result=await operation("Generating replacement artwork",()=>invoke("generate-visual",{
-          image_quality:"low",use_prompt_as_is:true,prompt:(art[job.format]+". "+hosts[job.host]+". "+candidate.prompt).slice(0,2500)
+          image_quality:"low",use_prompt_as_is:true,prompt:artPrompt(candidate.prompt)
         }));
         if(!result.image_url)throw new Error("Replacement artwork was not returned.");
         edit.image=result.image_url;await save({edit_request:edit,operation:null});
@@ -158,7 +159,7 @@ async function work(job,token){
       if(edit.image){candidate.image=edit.image;candidate.endImage=undefined;}
       if(job.format==="comic" && edit.image && !edit.endImage){
         const result=await operation("Generating replacement comic panel",()=>invoke("generate-visual",{
-          image_quality:"low",use_prompt_as_is:true,prompt:(art.comic+". Same cast and scene, a later instant. "+candidate.prompt).slice(0,2500)
+          image_quality:"low",use_prompt_as_is:true,prompt:artPrompt("Same cast and scene, a later instant. "+candidate.prompt)
         }));
         if(!result.image_url)throw new Error("Replacement panel was not returned.");
         edit.endImage=result.image_url;await save({edit_request:edit,operation:null});
@@ -201,8 +202,7 @@ async function work(job,token){
       scenes, data: job.format === "data", comic: job.format === "comic", save, operation, wait,
       image: (scene, secondPanel) => invoke("generate-visual", {
         image_quality: "low", use_prompt_as_is: true,
-        prompt: (art[job.format] + ". " + hosts[job.host] + ". " +
-          (secondPanel ? scene.endPrompt || scene.prompt : scene.prompt)).slice(0, 2500),
+        prompt: artPrompt(secondPanel ? scene.endPrompt || scene.prompt : scene.prompt),
       }),
       speech: scene => invoke("generate-speech", {
         text: scene.line, voice: scene.direction?.voice || job.voice || "af_heart", job_id: scene.job_id, endpoint_id: scene.endpoint_id,
@@ -229,7 +229,7 @@ async function work(job,token){
           const earlier=scenes.slice(0,i).filter(sc=>sc.presentation?.family==="illustration").slice(-3);
           const result=await operation("Illustrating scene "+(i+1),()=>invoke("generate-visual",{
             image_quality:"low",use_prompt_as_is:true,
-            prompt:("Create crisp editorial explainer artwork. Depict the event or objects themselves. Exclude charts, text, numbers and dashboard frames. "+s.prompt+" Narration: "+s.line+" Earlier compositions to avoid: "+earlier.map(sc=>sc.label).join(", ")).slice(0,2500)
+            prompt:artPrompt(s.prompt+" Narration: "+s.line+" Earlier compositions to avoid: "+earlier.map(sc=>sc.label).join(", "), "Crisp editorial illustration of the event itself. Exclude charts, text, numbers and dashboard frames.")
           }));
           if(!result.image_url)throw new Error("Missing scene illustration");
           s.image=result.image_url;
