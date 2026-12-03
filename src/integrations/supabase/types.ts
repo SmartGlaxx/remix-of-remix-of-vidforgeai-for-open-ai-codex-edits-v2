@@ -233,13 +233,16 @@ export type Database = {
         Row: {
           caption_config: Json | null
           created_at: string
+          edit_request: Json | null
           error: string | null
           format: string
           host: string
           id: string
           lease: string | null
           lease_until: string | null
+          music_path: string | null
           operation: string | null
+          output_history: NonNullable<Json>
           output_path: string | null
           owner_id: string
           presenter_mode: string | null
@@ -255,13 +258,16 @@ export type Database = {
         Insert: {
           caption_config?: Json | null
           created_at?: string
+          edit_request?: Json | null
           error?: string | null
           format: string
           host: string
           id: string
           lease?: string | null
           lease_until?: string | null
+          music_path?: string | null
           operation?: string | null
+          output_history?: NonNullable<Json>
           output_path?: string | null
           owner_id?: string
           presenter_mode?: string | null
@@ -276,13 +282,16 @@ export type Database = {
         Update: {
           caption_config?: Json | null
           created_at?: string
+          edit_request?: Json | null
           error?: string | null
           format?: string
           host?: string
           id?: string
           lease?: string | null
           lease_until?: string | null
+          music_path?: string | null
           operation?: string | null
+          output_history?: NonNullable<Json>
           output_path?: string | null
           owner_id?: string
           presenter_mode?: string | null
@@ -310,13 +319,16 @@ export type Database = {
         Returns: {
           caption_config: Json | null
           created_at: string
+          edit_request: Json | null
           error: string | null
           format: string
           host: string
           id: string
           lease: string | null
           lease_until: string | null
+          music_path: string | null
           operation: string | null
+          output_history: NonNullable<Json>
           output_path: string | null
           owner_id: string
           presenter_mode: string | null

@@ -1,3 +1,7 @@
+# PR #49 scene-edit database activation
+
+- [x] Applied existing 0017 byte-for-byte (matching recorded SHA-256), verified edit_request/music_path/output_history and unchanged owner-only export policies; added cache-refresh-only 0018 and regenerated schema types. Signed-in Your videos returned HTTP 200 with 10 existing silhouette exports and all new fields, remained visible after reload, and had no alerts or page errors. No generation or publishing.
+
 # Lower-cost Character Animation images
 
 # Image model availability repair

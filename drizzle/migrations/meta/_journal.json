@@ -127,6 +127,13 @@
       "when": 1796273062447,
       "tag": "0017_explainer_scene_edits",
       "breakpoints": true
+    },
+    {
+      "idx": 18,
+      "version": "7",
+      "when": 1796274851535,
+      "tag": "0018_refresh_explainer_scene_edit_schema_cache",
+      "breakpoints": true
     }
   ]
 }
