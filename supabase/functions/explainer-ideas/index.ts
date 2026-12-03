@@ -13,7 +13,7 @@ Deno.serve(async req=>{
    model:"deepseek-ai/DeepSeek-V4.1-Flash",response_format:{type:"json_object"},
    messages:[{role:"system",content:'Suggest a concise accurate video title and exactly three distinct short creative descriptions. Honor supplied prompt, audience and language. Each idea should explain an angle and concrete scenes in 2 sentences. Return JSON {"title":"up to 120 characters","ideas":["description","description","description"]}.'},{role:"user",content:JSON.stringify({title,prompt,format})}]
   }),signal:AbortSignal.timeout(45000)});
-  if(!response.ok)throw new Error("Could not generate ideas. Please retry.");
+  if(!response.ok){console.error("ideas upstream",response.status,(await response.text()).slice(0,300));throw new Error("Could not generate ideas. Please retry.");}
   const result=JSON.parse((await response.json()).choices[0].message.content);
   if(typeof result.title!=="string"||!result.title.trim()||result.title.length>300||!Array.isArray(result.ideas)||result.ideas.length!==3||result.ideas.some(x=>typeof x!=="string"||!x.trim()||x.length>4500))throw new Error("Incomplete ideas. Please retry.");
   return json(result);

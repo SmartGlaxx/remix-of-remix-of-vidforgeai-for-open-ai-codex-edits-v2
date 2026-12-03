@@ -141,6 +141,13 @@
       "when": 1796270400000,
       "tag": "0018_explainer_brief_music",
       "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "7",
+      "when": 1796330025119,
+      "tag": "0019_apply_explainer_brief_music",
+      "breakpoints": true
     }
   ]
 }

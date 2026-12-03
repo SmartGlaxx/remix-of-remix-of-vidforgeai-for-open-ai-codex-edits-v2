@@ -240,7 +240,13 @@ export type Database = {
           id: string
           lease: string | null
           lease_until: string | null
+          music_attempted: boolean
+          music_brief: string | null
+          music_config: NonNullable<Json>
+          music_job_id: string | null
+          music_note: string | null
           music_path: string | null
+          music_url: string | null
           operation: string | null
           output_history: NonNullable<Json>
           output_path: string | null
@@ -248,6 +254,7 @@ export type Database = {
           presenter_mode: string | null
           presenter_reference: string | null
           progress: string
+          prompt: string | null
           scenes: NonNullable<Json>
           seconds: number
           state: string
@@ -265,7 +272,13 @@ export type Database = {
           id: string
           lease?: string | null
           lease_until?: string | null
+          music_attempted?: boolean
+          music_brief?: string | null
+          music_config?: NonNullable<Json>
+          music_job_id?: string | null
+          music_note?: string | null
           music_path?: string | null
+          music_url?: string | null
           operation?: string | null
           output_history?: NonNullable<Json>
           output_path?: string | null
@@ -273,6 +286,7 @@ export type Database = {
           presenter_mode?: string | null
           presenter_reference?: string | null
           progress?: string
+          prompt?: string | null
           scenes?: NonNullable<Json>
           seconds: number
           state?: string
@@ -289,7 +303,13 @@ export type Database = {
           id?: string
           lease?: string | null
           lease_until?: string | null
+          music_attempted?: boolean
+          music_brief?: string | null
+          music_config?: NonNullable<Json>
+          music_job_id?: string | null
+          music_note?: string | null
           music_path?: string | null
+          music_url?: string | null
           operation?: string | null
           output_history?: NonNullable<Json>
           output_path?: string | null
@@ -297,6 +317,7 @@ export type Database = {
           presenter_mode?: string | null
           presenter_reference?: string | null
           progress?: string
+          prompt?: string | null
           scenes?: NonNullable<Json>
           seconds?: number
           state?: string
@@ -326,7 +347,13 @@ export type Database = {
           id: string
           lease: string | null
           lease_until: string | null
+          music_attempted: boolean
+          music_brief: string | null
+          music_config: NonNullable<Json>
+          music_job_id: string | null
+          music_note: string | null
           music_path: string | null
+          music_url: string | null
           operation: string | null
           output_history: NonNullable<Json>
           output_path: string | null
@@ -334,6 +361,7 @@ export type Database = {
           presenter_mode: string | null
           presenter_reference: string | null
           progress: string
+          prompt: string | null
           scenes: NonNullable<Json>
           seconds: number
           state: string
