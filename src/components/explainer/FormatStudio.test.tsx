@@ -27,7 +27,7 @@ it.each([
   fireEvent.change(screen.getByLabelText("Topic"), { target: { value: "  " + topic + "  " } });
   fireEvent.click(screen.getByRole("button", { name: "Generate video" }));
   await waitFor(() => expect(screen.getByText("queued")).toBeInTheDocument());
-  expect(db.insert).toHaveBeenCalledWith({ id: expect.any(String), topic, format, host, voice:"af_heart", presenter_mode:format==="whiteboard"?"voice_only":"illustrated_host", seconds: 60 });
+  expect(db.insert).toHaveBeenCalledWith({ id: expect.any(String), topic, format, host, voice:"stock_ava_en_us", presenter_mode:format==="whiteboard"?"voice_only":"illustrated_host", seconds: 60 });
 });
 
 it("refreshes the selected format every five seconds and displays each job state", async () => {
@@ -60,6 +60,7 @@ it("queues an animated presenter using the saved reference", async () => {
 it("persists narrator and highlighted caption settings on the export", async () => {
   db.limit.mockResolvedValue({data:[]});db.insert.mockResolvedValue({error:null});
   render(<MemoryRouter initialEntries={["/?format=data"]}><FormatStudio/></MemoryRouter>);
+  fireEvent.change(screen.getByLabelText("Voice engine"),{target:{value:"kokoro"}});
   fireEvent.change(screen.getByLabelText("Narrator voice"),{target:{value:"bm_george"}});
   fireEvent.click(screen.getByLabelText("Enable captions"));
   fireEvent.click(screen.getByLabelText("Burn captions into video"));
