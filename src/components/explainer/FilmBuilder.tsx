@@ -1,4 +1,4 @@
-import { VoiceSettings } from "./VoiceSettings";
+import { VoiceSettings, defaultVoice } from "./VoiceSettings";
 import { CaptionSettings } from "./CaptionSettings";
 import { defaultCaptions } from "./captions";
 import { useEffect, useRef, useState } from "react";
@@ -12,7 +12,7 @@ import { renderFilm, type FilmScene } from "./renderFilm";
 import { artDirections, type StoryFormat } from "./sceneStyles";
 
 const sceneSchema = z.object({
-  direction:z.object({purpose:z.string(),subject:z.string(),location:z.string(),before:z.string(),after:z.string(),treatment:z.string(),focus:z.tuple([z.number(),z.number()]),destination:z.tuple([z.number(),z.number()]),seconds:z.number().positive(),voice:z.enum(["af_heart","af_bella","am_adam","bf_emma","bm_george"]).optional(),sound:z.enum(["speech","silence"])}).optional(),
+  direction:z.object({purpose:z.string(),subject:z.string(),location:z.string(),before:z.string(),after:z.string(),treatment:z.string(),focus:z.tuple([z.number(),z.number()]),destination:z.tuple([z.number(),z.number()]),seconds:z.number().positive(),voice:z.enum(["stock_ava_en_us","stock_dorit_en_us","af_heart","af_bella","am_adam","bf_emma","bm_george"]).optional(),sound:z.enum(["speech","silence"])}).optional(),
   technical:z.object({title:z.string(),parts:z.array(z.object({id:z.string(),label:z.string(),x:z.number(),y:z.number(),shape:z.enum(["circle","box","blade","gear","pipe","vessel"])})),links:z.array(z.object({from:z.string(),to:z.string()}))}).optional(),
   depth:z.object({planes:z.tuple([z.object({kind:z.enum(["ridge","architecture","foliage"]),color:z.string(),height:z.number(),offset:z.number()}),z.object({kind:z.enum(["ridge","architecture","foliage"]),color:z.string(),height:z.number(),offset:z.number()})])}).optional(),
   typography:z.object({text:z.string()}).optional(),map:z.object({kind:z.enum(["route","timeline"]),points:z.array(z.object({label:z.string(),x:z.number(),y:z.number()}))}).optional(),
@@ -71,7 +71,7 @@ function Builder({storageKey,format: choice}: {storageKey: string;format:FormatC
   const format = automatic ? selectFormat(brief) : choice;
   const [status, setStatus] = useState("");
   const [captions,setCaptions]=useState(defaultCaptions);
-  const [voice,setVoice]=useState("af_heart");
+  const [voice,setVoice]=useState(defaultVoice);
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<{url: string; ext: string; subtitles?:string}>();
   const task = useRef<AbortController>();

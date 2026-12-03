@@ -1,4 +1,4 @@
-import { VoiceSettings } from "./VoiceSettings";
+import { VoiceSettings, defaultVoice } from "./VoiceSettings";
 import { CaptionSettings } from "./CaptionSettings";
 import { defaultCaptions } from "./captions";
 import { useEffect, useRef, useState } from "react";
@@ -60,7 +60,7 @@ function ExportForm({owner,format}:{owner:string;format:Exclude<Format,"characte
   const [error,setError]=useState("");
   const [loading,setLoading]=useState(true);
   const [captions,setCaptions]=useState(defaultCaptions);
-  const [voice,setVoice]=useState("af_heart");
+  const [voice,setVoice]=useState(defaultVoice);
   const [sending,setSending]=useState(false);
   const [file,setFile]=useState("");
   const pending=useRef({signature:"",id:""});

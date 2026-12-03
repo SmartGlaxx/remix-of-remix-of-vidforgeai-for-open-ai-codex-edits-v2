@@ -25,7 +25,7 @@ const shortText = z.string().trim().min(1).max(350);
 const bible = z.object({genre:shortText,audience:shortText,language:shortText,style:shortText,arc:z.string().min(1).max(1400),world:z.string().min(1).max(1800)});
 const point=z.tuple([z.number().min(0).max(1),z.number().min(0).max(1)]);
 const direction=z.object({purpose:shortText,subject:shortText,location:shortText,before:shortText,after:shortText,treatment:shortText,
-  focus:point,destination:point,seconds:z.number().min(1).max(60),sound:z.enum(["speech","silence"]),speaker:shortText.optional(),voice:z.enum(["af_heart","af_bella","am_adam","bf_emma","bm_george"]).optional(),reprise:shortText.optional()});
+  focus:point,destination:point,seconds:z.number().min(1).max(60),sound:z.enum(["speech","silence"]),speaker:shortText.optional(),voice:z.enum(["stock_ava_en_us","stock_dorit_en_us","af_heart","af_bella","am_adam","bf_emma","bm_george"]).optional(),reprise:shortText.optional()});
 
 const explainerPlan = (count: number) => z.object({
   production:bible.optional(),
@@ -80,7 +80,7 @@ Deno.serve(async (req) => {
     }
     if (!directing && !shortFilm && (typeof title !== "string" || !title.trim())) return json({ error: "Enter a title or topic and retry." }, 400);
     const workerFormat:WorkerFormat = typeof format==="string" && Object.hasOwn(treatments,format) ? format as WorkerFormat : "illustrated";
-    const contextSchema=z.object({production:bible.optional(), recent:z.array(direction.extend({seconds:z.number().positive()})).max(60), voices:z.record(z.enum(["af_heart","af_bella","am_adam","bf_emma","bm_george"])).optional(),states:z.record(z.string().max(350)), start:z.number().int().nonnegative(), total:z.number().int().positive(), seconds:z.number().positive()});
+    const contextSchema=z.object({production:bible.optional(), recent:z.array(direction.extend({seconds:z.number().positive()})).max(60), voices:z.record(z.enum(["stock_ava_en_us","stock_dorit_en_us","af_heart","af_bella","am_adam","bf_emma","bm_george"])).optional(),states:z.record(z.string().max(350)), start:z.number().int().nonnegative(), total:z.number().int().positive(), seconds:z.number().positive()});
     const validated=contextSchema.safeParse(productionContext);
     if(productionContext !== undefined && !validated.success)return json({error:"Invalid explainer production context"},400);
     const context=validated.success?validated.data:undefined;

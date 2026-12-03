@@ -26,7 +26,7 @@ export interface BeatDirection {
   sound: "speech" | "silence";
   reprise?: string;
   speaker?: string;
-  voice?: "af_heart" | "af_bella" | "am_adam" | "bf_emma" | "bm_george";
+  voice?: "stock_ava_en_us" | "stock_dorit_en_us" | "af_heart" | "af_bella" | "am_adam" | "bf_emma" | "bm_george";
 }
 export interface ProductionBible {
   genre: string;

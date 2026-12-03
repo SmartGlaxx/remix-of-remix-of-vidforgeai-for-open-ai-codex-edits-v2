@@ -8,12 +8,17 @@ Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
 
   try {
+    const body = await req.json().catch(() => ({}));
+    // PyAI is the default engine; Kokoro voices (af_/am_/bf_/bm_) stay available as the alternative.
+    const requestedVoice: string = typeof body?.voice === "string" && body.voice ? body.voice : "stock_ava_en_us";
+    if (!body?.job_id && (body?.provider === "pyai" || (body?.provider !== "kokoro" && requestedVoice.startsWith("stock_")))) {
+      return await pyaiSpeech(body?.text, requestedVoice, body?.response_format === "wav" ? "wav" : "mp3");
+    }
     const RUNPOD_API_KEY = Deno.env.get("RUNPOD_API_KEY");
     if (!RUNPOD_API_KEY) {
       return errJson("Voice service isn't configured yet. Please contact support.");
     }
 
-    const body = await req.json().catch(() => ({}));
     const {
       text,
       voice = "af_bella",
@@ -146,6 +151,29 @@ Deno.serve(async (req) => {
     return errJson("Something went wrong while generating the voiceover. Please try again.");
   }
 });
+
+async function pyaiSpeech(text: unknown, voice: string, format: "mp3" | "wav") {
+  const key = Deno.env.get("PYAI_API_KEY");
+  if (!key) return errJson("PyAI voice isn't set up yet. Add PYAI_API_KEY in Project Settings → Secrets, or pick Kokoro.");
+  if (typeof text !== "string" || !text.trim()) return errJson("Please enter some text to turn into a voiceover.");
+  if (text.length > 10000) return errJson("That script is too long. Please keep it under 10,000 characters.");
+  const resp = await fetch("https://api.pyai.com/v1/audio/speech", {
+    method: "POST",
+    headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
+    body: JSON.stringify({ model: "pyai-speak", input: text, voice, response_format: format, stream: false }),
+  });
+  if (!resp.ok) {
+    console.error("PyAI error:", resp.status, (await resp.text()).slice(0, 500));
+    return errJson(resp.status === 401 || resp.status === 403 ? "PyAI rejected the API key. Check PYAI_API_KEY in Project Settings → Secrets." : "PyAI voice generation failed. Please try again or pick Kokoro.");
+  }
+  const bytes = new Uint8Array(await resp.arrayBuffer());
+  const admin = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!);
+  const path = `${crypto.randomUUID()}.${format}`;
+  const { error } = await admin.storage.from("tts-audio").upload(path, bytes, { contentType: format === "wav" ? "audio/wav" : "audio/mpeg", upsert: false });
+  if (error) return errJson("Voice generation succeeded but audio couldn't be saved. Please try again.");
+  const { data: pub } = admin.storage.from("tts-audio").getPublicUrl(path);
+  return json({ status: "completed", audio_url: pub.publicUrl, source_url: null, characters: text.length, voice, format, provider: "pyai" });
+}
 
 async function pollJob(
   endpointId: string,
