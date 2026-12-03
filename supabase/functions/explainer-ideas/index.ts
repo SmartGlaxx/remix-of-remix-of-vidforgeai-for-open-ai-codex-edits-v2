@@ -9,8 +9,8 @@ Deno.serve(async req=>{
  try {
   const {title="",prompt="",format=""}=await req.json();
   if(typeof title!=="string"||typeof prompt!=="string"||title.length>300||prompt.length>4500||!(title.trim()||prompt.trim()))return json({error:"Enter a title or prompt"},400);
-  const response=await fetch("https://api.together.xyz/v1/chat/completions",{method:"POST",headers:{Authorization:"Bearer "+Deno.env.get("TOGETHER_API_KEY"),"Content-Type":"application/json"},body:JSON.stringify({
-   model:"deepseek-ai/DeepSeek-V4.1-Flash",response_format:{type:"json_object"},
+  const response=await fetch("https://api.openai.com/v1/chat/completions",{method:"POST",headers:{Authorization:"Bearer "+Deno.env.get("OPENAI_API_KEY"),"Content-Type":"application/json"},body:JSON.stringify({
+   model:"gpt-4.1-mini",response_format:{type:"json_object"},
    messages:[{role:"system",content:'Suggest a concise accurate video title and exactly three distinct short creative descriptions. Honor supplied prompt, audience and language. Each idea should explain an angle and concrete scenes in 2 sentences. Return JSON {"title":"up to 120 characters","ideas":["description","description","description"]}.'},{role:"user",content:JSON.stringify({title,prompt,format})}]
   }),signal:AbortSignal.timeout(45000)});
   if(!response.ok){console.error("ideas upstream",response.status,(await response.text()).slice(0,300));throw new Error("Could not generate ideas. Please retry.");}
