@@ -142,7 +142,24 @@ Each section text should be a punchy paragraph. Respect the requested total spok
     let response=await completion();
     if(response instanceof Response)return response;
     const {parsed}=response;
-    if(automatic){const plan=directedChapterSchema.safeParse(parsed);if(!plan.success){console.error("Automatic direction validation",JSON.stringify(plan.error.issues));return json({error:"Director returned an incomplete event or scene record: "+plan.error.issues.slice(0,3).map(issue=>issue.path.join(".")+" "+issue.message).join("; ")},502);}if(plan.data.shots.length > shotAllowance)return json({error:"Director exceeded the shot allowance; no images generated."},502);return json(plan.data);}
+    if (automatic) {
+      const validate = (value: unknown) => directedChapterSchema.superRefine((plan, ctx) => {
+        if (plan.shots.length > shotAllowance) ctx.addIssue({code:"custom",path:["shots"],message:"Exceeded shot allowance"});
+        if (plan.shots.reduce((sum, shot) => sum + shot.duration, 0) !== chapterSeconds) ctx.addIssue({code:"custom",path:["shots"],message:`Durations must sum to exactly ${chapterSeconds} seconds`});
+        const words = (text: string) => text.replace(/\s+/g," ").trim();
+        if (words(plan.shots.map(shot => shot.line).join(" ")) !== words(shotLines.join(" "))) ctx.addIssue({code:"custom",path:["shots"],message:"Keep every narration word in its original order"});
+      }).safeParse(value);
+      let plan = validate(parsed);
+      if (!plan.success) {
+        messages.push({role:"assistant",content:JSON.stringify(parsed)}, {role:"user",content:
+          `Repair this entire JSON chapter once. Every shot requires 1–5 concrete physical movements; an idle shot still needs a described breath, blink or gesture. Every duration must be an integer from 2 to 10 seconds. Split longer events into additional shots, keeping at most ${shotAllowance} shots and exactly ${chapterSeconds} total seconds. Preserve every narration word in order, scene IDs, cast and setting. Return the complete JSON, not a patch. Errors: ` + JSON.stringify(plan.error.issues)});
+        response = await completion();
+        if (response instanceof Response) return response;
+        plan = validate(response.parsed);
+      }
+      if (!plan.success) return json({error:"The scene planner could not repair the shot plan: "+plan.error.issues.slice(0,3).map(issue=>issue.path.join(".")+" "+issue.message).join("; ")+". No video was submitted."},502);
+      return json(plan.data);
+    }
     if(directing){const plan=directionPlan.safeParse(parsed);if(!plan.success||plan.data.shots.length!==shotLines.length)return json({error:"Director returned an incomplete chapter"},502);return json(plan.data);}
     if (shortFilm) {
       const schema=explainerPlan(count).superRefine((plan,ctx)=>{
