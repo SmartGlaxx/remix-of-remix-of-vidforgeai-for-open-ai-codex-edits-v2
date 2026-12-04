@@ -1,3 +1,4 @@
+import { assembleScript } from "../../../supabase/functions/_shared/spokenScript";
 import FallbackNotice from "./FallbackNotice";
 import ShotBoard from "./ShotBoard";
 import { referencePng } from "./referencePng";
@@ -126,7 +127,7 @@ function Builder({ owner,simple }: { owner: string; simple:boolean }) {
     try {
       const { data, error: failed } = await supabase.functions.invoke("generate-script", { body: { characterScript:true, title: [topic.trim(),prompt.trim()].filter(Boolean).join("\nCreative direction: "), duration: `${seconds} seconds`, tone: "Warm and clear", hook: "Plain opening", language: "English" } });
       if (failed || data?.error) throw new Error(data?.error ?? failed?.message ?? "The writer is unavailable.");
-      const text = (data.sections ?? []).map((s: { text: string }) => s.text).join(" ");
+      const text = assembleScript(data.sections);
       if (!text.trim()) throw new Error("The writer returned no script.");
       setScript(text.trim());
     } catch (e) { setError(e instanceof Error ? e.message : "Could not write a script."); }
