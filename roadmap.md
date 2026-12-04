@@ -1,3 +1,9 @@
+# Character Animation generation unlock
+
+- [x] Omit absent ending paths from cut requests; endpoint accepts null while retaining paired-path limits. Actual endpoint schema and restart tests: 45 passed; Preview build OK.
+- [x] Deployed character-animation and character-film-worker. Recovered f9ecd932-155d-41a5-9f9f-22af2007bcf0 as draft/ready, first shot pending with original request ID, zero animation attempts. Script/reference/preparation/review/asset hashes and budget 14/17 images, 1/19 checks, 18 clips unchanged.
+- [x] Signed-in Preview shows Ready to render, 93-second planned runtime and enabled Generate. Click targets the same saved draft and was intercepted before submission. Live null-ending probe passed schema and stopped at expected ownership rejection; no paid jobs or publishing.
+
 # Character Animation cut-preparation repair
 
 - [x] New automatic cut drafts use the economy image policy; independent cuts never generate ending frames or localize movement under economy or legacy paired policies.
