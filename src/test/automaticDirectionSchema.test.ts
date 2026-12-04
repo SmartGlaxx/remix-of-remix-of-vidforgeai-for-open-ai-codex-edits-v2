@@ -45,9 +45,10 @@ it("advances prepare-only direction past nested poses without images or changing
   const unexpected = vi.fn().mockRejectedValue(new Error("No provider operation allowed"));
   const install = vi.fn().mockResolvedValue(undefined);
   const services: PreparationServices = { load: async () => ({ film, shots }), film: async values => { Object.assign(film, values); }, shot: unexpected, script: unexpected, observe: unexpected,
-    plan: async () => schema.parse(schema.parse(chapter())), install, replan: unexpected, draw: unexpected, locate: unexpected, exists: unexpected, review: unexpected };
+    plan: async () => schema.parse({ ...chapter(), shots: chapter().shots.map((shot, i) => ({...shot, duration: i === 2 ? 8 : 10})) }), install, replan: unexpected, draw: unexpected, locate: unexpected, exists: unexpected, review: unexpected };
   await prepareFilm(services);
   expect(install).toHaveBeenCalledOnce();
+  expect(install.mock.calls[0][1].shots.reduce((sum: number, shot: {duration:number}) => sum + shot.duration, 0)).toBe(28);
   expect(film.preparation).toMatchObject({ phase: "direction", chapter: 1, authorized: false, task: null, budget });
   expect([film.script, film.image_path, film.scenes, film.chapters]).toEqual([before.script, before.image_path, before.scenes, before.chapters]);
   expect(unexpected).not.toHaveBeenCalled();

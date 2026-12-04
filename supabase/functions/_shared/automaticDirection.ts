@@ -44,8 +44,8 @@ export function anchorDirectedChapter(plan: DirectedChapter, previous?: Shot): D
     return { ...event, transition, direction };
   }) };
 }
-export function validateDirectedChapter(plan: DirectedChapter, seconds: number, maxClips: number, previous?: Shot, knownScenes: SceneRecord[] = []) {
-  if (!plan.shots.length || plan.shots.length > maxClips || plan.shots.reduce((n, s) => n + s.duration, 0) !== seconds) throw new Error("The director must fit the selected duration and clip allowance.");
+export function validateDirectedChapter(plan: DirectedChapter, _targetSeconds: number, maxClips: number, previous?: Shot, knownScenes: SceneRecord[] = []) {
+  if (!plan.shots.length || plan.shots.length > maxClips) throw new Error("The director must stay within the clip allowance.");
   const sceneIds = new Set([...knownScenes, ...plan.scenes].map(s => s.id));
   let prior = previous;
   for (const [index, event] of plan.shots.entries()) {

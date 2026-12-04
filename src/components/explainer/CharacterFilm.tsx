@@ -15,7 +15,7 @@ import { automaticBudget, openingImageEstimate, independentShot, type Preparatio
 
 type Shot = { fallback?:string; direction?:EventDirection;frame_check?:FrameCheck;board_start_path?:string;board_end_path?:string; id: string; index: number; chapter: number; duration: number; line: string; purpose: string; visual: string; action: string; transition: "cut" | "continue"; state: string; error: string | null; video_path: string | null };
 type Chapter = { key: string; indices: number[]; state: string; error?: string };
-type Film = { preparation?:Preparation;scenes?:SceneRecord[]; id: string; state: string; seconds: number; script: string; audio_mode: string; image_path: string; estimated_usd: number; final_video_url: string | null; error: string | null; mismatch: boolean; spoken_seconds: number; narration: { chapter: number; path: string; seconds: number }[]; chapters: Chapter[] };
+type Film = { planned_seconds?:number; preparation?:Preparation;scenes?:SceneRecord[]; id: string; state: string; seconds: number; script: string; audio_mode: string; image_path: string; estimated_usd: number; final_video_url: string | null; error: string | null; mismatch: boolean; spoken_seconds: number; narration: { chapter: number; path: string; seconds: number }[]; chapters: Chapter[] };
 type View = { film: Film; shots: Shot[]; progress: { saved: number; total: number; chapter: number; chapters: number; phase: string } };
 
 const hosts = [
@@ -249,7 +249,7 @@ function Builder({ owner,simple }: { owner: string; simple:boolean }) {
   if(simple) return <section className="grid items-start gap-5 lg:grid-cols-2"><div className="explainer-panel space-y-4">
     <label className="block">Topic<Input value={topic} maxLength={300} disabled={running} onChange={e=>{setTopic(e.target.value);setScript("");}} placeholder="What should the video explain?"/></label>
     <label className="block">Prompt<Textarea value={prompt} rows={5} maxLength={4500} disabled={running} onChange={e=>{setPrompt(e.target.value);setScript("");}} placeholder="Describe the story, visual style, host actions and what viewers should learn…"/></label>
-    <label className="block">Length<select className="block w-full rounded border bg-background p-2" value={seconds} disabled={running} onChange={e=>setSeconds(Number(e.target.value))}>{presets.map(([label,n])=><option key={n} value={n}>{label}</option>)}</select></label>
+    <label className="block">Target length<select className="block w-full rounded border bg-background p-2" value={seconds} disabled={running} onChange={e=>setSeconds(Number(e.target.value))}>{presets.map(([label,n])=><option key={n} value={n}>{label}</option>)}</select></label>
     <details><summary>Host</summary><select aria-label="Host" disabled={running||!!busy} value={path && !path.includes("/template-")?"custom":hosts.find(h=>path.endsWith("/template-"+h.id+"-v1.webp"))?.id??host.id} onChange={e=>{
       const next=hosts.find(h=>h.id===e.target.value);if(next){setHost(next);setPath("");setImage(next.image);localStorage.setItem(preference,next.id);}
     }}>{path && <option hidden value="custom">Saved film reference</option>}{hosts.map(h=><option key={h.id} value={h.id}>{h.name}</option>)}</select></details>
@@ -259,7 +259,7 @@ function Builder({ owner,simple }: { owner: string; simple:boolean }) {
     {!prepared && <p className="text-xs text-muted-foreground">Prepare a scene-cut draft before generating video. You can review the draft first.</p>}
     <p className="text-xs text-muted-foreground">New draft images: approximately US${imageEstimate.toFixed(2)} for up to {allowance.max_image_calls} storyboard images, plus reference-image input charges. Video and planning are separate. No automatic image corrections.</p>
     </div><div className="explainer-panel space-y-4"><h3 className="font-semibold">Film preview</h3>{!view?.film.final_video_url && <img alt="Selected host" src={image||host.image} className="aspect-video w-full rounded-xl bg-muted object-contain"/>}<FallbackNotice reason={view?.shots.find(s=>s.fallback)?.fallback} ready={view?.film.state==="ready"}/>
-    <p role="status">{busy||view?.film.error||view?.progress.phase}</p>{error&&<p role="alert">{error}</p>}
+    <p role="status">{busy||view?.film.error||view?.progress.phase}</p>{view?.film.preparation?.phase==="ready" && <p className="text-sm text-muted-foreground">Planned runtime · {view.film.planned_seconds ?? view.shots.reduce((total, shot) => total + shot.duration, 0)} seconds</p>}{error&&<p role="alert">{error}</p>}
     {view?.film.final_video_url&&<><video controls src={view.film.final_video_url} className="w-full"/><Button onClick={download}>Download MP4</Button></>}
   </div></section>;
 
@@ -346,7 +346,7 @@ function Builder({ owner,simple }: { owner: string; simple:boolean }) {
         </div>
         {busy && <p role="status" className="text-sm text-muted-foreground">{busy}…</p>}
         {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
-        {view?.film.mismatch && <p role="alert" className="text-sm text-destructive">This script reads as about {view.film.spoken_seconds}s, not {view.film.seconds}s. Shorten the script or change the length before generating.</p>}
+        {view?.film.mismatch && <p role="alert" className="text-sm text-destructive">Narration is estimated at {view.film.spoken_seconds}s. Your selected {view.film.seconds}s is a planning target; final runtime follows the clips.</p>}
       </div>
 
       <div className="min-w-0 space-y-4">
@@ -357,7 +357,7 @@ function Builder({ owner,simple }: { owner: string; simple:boolean }) {
         {view?.film.final_video_url
           ? <div className="space-y-2">
             <video key={view.film.final_video_url} controls playsInline preload="metadata" src={view.film.final_video_url} className="max-h-96 w-full rounded-lg bg-muted object-contain" aria-label="Finished film" onError={() => setError("The finished film could not play. Try downloading it.")} />
-            <div className="flex flex-wrap items-center gap-3"><Button variant="outline" disabled={downloading} onClick={download}><Download className="mr-2 h-4 w-4" />{downloading ? "Downloading…" : "Download film"}</Button><span className="text-xs text-muted-foreground">{view.film.seconds}s · US${Number(view.film.estimated_usd).toFixed(2)} video generation</span></div>
+            <div className="flex flex-wrap items-center gap-3"><Button variant="outline" disabled={downloading} onClick={download}><Download className="mr-2 h-4 w-4" />{downloading ? "Downloading…" : "Download film"}</Button><span className="text-xs text-muted-foreground">{view.film.planned_seconds ?? view.film.seconds}s planned · US${Number(view.film.estimated_usd).toFixed(2)} video generation</span></div>
           </div>
           : <div className="grid aspect-video place-items-center overflow-hidden rounded-xl border bg-muted text-muted-foreground">{image?<img src={image} alt="Film reference preview" className="h-full w-full object-contain"/>:<span className="flex items-center gap-2 text-sm"><Film className="h-5 w-5"/>Film preview</span>}</div>}
 
