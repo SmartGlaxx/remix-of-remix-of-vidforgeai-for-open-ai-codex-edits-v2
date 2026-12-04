@@ -65,7 +65,7 @@ const explainerPlan = (count: number) => z.object({
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
   try {
-    const LOVABLE_API_KEY = Deno.env.get("TOGETHER_API_KEY");
+    const LOVABLE_API_KEY = Deno.env.get("OPENAI_API_KEY");
     if (!LOVABLE_API_KEY) return json({ error: "AI not configured" }, 500);
 
     const { title, tone, duration, hook, language, explainerBrief, sceneCount, format, shotLines, previousBeat, automatic, sceneRecords, chapterSeconds, maxShots, productionContext, characterScript } = await req.json().catch(() => ({}));
@@ -112,11 +112,11 @@ Each section text should be a punchy paragraph. Respect the requested total spok
 
     const messages = [{ role: "system", content: automatic ? "Direct a physically coherent animated scene using the provided observed reference. Return strictly typed JSON. All fields named in the user schema are required INSIDE each object. Use the supplied performance direction. Every field is a string except scenes/shots/cast/props/landmarks/movements arrays and integer duration. start_pose and end_pose describe the CHARACTER'S BODY, HANDS, SEATING AND PROPS, never camera coordinates; camera is a separate string. For the first shot, start_pose and start_state must match the observed opening image exactly. Keep existing cast appearance and room facts unchanged. Use independent explainer shots with deliberate cuts, one opening image and a simple achievable motion per clip. Do not require matched ending frames or shared boundaries." : shortFilm ? `Plan the requested genre in its selected medium. Return strict JSON with title and exactly ${count} scenes. Include production and direction in the required schema. endPrompt and transitionText must be inside each scene, never at the root.` : characterScript===true ? performanceBrief : SYSTEM }, { role: "user", content: userPrompt }];
     async function completion(){
-      const r = await fetch("https://api.together.xyz/v1/chat/completions", {
+      const r = await fetch("https://api.openai.com/v1/chat/completions", {
       method: "POST",
       headers: { "Content-Type": "application/json", Authorization: `Bearer ${LOVABLE_API_KEY}` },
       body: JSON.stringify({
-        model: "deepseek-ai/DeepSeek-V4.1-Flash",
+        model: "gpt-4.1-mini",
         messages,
         response_format: { type: "json_object" },
       }),

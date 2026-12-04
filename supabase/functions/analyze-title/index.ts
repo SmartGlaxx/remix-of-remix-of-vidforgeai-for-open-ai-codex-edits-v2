@@ -18,7 +18,7 @@ Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
 
   try {
-    const LOVABLE_API_KEY = Deno.env.get("TOGETHER_API_KEY");
+    const LOVABLE_API_KEY = Deno.env.get("OPENAI_API_KEY");
     if (!LOVABLE_API_KEY) return json({ error: "AI not configured" }, 500);
 
     const { topic } = await req.json().catch(() => ({}));
@@ -42,14 +42,14 @@ Generate 4 title candidates and SEO insights. Reply with ONLY this JSON shape:
   }
 }`;
 
-    const r = await fetch("https://api.together.xyz/v1/chat/completions", {
+    const r = await fetch("https://api.openai.com/v1/chat/completions", {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
         Authorization: `Bearer ${LOVABLE_API_KEY}`,
       },
       body: JSON.stringify({
-        model: "deepseek-ai/DeepSeek-V4.1-Flash",
+        model: "gpt-4.1-mini",
         messages: [
           { role: "system", content: SYSTEM },
           { role: "user", content: userPrompt },
