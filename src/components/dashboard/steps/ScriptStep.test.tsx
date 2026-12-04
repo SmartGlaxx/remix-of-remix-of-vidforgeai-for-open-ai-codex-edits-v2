@@ -27,3 +27,10 @@ it("sends the trimmed topic and saves returned script sections", async () => {
   await waitFor(() => expect(invoke).toHaveBeenCalledWith("generate-script", { body: expect.objectContaining({ title: "How rain forms" }) }));
   expect(await screen.findByLabelText("Script section 1")).toHaveValue("Rain begins with evaporation.");
 });
+it("shows only spoken words when the writer nests dialogue inside a section", async () => {
+  invoke.mockResolvedValue({ data: { sections: [{ section: "Opening", text: [{ speaker: "Host", dialogue: "Clouds gather." }, { line: "Rain falls." }] }] }, error: null });
+  render(<ProjectProvider><ScriptStep /></ProjectProvider>);
+  fireEvent.change(screen.getByLabelText("Title / topic"), { target: { value: "How rain forms" } });
+  fireEvent.click(screen.getByRole("button", { name: "Generate Script" }));
+  expect(await screen.findByLabelText("Script section 1")).toHaveValue("Clouds gather. Rain falls.");
+});

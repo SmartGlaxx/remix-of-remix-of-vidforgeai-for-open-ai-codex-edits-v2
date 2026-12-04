@@ -10,6 +10,7 @@ import { Button } from "@/components/ui/button";
 import { supabase } from "@/integrations/supabase/client";
 import { toast } from "@/hooks/use-toast";
 import { useProject, useDraftField } from "@/contexts/ProjectContext";
+import { spokenSections } from "../../../../supabase/functions/_shared/spokenScript";
 
 const tones = [
   { label: "Engaging & Dramatic", emoji: "🎭", desc: "Dramatic" },
@@ -44,7 +45,7 @@ const ScriptStep = () => {
       });
       if (error) throw new Error(await readFunctionError(error));
       if (data?.error) throw new Error(data.error);
-      setScriptSections(Array.isArray(data?.sections) ? data.sections : []);
+      setScriptSections(spokenSections(data?.sections));
       setScriptMeta(data?.meta ?? null);
     } catch (e) {
       const msg = (e as Error).message;
