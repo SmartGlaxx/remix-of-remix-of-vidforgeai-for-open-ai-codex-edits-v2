@@ -143,12 +143,32 @@ Each section text should be a punchy paragraph. Respect the requested total spok
     if(response instanceof Response)return response;
     const {parsed}=response;
     if (automatic) {
+      // The saved script owns the words. Keep model boundaries when verbatim,
+      // otherwise map the source lines to the planned shot durations.
+      const restoreLines = (value: unknown) => {
+        if (!value || typeof value !== "object" || !("shots" in value) || !Array.isArray(value.shots)) return value;
+        const shots = value.shots;
+        if (!shots.length || !shots.every(s => s && typeof s.line === "string" && Number.isInteger(s.duration) && s.duration >= 2 && s.duration <= 10)) return value;
+        const normalize = (text: string) => text.trim().replace(/\s+/g, " ");
+        const script = normalize(shotLines.join(" "));
+        if (normalize(shots.map(s => s.line).join(" ")) === script) return value;
+        const words = script.split(" ");
+        const seconds = shots.reduce((sum, s) => sum + s.duration, 0);
+        let elapsed = 0, start = 0;
+        return {...value, shots: shots.map((shot, i) => {
+          elapsed += shot.duration;
+          const end = Math.round(words.length * elapsed / seconds);
+          const line = shots.length === shotLines.length ? shotLines[i] : words.slice(start, end).join(" ");
+          start = end;
+          return {...shot, line};
+        })};
+      };
       const validate = (value: unknown) => directedChapterSchema.superRefine((plan, ctx) => {
         if (plan.shots.length > shotAllowance) ctx.addIssue({code:"custom",path:["shots"],message:"Exceeded shot allowance"});
         if (plan.shots.reduce((sum, shot) => sum + shot.duration, 0) !== chapterSeconds) ctx.addIssue({code:"custom",path:["shots"],message:`Durations must sum to exactly ${chapterSeconds} seconds`});
         const words = (text: string) => text.replace(/\s+/g," ").trim();
         if (words(plan.shots.map(shot => shot.line).join(" ")) !== words(shotLines.join(" "))) ctx.addIssue({code:"custom",path:["shots"],message:"Keep every narration word in its original order"});
-      }).safeParse(value);
+      }).safeParse(restoreLines(value));
       let plan = validate(parsed);
       if (!plan.success) {
         messages.push({role:"assistant",content:JSON.stringify(parsed)}, {role:"user",content:
