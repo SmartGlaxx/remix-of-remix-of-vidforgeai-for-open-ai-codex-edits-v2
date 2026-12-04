@@ -1,3 +1,11 @@
+# PR #58 Character Animation pose correction
+
+- [x] Confirm main/origin main already match merged PR #58 commit 5212f821d7bee3fd7cfa062f83beab1670c48ed4; deploy generate-script and character-film-worker with the updated shared schema.
+- [x] Ten schema/prepare-only tests and 29 existing automatic-direction tests pass; nested poses flatten to labeled text through both validation passes, strings remain valid, empty/over-1800 descriptions fail, mocked direction advances without provider calls.
+- [x] Recover pose-failed draft 740c0942-3a57-48f3-842e-0641418c0f35 as stopped at direction/chapter 0 with task/error cleared and authorized=false. Script/chapter/scene hashes and reference path match before recovery; original counters remain check_calls=1/image_calls=0 with 19/35 allowances. Signed-in status HTTP 200 returns all 18 saved shots; Preview opens without page errors (its existing generic stopped-state label misleadingly says Generating clips; the draft is not running).
+- [ ] Live preparation beyond direction is waiting for owner permission for billable planning and image generation; no worker kick, generation or publishing performed.
+- [x] Both deployments succeeded. Non-billable live probes: generate-script rejects missing title with expected HTTP 400; character-film-worker rejects ordinary user auth with expected HTTP 401. Deployment source hashes recorded by tool; no deployment errors.
+
 # PR #52 OpenAI planning deployment
 
 - [x] Confirm merged commit 08b483946dc82f95dc7f3e59a4c617c80bd26316 is already checked out; deploy all seven updated planning/idea functions with their shared imports. OPENAI_API_KEY is configured without exposing its value; every function returned HTTP 200 using gpt-4.1-mini.
