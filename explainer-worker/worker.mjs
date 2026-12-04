@@ -46,6 +46,11 @@ async function renderClip(browser,scene,job,local,dir,length){
   }finally{await page.close();}
 }
 
+function decodeClip(local) {
+  execFileSync("ffmpeg", ["-nostdin", "-v", "error", "-xerror", "-err_detect", "explode", "-i", local,
+    "-map", "0:v:0", "-map", "0:a:0", "-f", "null", "-"], {stdio:["ignore","ignore","pipe"]});
+}
+
 async function assembleClips(dir,job,bucket,output){
   await writeFile(join(dir,"clips"),job.scenes.map((_,i)=> "file '"+i+".mp4'").join("\n"));
   const joined=join(dir,"joined.mp4");
@@ -68,12 +73,18 @@ async function assembleClips(dir,job,bucket,output){
   }
   if(!mixed)await writeFile(output,await readFile(joined));
   const probe = path => JSON.parse(execFileSync("ffprobe", ["-v", "error", "-show_format", "-show_streams", "-of", "json", path], {encoding:"utf8"}));
+  function logTiming(stage, metadata) {
+    const durations = metadata.streams.map(({codec_type, duration}) => ({type: codec_type, seconds: duration}));
+    console.info("Export timing", job.id, stage, JSON.stringify(durations));
+  }
   let metadata = probe(output);
+  logTiming("before alignment", metadata);
   const alignment = narrationAlignmentArgs(metadata);
   if (alignment) {
     const aligned = join(dir, "aligned.mp4");
     execFileSync("ffmpeg", ["-loglevel", "error", "-y", "-i", output, ...alignment, aligned]);
     metadata = probe(aligned);
+    logTiming("after alignment", metadata);
     inspectExport(metadata);
     await writeFile(output, await readFile(aligned));
     console.info("Aligned export picture to its complete narration track.");
@@ -225,8 +236,9 @@ async function work(job,token){
       scenes.push(...plan.scenes);
       await save({scenes,operation:null});
     }
-    await prepareMusic(job,{save,invoke,wait,operation});
-    await prepareSceneAssets({
+    const assemblyOnly = scenes.length > 0 && scenes.every(scene => scene.saved);
+    if (!assemblyOnly) await prepareMusic(job,{save,invoke,wait,operation});
+    if (!assemblyOnly) await prepareSceneAssets({
       scenes, data: job.format === "data", comic: job.format === "comic", save, operation, wait,
       image: (scene, secondPanel) => invoke("generate-visual", {
         image_quality: "low", use_prompt_as_is: true,
@@ -245,13 +257,21 @@ async function work(job,token){
       history.push({...scene.presentation,family:scene.presentation?.family??scene.chart?.type,variant:scene.presentation?.variant??0,end:elapsed});
     }
     for(const [i,s] of scenes.entries()){
-      const clipPath=s.clip_path ?? job.owner_id+"/"+job.id+"/scene-"+i+".mp4";
+      let clipPath=s.clip_path ?? job.owner_id+"/"+job.id+"/scene-"+i+".mp4";
       const local=join(dir,i+".mp4");
       if(s.saved){
         const {data,error}=await bucket.download(clipPath);if(error)throw error;
-        await writeFile(local,Buffer.from(await data.arrayBuffer()));remember(s,local);continue;
+        await writeFile(local,Buffer.from(await data.arrayBuffer()));
+        try {
+          decodeClip(local);
+          remember(s,local);
+          continue;
+        } catch (error) {
+          console.warn("Cached clip failed validation", job.id, clipPath.split("/").pop(), error.message.slice(-300));
+          clipPath = job.owner_id+"/"+job.id+"/scene-"+i+"-take-"+crypto.randomUUID()+".mp4";
+        }
       }
-      if(job.format==="data" && s.chart && !s.dataBeat){
+      if(!s.saved && job.format==="data" && s.chart && !s.dataBeat){
         s.presentation ??= choosePresentation(s,history,elapsed);
         if(s.presentation.family==="illustration" && !s.image){
           const earlier=scenes.slice(0,i).filter(sc=>sc.presentation?.family==="illustration").slice(-3);
@@ -264,7 +284,8 @@ async function work(job,token){
         }
         await save({scenes,operation:null});
       }
-      if(s.direction?.sound!=="silence" && job.presenter_mode==="animated_presenter" && !s.presenter_url){
+      if(s.saved && job.presenter_mode==="animated_presenter" && s.direction?.sound!=="silence" && !s.presenter_url) throw new Error("Missing cached presenter for scene "+(i+1));
+      if(!s.saved && s.direction?.sound!=="silence" && job.presenter_mode==="animated_presenter" && !s.presenter_url){
         if(!s.presenter_request){s.presenter_request=crypto.randomUUID();await save({scenes});}
         for(;;){
           const result=await bridge({action:"presenter",id:job.id,token,index:i,request_id:s.presenter_request,job_id:s.presenter_id});
@@ -281,6 +302,7 @@ async function work(job,token){
         return beat ? [...(beat.carry_forward ? history : []),...beat.operations] : [];
       },[])} : s;
       await renderClip(browser,directed,job,local,dir,job.seconds/count);
+      decodeClip(local);
       const {error}=await bucket.upload(clipPath,await readFile(local),{contentType:"video/mp4",upsert:true});if(error)throw error;
       s.saved=true;s.clip_path=clipPath;await save({scenes});remember(s,local);
     }
