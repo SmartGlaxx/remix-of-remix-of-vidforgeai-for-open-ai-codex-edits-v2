@@ -255,6 +255,10 @@ function Builder({ owner,simple }: { owner: string; simple:boolean }) {
     <label className="block">Topic<Input value={topic} maxLength={300} disabled={running} onChange={e=>{setTopic(e.target.value);setScript("");}} placeholder="What should the video explain?"/></label>
     <label className="block">Prompt<Textarea value={prompt} rows={5} maxLength={4500} disabled={running} onChange={e=>{setPrompt(e.target.value);setScript("");}} placeholder="Describe the story, visual style, host actions and what viewers should learn…"/></label>
     <label className="block">Target length<select className="block w-full rounded border bg-background p-2" value={seconds} disabled={running} onChange={e=>setSeconds(Number(e.target.value))}>{presets.map(([label,n])=><option key={n} value={n}>{label}</option>)}</select></label>
+    <div className="space-y-2"><Label htmlFor="film-image">Reference picture</Label>
+    <input ref={fileInput} id="film-image" type="file" accept="image/jpeg,image/png,image/webp" className="sr-only" onChange={e => { void upload(e.target.files?.[0]); e.target.value = ""; }} />
+    <Button variant="outline" disabled={running || !!busy} onClick={() => fileInput.current?.click()}><Upload className="mr-2 h-4 w-4" />Replace reference</Button>
+    <p className="text-xs text-muted-foreground">Upload one picture containing your character or cast. Prepare again after replacing it. Previous drafts and videos are saved.</p></div>
     <details><summary>Host</summary><select aria-label="Host" disabled={running||!!busy} value={path && !path.includes("/template-")?"custom":hosts.find(h=>path.endsWith("/template-"+h.id+"-v1.webp"))?.id??host.id} onChange={e=>{
       const next=hosts.find(h=>h.id===e.target.value);if(next){setHost(next);setPath("");setImage(next.image);localStorage.setItem(preference,next.id);}
     }}>{path && <option hidden value="custom">Saved film reference</option>}{hosts.map(h=><option key={h.id} value={h.id}>{h.name}</option>)}</select></details>

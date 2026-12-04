@@ -1,5 +1,5 @@
 import { prepareMusic } from "./music.mjs";
-import { inspectExport } from "./exportQuality.mjs";
+import { inspectExport, narrationAlignmentArgs } from "./exportQuality.mjs";
 import { planContext } from "./planContext.mjs";
 import { choosePresentation } from "../src/components/explainer/dataPresentation.mjs";
 import { prepareSceneAssets } from "./sceneAssets.mjs";
@@ -67,7 +67,17 @@ async function assembleClips(dir,job,bucket,output){
     }catch(error){console.warn("Music skipped:",String(error.message).slice(0,450));}
   }
   if(!mixed)await writeFile(output,await readFile(joined));
-  const metadata=JSON.parse(execFileSync("ffprobe",["-v","error","-show_format","-show_streams","-of","json",output],{encoding:"utf8"}));
+  const probe = path => JSON.parse(execFileSync("ffprobe", ["-v", "error", "-show_format", "-show_streams", "-of", "json", path], {encoding:"utf8"}));
+  let metadata = probe(output);
+  const alignment = narrationAlignmentArgs(metadata);
+  if (alignment) {
+    const aligned = join(dir, "aligned.mp4");
+    execFileSync("ffmpeg", ["-loglevel", "error", "-y", "-i", output, ...alignment, aligned]);
+    metadata = probe(aligned);
+    inspectExport(metadata);
+    await writeFile(output, await readFile(aligned));
+    console.info("Aligned export picture to its complete narration track.");
+  }
   inspectExport(metadata);
 }
 
