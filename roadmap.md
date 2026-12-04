@@ -158,3 +158,8 @@
 - [x] Connect the live stitch endpoint with the confirmed route/params envelope and preserved clip audio.
 - [x] Add Stitch Sequence, optional Music-tab soundtrack, saved final playback/download, and retain shots across tab changes.
 - [x] Run 16 contract/panel/player tests and authenticated live stitching: two saved clips produced a stored/downloadable 16.06s H.264/AAC MP4; shots survived Music-tab navigation. Sandbox Chromium rejected media playback (including original clips), so in-browser playback remains unverified; storage download and audio/video tracks verified.
+
+## PR #60 spoken-script deployment (verified)
+- Synced `a6ba322`; deployed generate-script and character-film-worker (plus character-film so paused drafts read "Paused").
+- Nested dialogue fixture test: only spoken words reach scene planning; saved `[object Object]` scripts are refused before planning.
+- Draft `6b656511-f8c7-4b47-8490-a3ba389a3b70`: no original writer response was saved, so it returned to the script-writing step, paused (`stopped`), prepare-only, budget 4/35 images and 4/19 checks kept. Waits on the owner clicking Prepare.
