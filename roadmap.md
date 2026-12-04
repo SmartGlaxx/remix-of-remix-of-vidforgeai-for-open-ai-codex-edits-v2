@@ -1,3 +1,9 @@
+# PR #52 OpenAI planning deployment
+
+- [x] Confirm merged commit 08b483946dc82f95dc7f3e59a4c617c80bd26316 is already checked out; deploy all seven updated planning/idea functions with their shared imports. OPENAI_API_KEY is configured without exposing its value; every function returned HTTP 200 using gpt-4.1-mini.
+- [x] Signed-in Preview: title-only offers three selectable ideas; prompt-only suggests a title; title-plus-prompt submission captured before export insertion and its same brief successfully planned three scenes; Script returns five sections and Storyboard returns nineteen valid frames plus a visual bible. Eleven existing silhouette exports load. Ten form tests pass. No export insert, image/video generation, or public publish.
+- [x] Report existing carried-over edge typecheck failure separately: "Found 20 errors. error: Type checking failed." These precede this deployment; all seven live deployments and request checks succeeded. No unrelated application changes made.
+
 # PR #49 scene-edit database activation
 
 - [x] Applied existing 0017 byte-for-byte (matching recorded SHA-256), verified edit_request/music_path/output_history and unchanged owner-only export policies; added cache-refresh-only 0018 and regenerated schema types. Signed-in Your videos returned HTTP 200 with 10 existing silhouette exports and all new fields, remained visible after reload, and had no alerts or page errors. No generation or publishing.
