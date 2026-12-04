@@ -133,9 +133,20 @@ it.each(["script", "topic"])("reuses a ready %s draft when preparation is clicke
   render(<CharacterFilm simple />);
   const prepare = await screen.findByRole("button", { name: "Prepare scene-cut draft" });
   await waitFor(() => expect(prepare).toBeEnabled());
-  if (source === "topic") fireEvent.change(screen.getByRole("textbox"), { target: { value: "How interest grows" } });
+  if (source === "topic") fireEvent.change(screen.getByPlaceholderText("What should the video explain?"), { target: { value: "How interest grows" } });
   const callsBefore = invoke.mock.calls.length;
   fireEvent.click(prepare);
   expect(invoke.mock.calls.length).toBe(callsBefore);
   expect(invoke.mock.calls.some(([, args]) => ["create", "generate"].includes(args.body.action))).toBe(false);
+});
+
+
+it("sends the character prompt into film preparation alongside the topic", async () => {
+  render(<CharacterFilm simple />);
+  const create = await screen.findByRole("button", { name: /Generate video/ });
+  await waitFor(() => expect(create).toBeEnabled());
+  fireEvent.change(screen.getByPlaceholderText("What should the video explain?"), { target: { value: "How compound interest works" } });
+  fireEvent.change(screen.getByPlaceholderText(/Describe the story, visual style/), { target: { value: "A host points to each year's growing balance." } });
+  fireEvent.click(create);
+  await waitFor(() => expect(invoke).toHaveBeenCalledWith("character-film", { body: expect.objectContaining({ action: "create", topic: "How compound interest works", prompt: "A host points to each year's growing balance.", script: "" }) }));
 });

@@ -19,7 +19,7 @@ const schema = z.discriminatedUnion("action", [
   z.object({ action: z.literal("list") }),
   z.object({ action: z.literal("status"), id: z.string().uuid() }),
   z.object({ action: z.literal("plan"), request_id: z.string().uuid(), script: z.string().trim().min(1).max(20000), seconds: z.number().int().min(30).max(1800), image_path: z.string().max(250), audio_mode: z.enum(["native", "uploaded"]) }),
-  z.object({ action: z.literal("create"), request_id: z.string().uuid(), script: z.string().trim().max(20000), topic: z.string().trim().max(300), seconds: z.number().int().min(30).max(1800), image_path: z.string().max(250), audio_mode: z.enum(["native", "uploaded"]), prepare_only: z.boolean().optional() }),
+  z.object({ action: z.literal("create"), request_id: z.string().uuid(), script: z.string().trim().max(20000), topic: z.string().trim().max(300), prompt: z.string().trim().max(4500).optional(), seconds: z.number().int().min(30).max(1800), image_path: z.string().max(250), audio_mode: z.enum(["native", "uploaded"]), prepare_only: z.boolean().optional() }),
   z.object({ action:z.literal("board_frame"), id:z.string().uuid(), side:z.enum(["start","end"]) }),
   z.object({ action: z.literal("update_shot"), id: z.string().uuid(), line: z.string().trim().max(600).optional(), purpose: z.string().trim().max(300).optional(), visual: z.string().trim().max(2200).optional(), direction: z.string().trim().max(600).optional(), transition: z.enum(["cut", "continue"]).optional() }),
   z.object({ action: z.literal("generate"), id: z.string().uuid() }),
@@ -123,12 +123,12 @@ Deno.serve(async request => {
       if (!file) return json({ error: "Upload your illustration first." }, 400);
       const { data: duplicate } = await admin.from("character_films").select("id").eq("request_id", body.request_id).eq("owner_id",owner).maybeSingle();
       if (duplicate) return json(await present(duplicate.id));
-      if(body.action==="create" && !body.script && !body.topic)return json({error:"Enter a topic or script."},400);
+      if(body.action==="create" && !body.script && !body.topic && !body.prompt)return json({error:"Enter a topic or script."},400);
       if(body.action==="create" && body.audio_mode==="uploaded")return json({error:"Plan a draft and attach chapter narration before creating the video."},400);
-      const id = await insertFilm(owner, { script: body.script || (body.action==="create"?body.topic:""), seconds: body.seconds, image_path: body.image_path, audio_mode: body.audio_mode, request_id: body.request_id });
+      const id = await insertFilm(owner, { script: body.script || (body.action==="create"?(body.topic || body.prompt || ""):""), seconds: body.seconds, image_path: body.image_path, audio_mode: body.audio_mode, request_id: body.request_id });
       if(body.action==="create"){
         const budget=automaticBudget(body.seconds,"paired");
-        const {error}=await admin.from("character_films").update({state:"preparing",preparation:{phase:body.script?"scene":"script",chapter:0,authorized:!body.prepare_only,shot_style:"cuts",image_policy:"paired",topic:body.topic,budget},estimated_usd:budget.max_video_clips*0.08}).eq("id",id).eq("owner_id",owner);
+        const {error}=await admin.from("character_films").update({state:"preparing",preparation:{phase:body.script?"scene":"script",chapter:0,authorized:!body.prepare_only,shot_style:"cuts",image_policy:"paired",topic:body.topic,prompt:body.prompt,budget},estimated_usd:budget.max_video_clips*0.08}).eq("id",id).eq("owner_id",owner);
         if(error)throw error;
         if(!body.prepare_only) EdgeRuntime.waitUntil(warmCharacterEngine(signed("character-inputs",body.image_path)).catch(console.warn));
         kick(id);

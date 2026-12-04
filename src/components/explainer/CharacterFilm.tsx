@@ -50,6 +50,7 @@ function Builder({ owner,simple }: { owner: string; simple:boolean }) {
   const [path, setPath] = useState("");
   const [script, setScript] = useState("");
   const [topic, setTopic] = useState("");
+  const [prompt, setPrompt] = useState("");
   const [seconds, setSeconds] = useState(30);
   const [audioMode, setAudioMode] = useState<"native" | "uploaded">("native");
   const [busy, setBusy] = useState("");
@@ -120,10 +121,10 @@ function Builder({ owner,simple }: { owner: string; simple:boolean }) {
   }
 
   async function writeScript() {
-    if (!topic.trim()) return;
+    if (!topic.trim()&&!prompt.trim()) return;
     setBusy("Writing"); setError("");
     try {
-      const { data, error: failed } = await supabase.functions.invoke("generate-script", { body: { characterScript:true, title: topic.trim(), duration: `${seconds} seconds`, tone: "Warm and clear", hook: "Plain opening", language: "English" } });
+      const { data, error: failed } = await supabase.functions.invoke("generate-script", { body: { characterScript:true, title: [topic.trim(),prompt.trim()].filter(Boolean).join("\nCreative direction: "), duration: `${seconds} seconds`, tone: "Warm and clear", hook: "Plain opening", language: "English" } });
       if (failed || data?.error) throw new Error(data?.error ?? failed?.message ?? "The writer is unavailable.");
       const text = (data.sections ?? []).map((s: { text: string }) => s.text).join(" ");
       if (!text.trim()) throw new Error("The writer returned no script.");
@@ -179,12 +180,12 @@ function Builder({ owner,simple }: { owner: string; simple:boolean }) {
   }
 
   async function createVideo(prepareOnly = false) {
-    const sameContent = topic.trim() ? view?.film.preparation?.topic === topic.trim() && !script.trim() : view?.film.script === script.trim();
+    const sameContent = topic.trim() ? view?.film.preparation?.topic === topic.trim() && (view?.film.preparation?.prompt ?? "") === prompt.trim() && !script.trim() : view?.film.script === script.trim();
     if(view?.film.state==="draft" && view.film.preparation?.phase==="ready" && sameContent && view.film.image_path===path && view.film.seconds===seconds && view.film.audio_mode===audioMode){if(!prepareOnly)await generate();return;}
     setBusy(prepareOnly?"Preparing draft":"Creating video");setError("");
     const key=`film-create-${owner}`;
     try {
-      const input={action:"create",script:script.trim(),topic:topic.trim(),seconds,image_path:await referencePath(),audio_mode:audioMode,prepare_only:prepareOnly};
+      const input={action:"create",script:script.trim(),topic:topic.trim(),prompt:prompt.trim(),seconds,image_path:await referencePath(),audio_mode:audioMode,prepare_only:prepareOnly};
       const pending=localStorage.getItem(key);
       const previous=pending?JSON.parse(pending):null;
       const body=previous&&Object.entries(input).every(([field,value])=>previous[field]===value)?previous:{...input,request_id:crypto.randomUUID()};
@@ -241,18 +242,19 @@ function Builder({ owner,simple }: { owner: string; simple:boolean }) {
   const estimate = plan_ ? plan_.shotCount * ESTIMATED_COST : 0;
   const allowance=automaticBudget(seconds,"paired");
   const imageEstimate=allowance.max_image_calls*0.05;
-  const sameContent=topic.trim()?view?.film.preparation?.topic===topic.trim()&&!script.trim():view?.film.script===script.trim();
+  const sameContent=topic.trim()?view?.film.preparation?.topic===topic.trim()&&(view?.film.preparation?.prompt??"")===prompt.trim()&&!script.trim():view?.film.script===script.trim();
   const prepared=view?.film.state==="draft" && view.film.preparation?.phase==="ready" && sameContent && view.film.image_path===path && view.film.seconds===seconds && view.film.audio_mode===audioMode;
   const createEstimate=prepared&&view?view.shots.length*ESTIMATED_COST:allowance.max_video_clips*ESTIMATED_COST;
 
   if(simple) return <section className="grid items-start gap-5 lg:grid-cols-2"><div className="explainer-panel space-y-4">
     <label className="block">Topic<Input value={topic} maxLength={300} disabled={running} onChange={e=>{setTopic(e.target.value);setScript("");}} placeholder="What should the video explain?"/></label>
+    <label className="block">Prompt<Textarea value={prompt} rows={5} maxLength={4500} disabled={running} onChange={e=>{setPrompt(e.target.value);setScript("");}} placeholder="Describe the story, visual style, host actions and what viewers should learn…"/></label>
     <label className="block">Length<select className="block w-full rounded border bg-background p-2" value={seconds} disabled={running} onChange={e=>setSeconds(Number(e.target.value))}>{presets.map(([label,n])=><option key={n} value={n}>{label}</option>)}</select></label>
     <details><summary>Host</summary><select aria-label="Host" disabled={running||!!busy} value={path && !path.includes("/template-")?"custom":hosts.find(h=>path.endsWith("/template-"+h.id+"-v1.webp"))?.id??host.id} onChange={e=>{
       const next=hosts.find(h=>h.id===e.target.value);if(next){setHost(next);setPath("");setImage(next.image);localStorage.setItem(preference,next.id);}
     }}>{path && <option hidden value="custom">Saved film reference</option>}{hosts.map(h=><option key={h.id} value={h.id}>{h.name}</option>)}</select></details>
-    <div className="flex flex-wrap gap-2"><Button disabled={(!topic.trim()&&!script.trim())||running||!!busy} onClick={()=>createVideo()}>Generate video · up to US${createEstimate.toFixed(2)}</Button>
-    <Button variant="outline" disabled={(!topic.trim()&&!script.trim())||running||!!busy} onClick={()=>createVideo(true)}><Wand2 className="mr-2 h-4 w-4"/>Prepare scene-cut draft</Button>
+    <div className="flex flex-wrap gap-2"><Button disabled={(!topic.trim()&&!prompt.trim()&&!script.trim())||running||!!busy} onClick={()=>createVideo()}>Generate video · up to US${createEstimate.toFixed(2)}</Button>
+    <Button variant="outline" disabled={(!topic.trim()&&!prompt.trim()&&!script.trim())||running||!!busy} onClick={()=>createVideo(true)}><Wand2 className="mr-2 h-4 w-4"/>Prepare scene-cut draft</Button>
     </div>
     <p className="text-xs text-muted-foreground">New draft images: approximately US${imageEstimate.toFixed(2)} for up to {allowance.max_image_calls} storyboard images, plus reference-image input charges. Video and planning are separate. No automatic image corrections.</p>
     </div><div className="explainer-panel space-y-4"><h3 className="font-semibold">Film preview</h3>{!view?.film.final_video_url && <img alt="Selected host" src={image||host.image} className="aspect-video w-full rounded-xl bg-muted object-contain"/>}<FallbackNotice reason={view?.shots.find(s=>s.fallback)?.fallback} ready={view?.film.state==="ready"}/>
@@ -276,6 +278,8 @@ function Builder({ owner,simple }: { owner: string; simple:boolean }) {
             <Button variant="outline" disabled={!!busy || running || !topic.trim()} onClick={writeScript}><Wand2 className="mr-2 h-4 w-4" />Write</Button>
           </div>
         </div>
+
+        <div className="space-y-2"><Label htmlFor="film-prompt">Prompt</Label><Textarea id="film-prompt" rows={4} maxLength={4500} value={prompt} disabled={!!busy || running} onChange={e => {setPrompt(e.target.value);setScript("");}} placeholder="Describe the story, visual style, host actions and what viewers should learn…" /></div>
 
         <details><summary className="cursor-pointer text-sm">Customize host</summary>        <div className="space-y-2">
           <label htmlFor="host-template">Host template</label>
@@ -334,7 +338,7 @@ function Builder({ owner,simple }: { owner: string; simple:boolean }) {
         </div>
 
         <div className="flex flex-wrap gap-2">
-          <Button disabled={!!busy || running || (!script.trim()&&!topic.trim()) || !plan_ || (!!view?.film.preparation && view.film.state==="attention" && view.film.script===script.trim()) || (view?.film.state==="ready"&&view.film.script===script.trim())} onClick={()=>createVideo()}><Play className="mr-2 h-4 w-4" />Create video · {seconds}s · {prepared?"":"up to "}US${createEstimate.toFixed(2)}</Button>
+          <Button disabled={!!busy || running || (!script.trim()&&!topic.trim()&&!prompt.trim()) || !plan_ || (!!view?.film.preparation && view.film.state==="attention" && view.film.script===script.trim()) || (view?.film.state==="ready"&&view.film.script===script.trim())} onClick={()=>createVideo()}><Play className="mr-2 h-4 w-4" />Create video · {seconds}s · {prepared?"":"up to "}US${createEstimate.toFixed(2)}</Button>
           {running && view && <Button variant="outline" onClick={() => act({ action: "stop", id: view.film.id })}><Pause className="mr-2 h-4 w-4" />Stop</Button>}
           {view && ["stopped", "attention", "billing_paused"].includes(view.film.state) && <Button variant="outline" onClick={() => act({ action: "resume", id: view.film.id })}><Play className="mr-2 h-4 w-4" />Resume</Button>}
         </div>
@@ -360,7 +364,7 @@ function Builder({ owner,simple }: { owner: string; simple:boolean }) {
 
         <details className="space-y-4"><summary className="cursor-pointer font-semibold">Director details &amp; storyboard</summary>
         <div className="flex flex-wrap gap-2 pt-3">
-          <Button variant="outline" disabled={!!busy||running||(!script.trim()&&!topic.trim())||!plan_} onClick={()=>createVideo(true)}><Wand2 className="mr-2 h-4 w-4"/>Prepare draft only</Button>
+          <Button variant="outline" disabled={!!busy||running||(!script.trim()&&!topic.trim()&&!prompt.trim())||!plan_} onClick={()=>createVideo(true)}><Wand2 className="mr-2 h-4 w-4"/>Prepare draft only</Button>
           <Button variant="outline" disabled={!!busy||running||!script.trim()||!plan_} onClick={plan}><Film className="mr-2 h-4 w-4"/>Plan film manually</Button>
           {draft&&view&&<Button variant="outline" disabled={!!busy} onClick={buildBoards}>Illustrate storyboard</Button>}
           {draft&&view&&!view.film.preparation&&<Button variant="outline" disabled={!!busy||!plan_} onClick={generate}><Play className="mr-2 h-4 w-4"/>Generate film · US${estimate.toFixed(2)}</Button>}

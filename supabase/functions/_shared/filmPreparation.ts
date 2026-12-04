@@ -47,7 +47,7 @@ export async function prepareFilm(s: PreparationServices) {
   }
   if (p.phase === "script") {
     await persist({ ...p, task: "script" });
-    const script = await s.script(p.topic ?? "", film.seconds);
+    const script = await s.script([p.topic,p.prompt].filter(Boolean).join("\nCreative direction: "), film.seconds);
     await s.film({ script, preparation: { ...p, phase: "scene", task: null } });
     return;
   }
