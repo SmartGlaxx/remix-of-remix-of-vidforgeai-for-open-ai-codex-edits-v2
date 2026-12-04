@@ -1,5 +1,5 @@
 import { assembleScript } from "./spokenScript.ts";
-import { validRegion } from "./frameMask.ts";
+import { validMovementRegion } from "./frameMask.ts";
 import { Output, streamText } from "npm:ai@6";
 import { createOpenAI } from "npm:@ai-sdk/openai@3";
 import { admin, backend, serviceKey, signed, loadFilm, filmServices } from "./filmRuntime.ts";
@@ -34,7 +34,7 @@ export async function locateMovement(opening: string, shot: Shot, signal?: Abort
     output: Output.object({ schema: movementLocationSchema }),
   });
   const { region, localized_limb_or_prop } = await result.output;
-  if (!validRegion(region, localized_limb_or_prop ? 0.12 : 0.5)) throw new Error("Could not localize the directed movement tightly enough in the opening frame.");
+  validMovementRegion(region, localized_limb_or_prop);
   return region;
 }
 

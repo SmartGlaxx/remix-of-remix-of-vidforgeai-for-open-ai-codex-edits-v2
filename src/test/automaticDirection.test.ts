@@ -5,7 +5,7 @@ import { anchorDirectedChapter, cutDirectedChapter, automaticBudget, openingImag
 import { filmAnimationRequest } from "../../supabase/functions/_shared/filmAnimationRequest";
 import { prepareFilm, type PreparationServices } from "../../supabase/functions/_shared/filmPreparation";
 import { validateRecoveryPlan } from "../../supabase/functions/_shared/filmRecovery";
-import { maskPixels } from "../../supabase/functions/_shared/frameMask";
+import { maskPixels, validMovementRegion } from "../../supabase/functions/_shared/frameMask";
 
 beforeAll(() => vi.stubGlobal("crypto", webcrypto));
 afterAll(() => vi.unstubAllGlobals());
@@ -206,8 +206,9 @@ it("directs new explainers as independent cuts without rewriting narration or du
   expect(original[1].transition).toBe("continue");
 });
 
-it("prepares a 30-second cut draft using only openings and never masks an ending", async () => {
+it.each(["economy", "paired"] as const)("prepares independent cuts under the %s policy using only openings and never masks an ending", async imagePolicy => {
   const h = preparationHarness();
+  Object.assign(h.film.preparation!, { shot_style: "cuts", image_policy: imagePolicy, budget: automaticBudget(30, imagePolicy) });
   h.shots.forEach(shot => {
     shot.transition = "cut";
     if (shot.direction) shot.direction.continuity = "independent";
@@ -223,6 +224,14 @@ it("prepares a 30-second cut draft using only openings and never masks an ending
   expect(h.draws).toHaveLength(2);
   expect(h.draws.every(draw => draw.region === undefined && draw.target.includes("auto-start"))).toBe(true);
   expect(h.shots.map(shot => filmAnimationRequest(shot, "owner", "native").end_image_path)).toEqual([undefined, undefined, undefined]);
+});
+
+it("accepts natural arm-sweep localization boxes without allowing whole-frame edits", () => {
+  const armSweep = { x: 0.2, y: 0.25, width: 0.5, height: 0.5 };
+  expect(validMovementRegion(armSweep, true)).toBe(true);
+  expect(validMovementRegion({ x: 0.1, y: 0.1, width: 0.7, height: 0.5 }, true)).toBe(true);
+  expect(() => validMovementRegion({ x: 0, y: 0, width: 0.8, height: 0.5 }, true)).toThrow("localize");
+  expect(() => validMovementRegion({ x: 0, y: 0, width: 1, height: 1 }, false)).toThrow("localize");
 });
 
 

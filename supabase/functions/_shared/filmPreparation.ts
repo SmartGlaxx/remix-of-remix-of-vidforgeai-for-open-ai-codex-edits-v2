@@ -110,7 +110,7 @@ export async function prepareFilm(s: PreparationServices) {
         await s.shot(shot.id, { image_path: target, board_start_path: target });
         return;
       }
-      if ((p.image_policy==="paired" || !independentShot(shot)) && !shot.board_end_path) {
+      if (!independentShot(shot) && !shot.board_end_path) {
         const target = `${film.owner_id}/boards/${shot.id}-auto-end-masked-${await openingTag(shot.board_start_path)}-${shot.correction_attempts ?? 0}-r${p.frame_revision ?? 0}.png`;
         if (!(await s.exists(target))) {
           let region = shot.direction.edit_region;

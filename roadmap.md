@@ -1,3 +1,11 @@
+# Character Animation cut-preparation repair
+
+- [x] New automatic cut drafts use the economy image policy; independent cuts never generate ending frames or localize movement under economy or legacy paired policies.
+- [x] Localized arm/prop swept regions allow up to 35% of the opening while whole-frame safeguards remain. Full suite: 231 passed, 8 opt-in live tests skipped; existing React act warnings only.
+- [x] Deployed character-film (d64229f4988a580363f007263691b61266b2fdf07c8bf7d5e34c62385a93cc08) and character-film-worker (758609486ae7d05413b6df81e45f90846715bdd1d425f6c5f96049df02183901).
+- [x] Recovered draft 6b656511-f8c7-4b47-8490-a3ba389a3b70 as draft/paused at frames, task/error/leases cleared, authorized=false. Preserved 2,019-character script, reference path, seven shots, two saved openings, one saved ending, six edit receipts and budget counters 6/35 images, 7/19 checks; zero animation attempts.
+- [x] Signed-in Preview status HTTP 200 confirms economy/frames/draft with no error; Prepare scene-cut draft enabled and Generate video disabled. No page errors; latest builds OK. No billable continuation, video generation or public publishing.
+
 # PR #59 flexible Character Animation timing
 
 - [x] Main and origin/main match merged PR #59 commit ec15c60af4cc273d497c65c04001d512527082bf; deployed generate-script, character-film and character-film-worker with shared imports.
