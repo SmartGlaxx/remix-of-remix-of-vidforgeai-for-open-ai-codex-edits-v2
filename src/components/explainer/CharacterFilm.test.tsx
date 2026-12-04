@@ -40,13 +40,14 @@ it("opens a planned 30-second, three-shot film costing US$0.24", async () => {
   expect(invoke).toHaveBeenCalledWith("character-film", { body: { action: "prepare" } });
 });
 
-it("authorizes one automatic request with topic or script and the selected duration", async () => {
-  render(<CharacterFilm />);
-  const create = await screen.findByRole("button", { name: /Create video/ });
-  await waitFor(()=>expect(create).toBeEnabled());
-  fireEvent.click(create);
-  await waitFor(() => expect(invoke).toHaveBeenCalledWith("character-film", { body: expect.objectContaining({ action: "create", seconds: 30, script: view.film.script, image_path: "owner/reference.png", prepare_only: false, request_id: expect.any(String) }) }));
-  expect(invoke.mock.calls.filter(([, args]) => args.body.action === "generate")).toHaveLength(0);
+it("keeps Generate disabled until preparation succeeds", async () => {
+  render(<CharacterFilm simple />);
+  const generate = await screen.findByRole("button", { name: /Generate video/ });
+  expect(generate).toBeDisabled();
+  fireEvent.change(screen.getByPlaceholderText("What should the video explain?"), { target: { value: "How interest grows" } });
+  expect(generate).toBeDisabled();
+  fireEvent.click(screen.getByRole("button", { name: "Prepare scene-cut draft" }));
+  await waitFor(() => expect(invoke).toHaveBeenCalledWith("character-film", { body: expect.objectContaining({ action: "create", prepare_only: true }) }));
 });
 
 it("keeps deliberate manual planning and paying available in director details", async () => {
@@ -93,9 +94,9 @@ it("creates from a topic with the default host and no user upload", async () => 
   try {
     render(<CharacterFilm />);
     const create = await screen.findByRole("button", { name: /Create video/ });
-    await waitFor(() => expect(create).toBeEnabled());
+    await waitFor(() => expect(screen.getByLabelText("Topic")).toBeEnabled());
     fireEvent.change(screen.getByLabelText("Topic"), { target: { value: "How interest grows" } });
-    fireEvent.click(create);
+    fireEvent.click(screen.getByRole("button", { name: "Prepare draft only" }));
     await waitFor(() => expect(invoke).toHaveBeenCalledWith("character-film", { body: expect.objectContaining({
       action: "create", topic: "How interest grows", image_path: "owner/template-studio-v2.png"
     }) }));
@@ -109,7 +110,7 @@ it("creates from a topic with the default host and no user upload", async () => 
 it.each(["image/jpeg", "image/png", "image/webp"])("stores a %s film upload as PNG", async type => {
   upload.mockResolvedValue({ error: null });
   render(<CharacterFilm />);
-  await waitFor(() => expect(screen.getByRole("button", { name: /Create video/ })).toBeEnabled());
+  await waitFor(() => expect(screen.getByRole("button", { name: "Prepare draft only" })).toBeEnabled());
   const file = new File(["input"], "input", { type });
   const input = document.getElementById("film-image");
   if (!input) throw new Error("Missing film image input");
@@ -143,7 +144,7 @@ it.each(["script", "topic"])("reuses a ready %s draft when preparation is clicke
 
 it("sends the character prompt into film preparation alongside the topic", async () => {
   render(<CharacterFilm simple />);
-  const create = await screen.findByRole("button", { name: /Generate video/ });
+  const create = await screen.findByRole("button", { name: "Prepare scene-cut draft" });
   await waitFor(() => expect(create).toBeEnabled());
   fireEvent.change(screen.getByPlaceholderText("What should the video explain?"), { target: { value: "How compound interest works" } });
   fireEvent.change(screen.getByPlaceholderText(/Describe the story, visual style/), { target: { value: "A host points to each year's growing balance." } });

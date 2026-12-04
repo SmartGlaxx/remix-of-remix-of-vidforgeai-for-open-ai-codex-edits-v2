@@ -72,7 +72,7 @@ function Builder({ owner,simple }: { owner: string; simple:boolean }) {
         const pending = localStorage.getItem(`film-create-${owner}`);
         const first = await call(filmId ? { action: "status", id: filmId } : pending ? JSON.parse(pending) : { action: "prepare" });
         if(pending&&!filmId)localStorage.removeItem(`film-create-${owner}`);
-        setView(first); setScript(first.film.script); setSeconds(first.film.seconds); setAudioMode(first.film.audio_mode as "native" | "uploaded");
+        setView(first); setScript(first.film.preparation?.topic || first.film.preparation?.prompt ? "" : first.film.script); setTopic(first.film.preparation?.topic ?? ""); setPrompt(first.film.preparation?.prompt ?? ""); setSeconds(first.film.seconds); setAudioMode(first.film.audio_mode as "native" | "uploaded");
         if (first.film.image_path && !first.film.image_path.includes("awaiting-illustration")) {
           setPath(first.film.image_path);
           const { data } = await supabase.storage.from("character-inputs").createSignedUrl(first.film.image_path, 3600);
@@ -253,9 +253,10 @@ function Builder({ owner,simple }: { owner: string; simple:boolean }) {
     <details><summary>Host</summary><select aria-label="Host" disabled={running||!!busy} value={path && !path.includes("/template-")?"custom":hosts.find(h=>path.endsWith("/template-"+h.id+"-v1.webp"))?.id??host.id} onChange={e=>{
       const next=hosts.find(h=>h.id===e.target.value);if(next){setHost(next);setPath("");setImage(next.image);localStorage.setItem(preference,next.id);}
     }}>{path && <option hidden value="custom">Saved film reference</option>}{hosts.map(h=><option key={h.id} value={h.id}>{h.name}</option>)}</select></details>
-    <div className="flex flex-wrap gap-2"><Button disabled={(!topic.trim()&&!prompt.trim()&&!script.trim())||running||!!busy} onClick={()=>createVideo()}>Generate video · up to US${createEstimate.toFixed(2)}</Button>
+    <div className="flex flex-wrap gap-2"><Button disabled={!prepared||running||!!busy} onClick={()=>generate()}>Generate video · up to US${createEstimate.toFixed(2)}</Button>
     <Button variant="outline" disabled={(!topic.trim()&&!prompt.trim()&&!script.trim())||running||!!busy} onClick={()=>createVideo(true)}><Wand2 className="mr-2 h-4 w-4"/>Prepare scene-cut draft</Button>
     </div>
+    {!prepared && <p className="text-xs text-muted-foreground">Prepare a scene-cut draft before generating video. You can review the draft first.</p>}
     <p className="text-xs text-muted-foreground">New draft images: approximately US${imageEstimate.toFixed(2)} for up to {allowance.max_image_calls} storyboard images, plus reference-image input charges. Video and planning are separate. No automatic image corrections.</p>
     </div><div className="explainer-panel space-y-4"><h3 className="font-semibold">Film preview</h3>{!view?.film.final_video_url && <img alt="Selected host" src={image||host.image} className="aspect-video w-full rounded-xl bg-muted object-contain"/>}<FallbackNotice reason={view?.shots.find(s=>s.fallback)?.fallback} ready={view?.film.state==="ready"}/>
     <p role="status">{busy||view?.film.error||view?.progress.phase}</p>{error&&<p role="alert">{error}</p>}
@@ -333,12 +334,13 @@ function Builder({ owner,simple }: { owner: string; simple:boolean }) {
           <p className="font-medium">Estimated US${estimate.toFixed(2)}</p>
           <p className="text-muted-foreground">{plan_ ? `${plan_.seconds}s runtime · ${plan_.shotCount} clips · ${plan_.chapters.length} chapter${plan_.chapters.length === 1 ? "" : "s"}` : "Choose a length from 30 to 1,800 seconds."}</p>
           <p className="text-xs text-muted-foreground">Automatic video allowance: up to {allowance.max_video_clips} clips · estimated US${(allowance.max_video_clips*ESTIMATED_COST).toFixed(2)}. Estimates are not a billing cap.</p>
-          <p className="text-xs text-muted-foreground">New draft images: approximately US${imageEstimate.toFixed(2)} for up to {allowance.max_image_calls} storyboard images, plus reference-image input charges. No automatic image corrections or separate scene-reference images.</p>
+          {!prepared && <p className="text-xs text-muted-foreground">Prepare a scene-cut draft before generating video. You can review the draft first.</p>}
+    <p className="text-xs text-muted-foreground">New draft images: approximately US${imageEstimate.toFixed(2)} for up to {allowance.max_image_calls} storyboard images, plus reference-image input charges. No automatic image corrections or separate scene-reference images.</p>
           <p className="text-xs text-muted-foreground">Separate charges: video, script planning and Lovable AI scene checks (up to {allowance.max_check_calls}). Estimates are not a dollar cap; existing drafts keep their saved allowance. Saved ready drafts are reused.</p>
         </div>
 
         <div className="flex flex-wrap gap-2">
-          <Button disabled={!!busy || running || (!script.trim()&&!topic.trim()&&!prompt.trim()) || !plan_ || (!!view?.film.preparation && view.film.state==="attention" && view.film.script===script.trim()) || (view?.film.state==="ready"&&view.film.script===script.trim())} onClick={()=>createVideo()}><Play className="mr-2 h-4 w-4" />Create video · {seconds}s · {prepared?"":"up to "}US${createEstimate.toFixed(2)}</Button>
+          <Button disabled={!!busy || running || !prepared} onClick={()=>generate()}><Play className="mr-2 h-4 w-4" />Create video · {seconds}s · {prepared?"":"up to "}US${createEstimate.toFixed(2)}</Button>
           {running && view && <Button variant="outline" onClick={() => act({ action: "stop", id: view.film.id })}><Pause className="mr-2 h-4 w-4" />Stop</Button>}
           {view && ["stopped", "attention", "billing_paused"].includes(view.film.state) && <Button variant="outline" onClick={() => act({ action: "resume", id: view.film.id })}><Play className="mr-2 h-4 w-4" />Resume</Button>}
         </div>
