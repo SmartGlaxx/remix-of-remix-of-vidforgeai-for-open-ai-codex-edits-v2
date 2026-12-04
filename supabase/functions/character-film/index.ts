@@ -205,7 +205,7 @@ Deno.serve(async request => {
       const { data: file } = await admin.storage.from("character-inputs").info(film.image_path);
       if (!file) return json({ error: "Upload your character illustration first." }, 400);
       const {shots}=await loadFilm(film.id);
-      if(film.preparation && film.preparation.phase!=="ready")return json({error:"Automatic preparation must finish before video submission."},409);
+      if(!film.preparation || film.preparation.phase!=="ready")return json({error:"Prepare the scene-cut draft before video submission."},409);
       for (const shot of shots) if (shot.direction) assertPreparedShot(shot);
       if (film.audio_mode === "uploaded" && film.seconds >= 120 && !(film.narration ?? []).length) return json({ error: "Add the chapter narration audio before generating." }, 400);
       const { data: started, error } = await admin.from("character_films").update({ state: "running", error: null, updated_at: new Date().toISOString() }).eq("id", film.id).eq("owner_id", owner).eq("state", "draft").select("id").maybeSingle();
