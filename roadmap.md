@@ -1,3 +1,11 @@
+# PR #61 reference replacement and export retry
+
+- [x] Preview synced to merged main e44b366 (PR #61); 21 reference/alignment tests pass and the latest build is OK. No migration or Edge Function deployment performed.
+- [x] Signed-in Preview exposes Replace reference and the image preview. A real replacement upload disables Generate; a mocked prepare-only completion re-enables it without generation. Existing film f9ecd932-155d-41a5-9f9f-22af2007bcf0 and its completed MP4 remain unchanged.
+- [x] Reset only explainer export dcadd0fc-0664-471e-917f-ebf813de99be. All 18 saved clips, 18 narration references, captions and settings retained their original hashes. The same job reached attention again with "Export inspection failed: audio and picture durations differ by more than one second." No output MP4 or second retry.
+- [ ] Completed export remains blocked on the separate export worker running the PR #61 narration-alignment code; syncing Preview does not deploy that worker. The active worker returned the pre-alignment error, so its updated deployment is unconfirmed.
+- [x] Removed accidental Preview test draft 13806028-2a95-43d7-935f-cb8d1ff93e6f after one unintended scene-inspection call; zero test images/videos and no new film remain. No paid video/image generation or public publishing.
+
 # Character Animation generation unlock
 
 - [x] Omit absent ending paths from cut requests; endpoint accepts null while retaining paired-path limits. Actual endpoint schema and restart tests: 45 passed; Preview build OK.
