@@ -61,10 +61,10 @@ it("keeps deliberate manual planning and paying available in director details", 
   expect(invoke.mock.calls.filter(([, args]) => args.body.action === "plan").length).toBe(0);
 });
 
-it("warns before spending when the script does not fit the chosen length", async () => {
+it("shows narration duration as an advisory planning estimate", async () => {
   invoke.mockResolvedValue({ data: { ...view, film: { ...view.film, mismatch: true, spoken_seconds: 220 } }, error: null });
   render(<CharacterFilm />);
-  expect(await screen.findByRole("alert")).toHaveTextContent("about 220s, not 30s");
+  expect(await screen.findByRole("alert")).toHaveTextContent("Narration is estimated at 220s.");
 });
 
 it("offers stop while the worker runs the film", async () => {

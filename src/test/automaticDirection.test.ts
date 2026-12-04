@@ -46,11 +46,11 @@ it.each(["identity", "pose", "camera", "lighting", "landmarks", "props", "feasib
   expect(checkPassed(bad.frame_check)).toBe(false);
   expect(() => filmAnimationRequest(bad, "owner", "native")).not.toThrow();
 });
-it("permits shorter actions while requiring exactly 30 seconds within the allowance", () => {
+it("accepts natural chapter durations while enforcing clip limits", () => {
   const shots = cafeShots();
   const events = [...shots.map(shot => ({ ...shot, duration: 8 })), { ...shots[2], transition: "cut" as const, duration: 6 }];
   expect(() => validateDirectedChapter({ scenes: [scene], shots: events }, 30, 6)).not.toThrow();
-  expect(() => validateDirectedChapter({ scenes: [scene], shots: events }, 29, 6)).toThrow("selected duration");
+  expect(() => validateDirectedChapter({ scenes: [scene], shots: events }, 29, 6)).not.toThrow();
   expect(() => validateDirectedChapter({ scenes: [scene], shots: [{ ...events[0], duration: 11 }] }, 11, 6)).toThrow("overloaded");
 });
 it("bounds correction requests by the displayed preparation allowance", () => {
@@ -249,4 +249,14 @@ it("requires direction, complete paired boards, achievable motion and a valid du
     { duration: NaN }, { duration: 11 }, { direction: { ...shot.direction, movements: [] } }]) {
     expect(() => assertPreparedShot({ ...shot, ...change })).toThrow();
   }
+});
+
+it("accepts an 88-second chapter for a 90-second target and preserves clip limits", () => {
+  const base = cafeShots()[0];
+  const shots = Array.from({ length: 9 }, (_, index) => ({
+    ...base, transition: "cut" as const, duration: index === 8 ? 8 : 10,
+    direction: { ...base.direction!, continuity: "independent" as const },
+  }));
+  expect(() => validateDirectedChapter({ scenes: [scene], shots }, 90, 9)).not.toThrow();
+  expect(() => validateDirectedChapter({ scenes: [scene], shots }, 90, 8)).toThrow("clip allowance");
 });
