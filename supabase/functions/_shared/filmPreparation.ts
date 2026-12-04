@@ -1,3 +1,4 @@
+import { checkedScript } from "./spokenScript.ts";
 import { openingTag, tightRegion, validRegion, type EditRegion } from "./frameMask.ts";
 import type { Film, Shot } from "./filmEngine.ts";
 import { anchorDirectedChapter, cutDirectedChapter, independentShot, retiredReviewPhase, assertPreparedShot, reservePreparationCall, sceneFramePrompt, validateDirectedChapter, type DirectedChapter, type FrameEditReceipt, type FrameCheck, type Preparation, type SceneRecord } from "./automaticDirection.ts";
@@ -64,7 +65,7 @@ export async function prepareFilm(s: PreparationServices) {
     const group = shots.filter(shot => shot.chapter === p.chapter);
     const chapterSeconds = group.reduce((sum, shot) => sum + shot.duration, 0);
     // Use script slices by chapter, not stale generic lines after topic writing.
-    const words = (film.script ?? "").trim().split(/\s+/);
+    const words = checkedScript(film.script ?? "").split(/\s+/);
     const line = words.slice(Math.floor(p.chapter * words.length / film.chapters.length), Math.floor((p.chapter + 1) * words.length / film.chapters.length)).join(" ");
     const previous = shots.filter(shot => shot.chapter < p.chapter).at(-1);
     await persist({ ...p, task: "direction chapter " + (p.chapter + 1) });
