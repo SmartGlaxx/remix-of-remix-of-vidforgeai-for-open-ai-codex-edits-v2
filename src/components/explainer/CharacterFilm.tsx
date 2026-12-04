@@ -181,6 +181,10 @@ function Builder({ owner,simple }: { owner: string; simple:boolean }) {
 
   async function createVideo(prepareOnly = false) {
     const sameContent = topic.trim() ? view?.film.preparation?.topic === topic.trim() && (view?.film.preparation?.prompt ?? "") === prompt.trim() && !script.trim() : view?.film.script === script.trim();
+    if (prepareOnly && view?.film.state === "stopped" && view.film.preparation?.authorized === false && view.film.preparation.phase !== "ready" && !view.film.preparation.task && sameContent && view.film.image_path === path && view.film.seconds === seconds && view.film.audio_mode === audioMode) {
+      await act({ action: "resume", id: view.film.id });
+      return;
+    }
     if(view?.film.state==="draft" && view.film.preparation?.phase==="ready" && sameContent && view.film.image_path===path && view.film.seconds===seconds && view.film.audio_mode===audioMode){if(!prepareOnly)await generate();return;}
     setBusy(prepareOnly?"Preparing draft":"Creating video");setError("");
     const key=`film-create-${owner}`;

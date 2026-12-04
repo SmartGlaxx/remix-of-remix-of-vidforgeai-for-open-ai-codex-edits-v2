@@ -5,6 +5,7 @@ import { expect, it, vi } from "vitest";
 import { prepareFilm, type PreparationServices } from "../../supabase/functions/_shared/filmPreparation";
 import type { Film, Shot } from "../../supabase/functions/_shared/filmEngine";
 import type { DirectedChapter } from "../../supabase/functions/_shared/automaticDirection";
+import { validateDirectedChapter } from "../../supabase/functions/_shared/automaticDirection";
 
 // Execute the deployed schema source with the installed version of Zod, not a copy.
 const source = readFileSync("supabase/functions/_shared/automaticDirectionSchema.ts", "utf8")
@@ -27,6 +28,27 @@ it("preserves ordinary string poses", () => {
   const parsed = schema.parse(chapter("  seated  ", "standing"));
   expect(parsed.shots[0].direction.start_pose).toBe("seated");
   expect(parsed.shots[0].direction.end_pose).toBe("standing");
+});
+
+it("accepts 88 seconds for a 90-second target through the actual planner with complete narration", async () => {
+  const lines = Array.from({ length: 9 }, (_, i) => `Saved narration sentence ${i + 1}.`);
+  const plan = { scenes: [scene], shots: lines.map((line, i) => ({ ...chapter().shots[0], line, duration: i === 8 ? 8 : 10 })) };
+  const plannerSource = readFileSync("supabase/functions/generate-script/index.ts", "utf8").replace(/^import .*;\n/gm, "");
+  const plannerCode = ts.transpile(plannerSource, { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.None });
+  let handler: ((request: Request) => Promise<Response>) | undefined;
+  const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify(plan) } }] })));
+  new Function("Deno", "z", "corsHeaders", "directedChapterSchema", "sceneSchema", "performanceBrief", "treatments", "fetch", plannerCode)(
+    { env: { get: () => "test-only-not-a-key" }, serve: (fn: typeof handler) => { handler = fn; } }, z, {}, schema, z.object({ id: z.string() }).passthrough(), "Performance", {}, fetchMock,
+  );
+  if (!handler) throw new Error("Planner handler not installed");
+  const response = await handler(new Request("https://test.invalid", { method: "POST", body: JSON.stringify({ automatic: true, shotLines: lines, chapterSeconds: 90, sceneRecords: [scene], maxShots: 9 }) }));
+  expect(response.status).toBe(200);
+  const accepted = await response.json() as DirectedChapter;
+  expect(accepted.shots.reduce((sum, shot) => sum + shot.duration, 0)).toBe(88);
+  expect(accepted.shots.map(shot => shot.line).join(" ")).toBe(lines.join(" "));
+  expect(accepted.shots.map(shot => shot.duration)).toEqual([10, 10, 10, 10, 10, 10, 10, 10, 8]);
+  expect(() => validateDirectedChapter(accepted, 90, 9)).not.toThrow();
+  expect(fetchMock).toHaveBeenCalledOnce();
 });
 it.each(["", "   ", {}, [], { body: "" }, { hands: {} }])("rejects empty pose descriptions %j", value => {
   expect(schema.safeParse(chapter(value)).success).toBe(false);

@@ -50,6 +50,17 @@ it("keeps Generate disabled until preparation succeeds", async () => {
   await waitFor(() => expect(invoke).toHaveBeenCalledWith("character-film", { body: expect.objectContaining({ action: "create", prepare_only: true }) }));
 });
 
+it("resumes the same reconciled prepare-only draft rather than recreating its saved work", async () => {
+  window.history.replaceState(null, "", "/?film=film-1");
+  invoke.mockResolvedValue({ data: { ...view, film: { ...view.film, state: "stopped", preparation: { phase: "direction", chapter: 0, authorized: false, task: null } } }, error: null });
+  render(<CharacterFilm simple />);
+  const prepare = await screen.findByRole("button", { name: "Prepare scene-cut draft" });
+  await waitFor(() => expect(prepare).toBeEnabled());
+  fireEvent.click(prepare);
+  await waitFor(() => expect(invoke).toHaveBeenCalledWith("character-film", { body: { action: "resume", id: "film-1" } }));
+  expect(invoke.mock.calls.some(([, args]) => ["create", "generate"].includes(args.body.action))).toBe(false);
+});
+
 it("keeps deliberate manual planning and paying available in director details", async () => {
   render(<CharacterFilm />);
   const plan = await screen.findByRole("button", { name: /Plan film/ });

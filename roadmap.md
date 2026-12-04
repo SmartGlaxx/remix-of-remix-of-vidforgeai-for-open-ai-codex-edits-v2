@@ -1,3 +1,11 @@
+# PR #59 flexible Character Animation timing
+
+- [x] Main and origin/main match merged PR #59 commit ec15c60af4cc273d497c65c04001d512527082bf; deployed generate-script, character-film and character-film-worker with shared imports.
+- [x] Actual generate-script handler executed with mocked OpenAI: 88 seconds accepted for a 90-second target, all narration preserved, clip durations [10,10,10,10,10,10,10,10,8]; worker validation accepts it. All 56 relevant tests pass (one existing React act warning).
+- [x] Reconcile draft 20eeafdc-c4d0-4d2e-8686-3cac98539113 as stopped at direction/chapter 0, task/error cleared, authorized=false. Script/chapter/scene hashes and reference path unchanged; 18 saved shots retained; check_calls=1/image_calls=0 and max allowances 19/35/18 unchanged; no active lease. Prepare now resumes the same unchanged recovered draft rather than creating another.
+- [x] Signed-in Preview live status HTTP 200 confirms paused saved draft; Prepare enabled, Generate disabled. Click intercepted and verified resume for same ID, with no create/generate or worker request. Mocked ready-plan displays Planned runtime · 88 seconds; actual draft retains its initial 180-second placeholders until the owner resumes planning. No page errors; latest build OK. No billable planning, image/video generation or publication.
+- [x] All three function deployments successful (tool source SHA-256 recorded). Non-billable probes: character-film status 200; missing-title generate-script 400 and non-worker character-film-worker 401 are expected safeguards, not deployment errors. Live preparation deliberately untested while paused; continuing will require billable planning/images.
+
 # PR #58 Character Animation pose correction
 
 - [x] Confirm main/origin main already match merged PR #58 commit 5212f821d7bee3fd7cfa062f83beab1670c48ed4; deploy generate-script and character-film-worker with the updated shared schema.
