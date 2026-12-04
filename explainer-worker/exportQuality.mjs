@@ -11,3 +11,21 @@ export function inspectExport(metadata) {
   }
   return duration;
 }
+
+// Narration owns the timeline. Browser recordings and cached scenes may have
+// trailing video frames or a shorter picture stream after timestamp rounding.
+export function narrationAlignmentArgs(metadata) {
+  const video = metadata.streams?.find(stream => stream.codec_type === "video");
+  const audio = metadata.streams?.find(stream => stream.codec_type === "audio");
+  const videoSeconds = Number(video?.duration), audioSeconds = Number(audio?.duration);
+  if (!(videoSeconds > 0) || !(audioSeconds > 0)) return null;
+  if (Math.abs(videoSeconds - audioSeconds) <= 0.1) return null;
+  return [
+    "-map", "0:v:0", "-map", "0:a:0",
+    "-vf", `tpad=stop_mode=clone:stop_duration=${Math.max(0, audioSeconds-videoSeconds)},trim=duration=${audioSeconds},setpts=PTS-STARTPTS`,
+    "-af", "asetpts=PTS-STARTPTS",
+    "-c:v", "libx264", "-preset", "veryfast", "-threads", "0",
+    "-pix_fmt", "yuv420p", "-r", "30", "-c:a", "aac", "-b:a", "192k",
+    "-movflags", "+faststart",
+  ];
+}

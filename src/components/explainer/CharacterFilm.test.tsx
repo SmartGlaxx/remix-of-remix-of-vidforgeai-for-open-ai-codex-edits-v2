@@ -162,3 +162,18 @@ it("sends the character prompt into film preparation alongside the topic", async
   fireEvent.click(create);
   await waitFor(() => expect(invoke).toHaveBeenCalledWith("character-film", { body: expect.objectContaining({ action: "create", topic: "How compound interest works", prompt: "A host points to each year's growing balance.", script: "" }) }));
 });
+
+it("replaces a reference from the simple screen and requires new preparation", async () => {
+  invoke.mockResolvedValue({ data: { ...view, film: { ...view.film, preparation: { phase: "ready", authorized: false } } }, error: null });
+  upload.mockResolvedValue({ error: null });
+  render(<CharacterFilm simple />);
+  const generate = await screen.findByRole("button", { name: /Generate video/ });
+  await waitFor(() => expect(generate).toBeEnabled());
+  expect(screen.getByRole("button", { name: "Replace reference" })).toBeEnabled();
+  fireEvent.change(screen.getByLabelText("Reference picture"), { target: { files: [new File(["cast"], "cast.png", { type: "image/png" })] } });
+  await waitFor(() => expect(upload).toHaveBeenCalledOnce());
+  await waitFor(() => expect(generate).toBeDisabled());
+  fireEvent.click(screen.getByRole("button", { name: "Prepare scene-cut draft" }));
+  await waitFor(() => expect(invoke).toHaveBeenCalledWith("character-film", { body: expect.objectContaining({ action: "create", image_path: expect.stringMatching(/^owner\/.+\.png$/), prepare_only: true }) }));
+  expect(invoke.mock.calls.some(([, args]) => args.body.action === "generate")).toBe(false);
+});
