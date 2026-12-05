@@ -5,12 +5,14 @@ import { dataCueSeconds } from "./dataCue";
 import { drawCaption, defaultCaptions, type CaptionConfig } from "./captions";
 import { drawChart, drawOperations, type DataOperation, type DataBeat, type Chart } from "./drawChart";
 import { boardStrokes, drawBoard, drawComic, type StoryFormat } from "./sceneStyles";
+import { handForVoice, loadDrawingHand } from "./drawingHand";
 export interface FilmScene {
   cameraRange?: {source:number;from:number;to:number;direction:BeatDirection};
   boardRange?: {source:number;from:number;to:number};
   edit?: {effect:string;seconds:number};
   previousPlate?: {image:string;direction?:BeatDirection};
   drawingHand?: import("./drawingHand").HandTone;
+  drawingVoice?: string;
   direction?: BeatDirection;
   line: string;
   prompt: string;
@@ -86,7 +88,9 @@ export async function renderFilm(scenes: FilmScene[], progress: (seconds: number
       const shadowEnd = shadow && last && last !== image ? silhouettePlate(last) : shadow;
       const prior = scene.previousPlate?.image ? await loadImage(scene.previousPlate.image) : null;
       const priorPlate = format==="silhouette" && prior ? silhouettePlate(prior) : prior;
-      return {priorPlate,image, shadow, shadowEnd, audio, last, cueSeconds, strokes: format === "whiteboard" && image ? revealOrder(boardStrokes(image),scene.boardRange ? undefined : scene.direction) : []};
+      const handModel = handForVoice(scene.drawingVoice ?? scene.direction?.voice);
+      const hand = format === "whiteboard" ? {model:handModel,art:await loadDrawingHand(handModel,scene.drawingHand ?? "white")} : undefined;
+      return {priorPlate,image, shadow, shadowEnd, audio, last, cueSeconds, hand, strokes: format === "whiteboard" && image ? revealOrder(boardStrokes(image),scene.boardRange ? undefined : scene.direction) : []};
     }));
     signal.throwIfAborted();
     const total = assets.reduce((sum, asset) => sum + asset.audio.duration, 0);
@@ -153,7 +157,7 @@ export async function renderFilm(scenes: FilmScene[], progress: (seconds: number
       if (!image) return;
       if(format === "whiteboard"){ const range=scenes[i].boardRange;
         const inkProgress=range ? .85*(range.from+(range.to-range.from)*(range.to===1?Math.min(1,p/.85):p)) : p;
-        drawBoard(pen, image, assets[i].strokes, inkProgress, scenes[i].drawingHand); return; }
+        drawBoard(pen, image, assets[i].strokes, inkProgress, assets[i].hand); return; }
       if(format === "comic"){ drawComic(pen,image,assets[i].last ?? image,p,scenes[i].line,scenes[i].direction?.treatment); return; }
       const camera=scenes[i].cameraRange;
       if(camera){

@@ -1,4 +1,4 @@
-import {drawHand, type HandTone} from "./drawingHand";
+import {drawHand, type HandModel} from "./drawingHand";
 import { formatArt } from "./formatArt.mjs";
 import { whiteboardArt } from "./whiteboardArt.mjs";
 export type StoryFormat = "illustrated" | "whiteboard" | "comic" | "silhouette" | "papercut" | "motiongraphics" | "data" | "kinetic" | "maps" | "scientific" | "parallax";
@@ -71,7 +71,7 @@ export function boardStrokes(image: HTMLImageElement) {
 }
 
 // The small ink map controls the pen order only. Every visible color comes from the original art.
-export function drawBoard(ctx: CanvasRenderingContext2D, image: HTMLImageElement, strokes: BoardStroke[], progress: number, tone: HandTone = "white") {
+export function drawBoard(ctx: CanvasRenderingContext2D, image: HTMLImageElement, strokes: BoardStroke[], progress: number, hand?: {model:HandModel;art:HTMLCanvasElement}) {
   const { width, height } = ctx.canvas;
   ctx.fillStyle = "white";
   ctx.fillRect(0, 0, width, height);
@@ -115,7 +115,7 @@ export function drawBoard(ctx: CanvasRenderingContext2D, image: HTMLImageElement
     count -= points.length;
   }
   ctx.stroke();
-  drawHand(ctx,x,y,tone);
+  if (hand) drawHand(ctx,x,y,hand.model,hand.art);
 }
 
 export function drawComic(ctx:CanvasRenderingContext2D, first:HTMLImageElement, last:HTMLImageElement, p:number, line:string,treatment?:string){

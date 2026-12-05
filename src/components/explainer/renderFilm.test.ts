@@ -2,6 +2,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { renderFilm } from "./renderFilm";
 
 vi.mock("./sceneStyles", () => ({ boardStrokes: () => [], drawBoard: vi.fn(), drawComic: vi.fn() }));
+vi.mock("./drawingHand", () => ({ handForVoice: () => "female", loadDrawingHand: async () => ({width:1448,height:1086}) }));
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
 it("plays two narrations at rate 1, schedules their natural lengths, and stops at 5 seconds instead of the 60-second slot", async () => {
