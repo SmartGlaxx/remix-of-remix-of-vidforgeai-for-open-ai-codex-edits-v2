@@ -233,8 +233,6 @@ export type Database = {
         Row: {
           caption_config: Json | null
           created_at: string
-          pacing: string
-          drawing_hand: string
           edit_request: Json | null
           error: string | null
           format: string
@@ -267,8 +265,6 @@ export type Database = {
         Insert: {
           caption_config?: Json | null
           created_at?: string
-          pacing?: string
-          drawing_hand?: string
           edit_request?: Json | null
           error?: string | null
           format: string
@@ -300,8 +296,6 @@ export type Database = {
         Update: {
           caption_config?: Json | null
           created_at?: string
-          pacing?: string
-          drawing_hand?: string
           edit_request?: Json | null
           error?: string | null
           format?: string
@@ -346,8 +340,6 @@ export type Database = {
         Returns: {
           caption_config: Json | null
           created_at: string
-          pacing: string
-          drawing_hand: string
           edit_request: Json | null
           error: string | null
           format: string
