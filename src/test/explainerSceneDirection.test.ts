@@ -57,6 +57,32 @@ describe("Explainer direction reconciliation through the actual planner", () => 
     expect(response.status).toBe(200);
     expect(body.scenes[0].direction.after).toBe(plan.scenes[0].endPrompt);
   });
+  it.each(["silence", undefined])("uses spoken narration to recover a scene mislabeled %j", async sound => {
+    const plan = fixture();
+    Object.assign(plan.scenes[0].direction, {sound});
+    const {response,body,fetchMock} = await runPlanner([plan]);
+    expect(response.status).toBe(200);
+    expect(body.scenes[0].line).toBe("A lever lifts the load.");
+    expect(body.scenes[0].direction.sound).toBe("speech");
+    expect(fetchMock).toHaveBeenCalledOnce();
+  });
+  it("marks an intentionally silent scene as silent while leaving its line empty", async () => {
+    const plan = fixture();
+    plan.scenes[0].line = "";
+    plan.scenes[0].direction.sound = "speech";
+    const {response,body} = await runPlanner([plan]);
+    expect(response.status).toBe(200);
+    expect(body.scenes[0].direction.sound).toBe("silence");
+  });
+  it("reports a missing direction with the field and reason after repair", async () => {
+    const plan = fixture();
+    delete (plan.scenes[0] as Partial<typeof plan.scenes[0]>).direction;
+    const {response,body,fetchMock} = await runPlanner([plan,plan]);
+    expect(response.status).toBe(502);
+    expect(body.error).toContain("scenes.0.direction");
+    expect(body.error).toContain("complete direction");
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
   it("runs the same reconciliation on the single repair response", async () => {
     const first = fixture(), repair = fixture();
     first.scenes[0].direction.purpose = "";

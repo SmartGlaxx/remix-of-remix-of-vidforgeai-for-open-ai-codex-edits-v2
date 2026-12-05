@@ -191,7 +191,8 @@ Each section text should be a punchy paragraph. Respect the requested total spok
           if(seen.has(fingerprint) && !scene.direction?.reprise)ctx.addIssue({code:"custom",path:["scenes",i,"prompt"],message:"Duplicated composition; stage this beat's distinct event or justify an intentional return"});
           seen.add(fingerprint);
           const d=scene.direction;
-          if(!d || ((d.sound==="silence")!==(!scene.line)))ctx.addIssue({code:"custom",path:["scenes",i],message:"Provide direction and a line consistent with sound"});
+          if(!d)ctx.addIssue({code:"custom",path:["scenes",i,"direction"],message:"Provide a complete direction for this scene"});
+          else if((d.sound==="silence")!==(!scene.line))ctx.addIssue({code:"custom",path:["scenes",i,"direction","sound"],message:"Sound must match the spoken line"});
           if(format==="kinetic" && (!scene.typography || !scene.line.toLocaleLowerCase().includes(scene.typography.text.toLocaleLowerCase())))ctx.addIssue({code:"custom",path:["scenes",i,"typography"],message:"Typography must quote an exact spoken phrase"});
           if(format==="scientific"){
             const parts=scene.technical?.parts ?? [];
@@ -215,7 +216,7 @@ Each section text should be a punchy paragraph. Respect the requested total spok
         reconcileSceneDirection(response.parsed);
         if(format==="maps")reconcileMaps(response.parsed);
         result=schema.safeParse(response.parsed);
-        if(!result.success)return json({error:"The planner could not repair the scene direction: "+result.error.issues[0].path.join(".")},502);
+        if(!result.success)return json({error:"The planner could not repair the scene direction: "+result.error.issues.slice(0,3).map(issue=>issue.path.join(".")+" "+issue.message).join("; ")+". No video was submitted."},502);
       }
       const plannedSeconds=context ? context.seconds*count/context.total : count*10;
       paceBeats(result.data.scenes.flatMap(s=>s.direction ? [s.direction] : []),plannedSeconds);

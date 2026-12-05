@@ -85,6 +85,13 @@ export function reconcileSceneDirection(plan: unknown): void {
     if (typeof beat.seconds === "number" && Number.isFinite(beat.seconds)) {
       beat.seconds = Math.min(60, Math.max(1, beat.seconds));
     }
+    // Narration is authoritative. A model can label a spoken opening as
+    // silence even though it wrote a line; that mismatch should not stop
+    // production or discard the creator's words.
+    if (typeof scene.line === "string" &&
+      (beat.sound === undefined || beat.sound === null || beat.sound === "speech" || beat.sound === "silence")) {
+      beat.sound = scene.line.trim() ? "speech" : "silence";
+    }
   }
 }
 
