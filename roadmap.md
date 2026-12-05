@@ -1,3 +1,9 @@
+# PR #67 deployment and planning-only retry
+
+- [x] Confirmed merged PR #67 at c7d57aad3329ca556c8ec981787e3913ba9623e7; deployed generate-script with shared imports (source SHA-256 0e8db395bb9bdaa40cf00504f34c439cdd50da51f0dd8fbe27badc337aba0a58). All 18 actual-handler repair tests pass.
+- [x] Retried the exact saved brief/settings for steam export 7006e626-ae1a-44a5-96d0-d56b94d37936 through the live planner; saved all six returned scenes and production context unchanged, cleared only the old planning error/expired operation/lease, and kept state attention to prevent media generation. Signed-in Your videos shows Planning complete; paused before media generation; readback matches the live response exactly and has no page errors.
+- [x] Resolved the carried-over missing OpenAI SDK type dependency; latest Preview build OK. No images, audio, video, new export, migration, or public publishing.
+
 # Explainer scene-direction validation repair
 
 - [x] Reconcile blank/missing and oversized opening/ending descriptions and finite coordinate/timing bounds before both validation passes; preserve narration and strict malformed-record rejection. Fourteen actual-handler regression tests pass; full suite 267 passed, 8 opt-in live tests skipped; Preview build OK.
