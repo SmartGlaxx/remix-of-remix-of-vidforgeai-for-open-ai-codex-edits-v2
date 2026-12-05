@@ -1,5 +1,5 @@
 import { readyShots, orderedInputs, type Assembly, type FilmDirection } from "./filmWorkflow.ts";
-import { assertPreparedShot, requiresExtraction, type EventDirection, type FrameCheck, type Preparation, type SceneRecord } from "./automaticDirection.ts";
+import { assertPreparedShot, hasPreparedFrames, requiresExtraction, type EventDirection, type FrameCheck, type Preparation, type SceneRecord } from "./automaticDirection.ts";
 export type Shot = FilmDirection & {id:string;request_id:string;state:string;animation_id?:string;video_path?:string;frame_path?:string;board_start_path?:string;board_end_path?:string|null;frame_job_id?:string;error?:string;direction?:EventDirection;frame_check?:FrameCheck|null;correction_attempts?:number};
 export type Film = {id:string;owner_id:string;state:string;seconds:number;script?:string;image_path?:string;scenes?:SceneRecord[];preparation?:Preparation|null;audio_mode:string;narration:{chapter:number;path:string;seconds:number}[];chapters:Assembly[];final_video_path?:string;error?:string};
 export interface FilmServices {
@@ -31,16 +31,23 @@ export async function advanceFilm(s:FilmServices) {
     if(!generating((await s.load()).film))return;
     let shot=shots.find(x=>x.index===candidate.index);
     if(!shot)continue;
-    if(film.state==="preparing" && (!shot.direction || !shot.board_start_path || !shot.board_end_path))continue;
+    if(film.state==="preparing" && (!shot.direction || !hasPreparedFrames(shot)))continue;
     const previous=shots.find(x=>x.index===shot.index-1);
     if (shot.direction) assertPreparedShot(shot);
     if(requiresExtraction(shot)) {
       if(!previous?.video_path)continue;
       const frame=await s.frame(shot,previous);
       await s.shot(shot.id,{frame_path:frame.path,frame_job_id:frame.job_id,error:frame.error});
-      if(frame.error){await s.film({state:"attention",error:frame.error});return;}
-      if(!frame.path)continue;
-      shot={...shot,image_path:frame.path,frame_path:frame.path};
+      if(frame.error && shot.direction?.single_opening && shot.board_start_path){
+        const direction:EventDirection={...shot.direction,continuity:"independent",
+          boundary_note:"Used the prepared camera cut because the preceding final frame was unavailable."};
+        await s.shot(shot.id,{transition:"cut",direction,error:undefined});
+        shot={...shot,transition:"cut",direction};
+      }else{
+        if(frame.error){await s.film({state:"attention",error:frame.error});return;}
+        if(!frame.path)continue;
+        shot={...shot,image_path:frame.path,frame_path:frame.path};
+      }
     }
     await s.shot(shot.id,{state:"submitting"});
     if(!generating((await s.load()).film))return;
