@@ -1,3 +1,8 @@
+# Explainer scene-direction validation repair
+
+- [x] Reconcile blank/missing and oversized opening/ending descriptions and finite coordinate/timing bounds before both validation passes; preserve narration and strict malformed-record rejection. Fourteen actual-handler regression tests pass; full suite 267 passed, 8 opt-in live tests skipped; Preview build OK.
+- [x] Deployed generate-script (source SHA-256 a8819412abe58f77ff5c56bdfdf05b6bf4094db1824d9a623ba798666a92b0c4); live blank-brief probe returns expected HTTP 400. No paid model/media calls, export retries, or publishing; full live planning intentionally untested.
+
 # PR #66 Preview verification
 
 - [x] Preview already serves merged PR #66 at f7aa213; signed-in checks confirm female → male → female narrator changes update the displayed hand while skin tone stays White. Sixteen targeted tests pass; no generation or write requests.

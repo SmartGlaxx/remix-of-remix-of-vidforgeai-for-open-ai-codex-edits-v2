@@ -29,3 +29,4 @@
 - Persist an economy image policy on new automatic cut drafts: use up to three shots and two generated openings per 30 seconds, reuse the uploaded reference without separate scene-anchor renders, and pause hard review failures without automatic image corrections, so image spending stays bounded while legacy drafts retain their original contracts.
 
 - Voice IDs pick the TTS engine (`stock_*` = PyAI, else Kokoro), so no provider field is stored.
+- Reconcile explainer opening/ending descriptions and finite coordinate/timing bounds before both planner validation passes; retain strict rejection of malformed direction records so formatting repairs cannot invent scene semantics.

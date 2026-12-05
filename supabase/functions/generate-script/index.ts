@@ -1,5 +1,5 @@
 import { pacingBrief } from "../_shared/explainerPacing.ts";
-import { directingBrief, performanceBrief, paceBeats, treatments, resolveTreatment, type WorkerFormat } from "../_shared/explainerDirection.ts";
+import { directingBrief, performanceBrief, paceBeats, treatments, resolveTreatment, reconcileSceneDirection, type WorkerFormat } from "../_shared/explainerDirection.ts";
 import { dataStructure, finishDataScenes } from "../_shared/dataStructure.ts";
 import { z } from "npm:zod@3.25.76";
 import { corsHeaders } from "npm:@supabase/supabase-js@2/cors";
@@ -203,6 +203,7 @@ Each section text should be a punchy paragraph. Respect the requested total spok
           if(format==="data" && (!scene.chart || (d?.sound!=="silence" && !scene.line.includes(scene.chart.cue_phrase))))ctx.addIssue({code:"custom",path:["scenes",i,"chart"],message:"Provide chart and exact spoken cue"});
         }
       });
+      reconcileSceneDirection(parsed);
       if(format==="maps")reconcileMaps(parsed);
       let result=schema.safeParse(parsed);
       if(!result.success){
@@ -211,16 +212,18 @@ Each section text should be a punchy paragraph. Respect the requested total spok
           {role:"user",content:"Repair the following fields and return the entire JSON plan: "+JSON.stringify(result.error.issues.slice(0,12))});
         response=await completion();
         if(response instanceof Response)return response;
+        reconcileSceneDirection(response.parsed);
         if(format==="maps")reconcileMaps(response.parsed);
         result=schema.safeParse(response.parsed);
         if(!result.success)return json({error:"The planner could not repair the scene direction: "+result.error.issues[0].path.join(".")},502);
       }
       const plannedSeconds=context ? context.seconds*count/context.total : count*10;
-      paceBeats(result.data.scenes.map(s=>s.direction!),plannedSeconds);
+      paceBeats(result.data.scenes.flatMap(s=>s.direction ? [s.direction] : []),plannedSeconds);
       const history=[...(context?.recent ?? [])];
       const cast=new Map(Object.entries(context?.voices ?? {}));
       for(const scene of result.data.scenes){
-        const beat=scene.direction!;
+        const beat=scene.direction;
+        if (!beat) return json({error:"Scene direction is missing"},502);
         if(beat.speaker && beat.voice){
           beat.voice=cast.get(beat.speaker) ?? beat.voice;
           cast.set(beat.speaker,beat.voice);
@@ -228,7 +231,8 @@ Each section text should be a punchy paragraph. Respect the requested total spok
         beat.treatment=resolveTreatment(workerFormat,beat,history);
         if(format==="maps"&&scene.map)scene.map.kind=beat.treatment==="timeline_reveal"?"timeline":"route";
         history.push(beat);
-        const bible=context?.production ?? result.data.production!;
+        const bible=context?.production ?? result.data.production;
+        if (!bible) return json({error:"Production context is missing"},502);
         const world= ["illustrated","silhouette","comic","papercut"].includes(workerFormat) ? bible.world : bible.style+". "+bible.world;
         const continuity=world.slice(0,550)+" Setting: "+beat.location+". Subject: "+beat.subject+". ";
         scene.prompt=(continuity+beat.before+". "+scene.prompt).slice(0,2200);
