@@ -1,3 +1,9 @@
+# Illustrated recording and Character Animation rate limits
+
+- [x] Attached recording canvas, requested captured frames, required both streams and added one saved-input retry. Exact failed Illustrated scene 3 recorded locally with saved image/audio; VP9/Opus and converted H.264/AAC MP4 passed strict decoding. All 279 regression tests pass; 8 opt-in live tests skipped; Preview build OK.
+- [x] Deployed character-film-worker (ff3bcce273594723d35b7e95d9b27f1fd2757e97d7bc04413f95680f825b5319). Existing scheduled tick cleared the warning; shots 1/2 ready with saved MP4s and original request IDs, shot 3 generating. Signed-in Preview shows Generating clips without the rate warning. No operator resets, new jobs, asset regeneration or public publishing.
+- [ ] Deploy the external export worker before requeueing illustrated export 24fe3417-531a-4a13-9675-940855f867f8; blocked on external-host deployment access.
+
 # PR #67 deployment and planning-only retry
 
 - [x] Confirmed merged PR #67 at c7d57aad3329ca556c8ec981787e3913ba9623e7; deployed generate-script with shared imports (source SHA-256 0e8db395bb9bdaa40cf00504f34c439cdd50da51f0dd8fbe27badc337aba0a58). All 18 actual-handler repair tests pass.

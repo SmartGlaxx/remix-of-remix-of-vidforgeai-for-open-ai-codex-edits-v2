@@ -53,7 +53,13 @@ export async function renderFilm(scenes: FilmScene[], progress: (seconds: number
   const canvas = document.createElement("canvas");
   canvas.width = 1280;
   canvas.height = 720;
-  const pen = canvas.getContext("2d")!;
+  const pen = canvas.getContext("2d");
+  if (!pen) { await ctx.close(); throw new Error("Video export requires a 2D canvas."); }
+  // Keep the recording surface attached, even in the headless export worker.
+  canvas.style.position = "fixed";
+  canvas.style.left = "-9999px";
+  canvas.setAttribute("aria-hidden", "true");
+  document.body.appendChild(canvas);
   let stream: MediaStream | undefined;
   let frame = 0;
   try {
@@ -98,6 +104,8 @@ export async function renderFilm(scenes: FilmScene[], progress: (seconds: number
     if (!(duration > 0)) throw new Error("Narration has no playable duration.");
     const output = ctx.createMediaStreamDestination();
     stream = canvas.captureStream(30);
+    const videoTrack = stream.getVideoTracks()[0] as CanvasCaptureMediaStreamTrack | undefined;
+    if (!videoTrack || videoTrack.readyState === "ended") throw new Error("The browser returned no video recording track.");
     stream.addTrack(output.stream.getAudioTracks()[0]);
     const recorder = new MediaRecorder(stream, {mimeType: mime, videoBitsPerSecond: 4000000});
     const parts: Blob[] = [];
@@ -230,6 +238,7 @@ export async function renderFilm(scenes: FilmScene[], progress: (seconds: number
       function tick() {
         const t = ctx.currentTime - start;
         draw(Math.min(duration,t));
+        videoTrack?.requestFrame?.();
         progress(Math.floor(t));
         if (t >= duration) recorder.stop();
         else frame = requestAnimationFrame(tick);
@@ -239,6 +248,7 @@ export async function renderFilm(scenes: FilmScene[], progress: (seconds: number
   } finally {
     cancelAnimationFrame(frame);
     stream?.getTracks().forEach(track => track.stop());
+    canvas.remove();
     await ctx.close();
   }
 }

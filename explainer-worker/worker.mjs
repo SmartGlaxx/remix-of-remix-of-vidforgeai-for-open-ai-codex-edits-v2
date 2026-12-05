@@ -1,5 +1,6 @@
 import { arrangeScenes, boardDescription, previousPlate } from "../src/components/explainer/sceneEditing.mjs";
 import { prepareMusic } from "./music.mjs";
+import { renderValidatedClip } from "./renderRetry.mjs";
 import { inspectExport, narrationAlignmentArgs } from "./exportQuality.mjs";
 import { planContext } from "./planContext.mjs";
 import { choosePresentation } from "../src/components/explainer/dataPresentation.mjs";
@@ -43,7 +44,7 @@ async function renderClip(browser,scene,job,local,dir,length){
         "[0:v]scale=880:496,pad=880:720:0:112:color=0x101923[content];[1:v]scale=400:720:force_original_aspect_ratio=increase,crop=400:720[host];[content][host]hstack=shortest=1[v]",
         "-map","[v]","-map","0:a:0","-shortest");
     }
-    execFileSync("ffmpeg",["-loglevel","error","-y","-i",recording,...presenterArgs,"-c:v","libx264","-preset","veryfast","-threads","0","-pix_fmt","yuv420p","-c:a","aac","-ar","48000","-r","30",local]);
+    execFileSync("ffmpeg",["-loglevel","error","-y","-i",recording,...(presenterArgs.length ? presenterArgs : ["-map","0:v:0","-map","0:a:0"]),"-c:v","libx264","-preset","veryfast","-threads","0","-pix_fmt","yuv420p","-c:a","aac","-ar","48000","-r","30",local]);
   }finally{await page.close();}
 }
 
@@ -303,8 +304,10 @@ async function work(job,token){
         const beat=previous.dataBeat;
         return beat ? [...(beat.carry_forward ? history : []),...beat.operations] : [];
       },[])} : s;
-      await renderClip(browser,{...directed,previousPlate:previousPlate(scenes,i)},job,local,dir,job.seconds/count);
-      decodeClip(local);
+      await renderValidatedClip(
+        () => renderClip(browser,{...directed,previousPlate:previousPlate(scenes,i)},job,local,dir,job.seconds/count),
+        () => decodeClip(local),
+      );
       const {error}=await bucket.upload(clipPath,await readFile(local),{contentType:"video/mp4",upsert:true});if(error)throw error;
       s.saved=true;s.clip_path=clipPath;await save({scenes});remember(s,local);
     }

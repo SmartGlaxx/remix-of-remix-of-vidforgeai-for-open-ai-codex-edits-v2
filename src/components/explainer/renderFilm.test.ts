@@ -10,6 +10,7 @@ it("plays two narrations at rate 1, schedules their natural lengths, and stops a
   let stopTime = -1;
   const sources: { playbackRate: { value: number }; start: ReturnType<typeof vi.fn> }[] = [];
   const durations = [2, 3];
+  const requestFrame = vi.fn();
   class AudioContextMock {
     get currentTime() { return time; }
     resume = async () => {};
@@ -48,7 +49,10 @@ it("plays two narrations at rate 1, schedules their natural lengths, and stops a
   vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({} as CanvasRenderingContext2D);
   Object.defineProperty(HTMLCanvasElement.prototype, "captureStream", {
     configurable: true,
-    value: () => ({ addTrack: vi.fn(), getTracks: () => [{ stop: vi.fn() }] }),
+    value: function(this: HTMLCanvasElement) {
+      expect(this.isConnected).toBe(true);
+      return { addTrack: vi.fn(), getVideoTracks: () => [{requestFrame,readyState:"live"}], getTracks: () => [{ stop: vi.fn() }] };
+    },
   });
   const signal = new AbortController().signal;
   Object.defineProperty(signal, "throwIfAborted", { value: () => {} });
@@ -58,4 +62,6 @@ it("plays two narrations at rate 1, schedules their natural lengths, and stops a
   expect(sources.map(source => source.start.mock.calls[0][0])).toEqual([0, 2]);
   expect(stopTime).toBe(5);
   expect(result.size).toBeGreaterThan(0);
+  expect(requestFrame).toHaveBeenCalledTimes(6);
+  expect(document.querySelector("canvas")).toBeNull();
 });
