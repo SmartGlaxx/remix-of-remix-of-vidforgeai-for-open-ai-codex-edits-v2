@@ -28,7 +28,7 @@ it.each([
   fireEvent.change(screen.getByLabelText("Prompt"),{target:{value:"Explain with concrete examples"}});
   fireEvent.click(screen.getByRole("button", { name: "Generate video" }));
   await waitFor(() => expect(screen.getByText("queued")).toBeInTheDocument());
-  expect(db.insert).toHaveBeenCalledWith({ id: expect.any(String), prompt:"Explain with concrete examples", music_config:{enabled:true}, topic, format, host, voice:"stock_ava_en_us", presenter_mode:format==="whiteboard"?"voice_only":"illustrated_host", seconds: 60 });
+  expect(db.insert).toHaveBeenCalledWith({ ...(format==="whiteboard"?{drawing_hand:"white"}:{}), id: expect.any(String), prompt:"Explain with concrete examples", music_config:{enabled:true}, topic, format, host, voice:"stock_ava_en_us", presenter_mode:format==="whiteboard"?"voice_only":"illustrated_host", seconds: 60 });
 });
 
 it("refreshes the selected format every five seconds and displays each job state", async () => {
@@ -69,6 +69,14 @@ it("persists narrator and highlighted caption settings on the export", async () 
   await waitFor(()=>expect(db.insert).toHaveBeenCalledWith(expect.objectContaining({
     voice:"bm_george",caption_config:expect.objectContaining({enabled:true,burnIn:true,highlight:true})
   })));
+});
+it("switches the whiteboard hand artwork when a male narrator is selected", async () => {
+  db.limit.mockResolvedValue({data:[]});
+  render(<MemoryRouter initialEntries={["/?format=whiteboard"]}><FormatStudio/></MemoryRouter>);
+  expect(screen.getByText("Female hand follows the selected narrator voice.")).toBeInTheDocument();
+  fireEvent.change(screen.getByLabelText("Voice engine"),{target:{value:"kokoro"}});
+  fireEvent.change(screen.getByLabelText("Narrator voice"),{target:{value:"am_adam"}});
+  expect(screen.getByText("Male hand follows the selected narrator voice.")).toBeInTheDocument();
 });
 it("offers three ideas for a title before submitting",async()=>{
  db.limit.mockResolvedValue({data:[]});

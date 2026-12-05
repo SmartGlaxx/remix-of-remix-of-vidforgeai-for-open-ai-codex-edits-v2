@@ -1,4 +1,6 @@
+import { arrangeScenes, boardDescription, previousPlate } from "../src/components/explainer/sceneEditing.mjs";
 import { prepareMusic } from "./music.mjs";
+import { renderValidatedClip } from "./renderRetry.mjs";
 import { inspectExport, narrationAlignmentArgs } from "./exportQuality.mjs";
 import { planContext } from "./planContext.mjs";
 import { choosePresentation } from "../src/components/explainer/dataPresentation.mjs";
@@ -31,7 +33,7 @@ async function renderClip(browser,scene,job,local,dir,length){
     const bytes=await page.evaluate(async ({scene,format,length,captions})=>{
       const blob=await Studio.renderFilm([scene],()=>{},new AbortController().signal,format,length,captions);
       return await new Promise(resolve=>{const reader=new FileReader();reader.onload=()=>resolve(String(reader.result).slice(String(reader.result).indexOf(";base64,")+8));reader.readAsDataURL(blob);});
-    },{scene,format:job.format,captions:job.caption_config,length});
+    },{scene:{...scene,drawingHand:job.drawing_hand,drawingVoice:scene.direction?.voice || job.voice},format:job.format,captions:job.caption_config,length});
     const recording=join(dir,"recording");await writeFile(recording,Buffer.from(bytes,"base64"));
     const presenterArgs=[];
     if(scene.presenter_url){
@@ -42,7 +44,7 @@ async function renderClip(browser,scene,job,local,dir,length){
         "[0:v]scale=880:496,pad=880:720:0:112:color=0x101923[content];[1:v]scale=400:720:force_original_aspect_ratio=increase,crop=400:720[host];[content][host]hstack=shortest=1[v]",
         "-map","[v]","-map","0:a:0","-shortest");
     }
-    execFileSync("ffmpeg",["-loglevel","error","-y","-i",recording,...presenterArgs,"-c:v","libx264","-preset","veryfast","-threads","0","-pix_fmt","yuv420p","-c:a","aac","-ar","48000","-r","30",local]);
+    execFileSync("ffmpeg",["-loglevel","error","-y","-i",recording,...(presenterArgs.length ? presenterArgs : ["-map","0:v:0","-map","0:a:0"]),"-c:v","libx264","-preset","veryfast","-threads","0","-pix_fmt","yuv420p","-c:a","aac","-ar","48000","-r","30",local]);
   }finally{await page.close();}
 }
 
@@ -174,7 +176,7 @@ async function work(job,token){
       const i=edit.index;
       if(!Number.isInteger(i)||!scenes[i])throw new Error("Scene to regenerate is missing.");
       const original=scenes[i];
-      const candidate={...original,prompt:(original.prompt+" "+edit.prompt).slice(0,2200)};
+      const candidate={...original,previousPlate:previousPlate(scenes,i),prompt:(original.prompt+" "+edit.prompt).slice(0,2200)};
       if(original.technical){candidate.direction={...original.direction,treatment:["assemble","cutaway","flow"].find(t=>t!==original.direction?.treatment)};}
       else if(original.depth){candidate.direction={...original.direction,treatment:["push_depth","lateral_depth","reveal_depth"].find(t=>t!==original.direction?.treatment)};}
       else if(original.chart && original.presentation?.family!=="illustration"){
@@ -190,7 +192,7 @@ async function work(job,token){
       if(edit.image){candidate.image=edit.image;candidate.endImage=undefined;}
       if(job.format==="comic" && edit.image && !edit.endImage){
         const result=await operation("Generating replacement comic panel",()=>invoke("generate-visual",{
-          image_quality:"low",use_prompt_as_is:true,prompt:artPrompt("Same cast and scene, a later instant. "+candidate.prompt)
+          ...referenceOptions(job.format,scenes),image_quality:"low",use_prompt_as_is:true,prompt:artPrompt("Same cast and scene, a later instant. "+candidate.prompt)
         }));
         if(!result.image_url)throw new Error("Replacement panel was not returned.");
         edit.endImage=result.image_url;await save({edit_request:edit,operation:null});
@@ -226,7 +228,7 @@ async function work(job,token){
       const sceneCount=Math.min(6,count-scenes.length);
       const context=planContext(scenes,count,job.seconds);
       const plan=await operation("Planning scenes",()=>invoke("generate-script",{
-        explainerBrief:[job.topic,job.prompt].filter(Boolean).join("\n"),format:job.format,sceneCount,productionContext:context,
+        explainerBrief:[job.topic,job.prompt].filter(Boolean).join("\n"),format:job.format,pacing:job.pacing,sceneCount,productionContext:context,
       }));
       if(!Array.isArray(plan.scenes)||plan.scenes.length!==sceneCount||plan.scenes.some(s=>(!s.line && s.direction?.sound!=="silence")||!s.prompt||!s.label))throw new Error("Incomplete scene plan");
       if(!context.production && plan.production)plan.scenes[0].production=plan.production;
@@ -237,12 +239,13 @@ async function work(job,token){
       await save({scenes,operation:null});
     }
     const assemblyOnly = scenes.length > 0 && scenes.every(scene => scene.saved);
+    if (!assemblyOnly) arrangeScenes(scenes,job.format);
     if (!assemblyOnly) await prepareMusic(job,{save,invoke,wait,operation});
     if (!assemblyOnly) await prepareSceneAssets({
       scenes, lockArtwork: usesArtReference(job.format), data: job.format === "data", comic: job.format === "comic", save, operation, wait,
       image: (scene, secondPanel) => invoke("generate-visual", {
         ...referenceOptions(job.format,scenes), image_quality: "low", use_prompt_as_is: true,
-        prompt: artPrompt(secondPanel ? scene.endPrompt || scene.prompt : scene.prompt),
+        prompt: artPrompt(secondPanel ? scene.endPrompt || scene.prompt : job.format==="whiteboard" ? boardDescription(scenes,scenes.indexOf(scene)) : scene.prompt),
       }),
       speech: scene => invoke("generate-speech", {
         text: scene.line, voice: scene.direction?.voice || job.voice || "af_heart", job_id: scene.job_id, endpoint_id: scene.endpoint_id,
@@ -301,8 +304,10 @@ async function work(job,token){
         const beat=previous.dataBeat;
         return beat ? [...(beat.carry_forward ? history : []),...beat.operations] : [];
       },[])} : s;
-      await renderClip(browser,directed,job,local,dir,job.seconds/count);
-      decodeClip(local);
+      await renderValidatedClip(
+        () => renderClip(browser,{...directed,previousPlate:previousPlate(scenes,i)},job,local,dir,job.seconds/count),
+        () => decodeClip(local),
+      );
       const {error}=await bucket.upload(clipPath,await readFile(local),{contentType:"video/mp4",upsert:true});if(error)throw error;
       s.saved=true;s.clip_path=clipPath;await save({scenes});remember(s,local);
     }

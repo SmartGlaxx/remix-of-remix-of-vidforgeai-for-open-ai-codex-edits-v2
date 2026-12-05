@@ -15,7 +15,7 @@ Deno.serve(async req=>{
   }),signal:AbortSignal.timeout(45000)});
   if(!response.ok){console.error("ideas upstream",response.status,(await response.text()).slice(0,300));throw new Error("Could not generate ideas. Please retry.");}
   const result=JSON.parse((await response.json()).choices[0].message.content);
-  if(typeof result.title!=="string"||!result.title.trim()||result.title.length>300||!Array.isArray(result.ideas)||result.ideas.length!==3||result.ideas.some(x=>typeof x!=="string"||!x.trim()||x.length>4500))throw new Error("Incomplete ideas. Please retry.");
+  if(typeof result.title!=="string"||!result.title.trim()||result.title.length>300||!Array.isArray(result.ideas)||result.ideas.length!==3||result.ideas.some((x:unknown)=>typeof x!=="string"||!x.trim()||x.length>4500))throw new Error("Incomplete ideas. Please retry.");
   return json(result);
- }catch(error){return json({error:String(error.message).slice(0,450)},502);}
+ }catch(error){return json({error:(error instanceof Error ? error.message : String(error)).slice(0,450)},502);}
 });

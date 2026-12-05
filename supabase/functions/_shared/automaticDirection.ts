@@ -9,6 +9,8 @@ export type SceneRecord = {
 };
 export type EventDirection = {
   scene_id: string; camera: string; start_pose: string; end_pose: string;
+  single_opening?: boolean;
+  boundary_note?: string;
   edit_region?: FrameCheck["edit_region"];
   movements: string[]; motion_prompt: string;
   start_state: string; end_state: string;
@@ -21,12 +23,32 @@ export type FrameCheck = {
   edit_region?: { x: number; y: number; width: number; height: number } | null;
 };
 export type FrameEditReceipt = { source: string; target: string; model: string; quality: string; prompt: string; edit_region: FrameCheck["edit_region"]; source_sha256: string; provider_request_id: string | null; status: number };
-export type Preparation = { image_policy?: "economy" | "paired"; shot_style?: "cuts"; phase: "script" | "scene" | "direction" | "frames" | "review" | "replan" | "ready"; chapter: number; authorized: boolean; topic?: string; prompt?: string; budget: PreparationBudget; task?: string | null; recovery_shot?: string; frame_revision?: number; located_ending?: { target: string; region: NonNullable<FrameCheck["edit_region"]> }; edits?: FrameEditReceipt[]; replans?: Record<string, number>; evidence?: { shot_id: string; start: string; end: string; attempt: number; check: FrameCheck }[] };
+export type Preparation = { image_policy?: "economy" | "paired"; shot_style?: "cuts" | "adaptive"; phase: "script" | "scene" | "direction" | "frames" | "review" | "replan" | "ready"; chapter: number; authorized: boolean; topic?: string; prompt?: string; budget: PreparationBudget; task?: string | null; recovery_shot?: string; frame_revision?: number; located_ending?: { target: string; region: NonNullable<FrameCheck["edit_region"]> }; edits?: FrameEditReceipt[]; replans?: Record<string, number>; evidence?: { shot_id: string; start: string; end: string; attempt: number; check: FrameCheck }[] };
 export type DirectedEvent = { line: string; purpose: string; visual: string; action: string; transition: "cut" | "continue"; duration: number; direction: EventDirection };
 export type DirectedChapter = { scenes: SceneRecord[]; shots: DirectedEvent[] };
 // New explainers use independent single-image clips; existing paired drafts stay paired.
 export function cutDirectedChapter(plan: DirectedChapter): DirectedChapter {
   return { ...plan, shots: plan.shots.map(event => ({ ...event, transition: "cut", direction: { ...event.direction, continuity: "independent", edit_region: null } })) };
+}
+export function performanceChapter(plan:DirectedChapter, previous?:Shot): DirectedChapter {
+  let prior=previous?.direction;
+  const shots=plan.shots.map((event): DirectedEvent => {
+    const d=event.direction;
+    const continues=event.transition==="continue" && d.continuity==="extracted" &&
+      prior?.scene_id===d.scene_id && prior.camera===d.camera;
+    const direction:EventDirection={...d, single_opening:true, edit_region:null,
+      continuity:continues?"extracted":"independent"};
+    if(continues && prior){
+      direction.start_pose=prior.end_pose;
+      direction.start_state=prior.end_state;
+    }
+    prior=direction;
+    return {...event,transition:continues?"continue":"cut",direction};
+  });
+  return {...plan,shots};
+}
+export function singleOpening(shot:Pick<Shot,"direction"|"transition">) {
+  return independentShot(shot) || shot.direction?.single_opening===true;
 }
 export function independentShot(shot: Pick<Shot, "direction" | "transition">) {
   return shot.transition === "cut" && shot.direction?.continuity === "independent";
@@ -92,7 +114,7 @@ export function retiredReviewPhase(preparation: Preparation) {
   return preparation.phase === "review" || preparation.phase === "replan";
 }
 export function hasPreparedFrames(shot: Shot) {
-  return Boolean(shot.board_start_path && (independentShot(shot) || shot.board_end_path));
+  return Boolean(shot.board_start_path && (singleOpening(shot) || shot.board_end_path));
 }
 export function assertPreparedShot(shot: Shot) {
   if (!shot.direction) throw new Error("Shot direction is incomplete.");
