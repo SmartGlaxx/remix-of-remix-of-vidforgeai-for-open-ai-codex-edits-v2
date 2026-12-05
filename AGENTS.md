@@ -29,6 +29,3 @@
 - Persist an economy image policy on new automatic cut drafts: use up to three shots and two generated openings per 30 seconds, reuse the uploaded reference without separate scene-anchor renders, and pause hard review failures without automatic image corrections, so image spending stays bounded while legacy drafts retain their original contracts.
 
 - Voice IDs pick the TTS engine (`stock_*` = PyAI, else Kokoro), so no provider field is stored.
-- Reconcile explainer opening/ending descriptions and finite coordinate/timing bounds before both planner validation passes; retain strict rejection of malformed direction records so formatting repairs cannot invent scene semantics.
-- Keep export canvases attached and explicitly request captured frames; retry recording saved inputs at most once, requiring video and audio streams before saving, so recorder glitches cannot publish audio-only clips or regenerate assets.
-- Character worker ticks honor reported rate-limit cooldowns and clear only the same stale warning after success; never reset attempt IDs or automatically retry uncertain paid submissions.

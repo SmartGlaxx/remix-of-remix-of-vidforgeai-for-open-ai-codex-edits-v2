@@ -1,6 +1,3 @@
-import { arrangeScenes, boardDescription, previousPlate } from "./sceneEditing.mjs";
-import { HandSelect } from "./HandSelect";
-import type { HandTone } from "./drawingHand";
 import { referenceOptions, sceneArtPrompt } from "./formatArt.mjs";
 import { VoiceSettings, defaultVoice } from "./VoiceSettings";
 import { CaptionSettings } from "./CaptionSettings";
@@ -16,8 +13,7 @@ import { renderFilm, type FilmScene } from "./renderFilm";
 import { artDirections, type StoryFormat } from "./sceneStyles";
 
 const sceneSchema = z.object({
-  direction:z.object({boundary:z.enum(["same_shot","camera_cut","new_scene","time_passage"]).optional(),purpose:z.string(),subject:z.string(),location:z.string(),before:z.string(),after:z.string(),treatment:z.string(),focus:z.tuple([z.number(),z.number()]),destination:z.tuple([z.number(),z.number()]),seconds:z.number().positive(),voice:z.enum(["stock_ava_en_us","stock_dorit_en_us","af_heart","af_bella","am_adam","bf_emma","bm_george"]).optional(),sound:z.enum(["speech","silence"])}).optional(),
-  cameraRange:z.object({source:z.number(),from:z.number(),to:z.number(),direction:z.any()}).optional(),
+  direction:z.object({purpose:z.string(),subject:z.string(),location:z.string(),before:z.string(),after:z.string(),treatment:z.string(),focus:z.tuple([z.number(),z.number()]),destination:z.tuple([z.number(),z.number()]),seconds:z.number().positive(),voice:z.enum(["stock_ava_en_us","stock_dorit_en_us","af_heart","af_bella","am_adam","bf_emma","bm_george"]).optional(),sound:z.enum(["speech","silence"])}).optional(),
   technical:z.object({title:z.string(),parts:z.array(z.object({id:z.string(),label:z.string(),x:z.number(),y:z.number(),shape:z.enum(["circle","box","blade","gear","pipe","vessel"])})),links:z.array(z.object({from:z.string(),to:z.string()}))}).optional(),
   depth:z.object({planes:z.tuple([z.object({kind:z.enum(["ridge","architecture","foliage"]),color:z.string(),height:z.number(),offset:z.number()}),z.object({kind:z.enum(["ridge","architecture","foliage"]),color:z.string(),height:z.number(),offset:z.number()})])}).optional(),
   typography:z.object({text:z.string()}).optional(),map:z.object({kind:z.enum(["route","timeline"]),points:z.array(z.object({label:z.string(),x:z.number(),y:z.number()}))}).optional(),
@@ -76,7 +72,6 @@ function Builder({storageKey,format: choice}: {storageKey: string;format:FormatC
   const format = automatic ? selectFormat(brief) : choice;
   const [status, setStatus] = useState("");
   const [captions,setCaptions]=useState(defaultCaptions);
-  const [hand,setHand]=useState<HandTone>("white");
   const [voice,setVoice]=useState(defaultVoice);
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<{url: string; ext: string; subtitles?:string}>();
@@ -94,8 +89,7 @@ function Builder({storageKey,format: choice}: {storageKey: string;format:FormatC
       async function finish(scenes: FilmScene[]) {
         setStatus("Rendering. Keep this tab visible for one minute.");
         let subtitles:string|undefined;
-        arrangeScenes(scenes,format);
-        const blob = await renderFilm(scenes.map((scene,i)=>({...scene,drawingHand:hand,drawingVoice:scene.direction?.voice ?? voice,previousPlate:previousPlate(scenes,i)})), sec => setStatus("Rendering " + sec + " / 60 seconds. Keep this tab visible."), signal, format,60,captions,text=>{ subtitles=text; });
+        const blob = await renderFilm(scenes, sec => setStatus("Rendering " + sec + " / 60 seconds. Keep this tab visible."), signal, format,60,captions,text=>{ subtitles=text; });
         signal.throwIfAborted();
         setResult({url: URL.createObjectURL(blob), subtitles, ext: blob.type.includes("mp4") ? "mp4" : "webm"});
         setStatus("Your film is ready.");
@@ -124,17 +118,14 @@ function Builder({storageKey,format: choice}: {storageKey: string;format:FormatC
         setResult(undefined);
         save();
       }
-      arrangeScenes(film.scenes,format);
       for (const [i, scene] of film.scenes.entries()) {
-        const shared=scene.boardRange ?? scene.cameraRange;
-        if(shared && shared.source<i && !scene.image) scene.image=film.scenes[shared.source].image;
         if (!scene.image && !(format==="data" && scene.chart) && !(format==="scientific" && scene.technical)) {
           setStatus("Illustrating scene " + (i+1) + " of 6…");
-          const image = await invoke("generate-visual", {...referenceOptions(format,film.scenes),image_quality:"low",index:i, use_prompt_as_is:true, aspect_ratio:"16:9", prompt:sceneArtPrompt(format,artDirections[format],"",film.production,format==="whiteboard"?boardDescription(film.scenes,i):scene.prompt)}, signal);
+          const image = await invoke("generate-visual", {...referenceOptions(format,film.scenes),image_quality:"low",index:i, use_prompt_as_is:true, aspect_ratio:"16:9", prompt:sceneArtPrompt(format,artDirections[format],"",film.production,scene.prompt)}, signal);
           scene.image = z.string().url().parse(image.image_url);
           save();
         }
-        if(!scene.cameraRange && !(format==="data" && scene.chart) && !["whiteboard","scientific","parallax"].includes(format) && scene.endPrompt && !scene.endImage){
+        if(!(format==="data" && scene.chart) && !["whiteboard","scientific","parallax"].includes(format) && scene.endPrompt && !scene.endImage){
           setStatus("Illustrating the ending of scene " + (i+1) + "…");
           const end=await invoke("generate-visual",{...referenceOptions(format,film.scenes),image_quality:"low",index:i,use_prompt_as_is:true,aspect_ratio:"16:9",prompt:sceneArtPrompt(format,artDirections[format],"",film.production,"Same scene and cast. Opening: "+scene.prompt+" Ending: "+scene.endPrompt)},signal);
           scene.endImage=z.string().url().parse(end.image_url); save();
@@ -160,9 +151,8 @@ function Builder({storageKey,format: choice}: {storageKey: string;format:FormatC
     } finally { task.current = undefined; setBusy(false); }
   }
 
-  const ready = draft.brief === brief.trim() && draft.scenes.length === 6 && draft.scenes.every(s => (s.audio || s.direction?.sound==="silence") && (format==="data" && s.chart || format==="scientific" && s.technical || s.image && (s.cameraRange || ["whiteboard","parallax"].includes(format) || !s.endPrompt || s.endImage)));
+  const ready = draft.brief === brief.trim() && draft.scenes.length === 6 && draft.scenes.every(s => (s.audio || s.direction?.sound==="silence") && (format==="data" && s.chart || format==="scientific" && s.technical || s.image && (["whiteboard","parallax"].includes(format) || !s.endPrompt || s.endImage)));
   return <section className="explainer-panel space-y-4"><VoiceSettings value={voice} onChange={setVoice} disabled={busy || draft.scenes.some(scene=>!!scene.audio || !!scene.job_id)}/><CaptionSettings value={captions} onChange={setCaptions}/>
-    {format==="whiteboard" && <HandSelect value={hand} onChange={setHand} voice={voice}/>}
     <h2 className="text-2xl font-semibold">Create a one-minute explainer</h2>
     <label htmlFor="film-brief">{automatic ? "What should your video explain?" : "Video brief"}</label>
     <Textarea id="film-brief" placeholder="Describe your story, audience and what you want them to see…" value={brief} disabled={busy} maxLength={5000} onChange={e => setBrief(e.target.value)}/>

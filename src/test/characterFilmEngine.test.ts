@@ -146,18 +146,3 @@ it("submits prepared clips in a ten-minute film while later boards are missing",
   expect(shots.slice(2).every(s=>s.state==="pending")).toBe(true);
   expect(film.state).toBe("preparing");
 });
-
-it("uses the prepared opening once when an adaptive continuation cannot extract a frame", async()=>{
-  const h=harness(30);
-  const previous=h.shots[0], next=h.shots[1];
-  Object.assign(previous,{state:"ready",video_path:"previous.mp4"});
-  Object.assign(next,{board_start_path:"backup.png",direction:{
-    scene_id:"room",camera:"desk",start_pose:"reaches",end_pose:"holds mug",movements:["lift"],
-    start_state:"mug down",end_state:"mug up",motion_prompt:"lift",continuity:"extracted",single_opening:true}});
-  h.services.frame=async()=>({error:"Extraction unavailable"});
-  await advanceFilm(h.services);
-  expect(next.state).toBe("ready");
-  expect(next.transition).toBe("cut");
-  expect(next.direction?.boundary_note).toContain("prepared camera cut");
-  expect(next.request_id).toBe("req-1");
-});

@@ -70,8 +70,7 @@ export async function prepareSceneAssets({ scenes, lockArtwork = false, data = f
     if (scene.saved) continue;
     const number = index + 1;
     scene.image ??= scene.image_url;
-    const shared = scene.boardRange ?? scene.cameraRange;
-    if ((!shared || shared.source===index) && !scene.image && !scene.technical && !(data && scene.chart?.series?.length)) tasks.push(imageTask(scene, number, false));
+    if (!scene.image && !scene.technical && !(data && scene.chart?.series?.length)) tasks.push(imageTask(scene, number, false));
     tasks.push(...voices(scene, number));
     if (comic && !scene.endImage) tasks.push(imageTask(scene, number, true));
   }
@@ -82,14 +81,6 @@ export async function prepareSceneAssets({ scenes, lockArtwork = false, data = f
     }
   }
   await run(tasks);
-  for (const [i,scene] of scenes.entries()) {
-    const shared = scene.boardRange ?? scene.cameraRange;
-    if (!scene.saved && !scene.image && shared && shared.source<i) {
-      scene.image = scenes[shared.source].image;
-      if(!scene.image)throw new Error("Missing shared scene illustration");
-      await save({scenes,operation:null});
-    }
-  }
   for (;;) {
     const polls = scenes.flatMap((scene, i) => voices(scene, i + 1));
     if (!polls.length) {

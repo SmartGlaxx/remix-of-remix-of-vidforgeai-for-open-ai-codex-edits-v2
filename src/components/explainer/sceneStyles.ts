@@ -1,4 +1,3 @@
-import {drawHand, type HandModel} from "./drawingHand";
 import { formatArt } from "./formatArt.mjs";
 import { whiteboardArt } from "./whiteboardArt.mjs";
 export type StoryFormat = "illustrated" | "whiteboard" | "comic" | "silhouette" | "papercut" | "motiongraphics" | "data" | "kinetic" | "maps" | "scientific" | "parallax";
@@ -11,8 +10,6 @@ export const artDirections = {
 export interface BoardStroke {
   points: number[];
   color: string;
-  component?: number;
-  travel?: number;
 }
 
 // Sample the actual ink in the illustration. Blank paper never becomes a visible stroke.
@@ -31,47 +28,23 @@ export function boardStrokes(image: HTMLImageElement) {
   }
   const strokes: BoardStroke[]=[];
   const steps=[1,384,-1,-384,385,383,-385,-383];
-  const adjacent=(p:number,n:number)=>Math.abs(n%384-p%384)<=1;
-  // Flood-fill first: every contour and fill of one connected object stays together.
   for (const seed of ink) {
-    const component=[seed];
-    ink.delete(seed);
-    for(let i=0;i<component.length;i++){
-      const p=component[i];
-      for(const d of steps){
-        const n=p+d;
-        if(adjacent(p,n) && ink.delete(n)) component.push(n);
-      }
+    const stroke: number[]=[];
+    const color=[0,0,0];
+    let point: number|undefined=seed;
+    while(point!==undefined) {
+      const current:number=point;
+      ink.delete(current); stroke.push(current);
+      for (let channel=0;channel<3;channel++) color[channel]+=pixels[current*4+channel];
+      point=steps.map(d=>current+d).find(n=>Math.abs(n%384-current%384)<=1 && ink.has(n));
     }
-    const members=new Set(component);
-    const outline=new Set<number>(), fill=new Set<number>();
-    for(const p of component){
-      const edge=steps.slice(0,4).some(d=>!adjacent(p,p+d) || !members.has(p+d));
-      (edge ? outline : fill).add(p);
-    }
-    for(const remaining of [outline,fill]){
-      for(const first of remaining){
-        const points:number[]=[],rgb=[0,0,0];
-        let p:number|undefined=first;
-        while(p!==undefined){
-          const current:number=p;
-          remaining.delete(current);
-          points.push(current);
-          for(let c=0;c<3;c++) rgb[c]+=pixels[current*4+c];
-          p=undefined;
-          for(const d of steps){
-            if(adjacent(current,current+d) && remaining.has(current+d)){p=current+d;break;}
-          }
-        }
-        strokes.push({component:seed,points,color:`rgb(${rgb.map(v=>Math.round(v/points.length)).join(",")})`});
-      }
-    }
+    strokes.push({points:stroke,color:`rgb(${color.map(value=>Math.round(value/stroke.length)).join(",")})`});
   }
   return strokes;
 }
 
 // The small ink map controls the pen order only. Every visible color comes from the original art.
-export function drawBoard(ctx: CanvasRenderingContext2D, image: HTMLImageElement, strokes: BoardStroke[], progress: number, hand?: {model:HandModel;art:HTMLCanvasElement}) {
+export function drawBoard(ctx: CanvasRenderingContext2D, image: HTMLImageElement, strokes: BoardStroke[], progress: number) {
   const { width, height } = ctx.canvas;
   ctx.fillStyle = "white";
   ctx.fillRect(0, 0, width, height);
@@ -84,7 +57,7 @@ export function drawBoard(ctx: CanvasRenderingContext2D, image: HTMLImageElement
     ctx.drawImage(image, left, top, w, h);
     return;
   }
-  let count = Math.ceil(strokes.reduce((n, s) => n + (s.points.length + (s.travel ?? 0)), 0) * progress / 0.85);
+  let count = Math.ceil(strokes.reduce((n, s) => n + s.points.length, 0) * progress / 0.85);
   if (count <= 0) return;
   const ink = ctx.createPattern(image, "no-repeat");
   if (!ink) throw new Error("Could not reveal the whiteboard illustration.");
@@ -95,17 +68,8 @@ export function drawBoard(ctx: CanvasRenderingContext2D, image: HTMLImageElement
   ctx.lineJoin = "round";
   ctx.beginPath();
   let x = left, y = top;
-  for (const { points, travel = 0 } of strokes) {
+  for (const { points } of strokes) {
     if (count <= 0) break;
-    if (count <= travel) {
-      const t=count/travel, eased=t*t*(3-2*t);
-      const nextX=left+(points[0]%384+.5)*w/384;
-      const nextY=top+(Math.floor(points[0]/384)+.5)*h/216;
-      x+=(nextX-x)*eased;
-      y+=(nextY-y)*eased-8*Math.sin(t*Math.PI);
-      break;
-    }
-    count-=travel;
     for (let i = 0; i < Math.min(count, points.length); i++) {
       x = left + (points[i] % 384 + 0.5) * w / 384;
       y = top + (Math.floor(points[i] / 384) + 0.5) * h / 216;
@@ -115,7 +79,11 @@ export function drawBoard(ctx: CanvasRenderingContext2D, image: HTMLImageElement
     count -= points.length;
   }
   ctx.stroke();
-  if (hand) drawHand(ctx,x,y,hand.model,hand.art);
+  ctx.save(); ctx.translate(x,y); ctx.rotate(-.55);
+  ctx.fillStyle="#242a37"; ctx.fillRect(0,-3,76,8);
+  ctx.fillStyle="#da9b70"; ctx.beginPath();ctx.ellipse(59,12,26,14,.25,0,Math.PI*2);ctx.fill();
+  for(let i=0;i<3;i++){ctx.beginPath();ctx.ellipse(40+i*6,6+i*4,12,4,.35,0,Math.PI*2);ctx.fill();}
+  ctx.restore();
 }
 
 export function drawComic(ctx:CanvasRenderingContext2D, first:HTMLImageElement, last:HTMLImageElement, p:number, line:string,treatment?:string){

@@ -9,9 +9,6 @@ import type { FrameEditReceipt } from "./automaticDirection.ts";
 import type { EditRegion } from "./frameMask.ts";
 import { requirePng } from "./pngSignature.ts";
 
-// pngjs exposes sync at runtime, but its Deno-inferred class type omits it.
-const pngDecoder = PNG as unknown as { sync: { read(bytes: Uint8Array): { width: number; height: number; data: Uint8Array } } };
-
 export async function drawFrame(owner:string, source:string, target:string, prompt:string, region?: EditRegion | null) {
   if (!ownsImage(owner,source) || !ownsImage(owner,target)) throw new Error("Invalid storyboard image");
   const bucket=admin.storage.from("character-inputs");
@@ -27,7 +24,7 @@ export async function drawFrame(owner:string, source:string, target:string, prom
     const referenceBytes = new Uint8Array(await reference.data.arrayBuffer());
     requirePng(referenceBytes);
     // Decode indexed, grayscale and RGB PNGs to a consistent 8-bit RGBA representation.
-    canvas = maskedCanvas(pngDecoder.sync.read(Buffer.from(referenceBytes)), region);
+    canvas = maskedCanvas(PNG.sync.read(Buffer.from(referenceBytes)), region);
     for (const [field, raster] of [["image", canvas.image], ["mask", canvas.mask]] as const) {
       const png = encode({ ...raster, channels: 4 });
       form.set(field, new Blob([new Uint8Array(png)], { type: "image/png" }), field + ".png");
@@ -43,7 +40,7 @@ export async function drawFrame(owner:string, source:string, target:string, prom
   const result=await response.json();
   if(!response.ok || !result.data?.[0]?.b64_json) throw new Error(result.error?.message || "Could not generate storyboard frame");
   const bytes=Uint8Array.from(atob(result.data[0].b64_json),c=>c.charCodeAt(0));
-  const output = canvas ? encode({ ...canvas.composite(pngDecoder.sync.read(Buffer.from(bytes))), channels: 4 }) : bytes;
+  const output = canvas ? encode({ ...canvas.composite(PNG.sync.read(Buffer.from(bytes))), channels: 4 }) : bytes;
   const upload=await bucket.upload(target,output,{contentType:"image/png"});
   if(upload.error && !(await bucket.info(target)).data) throw upload.error;
   return receipt;

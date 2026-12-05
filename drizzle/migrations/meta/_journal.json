@@ -148,20 +148,6 @@
       "when": 1796330025119,
       "tag": "0019_apply_explainer_brief_music",
       "breakpoints": true
-    },
-    {
-      "idx": 20,
-      "version": "7",
-      "when": 1796439555612,
-      "tag": "0020_explainer_drawing_hand",
-      "breakpoints": true
-    },
-    {
-      "idx": 21,
-      "version": "7",
-      "when": 1796439562701,
-      "tag": "0021_explainer_pacing",
-      "breakpoints": true
     }
   ]
 }

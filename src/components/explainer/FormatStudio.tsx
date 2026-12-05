@@ -1,5 +1,3 @@
-import { HandSelect } from "./HandSelect";
-import type { HandTone } from "./drawingHand";
 import { VoiceSettings, defaultVoice } from "./VoiceSettings";
 import { CaptionSettings } from "./CaptionSettings";
 import { defaultCaptions } from "./captions";
@@ -50,7 +48,6 @@ function ExportForm({owner,format}:{owner:string;format:Exclude<Format,"characte
   const [prompt,setPrompt]=useState("");
   const [ideas,setIdeas]=useState<string[]>([]);
   const [music,setMusic]=useState(true);
-  const [pacing,setPacing]=useState("adaptive");
   const [seconds,setSeconds]=useState(60);
   const [host,setHost]=useState("auto");
   const [jobs,setJobs]=useState<Job[]>([]);
@@ -59,7 +56,6 @@ function ExportForm({owner,format}:{owner:string;format:Exclude<Format,"characte
   const [error,setError]=useState("");
   const [loading,setLoading]=useState(true);
   const [captions,setCaptions]=useState(defaultCaptions);
-  const [hand,setHand]=useState<HandTone>("white");
   const [voice,setVoice]=useState(defaultVoice);
   const [sending,setSending]=useState(false);
   const [file,setFile]=useState("");
@@ -97,7 +93,7 @@ function ExportForm({owner,format}:{owner:string;format:Exclude<Format,"characte
         title=data.title;setTopic(title);
       }
       const chosen=host==="auto" ? format==="whiteboard"?"none":/money|financ|budget|interest|debt/i.test(topic)?"finance":"studio" :host;
-      const input={...(pacing!=="adaptive"?{pacing}:{}),...(format==="whiteboard"?{drawing_hand:hand}:{}),voice,format,topic:title,prompt:prompt.trim(),music_config:{enabled:music},seconds,host:mode==="illustrated_host"?chosen:"none",
+      const input={voice,format,topic:title,prompt:prompt.trim(),music_config:{enabled:music},seconds,host:mode==="illustrated_host"?chosen:"none",
         presenter_mode:mode};
       const signature=JSON.stringify(input);
       const captionOptions=captions.enabled?{caption_config:{...captions}}:{};
@@ -118,16 +114,12 @@ function ExportForm({owner,format}:{owner:string;format:Exclude<Format,"characte
   return <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]"><div className="explainer-panel space-y-5">
     <VoiceSettings value={voice} onChange={setVoice}/>
     <CaptionSettings value={captions} onChange={setCaptions}/>
-    {format==="whiteboard" && <HandSelect value={hand} onChange={setHand} voice={voice}/>}
     <label className="block">Title<Input value={topic} maxLength={300} onChange={e=>setTopic(e.target.value)} placeholder="Give your video a title (optional)"/></label>
     <label className="block">Prompt<textarea className={field} rows={5} maxLength={4500} value={prompt} onChange={e=>setPrompt(e.target.value)} placeholder="Describe the story, audience, scenes, style and what viewers should learn…"/></label>
     <Button variant="outline" disabled={sending||!(topic.trim()||prompt.trim())} onClick={suggest}>Suggest ideas</Button>
     {ideas.map((idea,i)=><button key={i} type="button" className="block w-full rounded-xl border p-3 text-left text-sm hover:border-primary" onClick={()=>{setPrompt(idea);setIdeas([]);}}>{idea}</button>)}
     <label className="flex items-center gap-2"><input type="checkbox" checked={music} onChange={e=>setMusic(e.target.checked)}/>Generate background music</label>
     <label className="block">Length<select className={field} value={seconds} onChange={e=>setSeconds(Number(e.target.value))}>{[30,60,180,300,600,900,1800].map(s=><option key={s} value={s}>{s<60?"30 seconds":s/60+" min"}</option>)}</select></label>
-    <label className="block">Visual pacing<select className={field} value={pacing} onChange={e=>setPacing(e.target.value)}>
-      {Object.entries({adaptive:"Automatic",very_fast:"Very fast",fast:"Fast",balanced:"Balanced",relaxed:"Relaxed",cinematic:"Cinematic"}).map(([id,name])=><option key={id} value={id}>{name}</option>)}
-    </select></label>
     <label>Presenter mode<select className={field} value={mode} onChange={e=>setMode(e.target.value)}>
       <option value="voice_only">Voice only</option>{format!=="whiteboard" && <option value="illustrated_host">Illustrated host</option>}</select></label>
     {mode==="illustrated_host" && format!=="whiteboard" && <details><summary>Host preference</summary><select aria-label="Host" className={field} value={host} onChange={e=>setHost(e.target.value)}><option value="auto">Recommend a host</option><option value="studio">Studio presenter</option><option value="finance">Finance storyteller</option><option value="none">No host</option></select></details>}

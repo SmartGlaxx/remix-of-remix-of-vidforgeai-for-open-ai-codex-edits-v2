@@ -269,15 +269,3 @@ it("accepts an 88-second chapter for a 90-second target and preserves clip limit
   expect(() => validateDirectedChapter({ scenes: [scene], shots }, 90, 9)).not.toThrow();
   expect(() => validateDirectedChapter({ scenes: [scene], shots }, 90, 8)).toThrow("clip allowance");
 });
-
-it("continues an unfinished performance only when the scene and camera match", async()=>{
-  const { performanceChapter }=await import("../../supabase/functions/_shared/automaticDirection");
-  const shots=cafeShots().map(shot=>({...shot,direction:{...shot.direction,continuity:"extracted" as const}}));
-  shots[2].direction.camera="Reverse angle on mug";
-  const plan=performanceChapter({shots,scenes:[scene]});
-  expect(plan.shots.map(s=>s.transition)).toEqual(["cut","continue","cut"]);
-  const next={...shots[1],...plan.shots[1],board_end_path:null};
-  expect(next.direction.start_pose).toBe(plan.shots[0].direction.end_pose);
-  expect(()=>filmAnimationRequest(next,"owner","native")).toThrow("preceding final frame");
-  expect(filmAnimationRequest({...next,frame_path:"actual-tail.jpg"},"owner","native").image_path).toBe("actual-tail.jpg");
-});

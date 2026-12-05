@@ -14,7 +14,6 @@ export const treatments = {
 } as const;
 export type WorkerFormat = keyof typeof treatments;
 export interface BeatDirection {
-  boundary?: "same_shot"|"camera_cut"|"new_scene"|"time_passage";
   purpose: string;
   subject: string;
   location: string;
@@ -42,7 +41,7 @@ const briefs: Record<WorkerFormat,string> = {
   silhouette: "Stage readable profiles against light. Distance between figures carries emotion; preserve negative space between limbs. Establish depth through overlaps and screen direction.",
   papercut: "Compose a tactile paper theatre. Stage distinct silhouettes with overlapping edges, a consistent light source and paper grain. Choose a held tableau, lateral slide, or stepped lift toward a detail.",
   whiteboard: "Arrange actual ink in reading order. Choose a horizontal process, vertical hierarchy, or radial explanation. Put the cause at the reveal origin and the consequence last.",
-  comic: "Tell the story through posture and framing alone. Never draw any speech or thought balloon, even empty. Compose two single panels per beat: setup and reply, held reaction, or clue revealed. Specify each panel separately in prompt/endPrompt. Maintain eyelines, hand ownership and screen direction across the gutter.",
+  comic: "Compose two single panels per beat: setup and reply, held reaction, or clue revealed. Specify each panel separately in prompt/endPrompt. Maintain eyelines, hand ownership and screen direction across the gutter.",
   motiongraphics: "Plan a single spatial relationship per scene. Place the subject at focus and its related object at destination in normalized image coordinates. Locate draws attention to a point; connect traces a relationship; isolate frames a detail.",
   kinetic: "Select a short exact phrase from the spoken line as typography with a text field quoting the exact spoken words. Use word_stack for a vertical stack, phrase_reveal for sequential words, contrast_words for a two-part contrast. Let the voice and negative space determine the pace. Preserve exact spelling and script; avoid reproducing the whole narration as a title.",
   maps: "For spatial stories return map with kind route and ordered points containing label,x,y. For chronology return map with kind timeline and ordered points containing label,x,y. Points must have normalized coordinates 0 to 1. Return map.points in order with grounded place labels, normalized coordinates, and route_trace or location_reveal. For chronology return map.points with dates, timeline_reveal. Use coordinates and dates only from the user brief or well-established knowledge; where facts cannot be grounded, choose a fictional place and make that clear in the narration. Preserve places and dates across chapters.",
@@ -52,52 +51,9 @@ const briefs: Record<WorkerFormat,string> = {
 };
 export const performanceBrief = "Stage one motivated performance in the available seconds. Use movements to time anticipation, contact, reaction and settle where appropriate. Specify who acts, who notices, gaze direction, prop ownership and the resulting state. Play comedy through a held reaction, suspense through a withheld reveal, instruction through a legible action. Honor the genre of the actual brief.";
 
-/** Repair bounded model formatting without inventing missing scene direction or narration. */
-export function reconcileSceneDirection(plan: unknown): void {
-  const record = (value: unknown): value is Record<string, unknown> =>
-    !!value && typeof value === "object" && !Array.isArray(value);
-  if (!record(plan) || !Array.isArray(plan.scenes)) return;
-  const concise = (text: string) => {
-    const clean = text.trim().replace(/\s+/g, " ");
-    if (clean.length <= 350) return clean;
-    const prefix = clean.slice(0, 350);
-    const boundary = prefix.lastIndexOf(" ");
-    return (boundary > 250 ? prefix.slice(0, boundary) : prefix).trim();
-  };
-  for (const scene of plan.scenes) {
-    if (!record(scene) || !record(scene.direction)) continue;
-    const beat = scene.direction;
-    for (const field of ["before", "after"] as const) {
-      const value = beat[field];
-      // Unexpected objects/numbers must still fail strict schema validation.
-      if (value !== undefined && value !== null && typeof value !== "string") continue;
-      const candidates = field === "before" ? [value, scene.prompt, scene.label] :
-        [value, scene.endPrompt, scene.transitionText, scene.prompt, scene.label];
-      const fallback = candidates.find(item => typeof item === "string" && item.trim());
-      if (typeof fallback === "string") beat[field] = concise(fallback);
-    }
-    for (const field of ["focus", "destination"] as const) {
-      const value = beat[field];
-      if (Array.isArray(value) && value.length === 2 && value.every(n => typeof n === "number" && Number.isFinite(n))) {
-        beat[field] = value.map(n => Math.min(1, Math.max(0, n)));
-      }
-    }
-    if (typeof beat.seconds === "number" && Number.isFinite(beat.seconds)) {
-      beat.seconds = Math.min(60, Math.max(1, beat.seconds));
-    }
-    // Narration is authoritative. A model can label a spoken opening as
-    // silence even though it wrote a line; that mismatch should not stop
-    // production or discard the creator's words.
-    if (typeof scene.line === "string" &&
-      (beat.sound === undefined || beat.sound === null || beat.sound === "speech" || beat.sound === "silence")) {
-      beat.sound = scene.line.trim() ? "speech" : "silence";
-    }
-  }
-}
-
 export function directingBrief(format: WorkerFormat) {
   return `Plan the entire production before its scenes. Separate genre, audience, language, artistic style and narrative arc from the visual format. Use the user's requested genre and language. A mystery withholds evidence, a sitcom sets up a misunderstanding then holds for a reaction, a romance changes distance and trust, a tutorial reveals cause and verification, a documentary distinguishes evidence from interpretation. Select a structure appropriate to this particular brief. Respect supplied facts; omit unsupported factual claims. Preserve the existing production bible across batches.
-Return production {genre,audience,language,style,arc,world}; world records recurring cast appearances, prop ownership, geography and lighting. Return scenes in sequence, each with direction {purpose,subject,location,before,after,treatment,focus,destination,seconds,sound,reprise?}. before and after are required nonempty plain strings, each under 300 characters. Even scene 0 needs before: describe its opening physical composition, not an absent previous scene. after describes the resulting visible state. Use stable subject and location IDs. Explain what visibly changes and why this changes the next beat. focus and destination are [x,y] normalized 0 to 1 in the artwork. seconds is a paced duration from 1 to 60. For speech write roughly two to two-and-a-half words per planned second, allowing pauses. Across batches finish only when start + requested scene count reaches total. Outline the beginning, turning points, unresolved threads and eventual payoff in arc, including at least one choice or discovery that affects a later scene. sound is "speech" or "silence"; a silent beat has line:"". For dialogue use one speaker per beat and only the spoken words. Assign a stable speaker ID and voice (af_heart, af_bella, am_adam, bf_emma, bm_george). For ordinary narration omit voice and speaker so the creator’s voice selection applies; for silent stories let the action carry the meaning. Respect user-supplied words. Use different shot durations when appropriate and fit the batch time. Keep established objects and their changed state across cuts. Reprise needs a specific dramatic or educational reason. ${briefs[format]} Allowed treatment values: ${treatments[format].join(", ")}.`;
+Return production {genre,audience,language,style,arc,world}; world records recurring cast appearances, prop ownership, geography and lighting. Return scenes in sequence, each with direction {purpose,subject,location,before,after,treatment,focus,destination,seconds,sound,reprise?}. Use stable subject and location IDs. Explain what visibly changes and why this changes the next beat. focus and destination are [x,y] normalized 0 to 1 in the artwork. seconds is a paced duration from 1 to 60. For speech write roughly two to two-and-a-half words per planned second, allowing pauses. Across batches finish only when start + requested scene count reaches total. Outline the beginning, turning points, unresolved threads and eventual payoff in arc, including at least one choice or discovery that affects a later scene. sound is "speech" or "silence"; a silent beat has line:"". For dialogue use one speaker per beat and only the spoken words. Assign a stable speaker ID and voice (af_heart, af_bella, am_adam, bf_emma, bm_george). For ordinary narration omit voice and speaker so the creator’s voice selection applies; for silent stories let the action carry the meaning. Respect user-supplied words. Use different shot durations when appropriate and fit the batch time. Keep established objects and their changed state across cuts. Reprise needs a specific dramatic or educational reason. ${briefs[format]} Allowed treatment values: ${treatments[format].join(", ")}.`;
 }
 
 export function resolveTreatment(format:WorkerFormat, beat:BeatDirection, recent:BeatDirection[]) {

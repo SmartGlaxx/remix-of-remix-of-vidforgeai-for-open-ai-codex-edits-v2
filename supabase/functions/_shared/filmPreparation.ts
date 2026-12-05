@@ -1,7 +1,7 @@
 import { checkedScript } from "./spokenScript.ts";
 import { openingTag, tightRegion, validRegion, type EditRegion } from "./frameMask.ts";
 import type { Film, Shot } from "./filmEngine.ts";
-import { anchorDirectedChapter, cutDirectedChapter, performanceChapter, singleOpening, retiredReviewPhase, assertPreparedShot, reservePreparationCall, sceneFramePrompt, validateDirectedChapter, type DirectedChapter, type FrameEditReceipt, type FrameCheck, type Preparation, type SceneRecord } from "./automaticDirection.ts";
+import { anchorDirectedChapter, cutDirectedChapter, independentShot, retiredReviewPhase, assertPreparedShot, reservePreparationCall, sceneFramePrompt, validateDirectedChapter, type DirectedChapter, type FrameEditReceipt, type FrameCheck, type Preparation, type SceneRecord } from "./automaticDirection.ts";
 
 export interface PreparationServices {
   load(): Promise<{ film: Film; shots: Shot[] }>;
@@ -9,7 +9,7 @@ export interface PreparationServices {
   shot(id: string, values: Partial<Shot>): Promise<void>;
   script(topic: string, seconds: number): Promise<string>;
   observe(path: string, script: string): Promise<SceneRecord>;
-  plan(lines: string[], seconds: number, scenes: SceneRecord[], previous?: Shot, maxShots?: number, adaptiveAction?:boolean): Promise<DirectedChapter>;
+  plan(lines: string[], seconds: number, scenes: SceneRecord[], previous?: Shot, maxShots?: number): Promise<DirectedChapter>;
   replan(shots: Shot[], scene: SceneRecord, check: FrameCheck): Promise<DirectedChapter>;
   install(chapter: number, plan: DirectedChapter): Promise<void>;
   draw(source: string, target: string, prompt: string, region?: FrameCheck["edit_region"]): Promise<void | FrameEditReceipt>;
@@ -23,7 +23,7 @@ export async function prepareFilm(s: PreparationServices) {
   const { film, shots } = await s.load();
   const p = film.preparation;
   if (film.state !== "preparing" || !p) return;
-  const economy = Boolean(p.image_policy) && (p.shot_style === "cuts" || p.shot_style === "adaptive");
+  const economy = Boolean(p.image_policy) && p.shot_style === "cuts";
   if (retiredReviewPhase(p)) {
     await s.film({ preparation: { ...p, phase: "frames", task: null } });
     return;
@@ -72,8 +72,8 @@ export async function prepareFilm(s: PreparationServices) {
     const chapterWords = line.split(/\s+/);
     const lines = group.map((_, i) => chapterWords.slice(Math.floor(i * chapterWords.length / group.length), Math.floor((i + 1) * chapterWords.length / group.length)).join(" "));
     const maxShots = Math.ceil(chapterSeconds / (economy ? 10 : 5));
-    const directed = await s.plan(lines, chapterSeconds, film.scenes ?? [], previous, economy ? maxShots : undefined, p.shot_style==="adaptive");
-    const plan = p.shot_style==="adaptive" ? performanceChapter(directed,previous) : p.shot_style === "cuts" ? cutDirectedChapter(directed) : anchorDirectedChapter(directed, previous);
+    const directed = await s.plan(lines, chapterSeconds, film.scenes ?? [], previous, economy ? maxShots : undefined);
+    const plan = p.shot_style === "cuts" ? cutDirectedChapter(directed) : anchorDirectedChapter(directed, previous);
     validateDirectedChapter(plan, chapterSeconds, maxShots, previous, film.scenes);
     if (plan.shots.map(shot => shot.line).join(" ").replace(/\s+/g, " ").trim() !== line.replace(/\s+/g, " ").trim()) throw new Error("The director changed the narration. Saved script retained; no video submitted.");
     await s.install(p.chapter, plan);
@@ -110,7 +110,7 @@ export async function prepareFilm(s: PreparationServices) {
         await s.shot(shot.id, { image_path: target, board_start_path: target });
         return;
       }
-      if (!singleOpening(shot) && !shot.board_end_path) {
+      if (!independentShot(shot) && !shot.board_end_path) {
         const target = `${film.owner_id}/boards/${shot.id}-auto-end-masked-${await openingTag(shot.board_start_path)}-${shot.correction_attempts ?? 0}-r${p.frame_revision ?? 0}.png`;
         if (!(await s.exists(target))) {
           let region = shot.direction.edit_region;
