@@ -19,8 +19,18 @@ export function revealOrder(strokes:BoardStroke[],beat?:BeatDirection) {
   }
   const ordered=[...components.values()].sort((a,b)=>distance(a[0])-distance(b[0]));
   const ink=strokes.reduce((sum,stroke)=>sum+stroke.points.length,0);
-  const travel=Math.max(1,Math.round(.12*ink/ordered.length));
-  return ordered.flatMap((group,i)=>i ? [{...group[0],travel}, ...group.slice(1)] : group);
+  const travelBudget = Math.max(1, .12 * ink);
+  let end: number | undefined;
+  const moves = ordered.flat().map(stroke => {
+    const start = stroke.points[0];
+    const distance = end === undefined ? 0 : Math.hypot(start % 384 - end % 384, Math.floor(start / 384) - Math.floor(end / 384));
+    end = stroke.points[stroke.points.length - 1];
+    return { stroke, distance };
+  });
+  const totalDistance = moves.reduce((sum, move) => sum + move.distance, 0);
+  return moves.map(({stroke, distance}) => distance
+    ? {...stroke, travel: travelBudget * distance / totalDistance}
+    : stroke);
 }
 
 export function paintDirected(ctx:CanvasRenderingContext2D,image:HTMLImageElement|HTMLCanvasElement,beat:BeatDirection,p:number) {

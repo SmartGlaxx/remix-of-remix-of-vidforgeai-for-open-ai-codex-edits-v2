@@ -46,7 +46,7 @@ async function loadImage(url: string) {
   return image;
 }
 
-export async function renderFilm(scenes: FilmScene[], progress: (seconds: number) => void, signal: AbortSignal, format: StoryFormat = "illustrated", seconds = 60, captionConfig: CaptionConfig = defaultCaptions, onSubtitles?: (text:string)=>void) {
+export async function renderFilm(scenes: FilmScene[], progress: (seconds: number) => void, signal: AbortSignal, format: StoryFormat = "illustrated", seconds = 60, captionConfig: CaptionConfig = defaultCaptions, onSubtitles?: (text:string)=>void, onNarrationTiming?: (durations:number[])=>void) {
   const mime = ["video/mp4", "video/webm;codecs=vp9,opus", "video/webm"].find(type =>
     typeof MediaRecorder !== "undefined" && MediaRecorder.isTypeSupported(type));
   if (!mime) throw new Error("Video export requires a browser with MediaRecorder support.");
@@ -100,9 +100,10 @@ export async function renderFilm(scenes: FilmScene[], progress: (seconds: number
       return {priorPlate,image, shadow, shadowEnd, audio, last, cueSeconds, hand, strokes: format === "whiteboard" && image ? revealOrder(boardStrokes(image),scene.boardRange ? undefined : scene.direction) : []};
     }));
     signal.throwIfAborted();
-    const total = assets.reduce((sum, asset) => sum + asset.audio.duration, 0);
-    const rate = 1; const duration = total;
+    const sceneDurations = assets.map(asset => asset.audio.duration * (asset.strokes.length ? 2 : 1));
+    const duration = sceneDurations.reduce((sum, seconds) => sum + seconds, 0);
     if (!(duration > 0)) throw new Error("Narration has no playable duration.");
+    onNarrationTiming?.(assets.map(asset => asset.audio.duration));
     const output = ctx.createMediaStreamDestination();
     stream = canvas.captureStream(30);
     const videoTrack = stream.getVideoTracks()[0] as CanvasCaptureMediaStreamTrack | undefined;
@@ -112,9 +113,9 @@ export async function renderFilm(scenes: FilmScene[], progress: (seconds: number
     const parts: Blob[] = [];
     const starts: number[] = [];
     let offset = 0;
-    for (const asset of assets) {
+    for (const seconds of sceneDurations) {
       starts.push(offset);
-      offset += asset.audio.duration / rate;
+      offset += seconds;
     }
     if(onSubtitles && captionConfig.enabled){
       const stamp=(seconds:number)=>new Date(Math.round(seconds*1000)).toISOString().slice(11,23).replace(".",",");
@@ -123,7 +124,7 @@ export async function renderFilm(scenes: FilmScene[], progress: (seconds: number
     function paintScene(t: number) {
       let i = starts.length - 1;
       while (i > 0 && starts[i] > t) i--;
-      const p = Math.min(1, (t - starts[i]) / (assets[i].audio.duration / rate));
+      const p = Math.min(1, (t - starts[i]) / sceneDurations[i]);
       const image = assets[i].image;
       const chart = scenes[i].chart;
       if(format==="data" && chart && scenes[i].presentation?.family==="illustration" && image){
@@ -164,9 +165,16 @@ export async function renderFilm(scenes: FilmScene[], progress: (seconds: number
       if(format==="kinetic") { drawKinetic(pen, image, scenes[i].typography?.text ?? scenes[i].line, p, scenes[i].direction?.treatment); return; }
       if(format==="maps" && scenes[i].map) { drawMap(pen,image,scenes[i].map!,p); return; }
       if (!image) return;
-      if(format === "whiteboard"){ const range=scenes[i].boardRange;
-        const inkProgress=range ? .85*(range.from+(range.to-range.from)*(range.to===1?Math.min(1,p/.85):p)) : p;
-        drawBoard(pen, image, assets[i].strokes, inkProgress, assets[i].hand); return; }
+      if(format === "whiteboard"){
+        const range = scenes[i].boardRange;
+        const drawing = Math.min(1, p / .85);
+        const eased = drawing - Math.sin(2 * Math.PI * drawing) / (4 * Math.PI);
+        const inkProgress = range
+          ? .85 * (range.from + (range.to - range.from) * (range.to === 1 ? drawing : p))
+          : .85 * eased;
+        drawBoard(pen, image, assets[i].strokes, inkProgress, assets[i].hand);
+        return;
+      }
       if(format === "comic"){ drawComic(pen,image,assets[i].last ?? image,p,scenes[i].line,scenes[i].direction?.treatment); return; }
       const camera=scenes[i].cameraRange;
       if(camera){
@@ -213,7 +221,7 @@ export async function renderFilm(scenes: FilmScene[], progress: (seconds: number
         pen.restore();
       }
       if(captionConfig?.enabled && captionConfig.burnIn){
-        if(scenes[i].line)drawCaption(pen,scenes[i].line,(t-starts[i])/assets[i].audio.duration,captionConfig);
+        if(scenes[i].line && elapsed<=assets[i].audio.duration)drawCaption(pen,scenes[i].line,elapsed/assets[i].audio.duration,captionConfig);
       }
     }
     draw(0);
@@ -232,7 +240,6 @@ export async function renderFilm(scenes: FilmScene[], progress: (seconds: number
       assets.forEach(({audio}, i) => {
         const source = ctx.createBufferSource();
         source.buffer = audio;
-        source.playbackRate.value = rate;
         source.connect(output);
         source.start(start + starts[i]);
       });
