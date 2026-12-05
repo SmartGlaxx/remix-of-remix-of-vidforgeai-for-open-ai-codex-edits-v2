@@ -1,3 +1,11 @@
+# PR #63 recurring explainer artwork continuity
+
+- [x] Confirmed main/origin main at merged PR #63 commit 3ab223bcf2140d46cef8ceb69e706e4604355223. Eleven targeted tests and the full suite pass: 242 passed, 8 opt-in live tests skipped; low explainer image quality remains unchanged.
+- [x] Deployed generate-visual (source SHA-256 f9c5bdb524d68b61841371edd1da139ff115b581a998ba61797be34159abbbaa). A non-billable unsafe-reference probe returned the expected HTTP 400 "Invalid explainer artwork reference"; no image was generated.
+- [x] Signed-in Preview serves the new referenceOptions/sceneArtPrompt code, anchors recurring formats to the first saved illustration, loads existing Ready exports, and records no page errors or generate-visual requests.
+- [ ] Redeploy explainer-worker/sceneAssets.mjs and worker.mjs on the external persistent export-worker host. No Railway credential, connector, CLI or Docker host is available here, so that separate deployment and a real reference-guided image/edit remain unverified.
+- [x] No migration was included or applied; no paid generation, export retry or public publishing occurred.
+
 # PR #61 reference replacement and export retry
 
 - [x] Preview synced to merged main e44b366 (PR #61); 21 reference/alignment tests pass and the latest build is OK. No migration or Edge Function deployment performed.
