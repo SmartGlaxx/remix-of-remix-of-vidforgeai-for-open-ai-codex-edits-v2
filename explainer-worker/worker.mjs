@@ -32,7 +32,7 @@ async function renderClip(browser,scene,job,local,dir,length){
     const bytes=await page.evaluate(async ({scene,format,length,captions})=>{
       const blob=await Studio.renderFilm([scene],()=>{},new AbortController().signal,format,length,captions);
       return await new Promise(resolve=>{const reader=new FileReader();reader.onload=()=>resolve(String(reader.result).slice(String(reader.result).indexOf(";base64,")+8));reader.readAsDataURL(blob);});
-    },{scene:{...scene,drawingHand:job.drawing_hand},format:job.format,captions:job.caption_config,length});
+    },{scene:{...scene,drawingHand:job.drawing_hand,drawingVoice:scene.direction?.voice || job.voice},format:job.format,captions:job.caption_config,length});
     const recording=join(dir,"recording");await writeFile(recording,Buffer.from(bytes,"base64"));
     const presenterArgs=[];
     if(scene.presenter_url){
