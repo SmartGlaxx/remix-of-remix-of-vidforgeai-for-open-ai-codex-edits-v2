@@ -113,3 +113,17 @@ it("reuses the saved prefix while polling the remaining phrase of a split narrat
   expect(job.stored()[0]).toMatchObject({audio:"first.wav",voiceParts:[
     {audio:"first.wav"},{audio:"Interest earned one.-voice"}]});
 });
+
+it("checkpoints the visual reference before sending panel two or a later scene",async()=>{
+  const job=setup([{line:"one"},{line:"two"}]);
+  job.image.mockImplementation(async (scene,second)=>{
+    if(second || scene.line!=="one") expect(job.stored()[0].image).toBe("anchor");
+    return {image_url: "anchor"};
+  });
+  await prepareSceneAssets({...job,lockArtwork:true,comic:true});
+  expect(job.operations[0]).toBe("Image 1");
+  expect(job.image).toHaveBeenCalledTimes(4);
+  const resumed=setup(job.stored());
+  await prepareSceneAssets({...resumed,lockArtwork:true,comic:true});
+  expect(resumed.image).not.toHaveBeenCalled();
+});

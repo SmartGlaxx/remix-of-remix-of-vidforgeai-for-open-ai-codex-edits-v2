@@ -3,7 +3,7 @@ import { inspectExport, narrationAlignmentArgs } from "./exportQuality.mjs";
 import { planContext } from "./planContext.mjs";
 import { choosePresentation } from "../src/components/explainer/dataPresentation.mjs";
 import { prepareSceneAssets } from "./sceneAssets.mjs";
-import { formatArt, sceneArtPrompt } from "../src/components/explainer/formatArt.mjs";
+import { formatArt, sceneArtPrompt, referenceOptions, usesArtReference } from "../src/components/explainer/formatArt.mjs";
 import { whiteboardArt } from "../src/components/explainer/whiteboardArt.mjs";
 import { chromium } from "playwright";
 import { mkdtemp, writeFile, readFile, rm } from "node:fs/promises";
@@ -21,7 +21,7 @@ async function bridge(body){
   if(!r.ok||data.error)throw new Error(typeof data.error==="string"?data.error:"Bridge HTTP "+r.status);
   return data;
 }
-const art={...formatArt,illustrated:"Editorial narrative illustration",whiteboard:whiteboardArt,comic:"Expressive full-color inked comic panel without lettering"};
+const art={...formatArt,whiteboard:whiteboardArt};
 const hosts={studio:"A slim friendly young man with wavy brown hair, tan skin, teal sweater, navy trousers",finance:"A woman with dark wavy hair reviewing a ledger, amber and teal palette",none:"Use props and scenes without a recurring host"};
 
 async function renderClip(browser,scene,job,local,dir,length){
@@ -182,7 +182,7 @@ async function work(job,token){
       }
       else if(!edit.image){
         const result=await operation("Generating replacement artwork",()=>invoke("generate-visual",{
-          image_quality:"low",use_prompt_as_is:true,prompt:artPrompt(candidate.prompt)
+          ...referenceOptions(job.format,scenes),image_quality:"low",use_prompt_as_is:true,prompt:artPrompt(candidate.prompt)
         }));
         if(!result.image_url)throw new Error("Replacement artwork was not returned.");
         edit.image=result.image_url;await save({edit_request:edit,operation:null});
@@ -239,9 +239,9 @@ async function work(job,token){
     const assemblyOnly = scenes.length > 0 && scenes.every(scene => scene.saved);
     if (!assemblyOnly) await prepareMusic(job,{save,invoke,wait,operation});
     if (!assemblyOnly) await prepareSceneAssets({
-      scenes, data: job.format === "data", comic: job.format === "comic", save, operation, wait,
+      scenes, lockArtwork: usesArtReference(job.format), data: job.format === "data", comic: job.format === "comic", save, operation, wait,
       image: (scene, secondPanel) => invoke("generate-visual", {
-        image_quality: "low", use_prompt_as_is: true,
+        ...referenceOptions(job.format,scenes), image_quality: "low", use_prompt_as_is: true,
         prompt: artPrompt(secondPanel ? scene.endPrompt || scene.prompt : scene.prompt),
       }),
       speech: scene => invoke("generate-speech", {
