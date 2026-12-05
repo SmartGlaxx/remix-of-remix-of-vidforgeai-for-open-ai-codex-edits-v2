@@ -67,9 +67,10 @@ Deno.serve(async request => {
     const previous = Array.isArray(scene.previous_clips) ? scene.previous_clips as string[] : [];
     const prefix=`${user.id}/${job.id}/`;
     if (!previous.includes(b.path) || !b.path.startsWith(prefix) || !new RegExp(`^scene-${b.index}(-(take-[0-9a-f-]{36}|recovered))?\\.mp4$`).test(b.path.slice(prefix.length))) return json({error:"Previous clip not found."},404);
-    scene.previous_clips=previous.filter(path=>path!==b.path);
+    const retained = previous.filter(path=>path!==b.path);
+    scene.previous_clips=retained;
     if(b.action==="restore_previous"){
-      if(typeof scene.clip_path==="string")scene.previous_clips.push(scene.clip_path);
+      if(typeof scene.clip_path==="string")retained.push(scene.clip_path);
       scene.clip_path=b.path;
     }
     const {data:updated,error:updateError}=await admin.from("explainer_exports")

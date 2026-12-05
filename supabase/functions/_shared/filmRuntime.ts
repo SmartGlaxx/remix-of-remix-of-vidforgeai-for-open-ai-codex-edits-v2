@@ -1,3 +1,4 @@
+/// <reference types="jsr:@supabase/functions-js/edge-runtime.d.ts" />
 import { createClient } from "npm:@supabase/supabase-js@2";
 import { STITCH_ENDPOINT, stitchEnvelope } from "./stitchContract.ts";
 import type { Film, Shot, FilmServices } from "./filmEngine.ts";

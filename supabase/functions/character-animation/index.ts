@@ -1,3 +1,4 @@
+/// <reference types="jsr:@supabase/functions-js/edge-runtime.d.ts" />
 import { createClient } from "npm:@supabase/supabase-js@2";
 import { corsHeaders } from "npm:@supabase/supabase-js@2/cors";
 import { z } from "npm:zod@3";
@@ -14,7 +15,7 @@ const serviceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "";
 const admin = createClient(url, serviceKey);
 const table = "character_animation_jobs";
 const json = (data: unknown, status=200) => new Response(JSON.stringify(data), {status,headers:{...corsHeaders,"Content-Type":"application/json"}});
-async function applyRunpod(job: any, data: any) {
+async function applyRunpod(job: any, data: any): Promise<Awaited<ReturnType<typeof patch>>> {
   const out = data.output?.output ?? data.output;
   const failed = ["FAILED","CANCELLED","TIMED_OUT"].includes(data.status);
   if ((failed || data.status==="COMPLETED" && !out?.video_url) && !job.settings?.failover) return backup(job,String(data.error??data.status).slice(0,180));
@@ -60,7 +61,7 @@ async function submitTo(endpoint:string,input:ReturnType<typeof ltxInput>) {
   if (!result?.id) throw new Error("LTX submission HTTP "+response.status);
   return result;
 }
-async function backup(job:any,reason:string) {
+async function backup(job:any,reason:string): Promise<Awaited<ReturnType<typeof patch>>> {
   const settings={...job.settings,endpoint:BACKUP_ENDPOINT,failover:{from:"ltx-2.5",to:"ltx-2.3",reason}};
   // Atomically claim the sole backup attempt across browser and film worker polls.
   const {data:claimed,error}=await admin.from(table).update({settings,state:"submitting",prediction_id:null})

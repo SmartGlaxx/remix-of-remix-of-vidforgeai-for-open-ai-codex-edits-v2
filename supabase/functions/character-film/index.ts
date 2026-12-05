@@ -1,4 +1,6 @@
+/// <reference types="jsr:@supabase/functions-js/edge-runtime.d.ts" />
 import { warmCharacterEngine } from "../_shared/characterLtx.ts";
+import type { Film } from "../_shared/filmEngine.ts";
 // Client API for the long-film workflow. Planning is free; only "generate" authorizes the displayed budget.
 import { corsHeaders } from "npm:@supabase/supabase-js@2/cors";
 import { z } from "npm:zod@3";
@@ -38,7 +40,7 @@ function titleOf(script: string) {
 async function latestImage(owner: string) {
   const { data: job } = await admin.from("character_animation_jobs").select("image_path").eq("owner_id", owner).order("created_at", { ascending: false }).limit(1).maybeSingle();
   if (typeof job?.image_path === "string" && ownsImage(owner, job.image_path)) return job.image_path;
-  const { data: files } = await admin.storage.from("character-inputs").list(owner, { limit: 1, sortOrder: { ascending: false } });
+  const { data: files } = await admin.storage.from("character-inputs").list(owner, { limit: 1, sortBy: { column: "created_at", order: "desc" } });
   const name = files?.[0]?.name;
   return typeof name === "string" && ownsImage(owner, `${owner}/${name}`) ? `${owner}/${name}` : "";
 }
@@ -72,8 +74,8 @@ async function present(id: string) {
   const phase = film.state === "draft" ? (film.preparation?.phase === "ready" ? "Ready to render" : "Draft") : film.state === "preparing" ? ({script:"Writing narration",scene:"Inspecting the reference scene",direction:"Directing scenes",frames:film.preparation?.shot_style?"Preparing scene images":"Preparing paired frames",review:film.preparation?.shot_style?"Checking scene images":"Checking continuity",replan:"Replanning the action",ready:"Ready to render"}[film.preparation?.phase ?? "direction"]) : film.state === "stopped" ? "Paused" : film.state === "attention" ? "Needs attention" : film.state === "ready" ? "Finished" : film.state === "assembling" ? (current?.key === "final" ? "Saving final film" : "Assembling chapters") : "Generating clips";
   const final_video_url = film.final_video_path ? await signed("film-media", film.final_video_path).catch(() => null) : null;
   return {
-    film: { ...film, planned_seconds: shots.reduce((total, shot) => total + shot.duration, 0), estimated_usd: Number(film.estimated_usd), final_video_url, mismatch: narrationMismatch(film.script, film.seconds), spoken_seconds: Math.round(narrationSeconds(film.script)) },
-    shots: shots.map(shot=>({...shot,fallback:reasons.get(shot.animation_id)})),
+    film: { ...film, planned_seconds: shots.reduce((total, shot) => total + shot.duration, 0), estimated_usd: Number(film.estimated_usd), final_video_url, mismatch: narrationMismatch(film.script ?? "", film.seconds), spoken_seconds: Math.round(narrationSeconds(film.script ?? "")) },
+    shots: shots.map(shot=>({...shot,fallback:shot.animation_id ? reasons.get(shot.animation_id) : undefined})),
     progress: { saved, total: shots.length, chapter: current && current.key !== "final" ? real.findIndex(a => a.key === current.key) + 1 : real.length, chapters: real.length, phase },
   };
 }
@@ -144,8 +146,9 @@ Deno.serve(async request => {
       const { data: shot } = await admin.from("character_film_shots").select("film_id").eq("id", shotParent).eq("owner_id", owner).maybeSingle();
       if (shot) filmId = shot.film_id;
     }
-    const { data: film } = filmId ? await admin.from("character_films").select().eq("id", filmId).eq("owner_id", owner).maybeSingle() : { data: null };
-    if (!film) return json({ error: "Film not found." }, 404);
+    const { data: filmRow } = filmId ? await admin.from("character_films").select().eq("id", filmId).eq("owner_id", owner).maybeSingle() : { data: null };
+    if (!filmRow) return json({ error: "Film not found." }, 404);
+    const film = filmRow as Film;
 
     if(body.action==="board_frame"){
       if(film.state!=="draft") return json({error:"Only drafts can generate storyboard frames"},409);
@@ -161,7 +164,7 @@ Deno.serve(async request => {
       const start=base+"-start.png";
       let end = "";
       if(body.side==="start"){
-        await drawFrame(owner,film.image_path,start,shot.visual+" Show the opening pose immediately before this action: "+shot.action);
+        await drawFrame(owner,film.image_path ?? "",start,shot.visual+" Show the opening pose immediately before this action: "+shot.action);
         if(shot.transition==="cut"){
           const {error}=await admin.from("character_film_shots").update({image_path:start,board_start_path:start}).eq("id",shot.id).eq("owner_id",owner);
           if(error)throw error;
@@ -201,7 +204,7 @@ Deno.serve(async request => {
     }
     if (body.action === "generate") {
       if (film.state !== "draft") return json({ error: "This film is already running or finished." }, 409);
-      if (!ownsImage(owner, film.image_path) || film.image_path.includes("awaiting-illustration")) return json({ error: "Upload your character illustration first." }, 400);
+      if (!film.image_path || !ownsImage(owner, film.image_path) || film.image_path.includes("awaiting-illustration")) return json({ error: "Upload your character illustration first." }, 400);
       const { data: file } = await admin.storage.from("character-inputs").info(film.image_path);
       if (!file) return json({ error: "Upload your character illustration first." }, 400);
       const {shots}=await loadFilm(film.id);

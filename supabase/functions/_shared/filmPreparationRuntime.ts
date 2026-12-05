@@ -34,7 +34,7 @@ export async function locateMovement(opening: string, shot: Shot, signal?: Abort
     output: Output.object({ schema: movementLocationSchema }),
   });
   const { region, localized_limb_or_prop } = await result.output;
-  validMovementRegion(region, localized_limb_or_prop);
+  if (!validMovementRegion(region, localized_limb_or_prop)) throw new Error("Invalid localized movement in the opening frame.");
   return region;
 }
 

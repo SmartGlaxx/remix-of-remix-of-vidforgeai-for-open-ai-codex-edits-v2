@@ -1,3 +1,8 @@
+# PR #66 Preview verification
+
+- [x] Preview already serves merged PR #66 at f7aa213; signed-in checks confirm female → male → female narrator changes update the displayed hand while skin tone stays White. Sixteen targeted tests pass; no generation or write requests.
+- [x] Corrected carried-over Edge Function type errors; latest Preview build OK and 253 tests pass (8 opt-in live tests skipped). No function deployment or paid generation performed.
+
 # PR #63 recurring explainer artwork continuity
 
 - [x] Confirmed main/origin main at merged PR #63 commit 3ab223bcf2140d46cef8ceb69e706e4604355223. Eleven targeted tests and the full suite pass: 242 passed, 8 opt-in live tests skipped; low explainer image quality remains unchanged.
