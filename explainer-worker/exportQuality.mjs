@@ -1,3 +1,10 @@
+// Whiteboard scenes intentionally continue drawing after narration ends. Pad only
+// that silent hold so final assembly cannot trim away the slower second half.
+export function sceneTimingArgs(format, pictureSeconds) {
+  if (format !== "whiteboard" || !Number.isFinite(pictureSeconds) || !(pictureSeconds > 0)) return [];
+  return ["-af", `apad=whole_dur=${pictureSeconds}`, "-shortest"];
+}
+
 export function inspectExport(metadata) {
   const video=metadata.streams?.find(s=>s.codec_type==="video");
   const audio=metadata.streams?.find(s=>s.codec_type==="audio");

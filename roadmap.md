@@ -1,3 +1,10 @@
+# PR #72 slower whiteboard drawing
+
+- [x] Confirmed merged main at 6fc2e0f; Preview source includes the slower drawing and smooth pen-travel changes.
+- [x] Rendered saved scene 1 of export 25c85fbb-5d8d-458b-8163-fe96a9adaba4 locally with its saved artwork/narration; inspected hand positions at 25/50/75%, preserved 4.8-second narration over a 9.7-second drawing, and passed strict audio/video decoding with no page errors.
+- [x] Fixed worker assembly so silence pads the post-narration drawing hold instead of trimming away the slower second half. Full suite: 290 passed, 8 opt-in tests skipped; Preview build OK and six existing Ready whiteboard exports load.
+- [ ] Rebuild and deploy the Railway explainer worker and verify its bridge connection; blocked until Railway access is available.
+
 # PR #70 hand, voice and video-library review
 
 - [x] Confirmed merged main f44699a; identified and repaired narrator-state and test-selector type errors.

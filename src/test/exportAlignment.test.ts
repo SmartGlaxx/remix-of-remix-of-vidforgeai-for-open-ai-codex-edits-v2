@@ -1,10 +1,16 @@
 import { expect, it } from "vitest";
-import { narrationAlignmentArgs } from "../../explainer-worker/exportQuality.mjs";
+import { narrationAlignmentArgs, sceneTimingArgs } from "../../explainer-worker/exportQuality.mjs";
 
 const metadata = (video: number, audio: number) => ({ streams: [
   { codec_type: "video", duration: String(video) },
   { codec_type: "audio", duration: String(audio) },
 ] });
+
+it("pads the whiteboard's silent drawing hold without changing other formats", () => {
+  expect(sceneTimingArgs("whiteboard", 9.6)).toEqual(["-af", "apad=whole_dur=9.6", "-shortest"]);
+  expect(sceneTimingArgs("illustrated", 9.6)).toEqual([]);
+  expect(sceneTimingArgs("whiteboard", 0)).toEqual([]);
+});
 
 it("preserves complete narration while holding a short picture's final frame", () => {
   const args = narrationAlignmentArgs(metadata(28, 30));
