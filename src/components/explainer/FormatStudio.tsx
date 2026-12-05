@@ -7,6 +7,7 @@ import { useEffect, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Select, SelectContent, SelectItem, SelectTrigger } from "@/components/ui/select";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { useAuth } from "@/contexts/AuthContext";
 import { supabase } from "@/integrations/supabase/client";
@@ -35,13 +36,31 @@ export default function FormatStudio() {
   const [params,setParams] = useSearchParams();
   const selected = params.get("format");
   const format:Format = selected && Object.prototype.hasOwnProperty.call(formats,selected) ? selected as Format : "illustrated";
+  const [SelectedIcon, selectedName] = formats[format];
   const {user} = useAuth();
   return <section className="mx-auto w-full max-w-7xl space-y-6 p-3 sm:p-6">
     <h2 className="text-3xl font-semibold tracking-tight">Explainer Studio</h2>
-    <fieldset><legend className="mb-3 font-medium">Video type</legend><div className="flex snap-x gap-3 overflow-x-auto pb-3" aria-label="Video types">
-      {Object.entries(formats).map(([id,[Icon,name,description]])=><button key={id} type="button" aria-pressed={id===format} onClick={()=>setParams({format:id})} className="min-w-52 max-w-52 shrink-0 snap-start rounded-2xl border bg-card p-4 text-left transition hover:border-primary/50 focus-visible:ring-2 focus-visible:ring-primary aria-pressed:border-primary aria-pressed:bg-primary/10">
-        <Icon aria-hidden className="mb-2 size-5 text-primary"/><strong className="block text-sm">{name}</strong><span className="text-xs text-muted-foreground">{description}</span>
-      </button>)}</div></fieldset>
+    <div className="max-w-md space-y-2">
+      <label htmlFor="explainer-video-type" className="block font-medium">Video type</label>
+      <Select value={format} onValueChange={id=>setParams({format:id})}>
+        <SelectTrigger id="explainer-video-type" className="rounded-2xl bg-card text-left hover:border-primary/50">
+          <div className="flex items-center gap-3">
+            <SelectedIcon aria-hidden className="size-5 shrink-0 text-primary"/>
+            <strong>{selectedName}</strong>
+          </div>
+        </SelectTrigger>
+        <SelectContent className="max-h-[min(20rem,var(--radix-select-content-available-height))] rounded-xl">
+          {Object.entries(formats).map(([id,[Icon,name,description]])=>(
+            <SelectItem key={id} value={id} textValue={name} className="cursor-pointer rounded-lg py-2 data-[state=checked]:bg-primary/10">
+              <span className="flex items-center gap-3">
+                <Icon aria-hidden className="size-5 shrink-0 text-primary"/>
+                <span><strong className="block">{name}</strong><span className="block text-xs text-muted-foreground">{description}</span></span>
+              </span>
+            </SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
+    </div>
     {format==="character" ? <CharacterFilm simple/> : user && <ExportForm key={user.id+format} owner={user.id} format={format}/>}
   </section>;
 }
