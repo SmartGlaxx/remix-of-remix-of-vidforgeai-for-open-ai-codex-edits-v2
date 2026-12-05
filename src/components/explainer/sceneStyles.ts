@@ -84,7 +84,7 @@ export function drawBoard(ctx: CanvasRenderingContext2D, image: HTMLImageElement
     ctx.drawImage(image, left, top, w, h);
     return;
   }
-  let count = Math.ceil(strokes.reduce((n, s) => n + (s.points.length + (s.travel ?? 0)), 0) * progress / 0.85);
+  let count = strokes.reduce((n, s) => n + s.points.length + (s.travel ?? 0), 0) * progress / 0.85;
   if (count <= 0) return;
   const ink = ctx.createPattern(image, "no-repeat");
   if (!ink) throw new Error("Could not reveal the whiteboard illustration.");
@@ -106,10 +106,17 @@ export function drawBoard(ctx: CanvasRenderingContext2D, image: HTMLImageElement
       break;
     }
     count-=travel;
-    for (let i = 0; i < Math.min(count, points.length); i++) {
-      x = left + (points[i] % 384 + 0.5) * w / 384;
-      y = top + (Math.floor(points[i] / 384) + 0.5) * h / 216;
-      if (i === 0) ctx.moveTo(x - 0.01, y);
+    x = left + (points[0] % 384 + .5) * w / 384;
+    y = top + (Math.floor(points[0] / 384) + .5) * h / 216;
+    ctx.moveTo(x - .01, y);
+    ctx.lineTo(x, y);
+    const inkPoints = Math.min(count, points.length - 1);
+    for (let i = 1; i <= Math.ceil(inkPoints); i++) {
+      const nextX = left + (points[i] % 384 + .5) * w / 384;
+      const nextY = top + (Math.floor(points[i] / 384) + .5) * h / 216;
+      const fraction = Math.min(1, inkPoints - i + 1);
+      x += (nextX - x) * fraction;
+      y += (nextY - y) * fraction;
       ctx.lineTo(x, y);
     }
     count -= points.length;

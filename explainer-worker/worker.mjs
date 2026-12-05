@@ -30,9 +30,12 @@ async function renderClip(browser,scene,job,local,dir,length){
   const page=await browser.newPage();
   try{
     await page.addScriptTag({path:"bundle.js"});
-    const bytes=await page.evaluate(async ({scene,format,length,captions})=>{
-      const blob=await Studio.renderFilm([scene],()=>{},new AbortController().signal,format,length,captions);
-      return await new Promise(resolve=>{const reader=new FileReader();reader.onload=()=>resolve(String(reader.result).slice(String(reader.result).indexOf(";base64,")+8));reader.readAsDataURL(blob);});
+    const {bytes,narrationSeconds}=await page.evaluate(async ({scene,format,length,captions})=>{
+      let narrationSeconds;
+      const blob=await Studio.renderFilm([scene],()=>{},new AbortController().signal,format,length,captions,undefined,
+        ([seconds])=>{narrationSeconds=seconds;});
+      const bytes=await new Promise(resolve=>{const reader=new FileReader();reader.onload=()=>resolve(String(reader.result).slice(String(reader.result).indexOf(";base64,")+8));reader.readAsDataURL(blob);});
+      return {bytes,narrationSeconds};
     },{scene:{...scene,drawingHand:job.drawing_hand,drawingVoice:scene.direction?.voice || job.voice,
       drawingGender:job.voice_gender_map?.[scene.direction?.voice || job.voice]},format:job.format,captions:job.caption_config,length});
     const recording=join(dir,"recording");await writeFile(recording,Buffer.from(bytes,"base64"));
@@ -46,6 +49,7 @@ async function renderClip(browser,scene,job,local,dir,length){
         "-map","[v]","-map","0:a:0","-shortest");
     }
     execFileSync("ffmpeg",["-loglevel","error","-y","-i",recording,...(presenterArgs.length ? presenterArgs : ["-map","0:v:0","-map","0:a:0"]),"-c:v","libx264","-preset","veryfast","-threads","0","-pix_fmt","yuv420p","-c:a","aac","-ar","48000","-r","30",local]);
+    return narrationSeconds;
   }finally{await page.close();}
 }
 
@@ -311,11 +315,15 @@ async function work(job,token){
         const beat=previous.dataBeat;
         return beat ? [...(beat.carry_forward ? history : []),...beat.operations] : [];
       },[])} : s;
+      let narrationSeconds;
       await renderValidatedClip(
-        () => renderClip(browser,{...directed,previousPlate:previousPlate(scenes,i)},job,local,dir,job.seconds/count),
+        async () => {
+          narrationSeconds=await renderClip(browser,{...directed,previousPlate:previousPlate(scenes,i)},job,local,dir,job.seconds/count);
+        },
         () => decodeClip(local),
       );
       const {error}=await bucket.upload(clipPath,await readFile(local),{contentType:"video/mp4",upsert:true});if(error)throw error;
+      if(job.format==="whiteboard")s.narration_seconds=narrationSeconds;
       s.saved=true;s.clip_path=clipPath;await save({scenes});remember(s,local);
     }
     await save({progress:"Saving final MP4"});
@@ -326,7 +334,8 @@ async function work(job,token){
         const duration=Number(execFileSync("ffprobe",["-v","error","-show_entries","format=duration","-of","csv=p=0",join(dir,i+".mp4")]));
         const start=elapsed; elapsed+=duration;
         if(!scene.line.trim())return null;
-        return [i+1,stamp(start)+" --> "+stamp(elapsed),scene.line].join("\n");
+        const end = start + Math.min(duration, scene.narration_seconds ?? duration);
+        return [i+1,stamp(start)+" --> "+stamp(end),scene.line].join("\n");
       }).filter(Boolean);
       const {error}=await bucket.upload(job.owner_id+"/"+job.id+"/subtitles.srt",Buffer.from(cues.length ? cues.join("\n\n")+"\n" : ""),{contentType:"text/plain"});
       if(error)throw error;
