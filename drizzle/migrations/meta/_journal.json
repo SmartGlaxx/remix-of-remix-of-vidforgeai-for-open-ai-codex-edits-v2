@@ -162,6 +162,13 @@
       "when": 1796439562701,
       "tag": "0021_explainer_pacing",
       "breakpoints": true
+    },
+    {
+      "idx": 22,
+      "version": "7",
+      "when": 1796440500000,
+      "tag": "0022_explainer_hand_and_voice_choices",
+      "breakpoints": true
     }
   ]
 }

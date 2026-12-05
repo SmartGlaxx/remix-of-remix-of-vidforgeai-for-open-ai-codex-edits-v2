@@ -1,15 +1,32 @@
-import maleHandUrl from "./assets/whiteboard-hand-male.webp";
-import femaleHandUrl from "./assets/whiteboard-hand-female.webp";
+import female1 from "./assets/whiteboard-hand-female-1.webp";
+import female2 from "./assets/whiteboard-hand-female-2.webp";
+import female3 from "./assets/whiteboard-hand-female-3.webp";
+import female4 from "./assets/whiteboard-hand-female-4.webp";
+import female5 from "./assets/whiteboard-hand-female-5.webp";
+import male1 from "./assets/whiteboard-hand-male-1.webp";
+import male2 from "./assets/whiteboard-hand-male-2.webp";
+import male3 from "./assets/whiteboard-hand-male-3.webp";
+import male4 from "./assets/whiteboard-hand-male-4.webp";
+import male5 from "./assets/whiteboard-hand-male-5.webp";
 
-export type HandTone = "white" | "brown" | "black";
+export type HandTone = "white" | "light" | "brown" | "deep" | "black";
 export type HandModel = "male" | "female";
+export const handTones: {id:HandTone;label:string}[] = [
+  {id:"white",label:"Fair"},{id:"light",label:"Light"},{id:"brown",label:"Medium"},
+  {id:"deep",label:"Deep"},{id:"black",label:"Dark"},
+];
 
 // Follow the narrator actually spoken in this scene, including voice overrides.
-export function handForVoice(voice?: string): HandModel {
+export function handForVoice(voice?: string, gender?: HandModel): HandModel {
+  if (gender) return gender;
   return voice === "am_adam" || voice === "bm_george" || /^am_|^bm_|^stock_.*male/i.test(voice ?? "") ? "male" : "female";
 }
 
-const source = { male: maleHandUrl, female: femaleHandUrl };
+const source: Record<HandModel,Record<HandTone,string>> = {
+  female:{white:female1,light:female2,brown:female3,deep:female4,black:female5},
+  male:{white:male1,light:male2,brown:male3,deep:male4,black:male5},
+};
+export const handPreviewUrl = (model:HandModel,tone:HandTone) => source[model][tone];
 // Supplied artwork is 1448 x 1086. The coordinates mark the nib contact.
 export const handNib = { male: { x: 188, y: 338 }, female: { x: 304, y: 280 } };
 const loaded = new Map<string, Promise<HTMLCanvasElement>>();
@@ -46,26 +63,13 @@ export function removePaper(pixels: Uint8ClampedArray, width: number, height: nu
   }
 }
 
-function tintSkin(pixels: Uint8ClampedArray, tone: HandTone) {
-  if (tone === "white") return;
-  const target = tone === "brown" ? [157, 103, 74] : [96, 65, 52];
-  for (let k = 0; k < pixels.length; k += 4) {
-    if (pixels[k + 3] === 0) continue;
-    const [r, g, b] = [pixels[k], pixels[k + 1], pixels[k + 2]];
-    // Warm skin pixels only; preserve the neutral marker and dark jacket.
-    if (r < 95 || r - g < 17 || g - b < 12 || g < b * 1.15) continue;
-    const light = Math.max(.54, Math.min(1.28, (r + g + b) / 510));
-    for (let c = 0; c < 3; c++) pixels[k + c] = Math.round(target[c] * light);
-  }
-}
-
 export function loadDrawingHand(model: HandModel, tone: HandTone): Promise<HTMLCanvasElement> {
   const key = `${model}:${tone}`;
   let image = loaded.get(key);
   if (!image) {
     image = (async () => {
       const art = new Image();
-      art.src = source[model];
+      art.src = source[model][tone];
       await art.decode();
       const canvas = document.createElement("canvas");
       canvas.width = art.naturalWidth; canvas.height = art.naturalHeight;
@@ -74,7 +78,6 @@ export function loadDrawingHand(model: HandModel, tone: HandTone): Promise<HTMLC
       ctx.drawImage(art, 0, 0);
       const frame = ctx.getImageData(0, 0, canvas.width, canvas.height);
       removePaper(frame.data, canvas.width, canvas.height);
-      tintSkin(frame.data, tone);
       ctx.putImageData(frame, 0, 0);
       return canvas;
     })().catch(error => { loaded.delete(key); throw error; });

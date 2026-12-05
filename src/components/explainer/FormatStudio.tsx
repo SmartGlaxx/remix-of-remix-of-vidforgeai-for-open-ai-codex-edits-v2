@@ -7,6 +7,7 @@ import { useEffect, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { useAuth } from "@/contexts/AuthContext";
 import { supabase } from "@/integrations/supabase/client";
 import { Image, PenTool, Drama, PanelsTopLeft, Film, Eclipse, Layers, Shapes, ChartColumn, Type, MapPinned, Microscope, Mountain } from "lucide-react";
@@ -28,7 +29,7 @@ const formats = {
   parallax: [Mountain,"2.5D Parallax","Move through layered illustrated scenes."],
 } as const;
 type Format = keyof typeof formats;
-type Job = EditableExport & { topic:string; progress:string; error:string|null; created_at:string; caption_config?: {enabled?:boolean} | null };
+type Job = EditableExport & { topic:string; progress:string; error:string|null; operation?:string|null; created_at:string; caption_config?: {enabled?:boolean} | null };
 const field = "w-full rounded-md border bg-background px-3 py-2";
 export default function FormatStudio() {
   const [params,setParams] = useSearchParams();
@@ -37,8 +38,8 @@ export default function FormatStudio() {
   const {user} = useAuth();
   return <section className="mx-auto w-full max-w-7xl space-y-6 p-3 sm:p-6">
     <h2 className="text-3xl font-semibold tracking-tight">Explainer Studio</h2>
-    <fieldset><legend className="mb-3 font-medium">Video type</legend><div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-4">
-      {Object.entries(formats).map(([id,[Icon,name,description]])=><button key={id} type="button" aria-pressed={id===format} onClick={()=>setParams({format:id})} className="rounded-2xl border bg-card p-4 text-left transition hover:border-primary/50 focus-visible:ring-2 focus-visible:ring-primary aria-pressed:border-primary aria-pressed:bg-primary/10">
+    <fieldset><legend className="mb-3 font-medium">Video type</legend><div className="flex snap-x gap-3 overflow-x-auto pb-3" aria-label="Video types">
+      {Object.entries(formats).map(([id,[Icon,name,description]])=><button key={id} type="button" aria-pressed={id===format} onClick={()=>setParams({format:id})} className="min-w-52 max-w-52 shrink-0 snap-start rounded-2xl border bg-card p-4 text-left transition hover:border-primary/50 focus-visible:ring-2 focus-visible:ring-primary aria-pressed:border-primary aria-pressed:bg-primary/10">
         <Icon aria-hidden className="mb-2 size-5 text-primary"/><strong className="block text-sm">{name}</strong><span className="text-xs text-muted-foreground">{description}</span>
       </button>)}</div></fieldset>
     {format==="character" ? <CharacterFilm simple/> : user && <ExportForm key={user.id+format} owner={user.id} format={format}/>}
@@ -54,6 +55,13 @@ function ExportForm({owner,format}:{owner:string;format:Exclude<Format,"characte
   const [seconds,setSeconds]=useState(60);
   const [host,setHost]=useState("auto");
   const [jobs,setJobs]=useState<Job[]>([]);
+  const [page,setPage]=useState(0);
+  const [pageSize,setPageSize]=useState(10);
+  const [total,setTotal]=useState(0);
+  const [deleteCandidate,setDeleteCandidate]=useState<Job|null>(null);
+  const [retryCandidate,setRetryCandidate]=useState<Job|null>(null);
+  const [managing,setManaging]=useState(false);
+  const [voiceCatalog,setVoiceCatalog]=useState<{id:string;gender:"male"|"female"}[]>([]);
   const [editorId,setEditorId]=useState<string|null>(null);
   const [refreshKey,setRefreshKey]=useState(0);
   const [error,setError]=useState("");
@@ -68,14 +76,18 @@ function ExportForm({owner,format}:{owner:string;format:Exclude<Format,"characte
   useEffect(()=>{
     let active=true;
     async function refresh(){
-      const response=await supabase.from("explainer_exports").select("id,topic,seconds,state,progress,output_path,error,created_at,caption_config,scenes,edit_request,music_path,output_history").eq("owner_id",owner).eq("format",format).order("created_at",{ascending:false}).limit(25);
+      const response=await supabase.from("explainer_exports").select("id,topic,seconds,state,progress,output_path,error,operation,created_at,caption_config,scenes,edit_request,music_path,output_history",{count:"exact"}).eq("owner_id",owner).eq("format",format).order("created_at",{ascending:false}).range(page*pageSize,(page+1)*pageSize-1);
       if(active)setLoading(false);
       if(active && response.data)setJobs(response.data as Job[]);
+      if(active && response.count!==null && response.count!==undefined){
+        setTotal(response.count);
+        if(page>0 && page*pageSize>=response.count)setPage(Math.max(0,Math.ceil(response.count/pageSize)-1));
+      }
       if(active && response.error)setError(response.error.message);
     }
     void refresh(); const timer=setInterval(refresh,5000);
     return ()=>{active=false;clearInterval(timer);};
-  },[owner,format,refreshKey]);
+  },[owner,format,refreshKey,page,pageSize]);
   async function suggest(){
     setSending(true);setError("");
     try{
@@ -107,7 +119,7 @@ function ExportForm({owner,format}:{owner:string;format:Exclude<Format,"characte
       const {error}=await table.insert({...input,...captionOptions,id});
       if(error && error.code!=="23505")throw error;
       pending.current={signature:"",id:""};setTopic("");setPrompt("");setIdeas([]);
-      setJobs(old=>[{id,topic:input.topic,seconds,scenes:[],created_at:new Date().toISOString(),state:"queued",progress:"Queued",output_path:null,error:null},...old.filter(j=>j.id!==id)]);
+      setPage(0);setRefreshKey(v=>v+1);
     }catch(e){setError((e as Error).message);}finally{setSending(false);}
   }
   async function open(path:string,download:boolean){
@@ -115,10 +127,24 @@ function ExportForm({owner,format}:{owner:string;format:Exclude<Format,"characte
     if(error){setError(error.message);return;}
     if(download)location.assign(data.signedUrl);else setFile(data.signedUrl);
   }
+  async function manage(action:"retry"|"delete",job:Job,ackUncertain=false){
+    if(managing)return;
+    setManaging(true);setError("");
+    try{
+      const {data,error}=await supabase.functions.invoke("explainer-manage",{body:{action,export_id:job.id,...(ackUncertain?{ack_uncertain:true}:{})}});
+      if(error || data?.error){
+        const details=error?.context && typeof error.context.json==="function" ? await error.context.json().catch(()=>null) : null;
+        throw new Error(data?.error||details?.error||error?.message||"Video action failed.");
+      }
+      if(action==="delete"){setDeleteCandidate(null);setEditorId(null);setFile("");}
+      if(action==="retry")setRetryCandidate(null);
+      setRefreshKey(v=>v+1);
+    }catch(e){setError((e as Error).message);}finally{setManaging(false);}
+  }
   return <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]"><div className="explainer-panel space-y-5">
-    <VoiceSettings value={voice} onChange={setVoice}/>
+    <VoiceSettings value={voice} onChange={setVoice} onCatalog={setVoiceCatalog}/>
     <CaptionSettings value={captions} onChange={setCaptions}/>
-    {format==="whiteboard" && <HandSelect value={hand} onChange={setHand} voice={voice}/>}
+    {format==="whiteboard" && <HandSelect value={hand} onChange={setHand} voice={voice} gender={voiceCatalog.find(item=>item.id===voice)?.gender}/>}
     <label className="block">Title<Input value={topic} maxLength={300} onChange={e=>setTopic(e.target.value)} placeholder="Give your video a title (optional)"/></label>
     <label className="block">Prompt<textarea className={field} rows={5} maxLength={4500} value={prompt} onChange={e=>setPrompt(e.target.value)} placeholder="Describe the story, audience, scenes, style and what viewers should learn…"/></label>
     <Button variant="outline" disabled={sending||!(topic.trim()||prompt.trim())} onClick={suggest}>Suggest ideas</Button>
@@ -133,9 +159,14 @@ function ExportForm({owner,format}:{owner:string;format:Exclude<Format,"characte
     {mode==="illustrated_host" && format!=="whiteboard" && <details><summary>Host preference</summary><select aria-label="Host" className={field} value={host} onChange={e=>setHost(e.target.value)}><option value="auto">Recommend a host</option><option value="studio">Studio presenter</option><option value="finance">Finance storyteller</option><option value="none">No host</option></select></details>}
     <Button disabled={sending||!(topic.trim()||prompt.trim())} onClick={create}>{sending?"Submitting…":"Generate video"}</Button>
     {error&&<p role="alert">{error}</p>}
-    </div><section className="explainer-panel space-y-4"><h3 className="text-xl font-semibold">Your videos</h3>
+    </div><section className="explainer-panel space-y-4"><div className="flex items-center justify-between gap-3"><h3 className="text-xl font-semibold">Your videos</h3><label className="text-xs text-muted-foreground">Per page <select aria-label="Videos per page" className="ml-1 rounded-lg border bg-background p-2 text-foreground" value={pageSize} onChange={e=>{setPage(0);setPageSize(Number(e.target.value));}}>{[10,20,30,40,50].map(size=><option key={size} value={size}>{size}</option>)}</select></label></div>
     {file && <video src={file} controls className="aspect-video w-full rounded-xl bg-black"/>}
-    {!jobs.length && <div role="status" className="grid min-h-44 place-content-center justify-items-center gap-3 rounded-xl bg-muted/40 text-sm text-muted-foreground"><Film/>{loading?"Loading videos…":"Your generated videos will appear here."}</div>}{jobs.map(job=><article key={job.id} className="space-y-2 rounded-xl border bg-background/50 p-4"><span className={`rounded-full px-2 py-1 text-xs ${job.error?"bg-destructive/15 text-destructive":job.state==="done"?"bg-primary/15 text-primary":"bg-muted"}`}>{job.state}</span> <time className="text-xs text-muted-foreground">{new Intl.RelativeTimeFormat(undefined,{numeric:"auto"}).format(Math.min(0,Math.round((Date.parse(job.created_at)-Date.now())/60000)),"minute")}</time><strong className="block">{job.topic}</strong><p>{job.error||job.progress}</p>{job.output_path && <><Button variant="outline" onClick={()=>open(job.output_path!,false)}>Play</Button> <Button onClick={()=>open(job.output_path!,true)}>Download MP4</Button>{job.caption_config?.enabled && <Button onClick={async()=>{const path=job.output_path!.replace(/final(?:-[0-9a-f-]{36})?\.mp4$/,"subtitles.srt");const {data,error}=await supabase.storage.from("film-media").createSignedUrl(path,3600,{download:"subtitles.srt"});if(error)setError(error.message);else location.assign(data.signedUrl);}}>Download SRT</Button>} <Button variant="outline" aria-expanded={editorId===job.id} onClick={()=>setEditorId(editorId===job.id?null:job.id)}>{editorId===job.id?"Close editor":"Edit scenes & music"}</Button>{editorId===job.id&&<ExplainerEditPanel job={job} onChanged={()=>setRefreshKey(v=>v+1)}/>}</>}</article>)}</section>
+    {!jobs.length && <div role="status" className="grid min-h-44 place-content-center justify-items-center gap-3 rounded-xl bg-muted/40 text-sm text-muted-foreground"><Film/>{loading?"Loading videos…":"Your generated videos will appear here."}</div>}
+    <div className="max-h-[72vh] space-y-3 overflow-y-auto pr-1">{jobs.map(job=><article key={job.id} className="space-y-2 rounded-xl border bg-background/50 p-4"><span className={`rounded-full px-2 py-1 text-xs ${job.error?"bg-destructive/15 text-destructive":job.state==="done"?"bg-primary/15 text-primary":"bg-muted"}`}>{job.state}</span> <time className="text-xs text-muted-foreground">{new Intl.RelativeTimeFormat(undefined,{numeric:"auto"}).format(Math.min(0,Math.round((Date.parse(job.created_at)-Date.now())/60000)),"minute")}</time><strong className="block">{job.topic}</strong><p>{job.error||job.progress}</p><div className="flex flex-wrap gap-2">{job.state==="attention" && <Button variant="outline" disabled={managing} onClick={()=>job.operation?setRetryCandidate(job):manage("retry",job)}>Retry</Button>}{job.output_path && <><Button variant="outline" onClick={()=>open(job.output_path!,false)}>Play</Button> <Button onClick={()=>open(job.output_path!,true)}>Download MP4</Button>{job.caption_config?.enabled && <Button onClick={async()=>{const path=job.output_path!.replace(/final(?:-[0-9a-f-]{36})?\.mp4$/,"subtitles.srt");const {data,error}=await supabase.storage.from("film-media").createSignedUrl(path,3600,{download:"subtitles.srt"});if(error)setError(error.message);else location.assign(data.signedUrl);}}>Download SRT</Button>} <Button variant="outline" aria-expanded={editorId===job.id} onClick={()=>setEditorId(editorId===job.id?null:job.id)}>{editorId===job.id?"Close editor":"Edit scenes & music"}</Button></>}<Button variant="outline" disabled={managing} onClick={()=>setDeleteCandidate(job)}>Delete</Button></div>{editorId===job.id&&job.output_path&&<ExplainerEditPanel job={job} onChanged={()=>setRefreshKey(v=>v+1)}/>}</article>)}</div>
+    <div className="flex items-center justify-between gap-3 text-sm text-muted-foreground"><span>{total} videos · Page {page+1} of {Math.max(1,Math.ceil(total/pageSize))}</span><div className="flex gap-2"><Button variant="outline" size="sm" disabled={page===0} onClick={()=>setPage(page-1)}>Previous</Button><Button variant="outline" size="sm" disabled={(page+1)*pageSize>=total} onClick={()=>setPage(page+1)}>Next</Button></div></div>
+    <AlertDialog open={!!deleteCandidate} onOpenChange={open=>!open&&setDeleteCandidate(null)}><AlertDialogContent><AlertDialogHeader><AlertDialogTitle>Delete this video?</AlertDialogTitle><AlertDialogDescription>This removes the video, its saved scenes and previous takes. A running export will stop. This cannot be undone.</AlertDialogDescription></AlertDialogHeader><AlertDialogFooter><AlertDialogCancel>Keep video</AlertDialogCancel><AlertDialogAction className="bg-destructive text-destructive-foreground hover:bg-destructive/90" disabled={managing} onClick={e=>{e.preventDefault();if(deleteCandidate)void manage("delete",deleteCandidate);}}>Delete video</AlertDialogAction></AlertDialogFooter></AlertDialogContent></AlertDialog>
+    <AlertDialog open={!!retryCandidate} onOpenChange={open=>!open&&setRetryCandidate(null)}><AlertDialogContent><AlertDialogHeader><AlertDialogTitle>Retry this video?</AlertDialogTitle><AlertDialogDescription>The previous provider call may already have been charged, but its result was not saved. Retrying can incur another charge. Saved scenes and clips will be reused.</AlertDialogDescription></AlertDialogHeader><AlertDialogFooter><AlertDialogCancel>Cancel</AlertDialogCancel><AlertDialogAction disabled={managing} onClick={e=>{e.preventDefault();if(retryCandidate)void manage("retry",retryCandidate,true);}}>Retry anyway</AlertDialogAction></AlertDialogFooter></AlertDialogContent></AlertDialog>
+    </section>
 
   </div>;
 }

@@ -12,6 +12,7 @@ export interface FilmScene {
   edit?: {effect:string;seconds:number};
   previousPlate?: {image:string;direction?:BeatDirection};
   drawingHand?: import("./drawingHand").HandTone;
+  drawingGender?: import("./drawingHand").HandModel;
   drawingVoice?: string;
   direction?: BeatDirection;
   line: string;
@@ -94,7 +95,7 @@ export async function renderFilm(scenes: FilmScene[], progress: (seconds: number
       const shadowEnd = shadow && last && last !== image ? silhouettePlate(last) : shadow;
       const prior = scene.previousPlate?.image ? await loadImage(scene.previousPlate.image) : null;
       const priorPlate = format==="silhouette" && prior ? silhouettePlate(prior) : prior;
-      const handModel = handForVoice(scene.drawingVoice ?? scene.direction?.voice);
+      const handModel = handForVoice(scene.drawingVoice ?? scene.direction?.voice,scene.drawingGender);
       const hand = format === "whiteboard" ? {model:handModel,art:await loadDrawingHand(handModel,scene.drawingHand ?? "white")} : undefined;
       return {priorPlate,image, shadow, shadowEnd, audio, last, cueSeconds, hand, strokes: format === "whiteboard" && image ? revealOrder(boardStrokes(image),scene.boardRange ? undefined : scene.direction) : []};
     }));

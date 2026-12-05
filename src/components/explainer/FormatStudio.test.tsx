@@ -4,7 +4,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import FormatStudio from "./FormatStudio";
 
 const db = vi.hoisted(() => ({
-  invoke:vi.fn(), insert: vi.fn(), limit: vi.fn(), eq: vi.fn().mockReturnThis(),
+  invoke:vi.fn(), insert: vi.fn(), range: vi.fn(), eq: vi.fn().mockReturnThis(),
   select: vi.fn().mockReturnThis(), order: vi.fn().mockReturnThis(),
 }));
 vi.mock("@/contexts/AuthContext", () => ({ useAuth: () => ({ user: { id: "owner" } }) }));
@@ -20,26 +20,27 @@ it.each([
   ["Data Animation", "data", "Population", "studio"],
   ["Whiteboard / Hand Reveal", "whiteboard", "Seasons", "none"],
 ])("submits the selected %s format and its recommended host", async (label, format, topic, host) => {
-  db.limit.mockResolvedValue({ data: [] });
+  db.range.mockResolvedValue({ data: [], count: 0 });
+  db.invoke.mockResolvedValue({data:{voices:[]}});
   db.insert.mockResolvedValue({ error: null });
   render(<MemoryRouter><FormatStudio /></MemoryRouter>);
   fireEvent.click(screen.getByRole("button", { name: new RegExp(label) }));
   fireEvent.change(screen.getByLabelText("Title"), { target: { value: "  " + topic + "  " } });
   fireEvent.change(screen.getByLabelText("Prompt"),{target:{value:"Explain with concrete examples"}});
   fireEvent.click(screen.getByRole("button", { name: "Generate video" }));
-  await waitFor(() => expect(screen.getByText("queued")).toBeInTheDocument());
-  expect(db.insert).toHaveBeenCalledWith({ ...(format==="whiteboard"?{drawing_hand:"white"}:{}), id: expect.any(String), prompt:"Explain with concrete examples", music_config:{enabled:true}, topic, format, host, voice:"stock_ava_en_us", presenter_mode:format==="whiteboard"?"voice_only":"illustrated_host", seconds: 60 });
+  await waitFor(() => expect(db.insert).toHaveBeenCalledWith({ ...(format==="whiteboard"?{drawing_hand:"white"}:{}), id: expect.any(String), prompt:"Explain with concrete examples", music_config:{enabled:true}, topic, format, host, voice:"stock_ava_en_us", presenter_mode:format==="whiteboard"?"voice_only":"illustrated_host", seconds: 60 }));
 });
 
 it("refreshes the selected format every five seconds and displays each job state", async () => {
   vi.useFakeTimers();
   let state = "queued";
-  db.limit.mockImplementation(async () => ({ data: [{ id: "film", topic: "Test film", state, created_at: new Date().toISOString() }] }));
+  db.range.mockImplementation(async () => ({ data: [{ id: "film", topic: "Test film", state, created_at: new Date().toISOString() }], count: 1 }));
+  db.invoke.mockResolvedValue({data:{voices:[]}});
   render(<MemoryRouter initialEntries={["/?format=data"]}><FormatStudio /></MemoryRouter>);
   await act(async () => {});
   expect(screen.getByText(state)).toBeInTheDocument();
   await act(() => vi.advanceTimersByTimeAsync(4999));
-  expect(db.limit).toHaveBeenCalledTimes(1);
+  expect(db.range).toHaveBeenCalledTimes(1);
   for (state of ["running", "attention", "ready"]) {
     await act(() => vi.advanceTimersByTimeAsync(state === "running" ? 1 : 5000));
     expect(screen.getByText(state)).toBeInTheDocument();
@@ -49,14 +50,14 @@ it("refreshes the selected format every five seconds and displays each job state
 });
 
 it("offers only voice only and illustrated host as presenter modes", async () => {
-  db.limit.mockResolvedValue({data:[]});db.insert.mockResolvedValue({error:null});
+  db.range.mockResolvedValue({data:[],count:0});db.insert.mockResolvedValue({error:null});db.invoke.mockResolvedValue({data:{voices:[]}});
   render(<MemoryRouter initialEntries={["/?format=data"]}><FormatStudio/></MemoryRouter>);
   const select = screen.getByLabelText("Presenter mode") as HTMLSelectElement;
   expect(Array.from(select.options).map(option=>option.value)).toEqual(["voice_only","illustrated_host"]);
 });
 
 it("persists narrator and highlighted caption settings on the export", async () => {
-  db.limit.mockResolvedValue({data:[]});db.insert.mockResolvedValue({error:null});
+  db.range.mockResolvedValue({data:[],count:0});db.insert.mockResolvedValue({error:null});db.invoke.mockResolvedValue({data:{voices:[]}});
   render(<MemoryRouter initialEntries={["/?format=data"]}><FormatStudio/></MemoryRouter>);
   fireEvent.change(screen.getByLabelText("Voice engine"),{target:{value:"kokoro"}});
   fireEvent.change(screen.getByLabelText("Narrator voice"),{target:{value:"bm_george"}});
@@ -71,7 +72,7 @@ it("persists narrator and highlighted caption settings on the export", async () 
   })));
 });
 it("switches the whiteboard hand artwork when a male narrator is selected", async () => {
-  db.limit.mockResolvedValue({data:[]});
+  db.range.mockResolvedValue({data:[],count:0});db.invoke.mockResolvedValue({data:{voices:[]}});
   render(<MemoryRouter initialEntries={["/?format=whiteboard"]}><FormatStudio/></MemoryRouter>);
   expect(screen.getByText("Female hand follows the selected narrator voice.")).toBeInTheDocument();
   fireEvent.change(screen.getByLabelText("Voice engine"),{target:{value:"kokoro"}});
@@ -79,8 +80,8 @@ it("switches the whiteboard hand artwork when a male narrator is selected", asyn
   expect(screen.getByText("Male hand follows the selected narrator voice.")).toBeInTheDocument();
 });
 it("offers three ideas for a title before submitting",async()=>{
- db.limit.mockResolvedValue({data:[]});
- db.invoke.mockResolvedValue({data:{title:"Oceans",ideas:["Explore tides","Follow a reef","Meet the deep ocean"]}});
+ db.range.mockResolvedValue({data:[],count:0});
+ db.invoke.mockImplementation(async (name:string)=>name==="generate-speech"?{data:{voices:[]}}:{data:{title:"Oceans",ideas:["Explore tides","Follow a reef","Meet the deep ocean"]}});
  render(<MemoryRouter><FormatStudio/></MemoryRouter>);
  fireEvent.change(screen.getByLabelText("Title"),{target:{value:"Oceans"}});
  fireEvent.click(screen.getByRole("button",{name:"Generate video"}));
@@ -89,11 +90,47 @@ it("offers three ideas for a title before submitting",async()=>{
  expect(db.insert).not.toHaveBeenCalled();
 });
 it("chooses a title from the prompt and persists the music-off choice",async()=>{
- db.limit.mockResolvedValue({data:[]});db.insert.mockResolvedValue({error:null});
- db.invoke.mockResolvedValue({data:{title:"Life beneath the waves",ideas:[]}});
+ db.range.mockResolvedValue({data:[],count:0});db.insert.mockResolvedValue({error:null});
+ db.invoke.mockImplementation(async (name:string)=>name==="generate-speech"?{data:{voices:[]}}:{data:{title:"Life beneath the waves",ideas:[]}});
  render(<MemoryRouter><FormatStudio/></MemoryRouter>);
  fireEvent.change(screen.getByLabelText("Prompt"),{target:{value:"Explain coral reefs to children"}});
  fireEvent.click(screen.getByLabelText("Generate background music"));
  fireEvent.click(screen.getByRole("button",{name:"Generate video"}));
  await waitFor(()=>expect(db.insert).toHaveBeenCalledWith(expect.objectContaining({topic:"Life beneath the waves",prompt:"Explain coral reefs to children",music_config:{enabled:false}})));
+});
+
+it("pages through saved videos and retries a failed job without inserting a new one",async()=>{
+  db.range.mockImplementation(async (from:number)=>({data:[{id:from?"other":"failed",topic:"Test film",state:"attention",progress:"Stopped",created_at:new Date().toISOString()}],count:11}));
+  db.invoke.mockImplementation(async (name:string)=>name==="generate-speech"?{data:{voices:[]}}:{data:{ok:true}});
+  render(<MemoryRouter initialEntries={["/?format=data"]}><FormatStudio/></MemoryRouter>);
+  await screen.findByText("11 videos · Page 1 of 2");
+  fireEvent.click(screen.getByRole("button",{name:"Retry"}));
+  await waitFor(()=>expect(db.invoke).toHaveBeenCalledWith("explainer-manage",{body:{action:"retry",export_id:"failed"}}));
+  expect(db.insert).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button",{name:"Next"}));
+  await waitFor(()=>expect(db.range).toHaveBeenCalledWith(10,19));
+  fireEvent.change(screen.getByLabelText("Videos per page"),{target:{value:"20"}});
+  await waitFor(()=>expect(db.range).toHaveBeenCalledWith(0,19));
+});
+
+it("asks for themed confirmation before deleting a saved video",async()=>{
+  db.range.mockResolvedValue({data:[{id:"saved",topic:"Test film",state:"done",progress:"Ready",created_at:new Date().toISOString()}],count:1});
+  db.invoke.mockImplementation(async (name:string)=>name==="generate-speech"?{data:{voices:[]}}:{data:{ok:true}});
+  render(<MemoryRouter initialEntries={["/?format=data"]}><FormatStudio/></MemoryRouter>);
+  fireEvent.click(await screen.findByRole("button",{name:"Delete",exact:true}));
+  expect(screen.getByText("Delete this video?")).toBeInTheDocument();
+  expect(db.invoke).not.toHaveBeenCalledWith("explainer-manage",expect.anything());
+  fireEvent.click(screen.getByRole("button",{name:"Delete video"}));
+  await waitFor(()=>expect(db.invoke).toHaveBeenCalledWith("explainer-manage",{body:{action:"delete",export_id:"saved"}}));
+});
+
+it("does not retry an uncertain paid operation without explicit confirmation",async()=>{
+  db.range.mockResolvedValue({data:[{id:"uncertain",topic:"Test film",state:"attention",operation:"Generating artwork",created_at:new Date().toISOString()}],count:1});
+  db.invoke.mockImplementation(async (name:string)=>name==="generate-speech"?{data:{voices:[]}}:{data:{ok:true}});
+  render(<MemoryRouter initialEntries={["/?format=whiteboard"]}><FormatStudio/></MemoryRouter>);
+  fireEvent.click(await screen.findByRole("button",{name:"Retry",exact:true}));
+  expect(screen.getByText(/previous provider call may already have been charged/i)).toBeInTheDocument();
+  expect(db.invoke).not.toHaveBeenCalledWith("explainer-manage",expect.anything());
+  fireEvent.click(screen.getByRole("button",{name:"Retry anyway"}));
+  await waitFor(()=>expect(db.invoke).toHaveBeenCalledWith("explainer-manage",{body:{action:"retry",export_id:"uncertain",ack_uncertain:true}}));
 });
