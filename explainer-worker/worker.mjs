@@ -33,7 +33,8 @@ async function renderClip(browser,scene,job,local,dir,length){
     const bytes=await page.evaluate(async ({scene,format,length,captions})=>{
       const blob=await Studio.renderFilm([scene],()=>{},new AbortController().signal,format,length,captions);
       return await new Promise(resolve=>{const reader=new FileReader();reader.onload=()=>resolve(String(reader.result).slice(String(reader.result).indexOf(";base64,")+8));reader.readAsDataURL(blob);});
-    },{scene:{...scene,drawingHand:job.drawing_hand,drawingVoice:scene.direction?.voice || job.voice},format:job.format,captions:job.caption_config,length});
+    },{scene:{...scene,drawingHand:job.drawing_hand,drawingVoice:scene.direction?.voice || job.voice,
+      drawingGender:job.voice_gender_map?.[scene.direction?.voice || job.voice]},format:job.format,captions:job.caption_config,length});
     const recording=join(dir,"recording");await writeFile(recording,Buffer.from(bytes,"base64"));
     const presenterArgs=[];
     if(scene.presenter_url){
@@ -96,6 +97,12 @@ async function assembleClips(dir,job,bucket,output){
 
 async function work(job,token){
   const invoke=(name,body)=>bridge({action:"invoke",id:job.id,token,name,body});
+  if(job.format==="whiteboard"){
+    try{
+      const catalog=await invoke("generate-speech",{action:"list_voices"});
+      job.voice_gender_map=Object.fromEntries((catalog.voices??[]).map(voice=>[voice.id,voice.gender]));
+    }catch(error){console.warn("Voice catalog unavailable; using existing hand voice mapping",String(error.message).slice(0,150));}
+  }
   const bucket={
     async download(path){const {url}=await bridge({action:"download_url",id:job.id,token,path});const r=await fetch(url);return r.ok?{data:r}:{error:new Error("Download HTTP "+r.status)};},
     async upload(path, bytes, {contentType}) {

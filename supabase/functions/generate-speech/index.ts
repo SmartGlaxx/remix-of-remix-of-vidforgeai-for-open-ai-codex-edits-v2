@@ -3,12 +3,15 @@ import { createClient } from "npm:@supabase/supabase-js@2";
 
 const RUNPOD_BASE = "https://api.runpod.ai/v2";
 const KOKORO_ENDPOINT_ID = Deno.env.get("KOKORO_ENDPOINT_ID") || "erpnk7ibq46vsv";
+type CatalogVoice = { id: string; name: string; gender: "male" | "female"; accent: string };
+let voiceCatalog: { expires: number; voices: CatalogVoice[] } | null = null;
 
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
 
   try {
     const body = await req.json().catch(() => ({}));
+    if (body?.action === "list_voices") return await listPyaiVoices();
     // PyAI is the default engine; Kokoro voices (af_/am_/bf_/bm_) stay available as the alternative.
     const requestedVoice: string = typeof body?.voice === "string" && body.voice ? body.voice : "stock_ava_en_us";
     if (!body?.job_id && (body?.provider === "pyai" || (body?.provider !== "kokoro" && requestedVoice.startsWith("stock_")))) {
@@ -151,6 +154,33 @@ Deno.serve(async (req) => {
     return errJson("Something went wrong while generating the voiceover. Please try again.");
   }
 });
+
+async function listPyaiVoices() {
+  if (voiceCatalog && voiceCatalog.expires > Date.now()) return json({voices:voiceCatalog.voices});
+  const key = Deno.env.get("PYAI_API_KEY");
+  if (!key) return errJson("PyAI voices are not configured yet.");
+  const response = await fetch("https://api.pyai.com/v1/voices?language=en&source=stock", {
+    headers: {Authorization:`Bearer ${key}`}, signal:AbortSignal.timeout(10000),
+  });
+  if (!response.ok) return errJson("PyAI's voice catalog is temporarily unavailable.");
+  const data = await response.json().catch(() => ({}));
+  const voices = (Array.isArray(data?.data) ? data.data : [])
+    .filter((item: any) => typeof item.voice_id === "string" && /^stock_[a-z0-9_]+$/.test(item.voice_id)
+      && Array.isArray(item.available_on) && item.available_on.includes("speak")
+      && /^(m|f|male|female)$/i.test(String(item.gender)))
+    .map((item: any): CatalogVoice => ({
+      id:item.voice_id, name:String(item.name || item.voice_id).slice(0,80),
+      gender:/^m/i.test(item.gender) ? "male" : "female",
+      accent:String(item.accent || item.region || "English").slice(0,60),
+    }));
+  const women=voices.filter((voice:CatalogVoice)=>voice.gender==="female");
+  const men=voices.filter((voice:CatalogVoice)=>voice.gender==="male");
+  const preferred=(list:CatalogVoice[],id:string)=>list.sort((a,b)=>Number(b.id===id)-Number(a.id===id));
+  const selected=[...preferred(women,"stock_ava_en_us").slice(0,5),...men.slice(0,5)];
+  if (selected.length < 10) return errJson("PyAI returned fewer than ten English voices. Please try again later.");
+  voiceCatalog={expires:Date.now()+30*60_000,voices:selected};
+  return json({voices:selected});
+}
 
 async function pyaiSpeech(text: unknown, voice: string, format: "mp3" | "wav") {
   const key = Deno.env.get("PYAI_API_KEY");

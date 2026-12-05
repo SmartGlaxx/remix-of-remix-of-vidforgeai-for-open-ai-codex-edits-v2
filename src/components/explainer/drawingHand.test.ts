@@ -1,11 +1,19 @@
 import { expect, it, vi } from "vitest";
-import { drawHand, handForVoice, handNib, removePaper } from "./drawingHand";
+import { drawHand, handForVoice, handNib, handPreviewUrl, handTones, removePaper } from "./drawingHand";
 
 it("picks the male artwork for male narration and the female artwork otherwise", () => {
   expect(handForVoice("bm_george")).toBe("male");
   expect(handForVoice("am_adam")).toBe("male");
   for (const voice of ["stock_ava_en_us", "stock_dorit_en_us", "af_heart", "bf_emma"])
     expect(handForVoice(voice)).toBe("female");
+  expect(handForVoice("stock_custom_en_us","male")).toBe("male");
+});
+
+it("uses ten distinct supplied hands instead of tinting a common image",()=>{
+  const paths=handTones.flatMap(({id})=>[handPreviewUrl("female",id),handPreviewUrl("male",id)]);
+  expect(handTones).toHaveLength(5);
+  expect(new Set(paths).size).toBe(10);
+  expect(paths.every(path=>path.endsWith(".webp"))).toBe(true);
 });
 
 it.each(["male", "female"] as const)("plants the %s marker nib on the current stroke", model => {
