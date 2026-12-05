@@ -6,6 +6,7 @@ import { drawCaption, defaultCaptions, type CaptionConfig } from "./captions";
 import { drawChart, drawOperations, type DataOperation, type DataBeat, type Chart } from "./drawChart";
 import { boardStrokes, drawBoard, drawComic, type StoryFormat } from "./sceneStyles";
 export interface FilmScene {
+  drawingHand?: import("./drawingHand").HandTone;
   direction?: BeatDirection;
   line: string;
   prompt: string;
@@ -144,7 +145,7 @@ export async function renderFilm(scenes: FilmScene[], progress: (seconds: number
       if(format==="kinetic") { drawKinetic(pen, image, scenes[i].typography?.text ?? scenes[i].line, p, scenes[i].direction?.treatment); return; }
       if(format==="maps" && scenes[i].map) { drawMap(pen,image,scenes[i].map!,p); return; }
       if (!image) return;
-      if(format === "whiteboard"){ drawBoard(pen, image, assets[i].strokes, p); return; }
+      if(format === "whiteboard"){ drawBoard(pen, image, assets[i].strokes, p, scenes[i].drawingHand); return; }
       if(format === "comic"){ drawComic(pen,image,assets[i].last ?? image,p,scenes[i].line,scenes[i].direction?.treatment); return; }
       const direction=scenes[i].direction;
       if(direction){

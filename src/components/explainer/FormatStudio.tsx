@@ -1,3 +1,5 @@
+import { HandSelect } from "./HandSelect";
+import type { HandTone } from "./drawingHand";
 import { VoiceSettings, defaultVoice } from "./VoiceSettings";
 import { CaptionSettings } from "./CaptionSettings";
 import { defaultCaptions } from "./captions";
@@ -56,6 +58,7 @@ function ExportForm({owner,format}:{owner:string;format:Exclude<Format,"characte
   const [error,setError]=useState("");
   const [loading,setLoading]=useState(true);
   const [captions,setCaptions]=useState(defaultCaptions);
+  const [hand,setHand]=useState<HandTone>("white");
   const [voice,setVoice]=useState(defaultVoice);
   const [sending,setSending]=useState(false);
   const [file,setFile]=useState("");
@@ -93,7 +96,7 @@ function ExportForm({owner,format}:{owner:string;format:Exclude<Format,"characte
         title=data.title;setTopic(title);
       }
       const chosen=host==="auto" ? format==="whiteboard"?"none":/money|financ|budget|interest|debt/i.test(topic)?"finance":"studio" :host;
-      const input={voice,format,topic:title,prompt:prompt.trim(),music_config:{enabled:music},seconds,host:mode==="illustrated_host"?chosen:"none",
+      const input={...(format==="whiteboard"?{drawing_hand:hand}:{}),voice,format,topic:title,prompt:prompt.trim(),music_config:{enabled:music},seconds,host:mode==="illustrated_host"?chosen:"none",
         presenter_mode:mode};
       const signature=JSON.stringify(input);
       const captionOptions=captions.enabled?{caption_config:{...captions}}:{};
@@ -114,6 +117,7 @@ function ExportForm({owner,format}:{owner:string;format:Exclude<Format,"characte
   return <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]"><div className="explainer-panel space-y-5">
     <VoiceSettings value={voice} onChange={setVoice}/>
     <CaptionSettings value={captions} onChange={setCaptions}/>
+    {format==="whiteboard" && <HandSelect value={hand} onChange={setHand}/>}
     <label className="block">Title<Input value={topic} maxLength={300} onChange={e=>setTopic(e.target.value)} placeholder="Give your video a title (optional)"/></label>
     <label className="block">Prompt<textarea className={field} rows={5} maxLength={4500} value={prompt} onChange={e=>setPrompt(e.target.value)} placeholder="Describe the story, audience, scenes, style and what viewers should learn…"/></label>
     <Button variant="outline" disabled={sending||!(topic.trim()||prompt.trim())} onClick={suggest}>Suggest ideas</Button>

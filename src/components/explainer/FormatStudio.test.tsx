@@ -28,7 +28,7 @@ it.each([
   fireEvent.change(screen.getByLabelText("Prompt"),{target:{value:"Explain with concrete examples"}});
   fireEvent.click(screen.getByRole("button", { name: "Generate video" }));
   await waitFor(() => expect(screen.getByText("queued")).toBeInTheDocument());
-  expect(db.insert).toHaveBeenCalledWith({ id: expect.any(String), prompt:"Explain with concrete examples", music_config:{enabled:true}, topic, format, host, voice:"stock_ava_en_us", presenter_mode:format==="whiteboard"?"voice_only":"illustrated_host", seconds: 60 });
+  expect(db.insert).toHaveBeenCalledWith({ ...(format==="whiteboard"?{drawing_hand:"white"}:{}), id: expect.any(String), prompt:"Explain with concrete examples", music_config:{enabled:true}, topic, format, host, voice:"stock_ava_en_us", presenter_mode:format==="whiteboard"?"voice_only":"illustrated_host", seconds: 60 });
 });
 
 it("refreshes the selected format every five seconds and displays each job state", async () => {

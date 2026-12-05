@@ -1,3 +1,5 @@
+import { HandSelect } from "./HandSelect";
+import type { HandTone } from "./drawingHand";
 import { referenceOptions, sceneArtPrompt } from "./formatArt.mjs";
 import { VoiceSettings, defaultVoice } from "./VoiceSettings";
 import { CaptionSettings } from "./CaptionSettings";
@@ -72,6 +74,7 @@ function Builder({storageKey,format: choice}: {storageKey: string;format:FormatC
   const format = automatic ? selectFormat(brief) : choice;
   const [status, setStatus] = useState("");
   const [captions,setCaptions]=useState(defaultCaptions);
+  const [hand,setHand]=useState<HandTone>("white");
   const [voice,setVoice]=useState(defaultVoice);
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<{url: string; ext: string; subtitles?:string}>();
@@ -89,7 +92,7 @@ function Builder({storageKey,format: choice}: {storageKey: string;format:FormatC
       async function finish(scenes: FilmScene[]) {
         setStatus("Rendering. Keep this tab visible for one minute.");
         let subtitles:string|undefined;
-        const blob = await renderFilm(scenes, sec => setStatus("Rendering " + sec + " / 60 seconds. Keep this tab visible."), signal, format,60,captions,text=>{ subtitles=text; });
+        const blob = await renderFilm(scenes.map(scene=>({...scene,drawingHand:hand})), sec => setStatus("Rendering " + sec + " / 60 seconds. Keep this tab visible."), signal, format,60,captions,text=>{ subtitles=text; });
         signal.throwIfAborted();
         setResult({url: URL.createObjectURL(blob), subtitles, ext: blob.type.includes("mp4") ? "mp4" : "webm"});
         setStatus("Your film is ready.");
@@ -153,6 +156,7 @@ function Builder({storageKey,format: choice}: {storageKey: string;format:FormatC
 
   const ready = draft.brief === brief.trim() && draft.scenes.length === 6 && draft.scenes.every(s => (s.audio || s.direction?.sound==="silence") && (format==="data" && s.chart || format==="scientific" && s.technical || s.image && (["whiteboard","parallax"].includes(format) || !s.endPrompt || s.endImage)));
   return <section className="explainer-panel space-y-4"><VoiceSettings value={voice} onChange={setVoice} disabled={busy || draft.scenes.some(scene=>!!scene.audio || !!scene.job_id)}/><CaptionSettings value={captions} onChange={setCaptions}/>
+    {format==="whiteboard" && <HandSelect value={hand} onChange={setHand}/>}
     <h2 className="text-2xl font-semibold">Create a one-minute explainer</h2>
     <label htmlFor="film-brief">{automatic ? "What should your video explain?" : "Video brief"}</label>
     <Textarea id="film-brief" placeholder="Describe your story, audience and what you want them to see…" value={brief} disabled={busy} maxLength={5000} onChange={e => setBrief(e.target.value)}/>

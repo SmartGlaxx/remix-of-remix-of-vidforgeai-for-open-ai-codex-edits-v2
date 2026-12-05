@@ -2,14 +2,25 @@ import type { BeatDirection } from "../../../supabase/functions/_shared/explaine
 import type { BoardStroke } from "./sceneStyles";
 
 export function revealOrder(strokes:BoardStroke[],beat?:BeatDirection) {
-  if(!beat)return strokes;
+  if(!strokes.length)return strokes;
   function distance(stroke:BoardStroke){
     const pixel=stroke.points[0], x=(pixel%384)/384, y=Math.floor(pixel/384)/216;
-    if(beat!.treatment==="trace_down")return Math.abs(y-beat!.focus[1]);
+    if(!beat)return x;
+    if(beat.treatment==="trace_down")return Math.abs(y-beat!.focus[1]);
     if(beat!.treatment==="trace_outward")return Math.hypot(x-beat!.focus[0],y-beat!.focus[1]);
     return Math.abs(x-beat!.focus[0]);
   }
-  return [...strokes].sort((a,b)=>distance(a)-distance(b));
+  const components = new Map<number, BoardStroke[]>();
+  for (const stroke of strokes) {
+    const id = stroke.component ?? stroke.points[0];
+    const group = components.get(id);
+    if (group) group.push(stroke);
+    else components.set(id, [stroke]);
+  }
+  const ordered=[...components.values()].sort((a,b)=>distance(a[0])-distance(b[0]));
+  const ink=strokes.reduce((sum,stroke)=>sum+stroke.points.length,0);
+  const travel=Math.max(1,Math.round(.12*ink/ordered.length));
+  return ordered.flatMap((group,i)=>i ? [{...group[0],travel}, ...group.slice(1)] : group);
 }
 
 export function paintDirected(ctx:CanvasRenderingContext2D,image:HTMLImageElement|HTMLCanvasElement,beat:BeatDirection,p:number) {
