@@ -4,8 +4,6 @@ export type StoryFormat = "illustrated" | "whiteboard" | "comic" | "silhouette" 
 
 export const artDirections = {
   ...formatArt,
-  illustrated: "Editorial narrative illustration, readable silhouettes, natural light, consistent cast and palette.",
-  comic: "Single cinematic inked graphic novel panel, expressive gesture, consistent costume and palette. No lettering or gutters.",
   whiteboard: whiteboardArt,
 };
 

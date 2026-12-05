@@ -1,4 +1,4 @@
-import { sceneArtPrompt } from "./formatArt.mjs";
+import { referenceOptions, sceneArtPrompt } from "./formatArt.mjs";
 import { VoiceSettings, defaultVoice } from "./VoiceSettings";
 import { CaptionSettings } from "./CaptionSettings";
 import { defaultCaptions } from "./captions";
@@ -121,13 +121,13 @@ function Builder({storageKey,format: choice}: {storageKey: string;format:FormatC
       for (const [i, scene] of film.scenes.entries()) {
         if (!scene.image && !(format==="data" && scene.chart) && !(format==="scientific" && scene.technical)) {
           setStatus("Illustrating scene " + (i+1) + " of 6…");
-          const image = await invoke("generate-visual", {image_quality:"low",index:i, use_prompt_as_is:true, aspect_ratio:"16:9", prompt:sceneArtPrompt(format,artDirections[format],"",film.production,scene.prompt)}, signal);
+          const image = await invoke("generate-visual", {...referenceOptions(format,film.scenes),image_quality:"low",index:i, use_prompt_as_is:true, aspect_ratio:"16:9", prompt:sceneArtPrompt(format,artDirections[format],"",film.production,scene.prompt)}, signal);
           scene.image = z.string().url().parse(image.image_url);
           save();
         }
         if(!(format==="data" && scene.chart) && !["whiteboard","scientific","parallax"].includes(format) && scene.endPrompt && !scene.endImage){
           setStatus("Illustrating the ending of scene " + (i+1) + "…");
-          const end=await invoke("generate-visual",{image_quality:"low",index:i,use_prompt_as_is:true,aspect_ratio:"16:9",prompt:sceneArtPrompt(format,artDirections[format],"",film.production,"Same scene and cast. Opening: "+scene.prompt+" Ending: "+scene.endPrompt)},signal);
+          const end=await invoke("generate-visual",{...referenceOptions(format,film.scenes),image_quality:"low",index:i,use_prompt_as_is:true,aspect_ratio:"16:9",prompt:sceneArtPrompt(format,artDirections[format],"",film.production,"Same scene and cast. Opening: "+scene.prompt+" Ending: "+scene.endPrompt)},signal);
           scene.endImage=z.string().url().parse(end.image_url); save();
         }
         for (let poll = 0; !scene.audio && scene.direction?.sound!=="silence"; poll++) {

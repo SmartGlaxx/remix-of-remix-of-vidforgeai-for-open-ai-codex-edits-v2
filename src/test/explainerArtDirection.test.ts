@@ -13,3 +13,22 @@ it("holds each hand-drawn pose for its scheduled exposure including the last fra
   const sheet=compileExposureSheet([{cel:"anticipation",frames:4},{cel:"contact",frames:1},{cel:"recovery",frames:3}]);
   expect([0,3,4,5,8].map(frame=>sheet.celAt(frame/24))).toEqual(["anticipation","anticipation","contact","recovery","recovery"]);
 });
+
+import { referenceOptions } from "../components/explainer/formatArt.mjs";
+import { shadowInterior } from "../components/explainer/silhouettePlate";
+it("uses the same first picture on cuts and retakes; comic panels forbid even blank balloons",()=>{
+  const scenes = [{image:"anchor"}, {image:"later"}];
+  expect(referenceOptions("comic",scenes)).toEqual({reference_image_url:"anchor"});
+  expect(referenceOptions("data",scenes)).toEqual({});
+  expect(sceneArtPrompt("comic",formatArt.comic,"",{style:"hyperreal photograph"},"walk"))
+    .toContain("No speech bubbles");
+  expect(sceneArtPrompt("illustrated",formatArt.illustrated,"",{style:"hyperreal photograph"},"walk"))
+    .not.toContain("hyperreal photograph");
+});
+it("flattens a bright patch enclosed by the shadow contour and keeps the sky",()=>{
+  const pixels=new Uint8ClampedArray(5*5*4).fill(255);
+  for(const i of [6,7,8,11,13,16,17,18]) pixels.fill(0,i*4,i*4+3);
+  const outside=shadowInterior(pixels,5,5);
+  expect(outside[12]).toBe(0);
+  expect(outside[0]).toBe(1);
+});

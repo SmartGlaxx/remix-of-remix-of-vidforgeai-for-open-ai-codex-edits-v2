@@ -11,7 +11,7 @@ export function openaiSize(aspectRatio: string) {
 
 export type GenResult = { ok: true; url: string } | { ok: false; status: number; error: string };
 
-export async function generateAndStore(prompt: string, aspectRatio: string, bucket: string, prefix: string, quality: "low" | "medium" = IMAGE_QUALITY): Promise<GenResult> {
+export async function generateAndStore(prompt: string, aspectRatio: string, bucket: string, prefix: string, quality: "low" | "medium" = IMAGE_QUALITY, reference?: Blob): Promise<GenResult> {
   const key = Deno.env.get("OPENAI_API_KEY");
   if (!key) return { ok: false, status: 500, error: "Image generation is not configured" };
 
@@ -19,10 +19,20 @@ export async function generateAndStore(prompt: string, aspectRatio: string, buck
   let body: any = {};
   let model = IMAGE_MODELS[0];
   for (let attempt = 0; attempt < 6; attempt++) {
-    res = await fetch("https://api.openai.com/v1/images/generations", {
-      method: "POST",
-      headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
-      body: JSON.stringify({ model, prompt: prompt.slice(0, 32000), size: openaiSize(aspectRatio), quality, n: 1 }),
+    const fields = { model, prompt: prompt.slice(0, 32000), size: openaiSize(aspectRatio), quality };
+    const headers = new Headers({ Authorization: `Bearer ${key}` });
+    let payload: FormData | string;
+    if (reference) {
+      const form = new FormData();
+      for (const [name, value] of Object.entries(fields)) form.append(name, value);
+      form.append("image", reference, "film-reference.png");
+      payload = form;
+    } else {
+      headers.set("Content-Type", "application/json");
+      payload = JSON.stringify({ ...fields, n: 1 });
+    }
+    res = await fetch("https://api.openai.com/v1/images/" + (reference ? "edits" : "generations"), {
+      method: "POST", headers, body: payload,
     });
     body = await res.json().catch(() => ({}));
     if (res.ok) break;

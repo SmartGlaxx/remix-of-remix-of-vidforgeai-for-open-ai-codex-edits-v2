@@ -68,7 +68,18 @@ Deno.serve(async (req) => {
       : "";
     const negativePrompt = [UNIVERSAL_NEGATIVE, bibleNegatives, extraNegative].filter(Boolean).join(", ");
 
-    const gen = await generateAndStore(`${finalPrompt}\nAbsolutely no text, letters, words, logos or watermarks. Avoid: ${negativePrompt}`, aspectRatio, "visuals", "generated", body.image_quality === "low" ? "low" : "medium");
+    // Accept only public artwork written by this function. Never fetch caller-supplied hosts.
+    let reference: Blob | undefined;
+    if (body.reference_image_url !== undefined) {
+      const base = Deno.env.get("SUPABASE_URL") + "/storage/v1/object/public/visuals/generated/";
+      const url = body.reference_image_url;
+      if (typeof url !== "string" || !url.startsWith(base) || !/^\d+-[a-f0-9-]{36}\.png$/.test(url.slice(base.length)))
+        return json({ error: "Invalid explainer artwork reference" }, 400);
+      const response = await fetch(url, { redirect: "error" });
+      if (!response.ok) return json({ error: "Could not load saved artwork reference" }, 502);
+      reference = await response.blob();
+    }
+    const gen = await generateAndStore(`${finalPrompt}\nAbsolutely no text, letters, words, logos or watermarks. Avoid: ${negativePrompt}`, aspectRatio, "visuals", "generated", body.image_quality === "low" ? "low" : "medium", reference);
     if (!gen.ok) return json({ error: gen.error }, gen.status === 402 || gen.status === 403 || gen.status === 429 ? gen.status : 502);
     const imageUrl = gen.url;
 
