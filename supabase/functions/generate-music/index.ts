@@ -28,5 +28,5 @@ Deno.serve(async req=>{
     }
     if(!data.id)throw new Error("Music submission could not be confirmed");
     return json({status:"processing",job_id:data.id});
-  }catch(error){return json({error:String(error.message).slice(0,450)},502);}
+  }catch(error){return json({error:(error instanceof Error ? error.message : String(error)).slice(0,450)},502);}
 });
