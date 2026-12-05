@@ -14,7 +14,7 @@ export const kokoroVoices = [
   { id: "bm_george", label: "George · British male" },
 ];
 export const narratorVoices = [...pyaiVoices, ...kokoroVoices];
-export const defaultVoice = pyaiVoices[0].id;
+export const defaultVoice: string = pyaiVoices[0].id;
 export type VoiceProvider = "pyai" | "kokoro";
 export const voiceProvider = (voice: string): VoiceProvider => voice.startsWith("stock_") ? "pyai" : "kokoro";
 

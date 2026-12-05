@@ -1,3 +1,11 @@
+# PR #70 hand, voice and video-library review
+
+- [x] Confirmed merged main f44699a; identified and repaired narrator-state and test-selector type errors.
+- [x] Applied existing 0022 via a cache-refresh migration; verified five hand tones, stock voice bounds and owner-only policies. Deployed generate-speech and explainer-manage successfully.
+- [x] Signed-in Preview loads ten live PyAI voices (five per gender), five hand tones with loaded male artwork, ten existing silhouette exports, page sizes and deletion confirmation. No user videos were retried or deleted; no media generation or publishing.
+- [x] Full regression suite: 284 passed, 8 opt-in tests skipped; latest Preview build OK. Added handler-level owner and retry safety checks.
+- [ ] Redeploy the external Railway export worker; requires external-host deployment access.
+
 # Illustrated recording and Character Animation rate limits
 
 - [x] Attached recording canvas, requested captured frames, required both streams and added one saved-input retry. Exact failed Illustrated scene 3 recorded locally with saved image/audio; VP9/Opus and converted H.264/AAC MP4 passed strict decoding. All 279 regression tests pass; 8 opt-in live tests skipped; Preview build OK.

@@ -32,3 +32,4 @@
 - Reconcile explainer opening/ending descriptions and finite coordinate/timing bounds before both planner validation passes; retain strict rejection of malformed direction records so formatting repairs cannot invent scene semantics.
 - Keep export canvases attached and explicitly request captured frames; retry recording saved inputs at most once, requiring video and audio streams before saving, so recorder glitches cannot publish audio-only clips or regenerate assets.
 - Character worker ticks honor reported rate-limit cooldowns and clear only the same stale warning after success; never reset attempt IDs or automatically retry uncertain paid submissions.
+- Declare the EdgeRuntime waitUntil global in the shared film runtime for compile-time checks; the host still supplies its implementation.

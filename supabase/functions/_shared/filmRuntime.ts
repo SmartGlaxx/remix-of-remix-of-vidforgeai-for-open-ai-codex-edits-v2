@@ -4,6 +4,9 @@ import { STITCH_ENDPOINT, stitchEnvelope } from "./stitchContract.ts";
 import type { Film, Shot, FilmServices } from "./filmEngine.ts";
 import type { Assembly } from "./filmWorkflow.ts";
 import { filmAnimationRequest } from "./filmAnimationRequest.ts";
+declare global {
+  const EdgeRuntime: { waitUntil(promise: Promise<unknown>): void };
+}
 export const backend=Deno.env.get("SUPABASE_URL")??"";
 export const serviceKey=Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")??"";
 export const admin=createClient(backend,serviceKey);

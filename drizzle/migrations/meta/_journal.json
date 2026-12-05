@@ -169,6 +169,13 @@
       "when": 1796440500000,
       "tag": "0022_explainer_hand_and_voice_choices",
       "breakpoints": true
+    },
+    {
+      "idx": 23,
+      "version": "7",
+      "when": 1796504509821,
+      "tag": "0023_refresh_explainer_hand_voice_cache",
+      "breakpoints": true
     }
   ]
 }

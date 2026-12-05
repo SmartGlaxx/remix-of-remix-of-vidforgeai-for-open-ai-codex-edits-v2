@@ -117,7 +117,7 @@ it("asks for themed confirmation before deleting a saved video",async()=>{
   db.range.mockResolvedValue({data:[{id:"saved",topic:"Test film",state:"done",progress:"Ready",created_at:new Date().toISOString()}],count:1});
   db.invoke.mockImplementation(async (name:string)=>name==="generate-speech"?{data:{voices:[]}}:{data:{ok:true}});
   render(<MemoryRouter initialEntries={["/?format=data"]}><FormatStudio/></MemoryRouter>);
-  fireEvent.click(await screen.findByRole("button",{name:"Delete",exact:true}));
+  fireEvent.click(await screen.findByRole("button",{name:"Delete"}));
   expect(screen.getByText("Delete this video?")).toBeInTheDocument();
   expect(db.invoke).not.toHaveBeenCalledWith("explainer-manage",expect.anything());
   fireEvent.click(screen.getByRole("button",{name:"Delete video"}));
@@ -128,7 +128,7 @@ it("does not retry an uncertain paid operation without explicit confirmation",as
   db.range.mockResolvedValue({data:[{id:"uncertain",topic:"Test film",state:"attention",operation:"Generating artwork",created_at:new Date().toISOString()}],count:1});
   db.invoke.mockImplementation(async (name:string)=>name==="generate-speech"?{data:{voices:[]}}:{data:{ok:true}});
   render(<MemoryRouter initialEntries={["/?format=whiteboard"]}><FormatStudio/></MemoryRouter>);
-  fireEvent.click(await screen.findByRole("button",{name:"Retry",exact:true}));
+  fireEvent.click(await screen.findByRole("button",{name:"Retry"}));
   expect(screen.getByText(/previous provider call may already have been charged/i)).toBeInTheDocument();
   expect(db.invoke).not.toHaveBeenCalledWith("explainer-manage",expect.anything());
   fireEvent.click(screen.getByRole("button",{name:"Retry anyway"}));
