@@ -50,6 +50,7 @@ function ExportForm({owner,format}:{owner:string;format:Exclude<Format,"characte
   const [prompt,setPrompt]=useState("");
   const [ideas,setIdeas]=useState<string[]>([]);
   const [music,setMusic]=useState(true);
+  const [pacing,setPacing]=useState("adaptive");
   const [seconds,setSeconds]=useState(60);
   const [host,setHost]=useState("auto");
   const [jobs,setJobs]=useState<Job[]>([]);
@@ -96,7 +97,7 @@ function ExportForm({owner,format}:{owner:string;format:Exclude<Format,"characte
         title=data.title;setTopic(title);
       }
       const chosen=host==="auto" ? format==="whiteboard"?"none":/money|financ|budget|interest|debt/i.test(topic)?"finance":"studio" :host;
-      const input={...(format==="whiteboard"?{drawing_hand:hand}:{}),voice,format,topic:title,prompt:prompt.trim(),music_config:{enabled:music},seconds,host:mode==="illustrated_host"?chosen:"none",
+      const input={...(pacing!=="adaptive"?{pacing}:{}),...(format==="whiteboard"?{drawing_hand:hand}:{}),voice,format,topic:title,prompt:prompt.trim(),music_config:{enabled:music},seconds,host:mode==="illustrated_host"?chosen:"none",
         presenter_mode:mode};
       const signature=JSON.stringify(input);
       const captionOptions=captions.enabled?{caption_config:{...captions}}:{};
@@ -124,6 +125,9 @@ function ExportForm({owner,format}:{owner:string;format:Exclude<Format,"characte
     {ideas.map((idea,i)=><button key={i} type="button" className="block w-full rounded-xl border p-3 text-left text-sm hover:border-primary" onClick={()=>{setPrompt(idea);setIdeas([]);}}>{idea}</button>)}
     <label className="flex items-center gap-2"><input type="checkbox" checked={music} onChange={e=>setMusic(e.target.checked)}/>Generate background music</label>
     <label className="block">Length<select className={field} value={seconds} onChange={e=>setSeconds(Number(e.target.value))}>{[30,60,180,300,600,900,1800].map(s=><option key={s} value={s}>{s<60?"30 seconds":s/60+" min"}</option>)}</select></label>
+    <label className="block">Visual pacing<select className={field} value={pacing} onChange={e=>setPacing(e.target.value)}>
+      {Object.entries({adaptive:"Automatic",very_fast:"Very fast",fast:"Fast",balanced:"Balanced",relaxed:"Relaxed",cinematic:"Cinematic"}).map(([id,name])=><option key={id} value={id}>{name}</option>)}
+    </select></label>
     <label>Presenter mode<select className={field} value={mode} onChange={e=>setMode(e.target.value)}>
       <option value="voice_only">Voice only</option>{format!=="whiteboard" && <option value="illustrated_host">Illustrated host</option>}</select></label>
     {mode==="illustrated_host" && format!=="whiteboard" && <details><summary>Host preference</summary><select aria-label="Host" className={field} value={host} onChange={e=>setHost(e.target.value)}><option value="auto">Recommend a host</option><option value="studio">Studio presenter</option><option value="finance">Finance storyteller</option><option value="none">No host</option></select></details>}

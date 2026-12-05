@@ -14,6 +14,7 @@ export const treatments = {
 } as const;
 export type WorkerFormat = keyof typeof treatments;
 export interface BeatDirection {
+  boundary?: "same_shot"|"camera_cut"|"new_scene"|"time_passage";
   purpose: string;
   subject: string;
   location: string;
@@ -41,7 +42,7 @@ const briefs: Record<WorkerFormat,string> = {
   silhouette: "Stage readable profiles against light. Distance between figures carries emotion; preserve negative space between limbs. Establish depth through overlaps and screen direction.",
   papercut: "Compose a tactile paper theatre. Stage distinct silhouettes with overlapping edges, a consistent light source and paper grain. Choose a held tableau, lateral slide, or stepped lift toward a detail.",
   whiteboard: "Arrange actual ink in reading order. Choose a horizontal process, vertical hierarchy, or radial explanation. Put the cause at the reveal origin and the consequence last.",
-  comic: "Compose two single panels per beat: setup and reply, held reaction, or clue revealed. Specify each panel separately in prompt/endPrompt. Maintain eyelines, hand ownership and screen direction across the gutter.",
+  comic: "Tell the story through posture and framing alone. Never draw any speech or thought balloon, even empty. Compose two single panels per beat: setup and reply, held reaction, or clue revealed. Specify each panel separately in prompt/endPrompt. Maintain eyelines, hand ownership and screen direction across the gutter.",
   motiongraphics: "Plan a single spatial relationship per scene. Place the subject at focus and its related object at destination in normalized image coordinates. Locate draws attention to a point; connect traces a relationship; isolate frames a detail.",
   kinetic: "Select a short exact phrase from the spoken line as typography with a text field quoting the exact spoken words. Use word_stack for a vertical stack, phrase_reveal for sequential words, contrast_words for a two-part contrast. Let the voice and negative space determine the pace. Preserve exact spelling and script; avoid reproducing the whole narration as a title.",
   maps: "For spatial stories return map with kind route and ordered points containing label,x,y. For chronology return map with kind timeline and ordered points containing label,x,y. Points must have normalized coordinates 0 to 1. Return map.points in order with grounded place labels, normalized coordinates, and route_trace or location_reveal. For chronology return map.points with dates, timeline_reveal. Use coordinates and dates only from the user brief or well-established knowledge; where facts cannot be grounded, choose a fictional place and make that clear in the narration. Preserve places and dates across chapters.",

@@ -6,6 +6,10 @@ import { drawCaption, defaultCaptions, type CaptionConfig } from "./captions";
 import { drawChart, drawOperations, type DataOperation, type DataBeat, type Chart } from "./drawChart";
 import { boardStrokes, drawBoard, drawComic, type StoryFormat } from "./sceneStyles";
 export interface FilmScene {
+  cameraRange?: {source:number;from:number;to:number;direction:BeatDirection};
+  boardRange?: {source:number;from:number;to:number};
+  edit?: {effect:string;seconds:number};
+  previousPlate?: {image:string;direction?:BeatDirection};
   drawingHand?: import("./drawingHand").HandTone;
   direction?: BeatDirection;
   line: string;
@@ -80,7 +84,9 @@ export async function renderFilm(scenes: FilmScene[], progress: (seconds: number
         beat && scene.srt ? dataCueSeconds(scene.srt,beat.cue_phrase) : undefined;
       const shadow = format === "silhouette" && image ? silhouettePlate(image) : undefined;
       const shadowEnd = shadow && last && last !== image ? silhouettePlate(last) : shadow;
-      return {image, shadow, shadowEnd, audio, last, cueSeconds, strokes: format === "whiteboard" && image ? revealOrder(boardStrokes(image),scene.direction) : []};
+      const prior = scene.previousPlate?.image ? await loadImage(scene.previousPlate.image) : null;
+      const priorPlate = format==="silhouette" && prior ? silhouettePlate(prior) : prior;
+      return {priorPlate,image, shadow, shadowEnd, audio, last, cueSeconds, strokes: format === "whiteboard" && image ? revealOrder(boardStrokes(image),scene.boardRange ? undefined : scene.direction) : []};
     }));
     signal.throwIfAborted();
     const total = assets.reduce((sum, asset) => sum + asset.audio.duration, 0);
@@ -145,8 +151,15 @@ export async function renderFilm(scenes: FilmScene[], progress: (seconds: number
       if(format==="kinetic") { drawKinetic(pen, image, scenes[i].typography?.text ?? scenes[i].line, p, scenes[i].direction?.treatment); return; }
       if(format==="maps" && scenes[i].map) { drawMap(pen,image,scenes[i].map!,p); return; }
       if (!image) return;
-      if(format === "whiteboard"){ drawBoard(pen, image, assets[i].strokes, p, scenes[i].drawingHand); return; }
+      if(format === "whiteboard"){ const range=scenes[i].boardRange;
+        const inkProgress=range ? .85*(range.from+(range.to-range.from)*(range.to===1?Math.min(1,p/.85):p)) : p;
+        drawBoard(pen, image, assets[i].strokes, inkProgress, scenes[i].drawingHand); return; }
       if(format === "comic"){ drawComic(pen,image,assets[i].last ?? image,p,scenes[i].line,scenes[i].direction?.treatment); return; }
+      const camera=scenes[i].cameraRange;
+      if(camera){
+        paintDirected(pen,assets[i].shadow ?? image,camera.direction,camera.from+p*(camera.to-camera.from));
+        return;
+      }
       const direction=scenes[i].direction;
       if(direction){
         paintDirected(pen,assets[i].shadow ?? image,direction,p);
@@ -171,8 +184,22 @@ export async function renderFilm(scenes: FilmScene[], progress: (seconds: number
     }
     function draw(t:number){
       paintScene(t);
+      let i=starts.length-1;while(i>0 && starts[i]>t)i--;
+      const prior=assets[i].priorPlate, edit=scenes[i].edit;
+      const span=Math.min(edit?.seconds ?? 0,assets[i].audio.duration/3);
+      const elapsed=t-starts[i];
+      if(prior && span>0 && elapsed<span){
+        const t=elapsed/span, ease=t*t*(3-2*t);
+        pen.save();
+        if(edit?.effect==="paper_wipe"){
+          pen.beginPath();pen.rect(ease*canvas.width,0,(1-ease)*canvas.width,canvas.height);pen.clip();
+        }else pen.globalAlpha=1-ease;
+        const dir=scenes[i].previousPlate?.direction;
+        if(dir)paintDirected(pen,prior,dir,1);
+        else pen.drawImage(prior,0,0,canvas.width,canvas.height);
+        pen.restore();
+      }
       if(captionConfig?.enabled && captionConfig.burnIn){
-        let i=starts.length-1;while(i>0 && starts[i]>t)i--;
         if(scenes[i].line)drawCaption(pen,scenes[i].line,(t-starts[i])/assets[i].audio.duration,captionConfig);
       }
     }
