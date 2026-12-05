@@ -3,6 +3,15 @@ import { MemoryRouter } from "react-router-dom";
 import { afterEach, expect, it, vi } from "vitest";
 import FormatStudio from "./FormatStudio";
 
+function chooseVideoType(name: string) {
+  fireEvent.keyDown(screen.getByRole("combobox", { name: "Video type" }), { key: "ArrowDown" });
+  fireEvent.click(screen.getByRole("option", { name: new RegExp(name) }));
+}
+
+// Radix scrolls the selected option into view when the dropdown opens.
+HTMLElement.prototype.scrollIntoView ??= () => {};
+
+
 const db = vi.hoisted(() => ({
   invoke:vi.fn(), insert: vi.fn(), range: vi.fn(), eq: vi.fn().mockReturnThis(),
   select: vi.fn().mockReturnThis(), order: vi.fn().mockReturnThis(),
@@ -24,7 +33,7 @@ it.each([
   db.invoke.mockResolvedValue({data:{voices:[]}});
   db.insert.mockResolvedValue({ error: null });
   render(<MemoryRouter><FormatStudio /></MemoryRouter>);
-  fireEvent.click(screen.getByRole("button", { name: new RegExp(label) }));
+  chooseVideoType(label);
   fireEvent.change(screen.getByLabelText("Title"), { target: { value: "  " + topic + "  " } });
   fireEvent.change(screen.getByLabelText("Prompt"),{target:{value:"Explain with concrete examples"}});
   fireEvent.click(screen.getByRole("button", { name: "Generate video" }));

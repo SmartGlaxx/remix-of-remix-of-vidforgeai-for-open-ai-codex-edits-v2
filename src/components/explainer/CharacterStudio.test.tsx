@@ -2,6 +2,15 @@ import {render,screen,fireEvent,cleanup} from "@testing-library/react";
 import {MemoryRouter} from "react-router-dom";
 import {afterEach,expect,it,vi} from "vitest";
 import FormatStudio from "./FormatStudio";
+
+function chooseVideoType(name: string) {
+  fireEvent.keyDown(screen.getByRole("combobox", { name: "Video type" }), { key: "ArrowDown" });
+  fireEvent.click(screen.getByRole("option", { name: new RegExp(name) }));
+}
+
+// Radix scrolls the selected option into view when the dropdown opens.
+HTMLElement.prototype.scrollIntoView ??= () => {};
+
 vi.mock("@/contexts/AuthContext",()=>({useAuth:()=>({user:{id:"viewer"}})}));
 const insert=vi.hoisted(()=>vi.fn(async()=>({error:null})));
 vi.mock("@/integrations/supabase/client",()=>({supabase:{from:()=>({
@@ -10,7 +19,7 @@ vi.mock("@/integrations/supabase/client",()=>({supabase:{from:()=>({
 afterEach(cleanup);
 it("queues the chosen type, topic and runtime without collecting artwork or opening an editor",async()=>{
   render(<MemoryRouter><FormatStudio/></MemoryRouter>);
-  fireEvent.click(screen.getByRole("button",{name:/Whiteboard \/ Hand Reveal/}));
+  chooseVideoType("Whiteboard / Hand Reveal");
   fireEvent.change(screen.getByLabelText("Title"),{target:{value:"What is inflation?"}});
   fireEvent.change(screen.getByLabelText("Prompt"),{target:{value:"Explain with concrete examples"}});
   fireEvent.change(screen.getByLabelText("Length"),{target:{value:"180"}});
@@ -20,7 +29,7 @@ it("queues the chosen type, topic and runtime without collecting artwork or open
 
 it.each([["Silhouette Animation","silhouette"],["Paper Cutout","papercut"],["Motion Graphics","motiongraphics"],["Data Animation","data"]])("queues a 30 second %s export", async (name,format)=>{
   render(<MemoryRouter><FormatStudio/></MemoryRouter>);
-  fireEvent.click(screen.getByRole("button",{name:new RegExp(name)}));
+  chooseVideoType(name);
   fireEvent.change(screen.getByLabelText("Title"),{target:{value:"Sales growth"}});
   fireEvent.change(screen.getByLabelText("Prompt"),{target:{value:"Explain with concrete examples"}});
   fireEvent.change(screen.getByLabelText("Length"),{target:{value:"30"}});
