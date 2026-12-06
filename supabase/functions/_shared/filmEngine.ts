@@ -8,6 +8,7 @@ export interface FilmServices {
   shot(id:string,values:Partial<Shot>):Promise<void>;
   animate(shot:Shot):Promise<{id:string;state:string;video_path?:string;error?:string}>;
   frame(shot:Shot,previous:Shot):Promise<{path?:string;job_id?:string;error?:string}>;
+  lastFrame?(shot: Shot): Promise<{path?: string; sha256?: string; job_id?: string; error?: string}>;
   stitch(a:Assembly,inputs:{url:string;shot_index:number}[],narration?:string):Promise<{job_id?:string;state:string;output_url?:string;error?:string}>;
   save(url:string,key:string):Promise<string>;
   video(path:string):Promise<string>;
@@ -27,6 +28,18 @@ export async function advanceFilm(s:FilmServices) {
     }
   }
   ({film,shots}=await s.load());
+  if (film.preparation?.camera_mode) {
+    const completed = shots.find(shot => shot.state === "ready" && shot.video_path && shot.direction?.chain && !shot.direction.chain.last_frame);
+    if (completed?.direction?.chain) {
+      if (!s.lastFrame) throw new Error("The final-frame extractor is unavailable.");
+      const result = await s.lastFrame(completed);
+      const chain = { ...completed.direction.chain, extraction_job_id: result.job_id };
+      if (result.path && result.sha256) chain.last_frame = { path: result.path, sha256: result.sha256 };
+      await s.shot(completed.id, { direction: { ...completed.direction, chain } });
+      if (result.error) await s.film({ state: "attention", error: `Shot ${completed.index + 1}: ${result.error}` });
+      return;
+    }
+  }
   for(const candidate of readyShots(shots,film.preparation?.image_policy==="paired"?6:2)) {
     if(!generating((await s.load()).film))return;
     let shot=shots.find(x=>x.index===candidate.index);
@@ -35,7 +48,16 @@ export async function advanceFilm(s:FilmServices) {
     const previousIndex=shot.index-1;
     const previous=shots.find(x=>x.index===previousIndex);
     if (shot.direction) assertPreparedShot(shot);
-    if(requiresExtraction(shot)) {
+    if (shot.direction?.chain) {
+      const chain = shot.direction.chain;
+      const incoming = previous?.direction?.chain?.last_frame;
+      if (!chain.boards || (requiresExtraction(shot) && !incoming)) continue;
+      const first_frame = incoming ? { ...incoming, predecessor_id: previous!.id } :
+        { path: shot.board_start_path!, sha256: chain.boards.start_sha256 };
+      const direction = { ...shot.direction, chain: { ...chain, first_frame } };
+      await s.shot(shot.id, { direction, ...(incoming ? { frame_path: incoming.path } : {}) });
+      shot = { ...shot, direction, ...(incoming ? { frame_path: incoming.path } : {}) };
+    } else if(requiresExtraction(shot)) {
       if(!previous?.video_path)continue;
       const frame=await s.frame(shot,previous);
       await s.shot(shot.id,{frame_path:frame.path,frame_job_id:frame.job_id,error:frame.error});

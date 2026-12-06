@@ -12,6 +12,16 @@ import { requirePng } from "./pngSignature.ts";
 // pngjs exposes sync at runtime, but its Deno-inferred class type omits it.
 const pngDecoder = PNG as unknown as { sync: { read(bytes: Uint8Array): { width: number; height: number; data: Uint8Array } } };
 
+export async function storyboardDigest(path: string) {
+  const { data, error } = await admin.storage.from("character-inputs").download(path);
+  if (error || !data) throw new Error("A prepared storyboard image is missing.");
+  const bytes = new Uint8Array(await data.arrayBuffer());
+  requirePng(bytes);
+  const raster = pngDecoder.sync.read(Buffer.from(bytes));
+  const digest = await crypto.subtle.digest("SHA-256", new Uint8Array(raster.data));
+  return `${raster.width}x${raster.height}:` + Array.from(new Uint8Array(digest), value => value.toString(16).padStart(2, "0")).join("");
+}
+
 export async function drawFrame(owner:string, source:string, target:string, prompt:string, region?: EditRegion | null) {
   if (!ownsImage(owner,source) || !ownsImage(owner,target)) throw new Error("Invalid storyboard image");
   const bucket=admin.storage.from("character-inputs");

@@ -1,17 +1,31 @@
 import type { Shot } from "./filmEngine.ts";
 import { assertPreparedShot, requiresExtraction } from "./automaticDirection.ts";
 
-// Prepared storyboard shots are eligible for parallel rendering; legacy continuation uses extracted output.
+// Chained shots use the decoded predecessor ending; older paired shots can render independently.
 export function filmAnimationRequest(shot: Shot, owner: string, audioMode: string, previous?: Shot) {
   if (shot.direction) assertPreparedShot(shot);
   if (requiresExtraction(shot) && !shot.frame_path) throw new Error("Waiting for the preceding final frame");
+  const chain = shot.direction?.chain;
   const image = requiresExtraction(shot) ? shot.frame_path : shot.board_start_path ?? shot.image_path;
+  if (chain && (!chain.first_frame || chain.first_frame.path !== image || shot.board_end_path === image ||
+    (requiresExtraction(shot) && (!previous?.direction?.chain?.last_frame ||
+      chain.first_frame.predecessor_id !== previous.id ||
+      chain.first_frame.sha256 !== previous.direction.chain.last_frame.sha256 ||
+      image !== previous.direction.chain.last_frame.path)))) {
+    throw new Error("The selected opening does not match its saved chain boundary.");
+  }
+  const choreography = chain ? [
+    `Start camera: ${shot.direction!.camera.slice(0, 240)}. End camera: ${chain.camera_end.slice(0, 240)}.`,
+    chain.camera_mode === "static" ? "Lock the camera." : "Carry out the directed subject or camera move smoothly.",
+    "Keep the reference room, lighting, wardrobe and cast. Preserve all props and holders except during the directed action.",
+    `Action: ${shot.action}. Changes: ${JSON.stringify(chain.changes).slice(0, 500)}.`,
+  ].join(" ") + "\n" : "";
   const continuity = shot.transition === "continue"
-    ? "Continue the movement from this exact frame. Previous action: " + (previous?.action ?? "") + ". Preserve pose, props, direction and camera."
+    ? chain ? "Start at the exact previous ending. Perform the new beat from that pose and prop placement." : "Continue the movement from this exact frame. Previous action: " + (previous?.action ?? "") + ". Preserve pose, props, direction and camera."
     : "Start at the composed opening frame.";
   return {
     action: "submit", model:"ltx", request_id: shot.request_id, owner_id: owner,
-    image_path: image, ...(shot.board_end_path ? { end_image_path: shot.board_end_path } : {}), duration: shot.duration,
-    prompt: `${continuity}\n${shot.direction?.motion_prompt ?? `${shot.visual}\nPhysical action: ${shot.action}`}\nNo on-screen lettering, floating figures or numerical graphics. One continuous take. No dissolve, frozen-picture crossfade, midpoint cut or camera morph.\n${audioMode === "native" ? `Native scene sound; dialogue, if appropriate: ${shot.line}` : "Environmental sound only. No speech, no dialogue, no music; narration will be added separately."}`.slice(0, 4000),
+    image_path: image, ...(chain ? {require_end_frame:true} : {}), ...(shot.board_end_path ? { end_image_path: shot.board_end_path } : {}), duration: shot.duration,
+    prompt: `${continuity}\n${choreography}${(chain ? shot.direction?.motion_prompt.slice(0,1600) : shot.direction?.motion_prompt) ?? `${shot.visual}\nPhysical action: ${shot.action}`}\nNo on-screen lettering, floating figures or numerical graphics. One continuous take. No dissolve, frozen-picture crossfade, midpoint cut or camera morph.\n${audioMode === "native" ? `Native scene sound; dialogue, if appropriate: ${shot.line}` : "Environmental sound only. No speech, no dialogue, no music; narration will be added separately."}`.slice(0, 4000),
   };
 }

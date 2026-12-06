@@ -1,5 +1,7 @@
 /// <reference types="jsr:@supabase/functions-js/edge-runtime.d.ts" />
 import { createClient } from "npm:@supabase/supabase-js@2";
+import { requirePng } from "./pngSignature.ts";
+import { imageError } from "./prunaContract.ts";
 import { STITCH_ENDPOINT, stitchEnvelope } from "./stitchContract.ts";
 import type { Film, Shot, FilmServices } from "./filmEngine.ts";
 import type { Assembly } from "./filmWorkflow.ts";
@@ -66,6 +68,45 @@ export function filmServices(id:string,owner:string):FilmServices {
       const bytes=await r.arrayBuffer();if(bytes.byteLength>10*1024*1024)throw new Error("Frame too large");
       const {error}=await admin.storage.from("character-inputs").upload(target,bytes,{contentType:"image/jpeg",upsert:true});if(error)throw error;
       return {path:target,job_id:shot.frame_job_id};
+    },
+    async lastFrame(shot) {
+      const endpoint = Deno.env.get("RUNPOD_GATEWAY_ENDPOINT_ID") || STITCH_ENDPOINT;
+      const target = `${owner}/film-${id}-chain-${shot.request_id}.png`;
+      const bucket = admin.storage.from("character-inputs");
+      const existing = await bucket.download(target);
+      let bytes: ArrayBuffer;
+      if (existing.data) {
+        bytes = await existing.data.arrayBuffer();
+      } else {
+        const job = shot.direction?.chain?.extraction_job_id;
+        if (!job) {
+          const result = await rpcVideo(endpoint, "run", {input:{route:"capscify/extract-frame",params:{
+            video_url:await this.video(shot.video_path!), output_format:"png",
+          }}});
+          return result.id ? { job_id:result.id } : { error:"Frame extraction was not accepted. Retry uses the saved clip." };
+        }
+        const result = await rpcVideo(endpoint, `status/${encodeURIComponent(job)}`);
+        if (!["COMPLETED","FAILED","CANCELLED","TIMED_OUT"].includes(result.status)) return { job_id:job };
+        const output = result.output?.output ?? result.output;
+        if (result.status !== "COMPLETED" || !output?.last_frame_url)
+          return { error:"Could not extract the actual final frame. Retry uses the saved clip." };
+        const url = new URL(output.last_frame_url);
+        if (url.protocol !== "https:" || !isOutputHost(url.hostname))
+          return {error:"The frame extractor returned an unexpected storage host."};
+        const response = await fetch(url, { signal: AbortSignal.timeout(30000) });
+        if (!response.ok) throw new Error("Could not download the extracted final frame.");
+        bytes = await response.arrayBuffer();
+        try { requirePng(new Uint8Array(bytes)); }
+        catch { return {error:"The stitch gateway needs lossless PNG frame extraction. Deploy the updated gateway, then retry."}; }
+        const invalid = imageError("image/png", bytes.byteLength);
+        if (invalid) return {error:invalid};
+        const { error } = await bucket.upload(target, bytes, {contentType:"image/png"});
+        if (error) throw error;
+      }
+      requirePng(new Uint8Array(bytes));
+      const hash = await crypto.subtle.digest("SHA-256", bytes);
+      const sha256 = Array.from(new Uint8Array(hash), byte => byte.toString(16).padStart(2, "0")).join("");
+      return {path:target,sha256};
     },
     async stitch(a:Assembly,inputs,narration){
       if(!a.job_id){

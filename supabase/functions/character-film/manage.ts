@@ -86,9 +86,11 @@ export async function deleteFilm(film: Film, shots: Shot[], token: string) {
     film.preparation?.located_ending?.target,
     ...shots.flatMap(shot => [shot.board_start_path, shot.board_end_path]),
   ].filter(path => path !== film.image_path && boardPrefixes.some(prefix => path?.startsWith(prefix)));
-  await removeFiles("film-media", finalPaths);
+  const ownedNarration = (film.narration ?? []).map(track => track.path).filter(path => path.startsWith(`${owner}/narration-${id}-`));
+  await removeFiles("film-media", [...finalPaths, ...ownedNarration]);
   await removeFiles("character-inputs", [
     ...boardPaths,
+    ...shots.map(shot => shot.direction?.chain && `${prefix}chain-${shot.request_id}.png`),
     ...shots.map(shot => `${prefix}frame-${shot.index}.jpg`),
   ]);
   // Only remove outputs for attempts linked to this film. Uploaded reference

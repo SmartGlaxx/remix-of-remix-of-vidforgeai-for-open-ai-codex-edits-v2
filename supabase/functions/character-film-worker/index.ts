@@ -26,8 +26,9 @@ Deno.serve(async request=>{
     finally {await admin.from("character_films").update({lease_token:null,lease_until:null}).eq("id",id).eq("lease_token",token);}
     const {film,shots}=await loadFilm(id);
     const inFlight=shots.some(s=>["submitting","checking","queued","generating","saving"].includes(s.state));
-    if(film.state==="preparing"||film.state==="assembling"&&!film.chapters.some(c=>c.state==="queued")||film.state==="running"&&(inFlight||shots.some(s=>s.state==="pending"&&!s.frame_job_id))) {
-      if(cooldown || inFlight && film.state==="running") await new Promise(resolve=>setTimeout(resolve,Math.max(4000,cooldown)));
+    const extracting = film.preparation?.camera_mode && shots.some(s => s.state === "ready" && s.direction?.chain && !s.direction.chain.last_frame);
+    if(film.state==="preparing"||film.state==="assembling"&&!film.chapters.some(c=>c.state==="queued")||film.state==="running"&&(extracting||inFlight||shots.some(s=>s.state==="pending"&&!s.frame_job_id))) {
+      if(cooldown || (inFlight || extracting) && film.state==="running") await new Promise(resolve=>setTimeout(resolve,Math.max(4000,cooldown)));
       kick(id);
     }
   }
