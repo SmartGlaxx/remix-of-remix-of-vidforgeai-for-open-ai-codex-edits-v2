@@ -24,7 +24,7 @@ export function readyShots(shots: Shot[], limit = FILM_VIDEO_CONCURRENCY, parall
   const active = shots.filter(shot => ["submitting","checking","queued","generating","saving"].includes(shot.state)).length;
   const byIndex = new Map(shots.map(shot => [shot.index, shot]));
   const ready = shots.filter(shot => {
-    if (shot.state !== "pending" || (shot.direction && !hasPreparedFrames(shot))) return false;
+    if (shot.state !== "pending" || shot.direction?.still_motion || (shot.direction && !hasPreparedFrames(shot))) return false;
     const previous = byIndex.get(shot.index - 1);
     if (parallel && shot.transition === "continue" && shot.direction?.continuity === "shared") return sharesBoundary(shot, previous);
     if (!requiresExtraction(shot)) return true;

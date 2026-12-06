@@ -109,29 +109,33 @@ export function filmServices(id:string,owner:string):FilmServices {
       return {path:target,sha256};
     },
     async stitch(a:Assembly,inputs,narration){
+      const context = a.key === "final" ? null : await loadFilm(id);
+      const talking = context?.film.preparation?.style === "talking";
+      const endpoint = talking ? Deno.env.get("HALLO2_ENDPOINT_ID") || "sbzo98l4kq8x5x" : STITCH_ENDPOINT;
       if(!a.job_id){
         try {
-          const context = narration ? await loadFilm(id) : null;
           const narrated = !!context?.film.preparation?.narrated;
-          const clips = narrated ? inputs.map((input, i) => {
+          const clips = narrated && !talking ? inputs.map((input, i) => {
             const shot = context!.shots.find(s => s.index === a.indices[i]);
             if (!shot) throw new Error("Chapter shot is missing.");
-            return { ...input, ...narrationCue(shot.line) };
+            return { ...input, ...narrationCue(shot.line), ...(shot.direction?.still_motion ? {still_motion:shot.direction.still_motion} : {}) };
           }) : inputs;
           const envelope=stitchEnvelope({video_clips:clips,voiceover_url:narration,...(narrated ? { narrated_cuts:true } : {})});
           // Narration replaces scene speech, instead of merely ducking a second voice.
           if(narration)envelope.input.params.preserve_clip_audio=false;
-          const result=await rpcVideo(STITCH_ENDPOINT,"run",{...envelope,webhook:`${backend}/functions/v1/character-film?callback=${id}`});
+          const payload = talking ? { input:{image_url:await signed("character-inputs",context!.film.image_path!),audio_url:narration,pose_weight:0.35} } : envelope;
+          const result=await rpcVideo(endpoint,"run",{...payload,webhook:`${backend}/functions/v1/character-film?callback=${id}`});
           if(!result.id)return {state:"checking",error:"Stitch submission has no job ID; reconcile before retrying."};
           return {job_id:result.id,state:"queued"};
         }catch{return {state:"checking",error:"Assembly submission uncertain. Saved clips retained; no automatic resubmission."};}
       }
-      const result=await rpcVideo(STITCH_ENDPOINT,`status/${encodeURIComponent(a.job_id)}`);
+      const result=await rpcVideo(endpoint,`status/${encodeURIComponent(a.job_id)}`);
       if(["FAILED","CANCELLED","TIMED_OUT"].includes(result.status))return {state:"failed",error:"Stitch failed. Retry assembly from saved clips."};
       if(result.status!=="COMPLETED")return {job_id:a.job_id,state:"queued"};
       const out=result.output?.output??result.output;
       const video=out?.final_video_url??out?.video_url??out?.url;
-      return video?{job_id:a.job_id,state:"saving",output_url:video}:{state:"failed",error:"Stitch completed without a video; saved clips retained."};
+      const error = typeof out?.error === "string" ? out.error.slice(0,350) : "The renderer returned no video.";
+      return video ? {job_id:a.job_id,state:"saving",output_url:video} : {state:"failed",error};
     },
     async save(source,key){
       const u=new URL(source);if(u.protocol!=="https:"||!isOutputHost(u.hostname))throw new Error("Unexpected assembly output host");
@@ -142,6 +146,7 @@ export function filmServices(id:string,owner:string):FilmServices {
       const upload=await fetch(`${backend}/storage/v1/object/film-media/${path}`,{method:"POST",headers:{Authorization:`Bearer ${serviceKey}`,apikey:serviceKey,"Content-Type":"video/mp4","x-upsert":"false"},body:r.body,duplex:"half",signal:AbortSignal.timeout(90000)} as RequestInit);
       const result=await upload.text();if(!upload.ok&&!result.includes("Duplicate"))throw new Error("Saving final film failed; retained source can be retried.");return path;
     },
+    async image(path){if(!path.startsWith(`${owner}/`))throw new Error("Foreign image");return signed("character-inputs",path);},
     async video(path){if(!path.startsWith(`${owner}/`))throw new Error("Foreign clip");return path.includes(`film-${id}-`)?signed("film-media",path):admin.storage.from("videos").getPublicUrl(path).data.publicUrl;},
     async audio(path){if(!path.startsWith(`${owner}/narration-`))throw new Error("Foreign narration");return signed("film-media",path);},
   };

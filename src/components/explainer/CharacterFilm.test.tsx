@@ -132,6 +132,7 @@ it.each(["image/jpeg", "image/png", "image/webp"])("stores a %s film upload as P
 });
 
 it("lets a blocked simple-screen draft prepare a new scene-cut draft without authorizing video", async () => {
+  window.history.replaceState(null, "", "/?film=film-1");
   invoke.mockResolvedValue({ data: { ...view, film: { ...view.film, state: "attention", error: "Continuity needs attention", preparation: { phase: "review" } } }, error: null });
   render(<CharacterFilm simple />);
   const prepare = await screen.findByRole("button", { name: "Prepare storyboard" });
@@ -142,6 +143,7 @@ it("lets a blocked simple-screen draft prepare a new scene-cut draft without aut
 });
 
 it.each(["script", "topic"])("reuses a ready %s draft when preparation is clicked again instead of buying a new image batch", async source => {
+  window.history.replaceState(null, "", "/?film=film-1");
   invoke.mockResolvedValue({ data: { ...view, film: { ...view.film, preparation: { phase: "ready", authorized: false, topic: "How interest grows" } } }, error: null });
   render(<CharacterFilm simple />);
   const prepare = await screen.findByRole("button", { name: "Prepare storyboard" });
@@ -157,7 +159,6 @@ it.each(["script", "topic"])("reuses a ready %s draft when preparation is clicke
 it("sends the character prompt into film preparation alongside the topic", async () => {
   render(<CharacterFilm simple />);
   const create = await screen.findByRole("button", { name: "Prepare storyboard" });
-  await waitFor(() => expect(create).toBeEnabled());
   fireEvent.change(screen.getByPlaceholderText("What should the video explain?"), { target: { value: "How compound interest works" } });
   fireEvent.change(screen.getByPlaceholderText(/Describe the story, visual style/), { target: { value: "A host points to each year's growing balance." } });
   fireEvent.click(create);
@@ -165,13 +166,14 @@ it("sends the character prompt into film preparation alongside the topic", async
 });
 
 it("replaces a reference from the simple screen and requires new preparation", async () => {
+  window.history.replaceState(null, "", "/?film=film-1");
   invoke.mockResolvedValue({ data: { ...view, film: { ...view.film, preparation: { phase: "ready", authorized: false } } }, error: null });
   upload.mockResolvedValue({ error: null });
   render(<CharacterFilm simple />);
   const generate = await screen.findByRole("button", { name: /Generate video/ });
   await waitFor(() => expect(generate).toBeEnabled());
-  expect(screen.getByRole("button", { name: "Replace reference" })).toBeEnabled();
-  fireEvent.change(screen.getByLabelText("Reference picture"), { target: { files: [new File(["cast"], "cast.png", { type: "image/png" })] } });
+  expect(screen.getByRole("button", { name: "Import image" })).toBeEnabled();
+  fireEvent.change(screen.getByLabelText("Import an image"), { target: { files: [new File(["cast"], "cast.png", { type: "image/png" })] } });
   await waitFor(() => expect(upload).toHaveBeenCalledOnce());
   await waitFor(() => expect(generate).toBeDisabled());
   fireEvent.click(screen.getByRole("button", { name: "Prepare storyboard" }));
@@ -180,6 +182,7 @@ it("replaces a reference from the simple screen and requires new preparation", a
 });
 
 it("shows the prepared frame pair and requires a new storyboard after the camera mode changes", async () => {
+  window.history.replaceState(null, "", "/?film=film-1");
   invoke.mockResolvedValue({ data: {
     ...view,
     film:{ ...view.film, preparation:{phase:"ready",camera_mode:"automatic",authorized:false} },
@@ -195,4 +198,37 @@ it("shows the prepared frame pair and requires a new storyboard after the camera
   await waitFor(() => expect(invoke).toHaveBeenCalledWith("character-film",{
     body:expect.objectContaining({action:"create", camera_mode:"moving",prepare_only:true}),
   }));
+});
+
+it("submits a script as Mixed without a host or uploaded image", async () => {
+  render(<CharacterFilm simple />);
+  fireEvent.change(screen.getByLabelText("Video style"),{target:{value:"mixed"}});
+  expect(screen.getByLabelText("Animation per minute")).toHaveValue("20");
+  fireEvent.change(screen.getByLabelText("Animation per minute"),{target:{value:"25"}});
+  fireEvent.change(screen.getByLabelText("Script"),{target:{value:"Two roommates negotiate with their very lazy cat."}});
+  fireEvent.click(screen.getByRole("button",{name:"Prepare storyboard"}));
+  await waitFor(()=>expect(invoke).toHaveBeenCalledWith("character-film",{body:expect.objectContaining({
+    action:"create",image_path:"",style:"mixed",animation_density:25,
+    script:"Two roommates negotiate with their very lazy cat.",
+  })}));
+  expect(upload).not.toHaveBeenCalled();
+});
+
+it("uses a generated presenter asset in a Talking Person draft", async () => {
+  const asset={path:"owner/presenter.png",url:"https://private.test/presenter.png"};
+  invoke.mockImplementation(async (_name,{body})=>({
+    data:body.action==="generate_image" ? {asset} : view,error:null,
+  }));
+  render(<CharacterFilm simple />);
+  fireEvent.change(screen.getByLabelText("Video style"),{target:{value:"talking"}});
+  fireEvent.change(screen.getByLabelText("Image prompt"),{target:{value:"A presenter at a microphone"}});
+  fireEvent.click(screen.getByRole("button",{name:"Generate image with OpenAI"}));
+  await screen.findByRole("heading",{name:"Film image assets"});
+  expect(screen.getByAltText("Selected film image")).toHaveAttribute("src",asset.url);
+  expect(invoke).toHaveBeenCalledWith("character-film",{body:expect.objectContaining({action:"generate_image",talking:true})});
+  fireEvent.change(screen.getByLabelText("Script"),{target:{value:"Here is today's report."}});
+  fireEvent.click(screen.getByRole("button",{name:"Prepare storyboard"}));
+  await waitFor(()=>expect(invoke).toHaveBeenCalledWith("character-film",{body:expect.objectContaining({
+    action:"create",style:"talking",image_path:asset.path,asset_paths:[asset.path],
+  })}));
 });

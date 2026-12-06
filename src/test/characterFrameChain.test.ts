@@ -1,4 +1,5 @@
 import { expect, it, vi } from "vitest";
+import { mixedChapter } from "../../supabase/functions/_shared/characterCreative";
 import { frameChainBudget, frameChainChapter, type FrameState } from "../../supabase/functions/_shared/characterFrameChain";
 import type { DirectedEvent, SceneRecord } from "../../supabase/functions/_shared/automaticDirection";
 import { advanceFilm, type Film, type FilmServices, type Shot } from "../../supabase/functions/_shared/filmEngine";
@@ -207,4 +208,43 @@ it("fills five slots around frame extraction, then stitches once with the saved 
   expect(stitch).toHaveBeenCalledTimes(1);
   expect(stitch).toHaveBeenCalledWith(expect.objectContaining({key:"chapter-0"}),shots.map(s=>({url:`https://saved.test/${s.video_path}`,shot_index:s.index})),"narration.wav");
   expect(film.final_video_path).toBe("film.mp4");
+});
+
+it("chooses priority animation within the Mixed budget and leaves the remaining beats illustrated", () => {
+  const shots = Array.from({length:15}, (_, index) => {
+    const shot = event();
+    shot.direction.animation_priority = index >= 10 ? 3 : 0;
+    return shot;
+  });
+  const result = mixedChapter({scenes:[],shots},60,20);
+  expect(result.shots.filter(shot=>!shot.direction.still_motion)).toEqual(
+    expect.arrayContaining(shots.slice(10).map(shot=>expect.objectContaining({line:shot.line,
+      direction:expect.objectContaining({animation_priority:3})}))),
+  );
+  expect(result.shots.filter(shot=>!shot.direction.still_motion).reduce((total,shot)=>total+shot.duration,0)).toBe(20);
+  expect(result.shots.slice(0,10).every(shot=>shot.transition==="cut" && shot.direction.still_motion==="push")).toBe(true);
+});
+
+it("creates a private opening for a script-only Talking Person film before preparing narration", async () => {
+  const film = {
+    id:"draft",owner_id:"owner",state:"preparing",seconds:30,script:"Here is the daily update.",
+    image_path:"owner/awaiting-illustration.png",narration:[],chapters:[{key:"chapter-0",indices:[0,1],state:"pending"}],
+    preparation:{style:"talking",auto_reference:true,narrated:true,phase:"scene",chapter:0,authorized:false,
+      budget:{max_video_clips:0,max_image_calls:1,max_check_calls:0,image_calls:0,check_calls:0}},
+  } as Film;
+  const generateReference = vi.fn(async()=>{});
+  const narrate = vi.fn(async()=>30);
+  const observe = vi.fn();
+  const draw = vi.fn();
+  const services = {
+    load:async()=>({film,shots:[]}), film:async(values:object)=>{Object.assign(film,values);},
+    exists:async()=>false,generateReference,narrate,observe,draw,
+  } as unknown as PreparationServices;
+  for(let tick=0;tick<6;tick++) await prepareFilm(services);
+  expect(generateReference).toHaveBeenCalledExactlyOnceWith("owner/film-draft-reference.png",expect.stringContaining("mouth fully visible"));
+  expect(narrate).toHaveBeenCalledExactlyOnceWith(film.script,"owner/narration-draft-0.wav",false);
+  expect(observe).not.toHaveBeenCalled();
+  expect(draw).not.toHaveBeenCalled();
+  expect(film.state).toBe("draft");
+  expect(film.image_path).toBe("owner/film-draft-reference.png");
 });

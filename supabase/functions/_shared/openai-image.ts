@@ -1,3 +1,4 @@
+import { requirePng } from "./pngSignature.ts";
 import { createClient } from "npm:@supabase/supabase-js@2";
 
 // OpenAI account image models; preserve low explainer / medium storyboard quality. Never use "high".
@@ -11,7 +12,7 @@ export function openaiSize(aspectRatio: string) {
 
 export type GenResult = { ok: true; url: string } | { ok: false; status: number; error: string };
 
-export async function generateAndStore(prompt: string, aspectRatio: string, bucket: string, prefix: string, quality: "low" | "medium" = IMAGE_QUALITY, reference?: Blob): Promise<GenResult> {
+export async function generateAndStore(prompt: string, aspectRatio: string, bucket: string, prefix: string, quality: "low" | "medium" = IMAGE_QUALITY, reference?: Blob, privatePath?: string): Promise<GenResult> {
   const key = Deno.env.get("OPENAI_API_KEY");
   if (!key) return { ok: false, status: 500, error: "Image generation is not configured" };
 
@@ -29,7 +30,7 @@ export async function generateAndStore(prompt: string, aspectRatio: string, buck
       payload = form;
     } else {
       headers.set("Content-Type", "application/json");
-      payload = JSON.stringify({ ...fields, n: 1 });
+      payload = JSON.stringify({ ...fields, n: 1, ...(privatePath ? {output_format:"png"} : {}) });
     }
     res = await fetch("https://api.openai.com/v1/images/" + (reference ? "edits" : "generations"), {
       method: "POST", headers, body: payload,
@@ -41,7 +42,7 @@ export async function generateAndStore(prompt: string, aspectRatio: string, buck
       const next = IMAGE_MODELS[IMAGE_MODELS.indexOf(model) + 1];
       if (next) { model = next; continue; }
     }
-    if (res.status !== 429 && res.status < 500) break;
+    if (privatePath || (res.status !== 429 && res.status < 500)) break;
     if (attempt === 3) break;
     const ra = Number(res.headers.get("retry-after")) || 0;
     await new Promise((r) => setTimeout(r, Math.max(ra * 1000, 1500 * 2 ** attempt) + Math.random() * 500));
@@ -59,8 +60,14 @@ export async function generateAndStore(prompt: string, aspectRatio: string, buck
   else return { ok: false, status: 502, error: "No image returned" };
 
   const admin = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!);
-  const path = `${prefix}/${Date.now()}-${crypto.randomUUID()}.png`;
+  const path = privatePath ?? `${prefix}/${Date.now()}-${crypto.randomUUID()}.png`;
+  if (privatePath) requirePng(bytes);
   const { error } = await admin.storage.from(bucket).upload(path, bytes, { contentType: "image/png", upsert: false });
   if (error) return { ok: false, status: 500, error: `Saving image failed: ${error.message}` };
+  if (privatePath) {
+    const {data,error} = await admin.storage.from(bucket).createSignedUrl(path, 3600);
+    if (error || !data) return {ok:false,status:500,error:"Could not open the saved image"};
+    return {ok:true,url:data.signedUrl};
+  }
   return { ok: true, url: admin.storage.from(bucket).getPublicUrl(path).data.publicUrl };
 }

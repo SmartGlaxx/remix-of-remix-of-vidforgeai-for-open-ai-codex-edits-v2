@@ -1,3 +1,4 @@
+import { animationDensities, type FilmImage, type FilmStyle } from "../../../supabase/functions/_shared/characterCreative";
 import { frameChainBudget, type CameraMode } from "../../../supabase/functions/_shared/characterFrameChain";
 import { assembleScript } from "../../../supabase/functions/_shared/spokenScript";
 import CharacterVideoHistory from "./CharacterVideoHistory";
@@ -18,7 +19,7 @@ import { automaticBudget, openingImageEstimate, singleOpening, type Preparation,
 
 type Shot = { fallback?:string; direction?:EventDirection;frame_check?:FrameCheck;board_start_path?:string;board_end_path?:string; id: string; index: number; chapter: number; duration: number; line: string; purpose: string; visual: string; action: string; transition: "cut" | "continue"; state: string; error: string | null; video_path: string | null };
 type Chapter = { key: string; indices: number[]; state: string; error?: string };
-type Film = { planned_seconds?:number; preparation?:Preparation;scenes?:SceneRecord[]; id: string; state: string; seconds: number; script: string; audio_mode: string; image_path: string; estimated_usd: number; final_video_url: string | null; error: string | null; mismatch: boolean; spoken_seconds: number; narration: { chapter: number; path: string; seconds: number }[]; chapters: Chapter[] };
+type Film = { asset_paths?:FilmImage[]; planned_seconds?:number; preparation?:Preparation;scenes?:SceneRecord[]; id: string; state: string; seconds: number; script: string; audio_mode: string; image_path: string; estimated_usd: number; final_video_url: string | null; error: string | null; mismatch: boolean; spoken_seconds: number; narration: { chapter: number; path: string; seconds: number }[]; chapters: Chapter[] };
 type View = { film: Film; shots: Shot[]; progress: { saved: number; total: number; chapter: number; chapters: number; phase: string } };
 
 const hosts = [
@@ -49,7 +50,11 @@ function Builder({ owner,simple }: { owner: string; simple:boolean }) {
   const [view, setView] = useState<View>();
   const preference = `film-host-${owner}`;
   const [host, setHost] = useState(() => hosts.find(h => h.id === localStorage.getItem(preference)) ?? hosts[0]);
-  const [image, setImage] = useState<string>(host.image);
+  const [image, setImage] = useState<string>(simple ? "" : host.image);
+  const [style, setStyle] = useState<FilmStyle>("animated");
+  const [density, setDensity] = useState<number>(20);
+  const [imagePrompt, setImagePrompt] = useState("");
+  const [assets, setAssets] = useState<FilmImage[]>([]);
   const [path, setPath] = useState("");
   const [script, setScript] = useState("");
   const [topic, setTopic] = useState("");
@@ -94,11 +99,16 @@ function Builder({ owner,simple }: { owner: string; simple:boolean }) {
       try {
         const filmId = new URLSearchParams(window.location.search).get("film");
         const pending = localStorage.getItem(`film-create-${owner}`);
+        if (simple && !filmId && !pending) return;
         const first = await call(filmId ? { action: "status", id: filmId } : pending ? JSON.parse(pending) : { action: "prepare" });
         if(pending&&!filmId)localStorage.removeItem(`film-create-${owner}`);
         setView(first); setScript(first.film.preparation?.topic || first.film.preparation?.prompt ? "" : first.film.script); setTopic(first.film.preparation?.topic ?? ""); setPrompt(first.film.preparation?.prompt ?? ""); setSeconds(first.film.seconds); setCameraMode(first.film.preparation?.camera_mode ?? "automatic"); setAudioMode(first.film.audio_mode as "native" | "uploaded");
+        setStyle(first.film.preparation?.style ?? "animated");
+        setDensity(first.film.preparation?.animation_density ?? 20);
+        setImagePrompt(first.film.preparation?.image_prompt ?? "");
+        setAssets(first.film.asset_paths ?? []);
         if (first.film.image_path && !first.film.image_path.includes("awaiting-illustration")) {
-          setPath(first.film.image_path);
+          if (!first.film.preparation?.auto_reference) setPath(first.film.image_path);
           const { data } = await supabase.storage.from("character-inputs").createSignedUrl(first.film.image_path, 3600);
           if (data?.signedUrl) setImage(data.signedUrl);
         }
@@ -116,6 +126,48 @@ function Builder({ owner,simple }: { owner: string; simple:boolean }) {
     return () => window.clearInterval(polling.current);
   }, [view, load]);
 
+  // Resolve private previews when a film is reopened or its generated reference arrives.
+  const savedReference = simple && view?.film.image_path && !view.film.image_path.includes("awaiting-illustration") ? view.film.image_path : "";
+  useEffect(() => {
+    if (!savedReference || path) return;
+    let current = true;
+    void supabase.storage.from("character-inputs").createSignedUrl(savedReference,3600).then(({data}) => {
+      if (current && data?.signedUrl) setImage(data.signedUrl);
+    });
+    return () => { current = false; };
+  },[savedReference,path]);
+
+  function selectImage(asset: FilmImage) {
+    setPath(asset.path);
+    if (asset.url) setImage(asset.url);
+    else void supabase.storage.from("character-inputs").createSignedUrl(asset.path,3600).then(({data})=>setImage(data?.signedUrl ?? ""));
+  }
+
+  async function addImage(asset: FilmImage) {
+    setAssets(list => [...list.filter(item => item.path !== asset.path),asset].slice(-24));
+    selectImage(asset);
+    if (view?.film.preparation?.phase === "ready" && view.film.state === "draft") {
+      try { setView(await call({action:"add_image",id:view.film.id,path:asset.path})); }
+      catch (e) { setError(e instanceof Error ? e.message : "Could not save the asset to this draft."); }
+    }
+  }
+
+  async function createImage() {
+    setBusy("Generating image"); setError("");
+    try {
+      const {data,error} = await supabase.functions.invoke("character-film", {body:{
+        action:"generate_image", request_id:crypto.randomUUID(), prompt:imagePrompt.trim(), talking:style==="talking",
+      }});
+      if (error) {
+        const detail = await error.context?.json?.().catch(() => null);
+        throw new Error(detail?.error ?? error.message);
+      }
+      if (!data?.asset) throw new Error("No image was returned.");
+      await addImage(data.asset);
+    } catch (e) {setError(e instanceof Error ? e.message : "Could not generate the image.");}
+    finally {setBusy("");}
+  }
+
   async function upload(file?: File) {
     if (!file) return;
     const invalid = imageError(file.type, file.size);
@@ -127,7 +179,8 @@ function Builder({ owner,simple }: { owner: string; simple:boolean }) {
       const { error: uploaded } = await supabase.storage.from("character-inputs").upload(next, png, { contentType: "image/png" });
       if (uploaded) throw uploaded;
       const { data } = await supabase.storage.from("character-inputs").createSignedUrl(next, 3600);
-      setPath(next); setImage(data?.signedUrl ?? "");
+      if (simple) await addImage({path:next,url:data?.signedUrl});
+      else { setPath(next); setImage(data?.signedUrl ?? ""); }
     } catch (e) { setError(e instanceof Error ? e.message : "Could not upload this illustration."); }
     finally { setBusy(""); }
   }
@@ -206,22 +259,27 @@ function Builder({ owner,simple }: { owner: string; simple:boolean }) {
   const matchesBrief = Boolean(topic.trim() || prompt.trim())
     ? (view?.film.preparation?.topic ?? "") === topic.trim() && (view?.film.preparation?.prompt ?? "") === prompt.trim() && !script.trim()
     : view?.film.script === script.trim();
-  const matchesCamera = !simple || (view?.film.preparation?.camera_mode ?? "automatic") === cameraMode;
+  const matchesCamera = !simple || style === "talking" || (view?.film.preparation?.camera_mode ?? "automatic") === cameraMode;
+  const matchesStyle = !simple || ((view?.film.preparation?.style ?? "animated") === style &&
+    (style !== "mixed" || view?.film.preparation?.animation_density === density));
+  const matchesImage = Boolean(view && (view.film.preparation?.auto_reference ? !path && (view.film.preparation.image_prompt ?? "") === imagePrompt.trim() : view.film.image_path === path));
 
   async function createVideo(prepareOnly = false) {
     const sameContent = matchesBrief;
-    if (prepareOnly && view?.film.state === "stopped" && view.film.preparation?.authorized === false && view.film.preparation.phase !== "ready" && !view.film.preparation.task && sameContent && matchesCamera && view.film.image_path === path && view.film.seconds === seconds && view.film.audio_mode === audioMode) {
+    if (prepareOnly && view?.film.state === "stopped" && view.film.preparation?.authorized === false && view.film.preparation.phase !== "ready" && !view.film.preparation.task && sameContent && matchesCamera && matchesStyle && matchesImage && view.film.seconds === seconds && view.film.audio_mode === audioMode) {
       await act({ action: "resume", id: view.film.id });
       return;
     }
-    if(view?.film.state==="draft" && view.film.preparation?.phase==="ready" && sameContent && matchesCamera && view.film.image_path===path && view.film.seconds===seconds && view.film.audio_mode===audioMode){if(!prepareOnly)await generate();return;}
+    if(view?.film.state==="draft" && view.film.preparation?.phase==="ready" && sameContent && matchesCamera && matchesStyle && matchesImage && view.film.seconds===seconds && view.film.audio_mode===audioMode){if(!prepareOnly)await generate();return;}
     setBusy(prepareOnly?"Preparing draft":"Creating video");setError("");
     const key=`film-create-${owner}`;
     try {
-      const input={action:"create",script:script.trim(),topic:topic.trim(),prompt:prompt.trim(),seconds,image_path:await referencePath(),audio_mode:audioMode,prepare_only:prepareOnly,...(simple ? {camera_mode:cameraMode} : {})};
+      const input={action:"create",script:script.trim(),topic:topic.trim(),prompt:prompt.trim(),seconds,image_path:simple ? path : await referencePath(),audio_mode:audioMode,prepare_only:prepareOnly,...(simple ? {
+        camera_mode:style === "talking" ? undefined : cameraMode, style, image_prompt:imagePrompt.trim(), animation_density:style==="mixed" ? density : undefined, asset_paths:assets.map(a=>a.path),
+      } : {})};
       const pending=localStorage.getItem(key);
       const previous=pending?JSON.parse(pending):null;
-      const body=previous&&Object.entries(input).every(([field,value])=>previous[field]===value)?previous:{...input,request_id:crypto.randomUUID()};
+      const body=previous&&Object.entries(input).every(([field,value])=>JSON.stringify(previous[field])===JSON.stringify(value))?previous:{...input,request_id:crypto.randomUUID()};
       localStorage.setItem(key,JSON.stringify(body));
       const next=await call(body);setView(next);setSelected(0);
       localStorage.removeItem(key);
@@ -274,34 +332,58 @@ function Builder({ owner,simple }: { owner: string; simple:boolean }) {
   const draft = view?.film.state === "draft";
   const estimate = plan_ ? plan_.shotCount * ESTIMATED_COST : 0;
   const allowance=simple ? frameChainBudget(seconds, true) : automaticBudget(seconds,"paired");
-  const imageEstimate=allowance.max_image_calls*0.05;
+  const imageCount = simple ? (style==="talking" ? 0 : allowance.max_image_calls + Number(style==="mixed")) + Number(!path) : allowance.max_image_calls;
+  const imageEstimate=imageCount*0.05;
+  const animatedShots=view?.shots.filter(item=>!item.direction?.still_motion) ?? [];
+  const plannedAnimation=animatedShots.reduce((total,shot)=>total+shot.duration,0);
+  const imageAssets=[...new Map([...(view?.film.asset_paths ?? []),...assets].map(asset=>[asset.path,asset])).values()];
   const sameContent=matchesBrief;
-  const prepared=view?.film.state==="draft" && view.film.preparation?.phase==="ready" && sameContent && matchesCamera && view.film.image_path===path && view.film.seconds===seconds && view.film.audio_mode===audioMode;
-  const createEstimate=prepared&&view?view.shots.length*ESTIMATED_COST:allowance.max_video_clips*ESTIMATED_COST;
+  const prepared=view?.film.state==="draft" && view.film.preparation?.phase==="ready" && sameContent && matchesCamera && matchesStyle && matchesImage && view.film.seconds===seconds && view.film.audio_mode===audioMode;
+  const createEstimate=prepared&&view?animatedShots.length*ESTIMATED_COST:allowance.max_video_clips*ESTIMATED_COST;
 
   if(simple) return <section className="grid items-start gap-5 lg:grid-cols-2"><div className="explainer-panel space-y-4">
     <label className="block">Topic<Input value={topic} maxLength={300} disabled={running} onChange={e=>{setTopic(e.target.value);setScript("");}} placeholder="What should the video explain?"/></label>
     <label className="block">Prompt<Textarea value={prompt} rows={5} maxLength={4500} disabled={running} onChange={e=>{setPrompt(e.target.value);setScript("");}} placeholder="Describe the story, visual style, host actions and what viewers should learn…"/></label>
     <label className="block">Target length<select className="block w-full rounded border bg-background p-2" value={seconds} disabled={running} onChange={e=>setSeconds(Number(e.target.value))}>{presets.map(([label,n])=><option key={n} value={n}>{label}</option>)}</select></label>
-    <label className="block">Scene movement<select className="block w-full rounded border bg-background p-2" value={cameraMode} disabled={running || !!busy} onChange={e=>setCameraMode(e.target.value as CameraMode)}>
-      <option value="automatic">Automatic</option><option value="static">Static camera</option><option value="moving">Moving camera</option>
+    <label className="block">Video style<select className="block w-full rounded border bg-background p-2" value={style} disabled={running||!!busy} onChange={e=>setStyle(e.target.value as FilmStyle)}>
+      <option value="animated">Fully animated</option><option value="mixed">Mixed animation and stills</option><option value="talking">Talking person</option>
     </select></label>
-    <div className="space-y-2"><Label htmlFor="film-image">Reference picture</Label>
-    <input ref={fileInput} id="film-image" type="file" accept="image/jpeg,image/png,image/webp" className="sr-only" onChange={e => { void upload(e.target.files?.[0]); e.target.value = ""; }} />
-    <Button variant="outline" disabled={running || !!busy} onClick={() => fileInput.current?.click()}><Upload className="mr-2 h-4 w-4" />Replace reference</Button>
-    <p className="text-xs text-muted-foreground">Upload one picture containing your character or cast. Prepare again after replacing it. Previous drafts and videos are saved.</p></div>
-    <details><summary>Host</summary><select aria-label="Host" disabled={running||!!busy} value={path && !path.includes("/template-")?"custom":hosts.find(h=>path.endsWith("/template-"+h.id+"-v1.webp"))?.id??host.id} onChange={e=>{
-      const next=hosts.find(h=>h.id===e.target.value);if(next){setHost(next);setPath("");setImage(next.image);localStorage.setItem(preference,next.id);}
-    }}>{path && <option hidden value="custom">Saved film reference</option>}{hosts.map(h=><option key={h.id} value={h.id}>{h.name}</option>)}</select></details>
-    <div className="flex flex-wrap gap-2"><Button disabled={!prepared||running||!!busy} onClick={()=>generate()}>Generate video · up to US${createEstimate.toFixed(2)}</Button>
+    {style==="mixed" && <label className="block">Animation per minute<select className="block w-full rounded border bg-background p-2" value={density} disabled={running||!!busy} onChange={e=>setDensity(Number(e.target.value))}>
+      {animationDensities.map(n=><option key={n} value={n}>{n} seconds</option>)}
+    </select></label>}
+    {style!=="talking" && <label className="block">Scene movement<select className="block w-full rounded border bg-background p-2" value={cameraMode} disabled={running || !!busy} onChange={e=>setCameraMode(e.target.value as CameraMode)}>
+      <option value="automatic">Automatic</option><option value="static">Static camera</option><option value="moving">Moving camera</option>
+    </select></label>}
+    <details><summary>Use your own script</summary><Label htmlFor="simple-film-script">Script</Label><Textarea id="simple-film-script" value={script} disabled={running||!!busy} maxLength={20000} onChange={e=>{setScript(e.target.value);setTopic("");setPrompt("");}} /></details>
+    <div className="space-y-2"><Label htmlFor="film-image-prompt">Image prompt</Label>
+      {style==="talking" && <div className="flex flex-wrap gap-2">
+        {[
+          ["News desk","A news anchor behind a studio desk, looking directly into the camera."],
+          ["Microphone","A podcast presenter speaking to the camera, with the microphone below their chin."],
+          ["Podium","A speaker at a podium, facing the camera, with a softly lit auditorium behind them."],
+        ].map(([name,brief])=><Button key={name} type="button" variant="outline" size="sm" disabled={running||!!busy} onClick={()=>setImagePrompt(brief)}>{name}</Button>)}
+      </div>}
+      <Textarea id="film-image-prompt" rows={3} value={imagePrompt} maxLength={4500} disabled={running||!!busy} onChange={e=>setImagePrompt(e.target.value)} placeholder={style==="talking" ? "A news presenter behind a desk, looking into the camera…" : "Describe the setting, cast, and visual style…"} />
+      <input ref={fileInput} type="file" accept="image/jpeg,image/png,image/webp" className="sr-only" aria-label="Import an image" onChange={e => { void upload(e.target.files?.[0]); e.target.value = ""; }} />
+      <div className="flex flex-wrap gap-2">
+        <Button variant="outline" disabled={running||!!busy||imagePrompt.trim().length<3} onClick={createImage}><Wand2 className="mr-2 h-4 w-4" />Generate image with OpenAI</Button>
+        <Button variant="outline" disabled={running||!!busy} onClick={() => fileInput.current?.click()}><Upload className="mr-2 h-4 w-4" />Import image</Button>
+        {path && <Button variant="ghost" disabled={running||!!busy} onClick={()=>{setPath("");setImage("");}}>Generate from script instead</Button>}
+      </div>
+      <p className="text-xs text-muted-foreground">{style==="talking" ? "Use one front-facing person with their mouth visible. Narration drives the lip movements." : "Images are optional. If you skip this step, Genvast creates an opening image for your story and cast."}</p>
+      {image && view?.film.final_video_url && <img alt="Selected film image" src={image} className="aspect-video w-full rounded-xl bg-muted object-contain"/>}
+      {!!imageAssets.length && <FilmImages assets={imageAssets} selected={path||savedReference} onSelect={selectImage} disabled={running||!!busy}/>}
+    </div>
+    <div className="flex flex-wrap gap-2"><Button disabled={!prepared||running||!!busy} onClick={()=>generate()}>{style==="talking" ? "Render talking person" : `Generate video · up to US${createEstimate.toFixed(2)}`}</Button>
     <Button variant="outline" disabled={(!topic.trim()&&!prompt.trim()&&!script.trim())||running||!!busy} onClick={()=>createVideo(true)}><Wand2 className="mr-2 h-4 w-4"/>Prepare storyboard</Button>
     </div>
     {!prepared && <p className="text-xs text-muted-foreground">Prepare and review the storyboard before generating video.</p>}
-    <p className="text-xs text-muted-foreground">Storyboard image allowance: approximately US${imageEstimate.toFixed(2)} for up to {allowance.max_image_calls} storyboard images, plus reference-image input charges. New automatic drafts also generate a paid narrator track per chapter. Video and planning are separate. No automatic image corrections.</p>
-    </div><div className="min-w-0 space-y-5"><div className="explainer-panel space-y-4"><h3 className="font-semibold">Film preview</h3>{!view?.film.final_video_url && <img alt="Selected host" src={image||host.image} className="aspect-video w-full rounded-xl bg-muted object-contain"/>}<FallbackNotice reason={view?.shots.find(s=>s.fallback)?.fallback} ready={view?.film.state==="ready"}/>
+    <p className="text-xs text-muted-foreground">Storyboard image allowance: approximately US${imageEstimate.toFixed(2)} for up to {imageCount} storyboard images, plus reference-image input charges. OpenAI image generation and narration use credits. {style==="talking" ? "Talking-person rendering is billed separately." : "Video rendering is billed separately."}</p>
+    </div><div className="min-w-0 space-y-5"><div className="explainer-panel space-y-4"><h3 className="font-semibold">Film preview</h3>{!view?.film.final_video_url && image && <img alt="Selected film image" src={image} className="aspect-video w-full rounded-xl bg-muted object-contain"/>}<FallbackNotice reason={view?.shots.find(s=>s.fallback)?.fallback} ready={view?.film.state==="ready"}/>
     <p role="status">{busy||view?.film.error||view?.progress.phase}</p>{view?.film.preparation?.phase==="ready" && <p className="text-sm text-muted-foreground">Planned runtime · {view.film.planned_seconds ?? view.shots.reduce((total, shot) => total + shot.duration, 0)} seconds</p>}{error&&<p role="alert">{error}</p>}
     {view?.film.final_video_url&&<><video controls src={view.film.final_video_url} className="w-full"/><Button onClick={download}>Download MP4</Button></>}
-    {view?.film.preparation?.camera_mode && view.film.preparation.phase === "ready" && view.film.state==="draft" && (
+    {view?.film.preparation?.style === "mixed" && view.film.preparation.phase === "ready" && <p className="text-sm text-muted-foreground">Planned mix · {plannedAnimation}s animated · {view.shots.reduce((total,shot)=>total+shot.duration,0)-plannedAnimation}s illustrated</p>}
+    {view?.film.preparation?.style !== "talking" && view?.film.preparation?.camera_mode && view.film.preparation.phase === "ready" && view.film.state==="draft" && (
       <StoryboardReview shots={view.shots} selected={Math.min(selected, view.shots.length - 1)} onSelect={setSelected}/>
     )}
   </div><CharacterVideoHistory owner={owner} currentFilm={view?.film} onChanged={historyChanged}/></div></section>;
@@ -470,32 +552,52 @@ function Builder({ owner,simple }: { owner: string; simple:boolean }) {
 function StoryboardReview({shots, selected, onSelect}: {shots: Shot[]; selected: number; onSelect: (index: number) => void}) {
   const shot = shots[selected];
   const start = shot?.board_start_path, end = shot?.board_end_path;
-  const [frames,setFrames] = useState<{start:string; end:string}>();
+  const still = Boolean(shot?.direction?.still_motion);
+  const [frames,setFrames] = useState<{start:string; end?:string}>();
   const [error,setError] = useState(false);
   useEffect(() => {
     let cancelled = false;
     setFrames(undefined);
     setError(false);
-    if (start && end) {
-      void Promise.all([start,end].map(path => supabase.storage.from("character-inputs").createSignedUrl(path,3600))).then(([a,b]) => {
+    if (start && (still || end)) {
+      const paths = end ? [start,end] : [start];
+      void Promise.all(paths.map(path => supabase.storage.from("character-inputs").createSignedUrl(path,3600))).then(([a,b]) => {
         if (cancelled) return;
-        if (a.data?.signedUrl && b.data?.signedUrl) setFrames({start:a.data.signedUrl,end:b.data.signedUrl});
+        if (a.data?.signedUrl && (!end || b?.data?.signedUrl)) setFrames({start:a.data.signedUrl,end:b?.data?.signedUrl});
         else setError(true);
       }).catch(() => { if (!cancelled) setError(true); });
     }
     return () => { cancelled = true; };
-  }, [start,end]);
+  }, [start,end,still]);
   if (!shot) return null;
   return <section className="space-y-3 border-t pt-4" aria-label="Storyboard review">
     <label className="block">Storyboard · {shots.length} clips
       <select className="block w-full rounded border bg-background p-2" value={selected} onChange={e=>onSelect(Number(e.target.value))}>
-        {shots.map((item,i)=><option key={item.id} value={i}>Clip {i+1} · {item.duration}s · {item.purpose}</option>)}
+        {shots.map((item,i)=><option key={item.id} value={i}>{item.direction?.still_motion ? "Illustration" : "Clip"} {i+1} · {item.duration}s · {item.purpose}</option>)}
       </select>
     </label>
     <p className="text-sm text-muted-foreground">{shot.line}</p>
-    {frames ? <div className="grid grid-cols-2 gap-3">{(["start","end"] as const).map(side => <figure key={side}>
-      <img className="aspect-video w-full rounded-lg bg-muted object-contain" src={frames[side]} alt={side === "start" ? "Planned opening frame" : "Planned ending frame"}/>
-      <figcaption className="mt-1 text-sm">{side === "start" ? "Opening" : "Ending"}</figcaption>
+    {frames ? <div className={frames.end ? "grid grid-cols-2 gap-3" : ""}>{(["start","end"] as const).filter(side=>frames[side]).map(side => <figure key={side}>
+      <img className="aspect-video w-full rounded-lg bg-muted object-contain" src={frames[side]} alt={still ? "Planned illustration" : side === "start" ? "Planned opening frame" : "Planned ending frame"}/>
+      <figcaption className="mt-1 text-sm">{still ? "Illustration" : side === "start" ? "Opening" : "Ending"}</figcaption>
     </figure>)}</div> : <p role="status">{error ? "Could not load storyboard images." : "Loading storyboard images…"}</p>}
   </section>;
+}
+
+function FilmImages({assets,selected,onSelect,disabled}:{assets:FilmImage[];selected:string;onSelect:(asset:FilmImage)=>void;disabled:boolean}) {
+  const [previews,setPreviews]=useState<Record<string,string>>({});
+  const paths=assets.map(asset=>asset.path).join("|");
+  useEffect(()=>{
+    let current=true;
+    void Promise.all(paths.split("|").map(async path=>{
+      const {data}=await supabase.storage.from("character-inputs").createSignedUrl(path,3600);
+      return [path,data?.signedUrl ?? ""] as const;
+    })).then(entries=>{if(current)setPreviews(Object.fromEntries(entries));}).catch(()=>{});
+    return ()=>{current=false;};
+  },[paths]);
+  return <div className="space-y-2"><h4 className="text-sm font-medium">Film image assets</h4><div className="grid grid-cols-3 gap-2">{assets.map((asset,i)=>
+    <Button key={asset.path} type="button" variant="outline" size="sm" className="h-auto min-w-0 flex-col p-1" disabled={disabled} aria-pressed={selected===asset.path} onClick={()=>onSelect({...asset,url:previews[asset.path]||asset.url})}>
+      {(previews[asset.path]||asset.url) && <img src={previews[asset.path]||asset.url} alt="" className="aspect-video w-full rounded object-cover"/>}
+      <span>Image {i+1}</span>
+    </Button>)}</div></div>;
 }
