@@ -63,7 +63,27 @@ function Builder({ owner,simple }: { owner: string; simple:boolean }) {
   const narrationInput = useRef<HTMLInputElement>(null);
   const polling = useRef<number>();
 
-  const load = useCallback(async (id: string) => setView(await call({ action: "status", id })), []);
+  const deletedFilm = useRef<string>();
+  const load = useCallback(async (id: string) => {
+    const next = await call({ action: "status", id });
+    if (deletedFilm.current !== id) setView(next);
+  }, []);
+
+  function historyChanged(id: string, action: "retry" | "delete") {
+    if (view?.film.id !== id) return;
+    if (action === "retry") {
+      void load(id).catch(e => setError(e.message));
+      return;
+    }
+    deletedFilm.current = id;
+    setView(undefined);
+    setError("");
+    const url = new URL(window.location.href);
+    if (url.searchParams.get("film") === id) {
+      url.searchParams.delete("film");
+      window.history.replaceState(null, "", url);
+    }
+  }
 
   // A planned film is restored from the backend, so closing or refreshing the tab never loses it.
   useEffect(() => {
@@ -90,7 +110,7 @@ function Builder({ owner,simple }: { owner: string; simple:boolean }) {
   useEffect(() => {
     window.clearInterval(polling.current);
     if (!view || !["preparing", "running", "assembling"].includes(view.film.state)) return;
-    polling.current = window.setInterval(() => { void load(view.film.id).catch(e => setError(e instanceof Error ? e.message : "Could not check progress.")); }, 5000);
+    polling.current = window.setInterval(() => { void load(view.film.id).catch(e => { if (deletedFilm.current !== view.film.id) setError(e instanceof Error ? e.message : "Could not check progress."); }); }, 5000);
     return () => window.clearInterval(polling.current);
   }, [view, load]);
 
@@ -271,7 +291,7 @@ function Builder({ owner,simple }: { owner: string; simple:boolean }) {
     </div><div className="min-w-0 space-y-5"><div className="explainer-panel space-y-4"><h3 className="font-semibold">Film preview</h3>{!view?.film.final_video_url && <img alt="Selected host" src={image||host.image} className="aspect-video w-full rounded-xl bg-muted object-contain"/>}<FallbackNotice reason={view?.shots.find(s=>s.fallback)?.fallback} ready={view?.film.state==="ready"}/>
     <p role="status">{busy||view?.film.error||view?.progress.phase}</p>{view?.film.preparation?.phase==="ready" && <p className="text-sm text-muted-foreground">Planned runtime · {view.film.planned_seconds ?? view.shots.reduce((total, shot) => total + shot.duration, 0)} seconds</p>}{error&&<p role="alert">{error}</p>}
     {view?.film.final_video_url&&<><video controls src={view.film.final_video_url} className="w-full"/><Button onClick={download}>Download MP4</Button></>}
-  </div><CharacterVideoHistory owner={owner} completedFilm={view?.film.final_video_url ? view.film.id : null}/></div></section>;
+  </div><CharacterVideoHistory owner={owner} currentFilm={view?.film} onChanged={historyChanged}/></div></section>;
 
   return <section aria-label="Create a film" className="space-y-5">
     <div className="flex flex-wrap items-center justify-between gap-2">

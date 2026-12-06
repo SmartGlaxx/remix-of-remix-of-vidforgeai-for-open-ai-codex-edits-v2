@@ -1,5 +1,6 @@
 /// <reference types="jsr:@supabase/functions-js/edge-runtime.d.ts" />
 import { warmCharacterEngine } from "../_shared/characterLtx.ts";
+import { deleteFilm, lockFilm, retryFilm, retryableFilmStates, unlockFilm } from "./manage.ts";
 import type { Film } from "../_shared/filmEngine.ts";
 // Client API for the long-film workflow. Planning is free; only "generate" authorizes the displayed budget.
 import { corsHeaders } from "npm:@supabase/supabase-js@2/cors";
@@ -53,6 +54,8 @@ const schema = z.discriminatedUnion("action", [
   z.object({ action:z.literal("board_frame"), id:z.string().uuid(), side:z.enum(["start","end"]) }),
   z.object({ action: z.literal("update_shot"), id: z.string().uuid(), line: z.string().trim().max(600).optional(), purpose: z.string().trim().max(300).optional(), visual: z.string().trim().max(2200).optional(), direction: z.string().trim().max(600).optional(), transition: z.enum(["cut", "continue"]).optional() }),
   z.object({ action: z.literal("generate"), id: z.string().uuid() }),
+  z.object({ action: z.literal("retry"), id: z.string().uuid(), ack_uncertain: z.boolean().optional() }),
+  z.object({ action: z.literal("delete"), id: z.string().uuid() }),
   z.object({ action: z.literal("stop"), id: z.string().uuid() }),
   z.object({ action: z.literal("resume"), id: z.string().uuid() }),
   z.object({ action: z.literal("retry_stitch"), id: z.string().uuid() }),
@@ -177,7 +180,32 @@ Deno.serve(async request => {
     }
     const { data: filmRow } = filmId ? await admin.from("character_films").select().eq("id", filmId).eq("owner_id", owner).maybeSingle() : { data: null };
     if (!filmRow) return json({ error: "Film not found." }, 404);
-    const film = filmRow as Film;
+    const film = filmRow as Film & { updated_at: string };
+
+    if (body.action === "retry" || body.action === "delete") {
+      if (body.action === "retry" && !retryableFilmStates.includes(film.state)) {
+        return json({ error: "Only videos that need attention can be retried." }, 409);
+      }
+      const token = await lockFilm(film, body.action);
+      if (!token) return json({ error: "A step is still running or the video changed. Try again shortly." }, 409);
+      try {
+        if (body.action === "delete") {
+          const { film: current, shots } = await loadFilm(film.id);
+          await deleteFilm(current, shots, token);
+        } else if (!await retryFilm(film.id, owner, token, body.ack_uncertain === true)) {
+          return json({
+            error: "Retrying this step may incur another charge. Saved clips will be reused.",
+            requires_confirmation: true,
+          }, 409);
+        }
+      } finally {
+        await unlockFilm(film.id, owner, token);
+      }
+      if (body.action === "retry") kick(film.id);
+      return json({ ok: true });
+    }
+    if (film.state === "deleting") return json({ error: "This film is being deleted." }, 409);
+
 
     if(body.action==="board_frame"){
       if(film.state!=="draft") return json({error:"Only drafts can generate storyboard frames"},409);
