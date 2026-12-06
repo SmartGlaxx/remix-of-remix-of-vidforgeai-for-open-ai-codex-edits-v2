@@ -1,3 +1,9 @@
+# Character Animation parallel rendering and voice
+
+- [x] Allow five eligible video attempts per film and reconcile all five without duplicating requests; retain actual-final-frame dependencies and saved budgets. Independent economy/paired jobs fill five slots; restart polls the same five request IDs.
+- [x] Pin chapter narration to the same voice explicitly and verify native scene voices are replaced; retain strict pose-schema repair. Actual runtime mocks confirm stock_ava_en_us across chapters, saved narration reuse, narrated_cuts and preserve_clip_audio=false.
+- [x] All 316 regressions passed (8 opt-in live tests skipped). Deployed character-film-worker and character-film; signed-in Preview status and refresh both return the selected saved film with HTTP 200 and no page errors. No paid generation or migration. Saved film remains in attention with a separate blank-prop-position planner error; no Retry/Prepare/Generate clicked. Five-minute render completion is not measured or promised, and actual-final-frame chains remain dependent.
+
 # PR #75 frame-chain rollout (current priority)
 
 - [x] Confirm PR #75 merged at 56c6e33; current Preview source includes it. No migration is required.

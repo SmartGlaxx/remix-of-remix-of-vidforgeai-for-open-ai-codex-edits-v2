@@ -1,4 +1,4 @@
-import { readyShots, orderedInputs, type Assembly, type FilmDirection } from "./filmWorkflow.ts";
+import { FILM_VIDEO_CONCURRENCY, readyShots, orderedInputs, type Assembly, type FilmDirection } from "./filmWorkflow.ts";
 import { assertPreparedShot, hasPreparedFrames, requiresExtraction, type EventDirection, type FrameCheck, type Preparation, type SceneRecord } from "./automaticDirection.ts";
 export type Shot = FilmDirection & {id:string;request_id:string;state:string;animation_id?:string;video_path?:string;frame_path?:string;board_start_path?:string;board_end_path?:string|null;frame_job_id?:string;error?:string;direction?:EventDirection;frame_check?:FrameCheck|null;correction_attempts?:number};
 export type Film = {id:string;owner_id:string;state:string;seconds:number;estimated_usd?:number;script?:string;image_path?:string;scenes?:SceneRecord[];preparation?:Preparation|null;audio_mode:string;narration:{chapter:number;path:string;seconds:number}[];chapters:Assembly[];final_video_path?:string;error?:string};
@@ -20,7 +20,7 @@ export async function advanceFilm(s:FilmServices) {
   const generating = (f:Film) => f.state==="running" || (f.state==="preparing" && f.preparation?.phase==="frames" && f.preparation.authorized);
   if(!generating(film) && film.state!=="assembling")return;
   // Inspect existing attempts first, but never create a new request ID during recovery.
-  for(const shot of shots.filter(x=>["submitting","checking","queued","generating","saving"].includes(x.state)).slice(0,2)) {
+  for(const shot of shots.filter(x=>["submitting","checking","queued","generating","saving"].includes(x.state)).slice(0,FILM_VIDEO_CONCURRENCY)) {
     const job=await s.animate(shot);
     await s.shot(shot.id,{animation_id:job.id,state:job.state,video_path:job.video_path,error:job.error});
     if(["failed","save_failed"].includes(job.state)) {
@@ -40,7 +40,7 @@ export async function advanceFilm(s:FilmServices) {
       return;
     }
   }
-  for(const candidate of readyShots(shots,film.preparation?.image_policy==="paired"?6:2)) {
+  for(const candidate of readyShots(shots)) {
     if(!generating((await s.load()).film))return;
     let shot=shots.find(x=>x.index===candidate.index);
     if(!shot)continue;
@@ -52,8 +52,9 @@ export async function advanceFilm(s:FilmServices) {
       const chain = shot.direction.chain;
       const incoming = previous?.direction?.chain?.last_frame;
       if (!chain.boards || (requiresExtraction(shot) && !incoming)) continue;
-      const first_frame = incoming ? { ...incoming, predecessor_id: previous!.id } :
-        { path: shot.board_start_path!, sha256: chain.boards.start_sha256 };
+      if (!shot.board_start_path || (incoming && !previous)) continue;
+      const first_frame = incoming && previous ? { ...incoming, predecessor_id: previous.id } :
+        { path: shot.board_start_path, sha256: chain.boards.start_sha256 };
       const direction = { ...shot.direction, chain: { ...chain, first_frame } };
       await s.shot(shot.id, { direction, ...(incoming ? { frame_path: incoming.path } : {}) });
       shot = { ...shot, direction, ...(incoming ? { frame_path: incoming.path } : {}) };
