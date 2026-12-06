@@ -1,3 +1,10 @@
+# PR #77 gateway-first Preview rollout and private exports
+
+- [ ] Obtain merged PR #77 source in this project. Current checkout is `e0f5584` (PR #76); no PR #77 or Mixed/Talking Person implementation is present. Awaiting source sync or the owner's source archive; do not deploy older functions as PR #77.
+- [ ] Deploy and verify PR #77 RunPod stitching gateway before generate-script, character-film-worker and character-film, then verify Preview. Live readback still pins gateway to `56c6e33e5f5847db26dfb197c8df570ea7b6612c`; no migration or public publishing requested.
+- [x] Inspect existing services without generation: OPENAI_API_KEY is configured and image code uses the existing OpenAI service. Live RunPod readback confirms Hallo2 endpoint `sbzo98l4kq8x5x`, template `rmxb2hhnol`, image `registry.runpod.net/smartglaxx-vidforgeai-main-runpod-deploy-hallo2-dockerfile:8840cf91b`, and four configured storage settings. Current gateway's default Hallo2 target matches this endpoint; successful lip-sync remains untested.
+- [ ] After explicit paid-test approval, export one private script-only Mixed video and one Talking Person video from a generated podium image; inspect saved previews after reload, narration/illustration timing and lip sync; deliver both exports and measured preparation-to-export times. Blocked on PR #77 rollout and owner approval; no paid media or worker warmup submitted.
+
 # PR #76 Preview deployment and private measurement
 
 - [x] Deployed merged PR #76 (`975a627`) to Preview and generate-script, character-animation, character-film-worker, character-film and generate-speech; repaired its incomplete regression fixture. All 54 targeted tests pass; latest automatic build OK. Signed-in phone Preview loads Character Animation and survives refresh without runtime errors; no Generate click, paid media request, migration or public publish.
