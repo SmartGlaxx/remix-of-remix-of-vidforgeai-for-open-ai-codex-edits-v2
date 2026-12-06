@@ -13,13 +13,14 @@ export function draftDirections(script:string, seconds:number, image_path=""):Fi
     return {...s,chapter:c.chapterIndex,line,purpose:s.index===0?"Introduce the idea":s.index===plan.shotCount-1?"Resolve the story":"Develop the next idea",visual:`Same character, face, hairstyle, clothing and palette in the reference scene. Shot ${s.index+1}: ${line}`,action:s.index===0?"Look toward the viewer, then gesture to the main subject":s.index===plan.shotCount-1?"Complete the demonstration and return attention to the viewer":`Demonstrate this idea with a distinct physical gesture: ${line}`,transition:s.index===0?"cut" as const:"continue" as const,image_path};
   }));
 }
+export const FILM_VIDEO_CONCURRENCY = 5;
 export function pendingExtraction(shots: Shot[], parallel = false) {
   const needed = parallel ? new Set(shots.filter(shot => shot.state === "pending" && requiresExtraction(shot))
     .map(shot => shot.index - 1)) : undefined;
   return shots.find(shot => shot.state === "ready" && shot.video_path && shot.direction?.chain &&
     !shot.direction.chain.last_frame && (!needed || needed.has(shot.index)));
 }
-export function readyShots(shots: Shot[], limit = 2, parallel = false) {
+export function readyShots(shots: Shot[], limit = FILM_VIDEO_CONCURRENCY, parallel = false) {
   const active = shots.filter(shot => ["submitting","checking","queued","generating","saving"].includes(shot.state)).length;
   const byIndex = new Map(shots.map(shot => [shot.index, shot]));
   const ready = shots.filter(shot => {

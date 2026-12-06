@@ -69,9 +69,10 @@ it("starts eligible shared-boundary jobs together without waiting for a precedin
   const submitted: string[] = [];
   const services: FilmServices = { load: async () => ({ film, shots }), film: async v => { Object.assign(film, v); }, shot: async (id, v) => { const shot = shots.find(s => s.id === id); if (shot) Object.assign(shot, v); }, animate: async shot => { submitted.push(shot.id); return { id: "job" + shot.id, state: "generating" }; }, frame: async () => { throw new Error("Shared shots must not extract"); }, stitch: async () => ({ state: "queued" }), save: async () => "", video: async () => "", audio: async () => "" };
   await advanceFilm(services);
-  expect(submitted).toEqual(["s0", "s1"]);
+  expect(submitted).toEqual(["s0", "s1", "s2"]);
   expect(shots[0].state).toBe("generating");
   expect(shots[1].state).toBe("generating");
+  expect(shots[2].state).toBe("generating");
 });
 
 function preparationHarness(authorized = false) {

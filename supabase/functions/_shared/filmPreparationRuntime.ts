@@ -75,7 +75,7 @@ export function preparationServices(id: string, owner: string, signal?: AbortSig
       if (recoverOnly) throw new Error("Narration was interrupted before a saved recording could be confirmed. Reconcile the voice attempt before retrying.");
       const response = await fetch(backend + "/functions/v1/generate-speech", {
         method: "POST", headers: { Authorization: "Bearer " + serviceKey, "Content-Type": "application/json" },
-        body: JSON.stringify({ text, provider: "pyai", response_format: "wav", private_chapter:true }), signal,
+        body: JSON.stringify({ text, voice: "stock_ava_en_us", response_format: "wav", private_chapter:true }), signal,
       });
       if (!response.ok || !response.headers.get("Content-Type")?.includes("audio/wav")) {
         const result = await response.json().catch(() => ({}));
