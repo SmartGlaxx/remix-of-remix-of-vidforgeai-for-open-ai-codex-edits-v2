@@ -6,7 +6,7 @@ import { runpod, warmCharacterEngine } from "../_shared/characterLtx.ts";
 import { BACKUP_ENDPOINT, PRESET, ltxInput, LTX_ENDPOINT, isRunpodJob, runpodState, ownsImage, shouldSubmit, canSave, imageError } from "./contract.ts";
 
 const schema = z.discriminatedUnion("action", [
-  z.object({action:z.literal("submit"),request_id:z.string().uuid(),duration:z.number().int().min(1).max(PRESET.duration).default(PRESET.duration),image_path:z.string().max(250),end_image_path:z.string().max(250).nullish().transform(path=>path??undefined),prompt:z.string().max(4000).refine(s=>s.trim().length>0),model:z.enum(["pruna","ltx"]).default("ltx"),owner_id:z.string().uuid().optional()}),
+  z.object({action:z.literal("submit"),request_id:z.string().uuid(),require_end_frame:z.boolean().optional(),duration:z.number().int().min(1).max(PRESET.duration).default(PRESET.duration),image_path:z.string().max(250),end_image_path:z.string().max(250).nullish().transform(path=>path??undefined),prompt:z.string().max(4000).refine(s=>s.trim().length>0),model:z.enum(["pruna","ltx"]).default("ltx"),owner_id:z.string().uuid().optional()}),
   z.object({action:z.literal("list"),owner_id:z.string().uuid().optional()}),
   z.object({action:z.literal("status"),id:z.string().uuid(),owner_id:z.string().uuid().optional()}),
 ]);
@@ -19,6 +19,10 @@ async function applyRunpod(job: any, data: any): Promise<Awaited<ReturnType<type
   const out = data.output?.output ?? data.output;
   const failed = ["FAILED","CANCELLED","TIMED_OUT"].includes(data.status);
   if ((failed || data.status==="COMPLETED" && !out?.video_url) && !job.settings?.failover) return backup(job,String(data.error??data.status).slice(0,180));
+  if (data.status === "COMPLETED" && out?.video_url && job.settings?.require_end_frame &&
+    out.generation_metadata?.end_frame_configured !== true) {
+    return patch(job.id, {state:"failed", error:"LTX did not confirm ending-frame conditioning. Verify IMAGE_ARG and the endpoint workflow before retrying."}, job.prediction_id);
+  }
   const next = await patch(job.id,{state:runpodState(data.status),output_url:out?.video_url ?? job.output_url,error:failed ? (job.settings?.failover ? job.settings.failover.reason+"; " : "")+"LTX generation failed: "+String(data.error ?? data.status).slice(0,500) : null},job.prediction_id);
   if (data.status === "COMPLETED" && !out?.video_url) return patch(job.id,{state:"failed",error:"LTX finished but returned no video."});
   return data.status === "COMPLETED" ? save(next) : next;
@@ -131,6 +135,8 @@ Deno.serve(async req => {
     const signed = await admin.storage.from("character-inputs").createSignedUrl(body.image_path,86400);
     if (!signed.data) return json({error:"Could not prepare the illustration."},503);
     let endUrl:string|undefined;
+    if (body.require_end_frame && (bearer !== serviceKey || !body.end_image_path || body.end_image_path === body.image_path ||
+        body.duration < 2 || body.duration > 5)) return json({error:"A chained clip requires distinct frames and a 2–5 second duration."},400);
     if(body.end_image_path){
       if(!ownsImage(owner,body.end_image_path))return json({error:"Choose your own ending frame"},400);
       const bucket=admin.storage.from("character-inputs");
@@ -138,7 +144,7 @@ Deno.serve(async req => {
       endUrl=(await bucket.createSignedUrl(body.end_image_path,86400)).data?.signedUrl;
       if(!endUrl)return json({error:"Could not prepare the ending frame"},503);
     }
-    const settings = {...PRESET,duration:body.duration,model:"ltx",endpoint:LTX_ENDPOINT,end_url:endUrl,end_image_path:body.end_image_path};
+    const settings = {...PRESET,duration:body.duration,model:"ltx",endpoint:LTX_ENDPOINT,end_url:endUrl,end_image_path:body.end_image_path,...(body.require_end_frame ? {require_end_frame:true} : {})};
     const {data:job,error} = await admin.from(table).insert({owner_id:owner,request_id:body.request_id,image_path:body.image_path,prompt:body.prompt,settings,signed_input_url:signed.data.signedUrl}).select().single();
     if (error) {
       if (error.code === "23505") {

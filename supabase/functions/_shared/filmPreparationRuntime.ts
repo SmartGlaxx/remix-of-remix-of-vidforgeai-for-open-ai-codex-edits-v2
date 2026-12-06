@@ -4,7 +4,7 @@ import { validMovementRegion } from "./frameMask.ts";
 import { Output, streamText } from "npm:ai@6";
 import { createOpenAI } from "npm:@ai-sdk/openai@3";
 import { admin, backend, serviceKey, signed, loadFilm, filmServices } from "./filmRuntime.ts";
-import { drawFrame } from "./shotBoard.ts";
+import { drawFrame, storyboardDigest } from "./shotBoard.ts";
 import { directedChapterSchema, movementLocationSchema, frameCheckSchema, sceneObservationSchema, sceneSchema } from "./automaticDirectionSchema.ts";
 import { createLovableAiGatewayRunIdFetch } from "./run-id.ts";
 import type { PreparationServices } from "./filmPreparation.ts";
@@ -99,8 +99,8 @@ export function preparationServices(id: string, owner: string, signal?: AbortSig
       const observed = await result.output;
       return sceneSchema.parse(observed.scene);
     },
-    async plan(lines, seconds, scenes, previous, maxShots, adaptiveAction) {
-      return directedChapterSchema.parse(await planner({ automatic: true, adaptiveAction, shotLines: lines, chapterSeconds: seconds, sceneRecords: scenes, previousBeat: previous?.direction ?? null, ...(maxShots ? { maxShots } : {}) }));
+    async plan(lines, seconds, scenes, previous, maxShots, adaptiveAction, cameraMode) {
+      return directedChapterSchema.parse(await planner({ automatic: true, adaptiveAction, cameraMode, shotLines: lines, chapterSeconds: seconds, sceneRecords: scenes, previousBeat: previous?.direction ?? null, ...(maxShots ? { maxShots } : {}) }));
     },
     async replan(shots, scene, check) {
       const first = shots[0];
@@ -128,6 +128,7 @@ export function preparationServices(id: string, owner: string, signal?: AbortSig
     },
     locate: (opening, shot) => locateMovement(opening, shot, signal),
     draw: (source, target, prompt, region) => drawFrame(owner, source, target, prompt, region),
+    frameDigest: storyboardDigest,
     exists: async path => Boolean((await admin.storage.from("character-inputs").info(path)).data),
     review: (shot, scene) => reviewFrames(shot, scene, signal),
   };

@@ -24,12 +24,17 @@ export const sceneSchema = z.object({
   props: z.array(z.object({ id: text, position: text, owner: text, hand: text })).max(20),
   landmarks: z.array(z.object({ id: text, position: text })).min(1).max(20),
 });
+const frameState = z.record(z.object({ position: text, holder: z.string().trim().max(160), visibility: z.enum(["visible", "occluded", "offscreen"]) }));
+const frameChainPlan = z.object({
+  camera_mode: z.enum(["static", "moving"]), camera_end: text, start: frameState, end: frameState,
+  changes: z.record(text),
+});
 export const directedChapterSchema = z.object({
   scenes: z.array(sceneSchema).max(24),
   shots: z.array(z.object({
     line: z.string().max(600), purpose: z.string().min(1).max(300), visual: z.string().min(1).max(2200),
     action: z.string().min(1).max(600), transition: z.enum(["cut", "continue"]), duration: z.number().int().min(2).max(10),
-    direction: z.object({ edit_region: regionSchema.nullish(), scene_id: z.string().min(1).max(80), camera: text, start_pose: pose, end_pose: pose,
+    direction: z.object({ chain: frameChainPlan.optional(), edit_region: regionSchema.nullish(), scene_id: z.string().min(1).max(80), camera: text, start_pose: pose, end_pose: pose,
       movements: z.array(text).min(1).max(5), motion_prompt: z.string().min(1).max(2200),
       start_state: text, end_state: text, continuity: z.enum(["shared", "extracted", "independent"]) }),
   })).min(1).max(48),

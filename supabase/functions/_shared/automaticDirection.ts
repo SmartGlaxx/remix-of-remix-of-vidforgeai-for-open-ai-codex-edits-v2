@@ -1,3 +1,4 @@
+import type { CameraMode, FrameChain } from "./characterFrameChain.ts";
 import type { Shot } from "./filmEngine.ts";
 
 export type SceneRecord = {
@@ -9,6 +10,7 @@ export type SceneRecord = {
 };
 export type EventDirection = {
   scene_id: string; camera: string; start_pose: string; end_pose: string;
+  chain?: FrameChain;
   single_opening?: boolean;
   boundary_note?: string;
   edit_region?: FrameCheck["edit_region"];
@@ -23,7 +25,7 @@ export type FrameCheck = {
   edit_region?: { x: number; y: number; width: number; height: number } | null;
 };
 export type FrameEditReceipt = { source: string; target: string; model: string; quality: string; prompt: string; edit_region: FrameCheck["edit_region"]; source_sha256: string; provider_request_id: string | null; status: number };
-export type Preparation = { narrated?: boolean; warmup_started_at?: number; image_policy?: "economy" | "paired"; shot_style?: "cuts" | "adaptive"; phase: "script" | "scene" | "direction" | "frames" | "review" | "replan" | "ready"; chapter: number; authorized: boolean; topic?: string; prompt?: string; budget: PreparationBudget; task?: string | null; recovery_shot?: string; frame_revision?: number; located_ending?: { target: string; region: NonNullable<FrameCheck["edit_region"]> }; edits?: FrameEditReceipt[]; replans?: Record<string, number>; evidence?: { shot_id: string; start: string; end: string; attempt: number; check: FrameCheck }[] };
+export type Preparation = { camera_mode?: CameraMode; narrated?: boolean; warmup_started_at?: number; image_policy?: "economy" | "paired"; shot_style?: "cuts" | "adaptive"; phase: "script" | "scene" | "direction" | "frames" | "review" | "replan" | "ready"; chapter: number; authorized: boolean; topic?: string; prompt?: string; budget: PreparationBudget; task?: string | null; recovery_shot?: string; frame_revision?: number; located_ending?: { target: string; region: NonNullable<FrameCheck["edit_region"]> }; edits?: FrameEditReceipt[]; replans?: Record<string, number>; evidence?: { shot_id: string; start: string; end: string; attempt: number; check: FrameCheck }[] };
 export type DirectedEvent = { line: string; purpose: string; visual: string; action: string; transition: "cut" | "continue"; duration: number; direction: EventDirection };
 export type DirectedChapter = { scenes: SceneRecord[]; shots: DirectedEvent[] };
 // New explainers use independent single-image clips; existing paired drafts stay paired.
@@ -48,7 +50,7 @@ export function performanceChapter(plan:DirectedChapter, previous?:Shot): Direct
   return {...plan,shots};
 }
 export function singleOpening(shot:Pick<Shot,"direction"|"transition">) {
-  return independentShot(shot) || shot.direction?.single_opening===true;
+  return !shot.direction?.chain && (independentShot(shot) || shot.direction?.single_opening===true);
 }
 export function independentShot(shot: Pick<Shot, "direction" | "transition">) {
   return shot.transition === "cut" && shot.direction?.continuity === "independent";
@@ -119,6 +121,11 @@ export function hasPreparedFrames(shot: Shot) {
 export function assertPreparedShot(shot: Shot) {
   if (!shot.direction) throw new Error("Shot direction is incomplete.");
   if (shot.direction.continuity === "independent" && !independentShot(shot)) throw new Error("Independent explainer shots require a cut.");
+  if (shot.direction.chain && (shot.duration > 5 || !shot.direction.chain.boards ||
+      shot.board_start_path === shot.board_end_path ||
+      shot.direction.chain.boards.start_sha256 === shot.direction.chain.boards.end_sha256)) {
+    throw new Error("A chained clip requires a distinct opening and ending and a 2–5 second duration.");
+  }
   if (!hasPreparedFrames(shot)) throw new Error("Required storyboard frames are missing.");
   const count = shot.direction.movements?.length ?? 0;
   if (count < 1 || count > 5 || !Number.isInteger(shot.duration) || shot.duration < 2 || shot.duration > 10) throw new Error("Split the action into achievable 2–10 second shots.");

@@ -47,7 +47,7 @@ it("keeps Generate disabled until preparation succeeds", async () => {
   expect(generate).toBeDisabled();
   fireEvent.change(screen.getByPlaceholderText("What should the video explain?"), { target: { value: "How interest grows" } });
   expect(generate).toBeDisabled();
-  fireEvent.click(screen.getByRole("button", { name: "Prepare scene-cut draft" }));
+  fireEvent.click(screen.getByRole("button", { name: "Prepare storyboard" }));
   await waitFor(() => expect(invoke).toHaveBeenCalledWith("character-film", { body: expect.objectContaining({ action: "create", prepare_only: true }) }));
 });
 
@@ -55,7 +55,7 @@ it("resumes the same reconciled prepare-only draft rather than recreating its sa
   window.history.replaceState(null, "", "/?film=film-1");
   invoke.mockResolvedValue({ data: { ...view, film: { ...view.film, state: "stopped", preparation: { phase: "direction", chapter: 0, authorized: false, task: null } } }, error: null });
   render(<CharacterFilm simple />);
-  const prepare = await screen.findByRole("button", { name: "Prepare scene-cut draft" });
+  const prepare = await screen.findByRole("button", { name: "Prepare storyboard" });
   await waitFor(() => expect(prepare).toBeEnabled());
   fireEvent.click(prepare);
   await waitFor(() => expect(invoke).toHaveBeenCalledWith("character-film", { body: { action: "resume", id: "film-1" } }));
@@ -134,7 +134,7 @@ it.each(["image/jpeg", "image/png", "image/webp"])("stores a %s film upload as P
 it("lets a blocked simple-screen draft prepare a new scene-cut draft without authorizing video", async () => {
   invoke.mockResolvedValue({ data: { ...view, film: { ...view.film, state: "attention", error: "Continuity needs attention", preparation: { phase: "review" } } }, error: null });
   render(<CharacterFilm simple />);
-  const prepare = await screen.findByRole("button", { name: "Prepare scene-cut draft" });
+  const prepare = await screen.findByRole("button", { name: "Prepare storyboard" });
   await waitFor(() => expect(prepare).toBeEnabled());
   fireEvent.click(prepare);
   await waitFor(() => expect(invoke).toHaveBeenCalledWith("character-film", { body: expect.objectContaining({ action: "create", script: view.film.script, seconds: 30, prepare_only: true }) }));
@@ -144,7 +144,7 @@ it("lets a blocked simple-screen draft prepare a new scene-cut draft without aut
 it.each(["script", "topic"])("reuses a ready %s draft when preparation is clicked again instead of buying a new image batch", async source => {
   invoke.mockResolvedValue({ data: { ...view, film: { ...view.film, preparation: { phase: "ready", authorized: false, topic: "How interest grows" } } }, error: null });
   render(<CharacterFilm simple />);
-  const prepare = await screen.findByRole("button", { name: "Prepare scene-cut draft" });
+  const prepare = await screen.findByRole("button", { name: "Prepare storyboard" });
   await waitFor(() => expect(prepare).toBeEnabled());
   if (source === "topic") fireEvent.change(screen.getByPlaceholderText("What should the video explain?"), { target: { value: "How interest grows" } });
   const callsBefore = invoke.mock.calls.length;
@@ -156,7 +156,7 @@ it.each(["script", "topic"])("reuses a ready %s draft when preparation is clicke
 
 it("sends the character prompt into film preparation alongside the topic", async () => {
   render(<CharacterFilm simple />);
-  const create = await screen.findByRole("button", { name: "Prepare scene-cut draft" });
+  const create = await screen.findByRole("button", { name: "Prepare storyboard" });
   await waitFor(() => expect(create).toBeEnabled());
   fireEvent.change(screen.getByPlaceholderText("What should the video explain?"), { target: { value: "How compound interest works" } });
   fireEvent.change(screen.getByPlaceholderText(/Describe the story, visual style/), { target: { value: "A host points to each year's growing balance." } });
@@ -174,7 +174,25 @@ it("replaces a reference from the simple screen and requires new preparation", a
   fireEvent.change(screen.getByLabelText("Reference picture"), { target: { files: [new File(["cast"], "cast.png", { type: "image/png" })] } });
   await waitFor(() => expect(upload).toHaveBeenCalledOnce());
   await waitFor(() => expect(generate).toBeDisabled());
-  fireEvent.click(screen.getByRole("button", { name: "Prepare scene-cut draft" }));
+  fireEvent.click(screen.getByRole("button", { name: "Prepare storyboard" }));
   await waitFor(() => expect(invoke).toHaveBeenCalledWith("character-film", { body: expect.objectContaining({ action: "create", image_path: expect.stringMatching(/^owner\/.+\.png$/), prepare_only: true }) }));
   expect(invoke.mock.calls.some(([, args]) => args.body.action === "generate")).toBe(false);
+});
+
+it("shows the prepared frame pair and requires a new storyboard after the camera mode changes", async () => {
+  invoke.mockResolvedValue({ data: {
+    ...view,
+    film:{ ...view.film, preparation:{phase:"ready",camera_mode:"automatic",authorized:false} },
+    shots:[shot(0,{duration:4,board_start_path:"owner/start.png",board_end_path:"owner/end.png"})],
+  }, error:null });
+  render(<CharacterFilm simple />);
+  const generate = await screen.findByRole("button", {name:/Generate video/});
+  await waitFor(() => expect(generate).toBeEnabled());
+  expect(await screen.findByAltText("Planned ending frame")).toBeInTheDocument();
+  fireEvent.change(screen.getByLabelText("Scene movement"), {target:{value:"moving"}});
+  expect(generate).toBeDisabled();
+  fireEvent.click(screen.getByRole("button",{name:"Prepare storyboard"}));
+  await waitFor(() => expect(invoke).toHaveBeenCalledWith("character-film",{
+    body:expect.objectContaining({action:"create", camera_mode:"moving",prepare_only:true}),
+  }));
 });

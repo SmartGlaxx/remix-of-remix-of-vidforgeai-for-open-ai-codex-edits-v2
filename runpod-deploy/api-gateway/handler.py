@@ -458,8 +458,8 @@ def upload_file_to_filebase(local_path, prefix):
     return f"https://{S3_BUCKET}.s3.filebase.com/{key}"
 
 
-def extract_last_frame(video_url, work_dir):
-    """Download an mp4 and extract its last frame as a jpg. Returns local path."""
+def extract_last_frame(video_url, work_dir, output_format="jpg"):
+    """Download an mp4 and extract its last frame. Returns local path."""
     import subprocess
 
     video_path = os.path.join(work_dir, "clip.mp4")
@@ -470,12 +470,13 @@ def extract_last_frame(video_url, work_dir):
     with open(video_path, "wb") as f:
         f.write(r.content)
 
-    frame_path = os.path.join(work_dir, "last_frame.jpg")
+    frame_path = os.path.join(work_dir, "last_frame." + ("png" if output_format == "png" else "jpg"))
     cmd = [
         "ffmpeg", "-y",
         "-sseof", "-0.4", "-i", video_path,
         "-vf", "reverse",
-        "-vframes", "1", "-q:v", "3",
+        "-vframes", "1",
+        *([] if output_format == "png" else ["-q:v", "3"]),
         frame_path,
     ]
     proc = subprocess.run(cmd, capture_output=True, text=True, timeout=120)
@@ -497,7 +498,8 @@ def capscify_extract_frame(params):
     if parsed.scheme != "https" or not allowed or parsed.username or parsed.password:
         raise ValueError("Expected a saved HTTPS video URL")
     with tempfile.TemporaryDirectory() as work_dir:
-        frame_path = extract_last_frame(video_url, work_dir)
+        frame_path = (extract_last_frame(video_url, work_dir, "png")
+                      if params.get("output_format") == "png" else extract_last_frame(video_url, work_dir))
         return {"last_frame_url": upload_file_to_filebase(frame_path, "capscify/frames")}
 
 

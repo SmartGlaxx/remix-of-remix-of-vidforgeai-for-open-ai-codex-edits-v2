@@ -1,3 +1,4 @@
+import { frameChainBudget, type CameraMode } from "../../../supabase/functions/_shared/characterFrameChain";
 import { assembleScript } from "../../../supabase/functions/_shared/spokenScript";
 import CharacterVideoHistory from "./CharacterVideoHistory";
 import FallbackNotice from "./FallbackNotice";
@@ -53,6 +54,7 @@ function Builder({ owner,simple }: { owner: string; simple:boolean }) {
   const [script, setScript] = useState("");
   const [topic, setTopic] = useState("");
   const [prompt, setPrompt] = useState("");
+  const [cameraMode, setCameraMode] = useState<CameraMode>("automatic");
   const [seconds, setSeconds] = useState(30);
   const [audioMode, setAudioMode] = useState<"native" | "uploaded">("native");
   const [busy, setBusy] = useState("");
@@ -94,7 +96,7 @@ function Builder({ owner,simple }: { owner: string; simple:boolean }) {
         const pending = localStorage.getItem(`film-create-${owner}`);
         const first = await call(filmId ? { action: "status", id: filmId } : pending ? JSON.parse(pending) : { action: "prepare" });
         if(pending&&!filmId)localStorage.removeItem(`film-create-${owner}`);
-        setView(first); setScript(first.film.preparation?.topic || first.film.preparation?.prompt ? "" : first.film.script); setTopic(first.film.preparation?.topic ?? ""); setPrompt(first.film.preparation?.prompt ?? ""); setSeconds(first.film.seconds); setAudioMode(first.film.audio_mode as "native" | "uploaded");
+        setView(first); setScript(first.film.preparation?.topic || first.film.preparation?.prompt ? "" : first.film.script); setTopic(first.film.preparation?.topic ?? ""); setPrompt(first.film.preparation?.prompt ?? ""); setSeconds(first.film.seconds); setCameraMode(first.film.preparation?.camera_mode ?? "automatic"); setAudioMode(first.film.audio_mode as "native" | "uploaded");
         if (first.film.image_path && !first.film.image_path.includes("awaiting-illustration")) {
           setPath(first.film.image_path);
           const { data } = await supabase.storage.from("character-inputs").createSignedUrl(first.film.image_path, 3600);
@@ -201,17 +203,22 @@ function Builder({ owner,simple }: { owner: string; simple:boolean }) {
     finally { setBusy(""); }
   }
 
+  const matchesBrief = Boolean(topic.trim() || prompt.trim())
+    ? (view?.film.preparation?.topic ?? "") === topic.trim() && (view?.film.preparation?.prompt ?? "") === prompt.trim() && !script.trim()
+    : view?.film.script === script.trim();
+  const matchesCamera = !simple || (view?.film.preparation?.camera_mode ?? "automatic") === cameraMode;
+
   async function createVideo(prepareOnly = false) {
-    const sameContent = topic.trim() ? view?.film.preparation?.topic === topic.trim() && (view?.film.preparation?.prompt ?? "") === prompt.trim() && !script.trim() : view?.film.script === script.trim();
-    if (prepareOnly && view?.film.state === "stopped" && view.film.preparation?.authorized === false && view.film.preparation.phase !== "ready" && !view.film.preparation.task && sameContent && view.film.image_path === path && view.film.seconds === seconds && view.film.audio_mode === audioMode) {
+    const sameContent = matchesBrief;
+    if (prepareOnly && view?.film.state === "stopped" && view.film.preparation?.authorized === false && view.film.preparation.phase !== "ready" && !view.film.preparation.task && sameContent && matchesCamera && view.film.image_path === path && view.film.seconds === seconds && view.film.audio_mode === audioMode) {
       await act({ action: "resume", id: view.film.id });
       return;
     }
-    if(view?.film.state==="draft" && view.film.preparation?.phase==="ready" && sameContent && view.film.image_path===path && view.film.seconds===seconds && view.film.audio_mode===audioMode){if(!prepareOnly)await generate();return;}
+    if(view?.film.state==="draft" && view.film.preparation?.phase==="ready" && sameContent && matchesCamera && view.film.image_path===path && view.film.seconds===seconds && view.film.audio_mode===audioMode){if(!prepareOnly)await generate();return;}
     setBusy(prepareOnly?"Preparing draft":"Creating video");setError("");
     const key=`film-create-${owner}`;
     try {
-      const input={action:"create",script:script.trim(),topic:topic.trim(),prompt:prompt.trim(),seconds,image_path:await referencePath(),audio_mode:audioMode,prepare_only:prepareOnly};
+      const input={action:"create",script:script.trim(),topic:topic.trim(),prompt:prompt.trim(),seconds,image_path:await referencePath(),audio_mode:audioMode,prepare_only:prepareOnly,...(simple ? {camera_mode:cameraMode} : {})};
       const pending=localStorage.getItem(key);
       const previous=pending?JSON.parse(pending):null;
       const body=previous&&Object.entries(input).every(([field,value])=>previous[field]===value)?previous:{...input,request_id:crypto.randomUUID()};
@@ -266,16 +273,19 @@ function Builder({ owner,simple }: { owner: string; simple:boolean }) {
   const running = view ? ["preparing", "running", "assembling"].includes(view.film.state) : false;
   const draft = view?.film.state === "draft";
   const estimate = plan_ ? plan_.shotCount * ESTIMATED_COST : 0;
-  const allowance=automaticBudget(seconds,"paired");
+  const allowance=simple ? frameChainBudget(seconds) : automaticBudget(seconds,"paired");
   const imageEstimate=allowance.max_image_calls*0.05;
-  const sameContent=topic.trim()?view?.film.preparation?.topic===topic.trim()&&(view?.film.preparation?.prompt??"")===prompt.trim()&&!script.trim():view?.film.script===script.trim();
-  const prepared=view?.film.state==="draft" && view.film.preparation?.phase==="ready" && sameContent && view.film.image_path===path && view.film.seconds===seconds && view.film.audio_mode===audioMode;
+  const sameContent=matchesBrief;
+  const prepared=view?.film.state==="draft" && view.film.preparation?.phase==="ready" && sameContent && matchesCamera && view.film.image_path===path && view.film.seconds===seconds && view.film.audio_mode===audioMode;
   const createEstimate=prepared&&view?view.shots.length*ESTIMATED_COST:allowance.max_video_clips*ESTIMATED_COST;
 
   if(simple) return <section className="grid items-start gap-5 lg:grid-cols-2"><div className="explainer-panel space-y-4">
     <label className="block">Topic<Input value={topic} maxLength={300} disabled={running} onChange={e=>{setTopic(e.target.value);setScript("");}} placeholder="What should the video explain?"/></label>
     <label className="block">Prompt<Textarea value={prompt} rows={5} maxLength={4500} disabled={running} onChange={e=>{setPrompt(e.target.value);setScript("");}} placeholder="Describe the story, visual style, host actions and what viewers should learn…"/></label>
     <label className="block">Target length<select className="block w-full rounded border bg-background p-2" value={seconds} disabled={running} onChange={e=>setSeconds(Number(e.target.value))}>{presets.map(([label,n])=><option key={n} value={n}>{label}</option>)}</select></label>
+    <label className="block">Scene movement<select className="block w-full rounded border bg-background p-2" value={cameraMode} disabled={running || !!busy} onChange={e=>setCameraMode(e.target.value as CameraMode)}>
+      <option value="automatic">Automatic</option><option value="static">Static camera</option><option value="moving">Moving camera</option>
+    </select></label>
     <div className="space-y-2"><Label htmlFor="film-image">Reference picture</Label>
     <input ref={fileInput} id="film-image" type="file" accept="image/jpeg,image/png,image/webp" className="sr-only" onChange={e => { void upload(e.target.files?.[0]); e.target.value = ""; }} />
     <Button variant="outline" disabled={running || !!busy} onClick={() => fileInput.current?.click()}><Upload className="mr-2 h-4 w-4" />Replace reference</Button>
@@ -284,13 +294,16 @@ function Builder({ owner,simple }: { owner: string; simple:boolean }) {
       const next=hosts.find(h=>h.id===e.target.value);if(next){setHost(next);setPath("");setImage(next.image);localStorage.setItem(preference,next.id);}
     }}>{path && <option hidden value="custom">Saved film reference</option>}{hosts.map(h=><option key={h.id} value={h.id}>{h.name}</option>)}</select></details>
     <div className="flex flex-wrap gap-2"><Button disabled={!prepared||running||!!busy} onClick={()=>generate()}>Generate video · up to US${createEstimate.toFixed(2)}</Button>
-    <Button variant="outline" disabled={(!topic.trim()&&!prompt.trim()&&!script.trim())||running||!!busy} onClick={()=>createVideo(true)}><Wand2 className="mr-2 h-4 w-4"/>Prepare scene-cut draft</Button>
+    <Button variant="outline" disabled={(!topic.trim()&&!prompt.trim()&&!script.trim())||running||!!busy} onClick={()=>createVideo(true)}><Wand2 className="mr-2 h-4 w-4"/>Prepare storyboard</Button>
     </div>
-    {!prepared && <p className="text-xs text-muted-foreground">Prepare a scene-cut draft before generating video. You can review the draft first.</p>}
-    <p className="text-xs text-muted-foreground">New draft images: approximately US${imageEstimate.toFixed(2)} for up to {allowance.max_image_calls} storyboard images, plus reference-image input charges. New automatic drafts also generate a paid narrator track per chapter. Video and planning are separate. No automatic image corrections.</p>
+    {!prepared && <p className="text-xs text-muted-foreground">Prepare and review the storyboard before generating video.</p>}
+    <p className="text-xs text-muted-foreground">Storyboard image allowance: approximately US${imageEstimate.toFixed(2)} for up to {allowance.max_image_calls} storyboard images, plus reference-image input charges. New automatic drafts also generate a paid narrator track per chapter. Video and planning are separate. No automatic image corrections.</p>
     </div><div className="min-w-0 space-y-5"><div className="explainer-panel space-y-4"><h3 className="font-semibold">Film preview</h3>{!view?.film.final_video_url && <img alt="Selected host" src={image||host.image} className="aspect-video w-full rounded-xl bg-muted object-contain"/>}<FallbackNotice reason={view?.shots.find(s=>s.fallback)?.fallback} ready={view?.film.state==="ready"}/>
     <p role="status">{busy||view?.film.error||view?.progress.phase}</p>{view?.film.preparation?.phase==="ready" && <p className="text-sm text-muted-foreground">Planned runtime · {view.film.planned_seconds ?? view.shots.reduce((total, shot) => total + shot.duration, 0)} seconds</p>}{error&&<p role="alert">{error}</p>}
     {view?.film.final_video_url&&<><video controls src={view.film.final_video_url} className="w-full"/><Button onClick={download}>Download MP4</Button></>}
+    {view?.film.preparation?.camera_mode && view.film.preparation.phase === "ready" && view.film.state==="draft" && (
+      <StoryboardReview shots={view.shots} selected={Math.min(selected, view.shots.length - 1)} onSelect={setSelected}/>
+    )}
   </div><CharacterVideoHistory owner={owner} currentFilm={view?.film} onChanged={historyChanged}/></div></section>;
 
   return <section aria-label="Create a film" className="space-y-5">
@@ -364,7 +377,7 @@ function Builder({ owner,simple }: { owner: string; simple:boolean }) {
           <p className="font-medium">Estimated US${estimate.toFixed(2)}</p>
           <p className="text-muted-foreground">{plan_ ? `${plan_.seconds}s runtime · ${plan_.shotCount} clips · ${plan_.chapters.length} chapter${plan_.chapters.length === 1 ? "" : "s"}` : "Choose a length from 30 to 1,800 seconds."}</p>
           <p className="text-xs text-muted-foreground">Automatic video allowance: up to {allowance.max_video_clips} clips · estimated US${(allowance.max_video_clips*ESTIMATED_COST).toFixed(2)}. Estimates are not a billing cap.</p>
-          {!prepared && <p className="text-xs text-muted-foreground">Prepare a scene-cut draft before generating video. You can review the draft first.</p>}
+          {!prepared && <p className="text-xs text-muted-foreground">Prepare and review the storyboard before generating video.</p>}
     <p className="text-xs text-muted-foreground">New draft images: approximately US${imageEstimate.toFixed(2)} for up to {allowance.max_image_calls} storyboard images, plus reference-image input charges. No automatic image corrections or separate scene-reference images.</p>
           <p className="text-xs text-muted-foreground">Separate charges: chapter narration for new automatic drafts, video, script planning and Lovable AI scene checks (up to {allowance.max_check_calls}). Estimates are not a dollar cap; existing drafts keep their saved allowance. Saved ready drafts are reused.</p>
         </div>
@@ -445,10 +458,44 @@ function Builder({ owner,simple }: { owner: string; simple:boolean }) {
             <p className="font-medium">{shot.purpose}</p><p className="text-muted-foreground">{shot.visual}</p><p>{shot.action}</p><p className="italic">“{shot.line}”</p>
           </div>}
           {shot.error && <p role="alert" className="text-sm text-destructive">{shot.error}</p>}
-          {!draft && ["ready", "failed", "save_failed"].includes(shot.state) && <Button variant="outline" size="sm" disabled={!!busy} onClick={() => act({ action: "retake", shot_id: shot.id })}><RefreshCw className="mr-2 h-4 w-4" />Retake this shot · US${ESTIMATED_COST.toFixed(2)}</Button>}
+          {!draft && !view.film.preparation?.camera_mode && ["ready", "failed", "save_failed"].includes(shot.state) && <Button variant="outline" size="sm" disabled={!!busy} onClick={() => act({ action: "retake", shot_id: shot.id })}><RefreshCw className="mr-2 h-4 w-4" />Retake this shot · US${ESTIMATED_COST.toFixed(2)}</Button>}
         </div>}
         </details>
       </div>
     </div>
+  </section>;
+}
+
+
+function StoryboardReview({shots, selected, onSelect}: {shots: Shot[]; selected: number; onSelect: (index: number) => void}) {
+  const shot = shots[selected];
+  const start = shot?.board_start_path, end = shot?.board_end_path;
+  const [frames,setFrames] = useState<{start:string; end:string}>();
+  const [error,setError] = useState(false);
+  useEffect(() => {
+    let cancelled = false;
+    setFrames(undefined);
+    setError(false);
+    if (start && end) {
+      void Promise.all([start,end].map(path => supabase.storage.from("character-inputs").createSignedUrl(path,3600))).then(([a,b]) => {
+        if (cancelled) return;
+        if (a.data?.signedUrl && b.data?.signedUrl) setFrames({start:a.data.signedUrl,end:b.data.signedUrl});
+        else setError(true);
+      }).catch(() => { if (!cancelled) setError(true); });
+    }
+    return () => { cancelled = true; };
+  }, [start,end]);
+  if (!shot) return null;
+  return <section className="space-y-3 border-t pt-4" aria-label="Storyboard review">
+    <label className="block">Storyboard · {shots.length} clips
+      <select className="block w-full rounded border bg-background p-2" value={selected} onChange={e=>onSelect(Number(e.target.value))}>
+        {shots.map((item,i)=><option key={item.id} value={i}>Clip {i+1} · {item.duration}s · {item.purpose}</option>)}
+      </select>
+    </label>
+    <p className="text-sm text-muted-foreground">{shot.line}</p>
+    {frames ? <div className="grid grid-cols-2 gap-3">{(["start","end"] as const).map(side => <figure key={side}>
+      <img className="aspect-video w-full rounded-lg bg-muted object-contain" src={frames[side]} alt={side === "start" ? "Planned opening frame" : "Planned ending frame"}/>
+      <figcaption className="mt-1 text-sm">{side === "start" ? "Opening" : "Ending"}</figcaption>
+    </figure>)}</div> : <p role="status">{error ? "Could not load storyboard images." : "Loading storyboard images…"}</p>}
   </section>;
 }

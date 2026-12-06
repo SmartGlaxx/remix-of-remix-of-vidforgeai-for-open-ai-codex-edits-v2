@@ -1,3 +1,4 @@
+import { chainedFramePrompt, frameChainChapter, type CameraMode } from "./characterFrameChain.ts";
 import { spokenBeats } from "./narratedCuts.ts";
 import { checkedScript } from "./spokenScript.ts";
 import { openingTag, tightRegion, validRegion, type EditRegion } from "./frameMask.ts";
@@ -11,11 +12,12 @@ export interface PreparationServices {
   script(topic: string, seconds: number): Promise<string>;
   narrate?(text: string, path: string, recoverOnly: boolean): Promise<number>;
   observe(path: string, script: string): Promise<SceneRecord>;
-  plan(lines: string[], seconds: number, scenes: SceneRecord[], previous?: Shot, maxShots?: number, adaptiveAction?:boolean): Promise<DirectedChapter>;
+  plan(lines: string[], seconds: number, scenes: SceneRecord[], previous?: Shot, maxShots?: number, adaptiveAction?:boolean, cameraMode?:CameraMode): Promise<DirectedChapter>;
   replan(shots: Shot[], scene: SceneRecord, check: FrameCheck): Promise<DirectedChapter>;
   install(chapter: number, plan: DirectedChapter): Promise<void>;
   draw(source: string, target: string, prompt: string, region?: FrameCheck["edit_region"]): Promise<void | FrameEditReceipt>;
   locate(opening: string, shot: Shot): Promise<EditRegion>;
+  frameDigest?(path: string): Promise<string>;
   exists(path: string): Promise<boolean>;
   review(shot: Shot, scene: SceneRecord): Promise<FrameCheck>;
 }
@@ -86,9 +88,11 @@ export async function prepareFilm(s: PreparationServices) {
     const previous = shots.filter(shot => shot.chapter < p.chapter).at(-1);
     await persist({ ...p, task: "direction chapter " + (p.chapter + 1) });
     const lines = spokenBeats(line, group.length);
-    const maxShots = Math.ceil(chapterSeconds / (economy ? 10 : 5));
-    const directed = await s.plan(lines, chapterSeconds, film.scenes ?? [], previous, economy ? maxShots : undefined, p.shot_style==="adaptive");
-    const plan = p.shot_style==="adaptive" ? performanceChapter(directed,previous) : p.shot_style === "cuts" ? cutDirectedChapter(directed) : anchorDirectedChapter(directed, previous);
+    const maxShots = p.camera_mode ? Math.ceil(chapterSeconds / 3) : Math.ceil(chapterSeconds / (economy ? 10 : 5));
+    const recording = film.narration?.find(track => track.chapter === p.chapter);
+    const directionTarget = p.camera_mode && recording ? Math.max(2, Math.min(120, Math.round(recording.seconds))) : chapterSeconds;
+    const directed = await s.plan(lines, directionTarget, film.scenes ?? [], previous, economy || p.camera_mode ? maxShots : undefined, p.shot_style==="adaptive", p.camera_mode);
+    const plan = p.camera_mode ? frameChainChapter(directed, previous?.direction, film.scenes![0], p.camera_mode) : p.shot_style==="adaptive" ? performanceChapter(directed,previous) : p.shot_style === "cuts" ? cutDirectedChapter(directed) : anchorDirectedChapter(directed, previous);
     validateDirectedChapter(plan, chapterSeconds, maxShots, previous, film.scenes);
     if (plan.shots.map(shot => shot.line).join(" ").replace(/\s+/g, " ").trim() !== line.replace(/\s+/g, " ").trim()) throw new Error("The director changed the narration. Saved script retained; no video submitted.");
     await s.install(p.chapter, plan);
@@ -96,6 +100,51 @@ export async function prepareFilm(s: PreparationServices) {
     return;
   }
   if (p.phase === "frames") {
+    if (p.camera_mode) {
+      const scene = film.scenes?.[0];
+      if (!scene || !s.frameDigest) throw new Error("Chained frame preparation is unavailable.");
+      for (const [index, shot] of shots.entries()) {
+        const direction = shot.direction;
+        const chain = direction?.chain;
+        if (!direction || !chain) throw new Error("This shot is missing its frame-chain direction.");
+        const start = index === 0 ? film.image_path : shots[index - 1].board_end_path;
+        if (!start) throw new Error("Prepare the previous ending frame first.");
+        if (shot.board_end_path) {
+          if (shot.board_start_path !== start) throw new Error("The prepared boundary no longer matches the preceding shot.");
+          assertPreparedShot(shot);
+          continue;
+        }
+        if (shot.board_start_path !== start) {
+          await s.shot(shot.id, { image_path: start, board_start_path: start });
+          return;
+        }
+        const target = `${film.owner_id}/boards/${shot.id}-chain-${await openingTag(start)}.png`;
+        if (!(await s.exists(target))) {
+          let region: EditRegion | undefined;
+          if (chain.camera_mode === "static") {
+            if (p.located_ending?.target === target) region = p.located_ending.region;
+            else {
+              const located = await endingRegion(shot, p);
+              await persist({ ...p, budget: located.budget, located_ending: { target, region: located.region }, task: null });
+              return;
+            }
+          }
+          const budget = reservePreparationCall(p.budget, "image");
+          await persist({ ...p, budget, task: "ending frame " + shot.id });
+          await draw(start, target, chainedFramePrompt(scene, shot), region);
+          await persist({ ...p, budget, located_ending: undefined, task: null });
+          return;
+        }
+        const [startHash, endHash] = await Promise.all([s.frameDigest(start), s.frameDigest(target)]);
+        if (startHash === endHash) throw new Error(`Shot ${index + 1} ending duplicates its opening. Edit the movement brief and prepare a new draft.`);
+        await s.shot(shot.id, { board_end_path: target, direction: { ...direction, chain: {
+          ...chain, boards: { start_sha256: startHash, end_sha256: endHash },
+        } } });
+        return;
+      }
+      await s.film({ state: "draft", preparation: { ...p, edits, phase: "ready" }, error: undefined });
+      return;
+    }
     for (const scene of economy ? [] : film.scenes ?? []) {
       if (!scene.reference_path) throw new Error("The location has no canonical reference path.");
       if (!(await s.exists(scene.reference_path))) {

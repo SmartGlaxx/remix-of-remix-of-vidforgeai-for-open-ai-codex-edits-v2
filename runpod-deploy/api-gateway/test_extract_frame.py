@@ -34,5 +34,17 @@ class FrameTests(unittest.TestCase):
         self.assertEqual(calls, ["https://example.supabase.co/storage/v1/object/public/videos/saved.mp4"])
         self.assertEqual(result, {"last_frame_url": "https://ipfs.filebase.io/ipfs/final"})
 
+    def test_requests_lossless_png_when_the_chain_requests_it(self):
+        calls = []
+        namespace = {"tempfile": tempfile,
+                     "extract_last_frame": lambda url, folder, fmt: calls.append(fmt) or "last_frame.png",
+                     "upload_file_to_filebase": lambda path, prefix: path}
+        route = ast.Module(body=[n for n in selected.body if n.name == "capscify_extract_frame"], type_ignores=[])
+        exec(compile(route, "handler.py", "exec"), namespace)
+        self.assertEqual(namespace["capscify_extract_frame"]({
+            "video_url": "https://test.supabase.co/video.mp4", "output_format": "png",
+        }), {"last_frame_url": "last_frame.png"})
+        self.assertEqual(calls, ["png"])
+
 if __name__ == "__main__":
     unittest.main()
