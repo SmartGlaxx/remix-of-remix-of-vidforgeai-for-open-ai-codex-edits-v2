@@ -667,6 +667,16 @@ def narrated_frame_counts(voice_path, clips):
     return [b - a for a, b in zip(edges, edges[1:])]
 
 
+def illustrated_filter(width, height, frames, motion):
+    # Upscale before zoompan to avoid visible subpixel stepping.
+    progress = f"on/{max(frames - 1, 1)}"
+    zoom = {"hold": "1", "push": f"1+0.12*{progress}", "pan": "1.12"}[motion]
+    x = f"(iw-iw/zoom)*{progress}" if motion == "pan" else "(iw-iw/zoom)/2"
+    return (f"scale={width * 3}:{height * 3}:force_original_aspect_ratio=increase,"
+            f"crop={width * 3}:{height * 3},setsar=1,"
+            f"zoompan=z='{zoom}':x='{x}':y='(ih-ih/zoom)/2':d={frames}:s={width}x{height}:fps=24")
+
+
 def capscify_stitch_final(params):
     """
     Phase 2 contract:
@@ -741,7 +751,12 @@ def capscify_stitch_final(params):
             norm = os.path.join(work_dir, f"norm_{i}.mp4")
             vf = (f"scale={W}:{H}:force_original_aspect_ratio=decrease,"
                   f"pad={W}:{H}:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=24")
-            if narrated:
+            motion = clip.get("still_motion")
+            if motion is not None and (not narrated or motion not in ("push", "pan", "hold")):
+                return {"error": f"Invalid illustrated motion for clip {i}"}
+            if motion:
+                vf = illustrated_filter(W, H, frame_counts[i], motion)
+            if narrated and not motion:
                 import re
                 source_duration = _ffprobe_duration(src)
                 if source_duration <= 0:

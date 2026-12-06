@@ -45,3 +45,25 @@ it("removes native LTX voices from the actual narrated stitch request", async ()
   expect(request.input.params.narrated_cuts).toBe(true);
   expect(request.input.params.voiceover_url).toBe("https://saved.test/narrator.wav");
 });
+it("submits Talking Person with the saved portrait and audio and polls the same lip-sync worker", async () => {
+  const source = readFileSync("supabase/functions/_shared/filmRuntime.ts","utf8")
+    .replace(/^import .*;\n/gm,"").replace(/export /g,"");
+  const code = ts.transpile(source,{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.None});
+  const query = {select(){return this;},eq(){return this;},
+    single:async()=>({data:{owner_id:"owner",image_path:"owner/portrait.png",preparation:{style:"talking",narrated:true}}}),
+    order:async()=>({data:[]})};
+  const fetchMock = vi.fn().mockResolvedValueOnce(Response.json({id:"talk-job"}))
+    .mockResolvedValueOnce(Response.json({status:"COMPLETED",output:{output:{url:"https://ipfs.filebase.io/ipfs/talking"}}}));
+  const services = new Function("Deno","createClient","STITCH_ENDPOINT","stitchEnvelope","narrationCue","fetch","AbortSignal",code+"\nreturn filmServices;")(
+    {env:{get:(key:string)=>key==="HALLO2_ENDPOINT_ID"?"talk-endpoint":"https://backend.test"}},
+    ()=>({from:()=>query,storage:{from:()=>({createSignedUrl:async(path:string)=>({data:{signedUrl:`https://saved.test/${path}`}})})}}),
+    STITCH_ENDPOINT,stitchEnvelope,narrationCue,fetchMock,{timeout:()=>undefined},
+  )("film","owner");
+  const chapter={key:"chapter-0",indices:[0,1],state:"pending"};
+  const audio="https://saved.test/voice.wav";
+  expect(await services.stitch(chapter,[],audio)).toMatchObject({job_id:"talk-job",state:"queued"});
+  expect(fetchMock.mock.calls[0][0]).toBe("https://api.runpod.ai/v2/talk-endpoint/run");
+  expect(JSON.parse(fetchMock.mock.calls[0][1].body).input).toMatchObject({image_url:"https://saved.test/owner/portrait.png",audio_url:audio});
+  expect(await services.stitch({...chapter,job_id:"talk-job"},[],audio)).toMatchObject({state:"saving"});
+  expect(fetchMock.mock.calls[1][0]).toBe("https://api.runpod.ai/v2/talk-endpoint/status/talk-job");
+});

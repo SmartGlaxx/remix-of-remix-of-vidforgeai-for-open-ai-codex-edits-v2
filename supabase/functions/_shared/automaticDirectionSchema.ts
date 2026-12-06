@@ -34,7 +34,7 @@ export const directedChapterSchema = z.object({
   shots: z.array(z.object({
     line: z.string().max(600), purpose: z.string().min(1).max(300), visual: z.string().min(1).max(2200),
     action: z.string().min(1).max(600), transition: z.enum(["cut", "continue"]), duration: z.number().int().min(2).max(10),
-    direction: z.object({ chain: frameChainPlan.optional(), edit_region: regionSchema.nullish(), scene_id: z.string().min(1).max(80), camera: text, start_pose: pose, end_pose: pose,
+    direction: z.object({ animation_priority: z.number().int().min(0).max(3).optional(), still_motion: z.enum(["push","pan","hold"]).optional(), chain: frameChainPlan.optional(), edit_region: regionSchema.nullish(), scene_id: z.string().min(1).max(80), camera: text, start_pose: pose, end_pose: pose,
       movements: z.array(text).min(1).max(5), motion_prompt: z.string().min(1).max(2200),
       start_state: text, end_state: text, continuity: z.enum(["shared", "extracted", "independent"]) }),
   })).min(1).max(48),

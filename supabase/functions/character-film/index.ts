@@ -1,3 +1,5 @@
+import { animationDensities, filmImagePrompt } from "../_shared/characterCreative.ts";
+import { generateAndStore } from "../_shared/openai-image.ts";
 /// <reference types="jsr:@supabase/functions-js/edge-runtime.d.ts" />
 import { frameChainBudget } from "../_shared/characterFrameChain.ts";
 import { warmCharacterEngine } from "../_shared/characterLtx.ts";
@@ -47,11 +49,13 @@ function startFilmWarmup(id: string, imagePath: string, startedAt: number) {
 }
 
 const schema = z.discriminatedUnion("action", [
+  z.object({ action: z.literal("generate_image"), request_id: z.string().uuid(), prompt: z.string().trim().min(3).max(4500), talking: z.boolean().optional() }),
   z.object({ action: z.literal("prepare") }),
   z.object({ action: z.literal("list") }),
+  z.object({ action: z.literal("add_image"), id:z.string().uuid(), path:z.string().max(250) }),
   z.object({ action: z.literal("status"), id: z.string().uuid() }),
   z.object({ action: z.literal("plan"), request_id: z.string().uuid(), script: z.string().trim().min(1).max(20000), seconds: z.number().int().min(30).max(1800), image_path: z.string().max(250), audio_mode: z.enum(["native", "uploaded"]) }),
-  z.object({ action: z.literal("create"), request_id: z.string().uuid(), script: z.string().trim().max(20000), topic: z.string().trim().max(300), prompt: z.string().trim().max(4500).optional(), seconds: z.number().int().min(30).max(1800), image_path: z.string().max(250), audio_mode: z.enum(["native", "uploaded"]), prepare_only: z.boolean().optional(), camera_mode: z.enum(["automatic", "static", "moving"]).optional() }),
+  z.object({ action: z.literal("create"), request_id: z.string().uuid(), script: z.string().trim().max(20000), topic: z.string().trim().max(300), prompt: z.string().trim().max(4500).optional(), seconds: z.number().int().min(30).max(1800), image_path: z.string().max(250), asset_paths:z.array(z.string().max(250)).max(24).optional(), image_prompt:z.string().trim().max(4500).optional(), style:z.enum(["animated","mixed","talking"]).optional(), animation_density:z.number().refine(value => animationDensities.some(v => v === value)).optional(), audio_mode: z.enum(["native", "uploaded"]), prepare_only: z.boolean().optional(), camera_mode: z.enum(["automatic", "static", "moving"]).optional() }),
   z.object({ action:z.literal("board_frame"), id:z.string().uuid(), side:z.enum(["start","end"]) }),
   z.object({ action: z.literal("update_shot"), id: z.string().uuid(), line: z.string().trim().max(600).optional(), purpose: z.string().trim().max(300).optional(), visual: z.string().trim().max(2200).optional(), direction: z.string().trim().max(600).optional(), transition: z.enum(["cut", "continue"]).optional() }),
   z.object({ action: z.literal("generate"), id: z.string().uuid() }),
@@ -102,13 +106,18 @@ async function present(id: string) {
   const chapters = film.chapters ?? [];
   const real = chapters.filter(a => a.key !== "final");
   const current = chapters.find(a => a.state !== "ready");
-  const saved = shots.filter(s => s.state === "ready" && s.video_path).length;
+  const talking = film.preparation?.style === "talking";
+  const saved = talking ? real.filter(chapter=>chapter.state==="ready").length
+    : shots.filter(s => (s.state === "ready" && s.video_path) || s.direction?.still_motion && s.board_start_path).length;
   const phase = film.state === "draft" ? (film.preparation?.phase === "ready" ? "Ready to render" : "Draft") : film.state === "preparing" ? ({script:"Writing narration",scene:"Inspecting the reference scene",direction:"Directing scenes",frames:film.preparation?.camera_mode?"Preparing paired frames":film.preparation?.shot_style?"Preparing scene images":"Preparing paired frames",review:film.preparation?.shot_style?"Checking scene images":"Checking continuity",replan:"Replanning the action",ready:"Ready to render"}[film.preparation?.phase ?? "direction"]) : film.state === "stopped" ? "Paused" : film.state === "attention" ? "Needs attention" : film.state === "ready" ? "Finished" : film.state === "assembling" ? (current?.key === "final" ? "Saving final film" : "Assembling chapters") : "Generating clips";
   const final_video_url = film.final_video_path ? await signed("film-media", film.final_video_path).catch(() => null) : null;
+  const assets = [...new Set([film.image_path, ...(film.preparation?.asset_paths ?? [])])].filter((path): path is string =>
+    !!path && ownsImage(film.owner_id,path) && !path.includes("awaiting-illustration"));
+  const asset_paths = assets.map(path => ({path}));
   return {
-    film: { ...film, planned_seconds: film.preparation?.camera_mode && film.preparation.phase==="ready" ? Math.round(film.narration.reduce((total, track) => total + track.seconds, 0)) : shots.reduce((total, shot) => total + shot.duration, 0), estimated_usd: Number(film.estimated_usd), final_video_url, mismatch: narrationMismatch(film.script ?? "", film.seconds), spoken_seconds: Math.round(narrationSeconds(film.script ?? "")) },
+    film: { ...film, asset_paths, planned_seconds: film.preparation?.narrated && film.narration.length && film.preparation.phase==="ready" ? Math.round(film.narration.reduce((total, track) => total + track.seconds, 0)) : shots.reduce((total, shot) => total + shot.duration, 0), estimated_usd: Number(film.estimated_usd), final_video_url, mismatch: narrationMismatch(film.script ?? "", film.seconds), spoken_seconds: Math.round(narrationSeconds(film.script ?? "")) },
     shots: shots.map(shot=>({...shot,fallback:shot.animation_id ? reasons.get(shot.animation_id) : undefined})),
-    progress: { saved, total: shots.length, chapter: current && current.key !== "final" ? real.findIndex(a => a.key === current.key) + 1 : real.length, chapters: real.length, phase },
+    progress: { saved, total: talking ? real.length : shots.length, chapter: current && current.key !== "final" ? real.findIndex(a => a.key === current.key) + 1 : real.length, chapters: real.length, phase },
   };
 }
 
@@ -136,6 +145,17 @@ Deno.serve(async request => {
     const body = parsed.data;
     const owner = user.id;
 
+    if (body.action === "generate_image") {
+      const bucket = admin.storage.from("character-inputs");
+      const path = `${owner}/image-${body.request_id}.png`;
+      if ((await bucket.info(path)).data) return json({ asset:{ path, url:await signed("character-inputs",path,3600) } });
+      const marker = Uint8Array.from(atob("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jM/0AAAAASUVORK5CYII="),c=>c.charCodeAt(0));
+      const intent = await bucket.upload(`${owner}/image-intents/${body.request_id}.png`,marker,{contentType:"image/png",upsert:false});
+      if (intent.error) return json({error:"This image request already started or could not be reserved. Check your saved images before submitting a new request."},409);
+      const result = await generateAndStore(filmImagePrompt(body.prompt,body.talking === true),"16:9","character-inputs",owner,"medium",undefined,path);
+      if (!result.ok) return json({error:result.error},502);
+      return json({asset:{path,url:result.url}});
+    }
     if (body.action === "prepare") {
       const { data: draft } = await admin.from("character_films").select("id").eq("owner_id", owner).eq("state", "draft").order("created_at", { ascending: false }).limit(1).maybeSingle();
       const id = draft?.id ?? await insertFilm(owner, { script: SAMPLE_SCRIPT, seconds: 30, image_path: await latestImage(owner) || `${owner}/awaiting-illustration.png`, audio_mode: "native", request_id: crypto.randomUUID() });
@@ -152,20 +172,28 @@ Deno.serve(async request => {
       return json(await present(body.id));
     }
     if (body.action === "plan" || body.action === "create") {
-      if (!ownsImage(owner, body.image_path)) return json({ error: "Choose your own uploaded illustration." }, 400);
-      const { data: file } = await admin.storage.from("character-inputs").info(body.image_path);
-      if (!file) return json({ error: "Upload your illustration first." }, 400);
+      const automaticReference = body.action==="create" && !body.image_path;
+      const imagePath = automaticReference ? `${owner}/awaiting-illustration.png` : body.image_path;
+      if (!automaticReference) {
+        if (!ownsImage(owner, imagePath)) return json({ error: "Choose an image you own." }, 400);
+        if (!(await admin.storage.from("character-inputs").info(imagePath)).data) return json({ error: "The selected image is unavailable." }, 400);
+      }
+      if (body.action==="create" && body.asset_paths?.some(path => !ownsImage(owner,path))) return json({error:"Choose your own images."},400);
       const { data: duplicate } = await admin.from("character_films").select("id").eq("request_id", body.request_id).eq("owner_id",owner).maybeSingle();
       if (duplicate) return json(await present(duplicate.id));
       if(body.action==="create" && !body.script && !body.topic && !body.prompt)return json({error:"Enter a topic or script."},400);
       if(body.action==="create" && body.audio_mode==="uploaded")return json({error:"Plan a draft and attach chapter narration before creating the video."},400);
-      const id = await insertFilm(owner, { script: body.script || (body.action==="create"?(body.topic || body.prompt || ""):""), seconds: body.seconds, image_path: body.image_path, audio_mode: body.audio_mode, request_id: body.request_id });
+      const id = await insertFilm(owner, { script: body.script || (body.action==="create"?(body.topic || body.prompt || ""):""), seconds: body.seconds, image_path: imagePath, audio_mode: body.audio_mode, request_id: body.request_id });
       if(body.action==="create"){
-        const budget=body.camera_mode ? frameChainBudget(body.seconds, true) : automaticBudget(body.seconds,"economy");
+        const style = body.style ?? "animated";
+        const camera = body.camera_mode ?? (style === "mixed" ? "automatic" : undefined);
+        const budget = style === "talking" ? { max_image_calls:0,image_calls:0,max_video_clips:0,max_check_calls:0,check_calls:0 }
+          : camera ? frameChainBudget(body.seconds,true) : automaticBudget(body.seconds,"economy");
+        budget.max_image_calls += Number(automaticReference) + Number(style === "mixed");
         const warmupStartedAt = Date.now();
-        const {error}=await admin.from("character_films").update({state:"preparing",preparation:{camera_mode:body.camera_mode,parallel_shots:body.camera_mode ? true : undefined,narrated:true,warmup_started_at:warmupStartedAt,phase:body.script?"scene":"script",chapter:0,authorized:!body.camera_mode && !body.prepare_only,shot_style:"adaptive",image_policy:"economy",topic:body.topic,prompt:body.prompt,budget},estimated_usd:budget.max_video_clips*0.08}).eq("id",id).eq("owner_id",owner);
+        const {error}=await admin.from("character_films").update({state:"preparing",preparation:{style,animation_density:style==="mixed" ? body.animation_density ?? 20 : undefined,auto_reference:automaticReference,image_prompt:automaticReference ? body.image_prompt : undefined,asset_paths:body.asset_paths,camera_mode:camera,parallel_shots:camera ? true : undefined,narrated:true,warmup_started_at:style==="talking" || automaticReference ? undefined : warmupStartedAt,phase:body.script?"scene":"script",chapter:0,authorized:style==="animated" && !camera && !body.prepare_only,shot_style:"adaptive",image_policy:"economy",topic:body.topic,prompt:body.prompt,budget},estimated_usd:budget.max_video_clips*0.08}).eq("id",id).eq("owner_id",owner);
         if(error)throw error;
-        startFilmWarmup(id, body.image_path, warmupStartedAt);
+        if (style!=="talking" && !automaticReference) startFilmWarmup(id,imagePath,warmupStartedAt);
         kick(id);
       }
       return json(await present(id));
@@ -183,6 +211,20 @@ Deno.serve(async request => {
     if (!filmRow) return json({ error: "Film not found." }, 404);
     const film = filmRow as Film & { updated_at: string };
 
+    if (body.action === "add_image") {
+      if (film.state !== "draft" || !film.preparation) return json({error:"Open a prepared draft to add images."},409);
+      if (!ownsImage(owner,body.path) || !(await admin.storage.from("character-inputs").info(body.path)).data) {
+        return json({error:"This image is unavailable."},400);
+      }
+      const asset_paths = [...new Set([...(film.preparation.asset_paths ?? []),body.path])];
+      if (asset_paths.length > 24) return json({error:"This film can hold up to 24 extra images."},400);
+      const { data, error } = await admin.from("character_films").update({
+        preparation:{...film.preparation,asset_paths}, updated_at:new Date().toISOString(),
+      }).eq("id",film.id).eq("owner_id",owner).eq("state","draft").eq("updated_at",film.updated_at).select("id").maybeSingle();
+      if (error) throw error;
+      if (!data) return json({error:"The draft changed while saving the image."},409);
+      return json(await present(film.id));
+    }
     if (body.action === "retry" || body.action === "delete") {
       if (body.action === "retry" && !retryableFilmStates.includes(film.state)) {
         return json({ error: "Only videos that need attention can be retried." }, 409);
@@ -271,6 +313,7 @@ Deno.serve(async request => {
       const {shots}=await loadFilm(film.id);
       if(!film.preparation || film.preparation.phase!=="ready")return json({error:"Prepare the scene-cut draft before video submission."},409);
       for (const [index, shot] of shots.entries()) {
+        if (film.preparation.style === "talking") break;
         if (film.preparation.camera_mode) {
           const previous = shots[index - 1];
           const parallel = film.preparation.parallel_shots;

@@ -1,7 +1,9 @@
+import type { FilmImage, StillMotion } from "./characterCreative.ts";
 import { FILM_VIDEO_CONCURRENCY, readyShots, orderedInputs, pendingExtraction, type Assembly, type FilmDirection } from "./filmWorkflow.ts";
 import { assertPreparedShot, hasPreparedFrames, requiresExtraction, type EventDirection, type FrameCheck, type Preparation, type SceneRecord } from "./automaticDirection.ts";
 export type Shot = FilmDirection & {id:string;request_id:string;state:string;animation_id?:string;video_path?:string;frame_path?:string;board_start_path?:string;board_end_path?:string|null;frame_job_id?:string;error?:string;direction?:EventDirection;frame_check?:FrameCheck|null;correction_attempts?:number};
-export type Film = {id:string;owner_id:string;state:string;seconds:number;estimated_usd?:number;script?:string;image_path?:string;scenes?:SceneRecord[];preparation?:Preparation|null;audio_mode:string;narration:{chapter:number;path:string;seconds:number}[];chapters:Assembly[];final_video_path?:string;error?:string};
+export type Film = {asset_paths?:FilmImage[];id:string;owner_id:string;state:string;seconds:number;estimated_usd?:number;script?:string;image_path?:string;scenes?:SceneRecord[];preparation?:Preparation|null;audio_mode:string;narration:{chapter:number;path:string;seconds:number}[];chapters:Assembly[];final_video_path?:string;error?:string};
+export type AssemblyClip = {url:string;shot_index:number;still_motion?:StillMotion};
 export interface FilmServices {
   load():Promise<{film:Film;shots:Shot[]}>;
   film(values:Partial<Film>):Promise<void>;
@@ -9,8 +11,9 @@ export interface FilmServices {
   animate(shot:Shot):Promise<{id:string;state:string;video_path?:string;error?:string}>;
   frame(shot:Shot,previous:Shot):Promise<{path?:string;job_id?:string;error?:string}>;
   lastFrame?(shot: Shot): Promise<{path?: string; sha256?: string; job_id?: string; error?: string}>;
-  stitch(a:Assembly,inputs:{url:string;shot_index:number}[],narration?:string):Promise<{job_id?:string;state:string;output_url?:string;error?:string}>;
+  stitch(a:Assembly,inputs:AssemblyClip[],narration?:string):Promise<{job_id?:string;state:string;output_url?:string;error?:string}>;
   save(url:string,key:string):Promise<string>;
+  image?(path:string):Promise<string>;
   video(path:string):Promise<string>;
   audio(path:string):Promise<string>;
 }
@@ -21,7 +24,8 @@ export async function advanceFilm(s:FilmServices) {
   if(!generating(film) && film.state!=="assembling")return;
   // The primary LTX pool can run five workers. Existing films retain their original limits.
   const parallel = film.preparation?.parallel_shots === true;
-  const limit = FILM_VIDEO_CONCURRENCY;
+  const talking = film.preparation?.style === "talking";
+  const limit = talking ? 0 : FILM_VIDEO_CONCURRENCY;
   // Inspect existing attempts first, but never create a new request ID during recovery.
   for(const shot of shots.filter(x=>["submitting","checking","queued","generating","saving"].includes(x.state)).slice(0,limit)) {
     const job=await s.animate(shot);
@@ -88,10 +92,13 @@ export async function advanceFilm(s:FilmServices) {
     if(["failed","save_failed"].includes(job.state)){await s.film({state:job.error?.toLowerCase().includes("billing")?"billing_paused":"attention",error:`Shot ${shot.index+1}: ${job.error??"Generation needs attention"}`});return;}
   }
   ({film,shots}=await s.load());
-  if(!["running","assembling"].includes(film.state)||!shots.every(x=>x.state==="ready"&&x.video_path))return;
+  if(!["running","assembling"].includes(film.state)||(!talking && !shots.every(x=>x.direction?.still_motion ? x.board_start_path : x.state==="ready"&&x.video_path)))return;
   await s.film({state:"assembling"});
   const saved=new Map<number,string>();
-  for(const shot of shots)if(shot.video_path)saved.set(shot.index,await s.video(shot.video_path));
+  if (!talking) for (const shot of shots) {
+    if (shot.direction?.still_motion && shot.board_start_path && s.image) saved.set(shot.index,await s.image(shot.board_start_path));
+    else if (shot.video_path) saved.set(shot.index,await s.video(shot.video_path));
+  }
   const chapters=film.chapters.map(a=>({...a}));
   if(chapters.every(a=>a.state==="ready")) {
     if(chapters.length===1){await s.film({state:"ready",final_video_path:chapters[0].video_path,error:undefined});return;}
@@ -114,7 +121,8 @@ export async function advanceFilm(s:FilmServices) {
     } else {
       // Write intent before any paid POST. A crash without a job ID remains uncertain.
       if(assembly.state==="pending"){assembly.state="checking";await s.film({chapters});}
-      const result=await s.stitch(assembly,orderedInputs(assembly,sources),narration?await s.audio(narration.path):undefined);
+      const inputs = talking && !isFinal ? [] : orderedInputs(assembly,sources);
+      const result=await s.stitch(assembly,inputs,narration?await s.audio(narration.path):undefined);
       Object.assign(assembly,result);
       if(result.state==="failed"){await s.film({chapters,state:"attention",error:result.error??"Stitch failed. Saved clips are retained."});return;}
       if(result.output_url){assembly.output_url=result.output_url;assembly.state="saving";}
