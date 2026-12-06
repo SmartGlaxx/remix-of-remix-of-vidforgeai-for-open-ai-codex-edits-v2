@@ -67,7 +67,11 @@ it("plays two narrations at rate 1, schedules their natural lengths, and stops a
   expect(document.querySelector("canvas")).toBeNull();
 });
 
-it("gives whiteboard drawing twice the saved narration duration without stretching the narration", async () => {
+it.each([
+  { timelineSeconds: 3, legacyDrawingHold: false, runtime: 3 },
+  { timelineSeconds: undefined, legacyDrawingHold: false, runtime: 2 },
+  { timelineSeconds: undefined, legacyDrawingHold: true, runtime: 4 },
+])("uses the Whiteboard timeline of $runtime seconds and plays narration once", async ({ timelineSeconds, legacyDrawingHold, runtime }) => {
   vi.mocked(boardStrokes).mockReturnValue([{ points: [0, 1], color: "black" }]);
   let time = 0;
   let stopTime = -1;
@@ -115,13 +119,13 @@ it("gives whiteboard drawing twice the saved narration duration without stretchi
   });
   const signal = new AbortController().signal;
   Object.defineProperty(signal, "throwIfAborted", { value: () => {} });
-  const scene = { line: "Saved narration", prompt: "Saved drawing", label: "Scene", image: "image", audio: "audio" };
+  const scene = { timelineSeconds, legacyDrawingHold, line: "Saved narration", prompt: "Saved drawing", label: "Scene", image: "image", audio: "audio" };
 
   const result = await renderFilm([scene], vi.fn(), signal, "whiteboard", 60, undefined, undefined, durations => { narrationTiming = durations; });
 
   expect(sources.map(source => source.playbackRate.value)).toEqual([1]);
   expect(sources[0].start).toHaveBeenCalledWith(0);
-  expect(stopTime).toBe(4);
+  expect(stopTime).toBe(runtime);
   expect(narrationTiming).toEqual([2]);
   expect(result.size).toBeGreaterThan(0);
 });

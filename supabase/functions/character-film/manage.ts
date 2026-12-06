@@ -1,0 +1,101 @@
+import { retiredReviewPhase } from "../_shared/automaticDirection.ts";
+import type { Film, Shot } from "../_shared/filmEngine.ts";
+import { admin, loadFilm } from "../_shared/filmRuntime.ts";
+
+export const retryableFilmStates = ["attention", "billing_paused"];
+
+export async function lockFilm(film: Film & { updated_at: string }, action: "retry" | "delete") {
+  const token = crypto.randomUUID();
+  const now = new Date();
+  const { data, error } = await admin.from("character_films").update({
+    ...(action === "delete" ? { state: "deleting" } : {}),
+    lease_token: token,
+    lease_until: new Date(now.getTime() + 240_000).toISOString(),
+    updated_at: now.toISOString(),
+  }).eq("id", film.id).eq("owner_id", film.owner_id).eq("state", film.state)
+    .eq("updated_at", film.updated_at).or(`lease_until.is.null,lease_until.lt.${now.toISOString()}`)
+    .select("id").maybeSingle();
+  if (error) throw error;
+  return data ? token : null;
+}
+
+export async function unlockFilm(id: string, owner: string, token: string) {
+  const { error } = await admin.from("character_films").update({ lease_token: null, lease_until: null })
+    .eq("id", id).eq("owner_id", owner).eq("lease_token", token);
+  if (error) throw error;
+}
+
+export async function retryFilm(id: string, owner: string, token: string, confirmed: boolean) {
+  const { film, shots } = await loadFilm(id);
+  const preparation = film.preparation;
+  const interrupted = preparation?.task && !retiredReviewPhase(preparation);
+  const failedShots = shots.filter(shot => shot.state === "failed");
+  const chapters = (film.chapters ?? []).map(chapter => ({ ...chapter }));
+  const assembly = chapters.find(chapter =>
+    ["failed", "save_failed"].includes(chapter.state) || chapter.state === "checking" && !chapter.job_id);
+  if (!confirmed && (interrupted || failedShots.length || assembly && !assembly.output_url)) {
+    return false;
+  }
+
+  // A failed save still has an existing provider result. Only an explicitly
+  // confirmed failed generation starts a new request for that shot.
+  for (const shot of shots) {
+    if (shot.state !== "failed" && shot.state !== "save_failed") continue;
+    const patch = shot.state === "save_failed" ? { state: "saving", error: null } : {
+      state: "pending", request_id: crypto.randomUUID(), animation_id: null, video_path: null, error: null,
+    };
+    const { error } = await admin.from("character_film_shots").update(patch)
+      .eq("id", shot.id).eq("film_id", id).eq("owner_id", owner).eq("state", shot.state);
+    if (error) throw error;
+  }
+
+  if (assembly) {
+    assembly.state = "pending";
+    delete assembly.error;
+    if (!assembly.output_url) delete assembly.job_id;
+  }
+  const state = preparation && preparation.phase !== "ready" ? "preparing" : assembly ? "assembling" : "running";
+  const { error } = await admin.from("character_films").update({
+    state, chapters, error: null, updated_at: new Date().toISOString(),
+    ...(interrupted ? { preparation: { ...preparation, task: null } } : {}),
+  }).eq("id", id).eq("owner_id", owner).eq("lease_token", token);
+  if (error) throw error;
+  return true;
+}
+
+async function removeFiles(bucket: string, paths: (string | null | undefined)[]) {
+  const unique = [...new Set(paths.filter((path): path is string => Boolean(path)))];
+  for (let offset = 0; offset < unique.length; offset += 100) {
+    const { error } = await admin.storage.from(bucket).remove(unique.slice(offset, offset + 100));
+    if (error) throw new Error("Could not remove saved video files. Try Delete again.");
+  }
+}
+
+export async function deleteFilm(film: Film, shots: Shot[], token: string) {
+  const { id, owner_id: owner } = film;
+  const prefix = `${owner}/film-${id}-`;
+  const finalPaths = [film.final_video_path, ...(film.chapters ?? []).flatMap(chapter => [
+    chapter.video_path,
+    /^(chapter-\d+|final)$/.test(chapter.key) ? prefix + chapter.key + ".mp4" : undefined,
+  ])].filter(path => path?.startsWith(prefix) && path.endsWith(".mp4"));
+
+  const boardPrefixes = [`${owner}/boards/scene-${id}-`, ...shots.map(shot => `${owner}/boards/${shot.id}-`)];
+  const boardPaths = [
+    ...(film.scenes ?? []).map(scene => scene.reference_path),
+    ...(film.preparation?.edits ?? []).map(edit => edit.target),
+    film.preparation?.located_ending?.target,
+    ...shots.flatMap(shot => [shot.board_start_path, shot.board_end_path]),
+  ].filter(path => path !== film.image_path && boardPrefixes.some(prefix => path?.startsWith(prefix)));
+  await removeFiles("film-media", finalPaths);
+  await removeFiles("character-inputs", [
+    ...boardPaths,
+    ...shots.map(shot => `${prefix}frame-${shot.index}.jpg`),
+  ]);
+  // Only remove outputs for attempts linked to this film. Uploaded reference
+  // images and narration can be reused in other films.
+  await removeFiles("videos", shots.flatMap(shot => shot.animation_id ? [`${owner}/character-${shot.animation_id}.mp4`] : []));
+
+  const { error } = await admin.from("character_films").delete()
+    .eq("id", id).eq("owner_id", owner).eq("state", "deleting").eq("lease_token", token);
+  if (error) throw new Error("Could not remove the video record. Try Delete again.");
+}

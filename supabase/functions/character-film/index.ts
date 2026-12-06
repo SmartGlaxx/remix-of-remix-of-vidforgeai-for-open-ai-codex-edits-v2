@@ -1,5 +1,6 @@
 /// <reference types="jsr:@supabase/functions-js/edge-runtime.d.ts" />
 import { warmCharacterEngine } from "../_shared/characterLtx.ts";
+import { deleteFilm, lockFilm, retryFilm, retryableFilmStates, unlockFilm } from "./manage.ts";
 import type { Film } from "../_shared/filmEngine.ts";
 // Client API for the long-film workflow. Planning is free; only "generate" authorizes the displayed budget.
 import { corsHeaders } from "npm:@supabase/supabase-js@2/cors";
@@ -16,6 +17,34 @@ import { assertPreparedShot, automaticBudget, retiredReviewPhase } from "../_sha
 
 const json = (data: unknown, status = 200) => new Response(JSON.stringify(data), { status, headers: { ...corsHeaders, "Content-Type": "application/json" } });
 
+const WARMUP_WINDOW_MS = 180_000;
+
+function startFilmWarmup(id: string, imagePath: string, startedAt: number) {
+  EdgeRuntime.waitUntil((async () => {
+    // Match the primary RunPod endpoint's configured idle timeout. Usually one
+    // request covers the whole window. Shorter timeouts get a refresh 5s early.
+    const idleSeconds = Number(Deno.env.get("LTX_IDLE_TIMEOUT_SECONDS") ?? 240);
+    const refreshMs = (Number.isFinite(idleSeconds) ? Math.max(30, idleSeconds) - 5 : 235) * 1000;
+    const deadline = startedAt + WARMUP_WINDOW_MS;
+    const image = await signed("character-inputs", imagePath);
+    for (let next = startedAt; next + 5_000 < deadline; next += refreshMs) {
+      if (next > Date.now()) await new Promise(resolve => setTimeout(resolve, next - Date.now()));
+      if (Date.now() >= deadline || Date.now() >= next + refreshMs) break;
+      const { data, error } = await admin.from("character_films").select("state,preparation,final_video_path").eq("id", id).single();
+      if (error) throw error;
+      if (data?.preparation?.warmup_started_at !== startedAt || data.final_video_path) break;
+      if (next !== startedAt) {
+        if (!["preparing", "draft"].includes(data.state)) break;
+        const { data: started, error: shotError } = await admin.from("character_film_shots")
+          .select("id").eq("film_id", id).neq("state", "pending").limit(1);
+        if (shotError) throw shotError;
+        if (started?.length) break;
+      } else if (!["preparing", "running", "draft"].includes(data.state)) break;
+      await warmCharacterEngine(image);
+    }
+  })().catch(error => console.warn("Character film warm-up:", String(error))));
+}
+
 const schema = z.discriminatedUnion("action", [
   z.object({ action: z.literal("prepare") }),
   z.object({ action: z.literal("list") }),
@@ -25,6 +54,8 @@ const schema = z.discriminatedUnion("action", [
   z.object({ action:z.literal("board_frame"), id:z.string().uuid(), side:z.enum(["start","end"]) }),
   z.object({ action: z.literal("update_shot"), id: z.string().uuid(), line: z.string().trim().max(600).optional(), purpose: z.string().trim().max(300).optional(), visual: z.string().trim().max(2200).optional(), direction: z.string().trim().max(600).optional(), transition: z.enum(["cut", "continue"]).optional() }),
   z.object({ action: z.literal("generate"), id: z.string().uuid() }),
+  z.object({ action: z.literal("retry"), id: z.string().uuid(), ack_uncertain: z.boolean().optional() }),
+  z.object({ action: z.literal("delete"), id: z.string().uuid() }),
   z.object({ action: z.literal("stop"), id: z.string().uuid() }),
   z.object({ action: z.literal("resume"), id: z.string().uuid() }),
   z.object({ action: z.literal("retry_stitch"), id: z.string().uuid() }),
@@ -130,9 +161,10 @@ Deno.serve(async request => {
       const id = await insertFilm(owner, { script: body.script || (body.action==="create"?(body.topic || body.prompt || ""):""), seconds: body.seconds, image_path: body.image_path, audio_mode: body.audio_mode, request_id: body.request_id });
       if(body.action==="create"){
         const budget=automaticBudget(body.seconds,"economy");
-        const {error}=await admin.from("character_films").update({state:"preparing",preparation:{phase:body.script?"scene":"script",chapter:0,authorized:!body.prepare_only,shot_style:"adaptive",image_policy:"economy",topic:body.topic,prompt:body.prompt,budget},estimated_usd:budget.max_video_clips*0.08}).eq("id",id).eq("owner_id",owner);
+        const warmupStartedAt = Date.now();
+        const {error}=await admin.from("character_films").update({state:"preparing",preparation:{warmup_started_at:warmupStartedAt,phase:body.script?"scene":"script",chapter:0,authorized:!body.prepare_only,shot_style:"adaptive",image_policy:"economy",topic:body.topic,prompt:body.prompt,budget},estimated_usd:budget.max_video_clips*0.08}).eq("id",id).eq("owner_id",owner);
         if(error)throw error;
-        if(!body.prepare_only) EdgeRuntime.waitUntil(warmCharacterEngine(signed("character-inputs",body.image_path)).catch(console.warn));
+        startFilmWarmup(id, body.image_path, warmupStartedAt);
         kick(id);
       }
       return json(await present(id));
@@ -148,7 +180,32 @@ Deno.serve(async request => {
     }
     const { data: filmRow } = filmId ? await admin.from("character_films").select().eq("id", filmId).eq("owner_id", owner).maybeSingle() : { data: null };
     if (!filmRow) return json({ error: "Film not found." }, 404);
-    const film = filmRow as Film;
+    const film = filmRow as Film & { updated_at: string };
+
+    if (body.action === "retry" || body.action === "delete") {
+      if (body.action === "retry" && !retryableFilmStates.includes(film.state)) {
+        return json({ error: "Only videos that need attention can be retried." }, 409);
+      }
+      const token = await lockFilm(film, body.action);
+      if (!token) return json({ error: "A step is still running or the video changed. Try again shortly." }, 409);
+      try {
+        if (body.action === "delete") {
+          const { film: current, shots } = await loadFilm(film.id);
+          await deleteFilm(current, shots, token);
+        } else if (!await retryFilm(film.id, owner, token, body.ack_uncertain === true)) {
+          return json({
+            error: "Retrying this step may incur another charge. Saved clips will be reused.",
+            requires_confirmation: true,
+          }, 409);
+        }
+      } finally {
+        await unlockFilm(film.id, owner, token);
+      }
+      if (body.action === "retry") kick(film.id);
+      return json({ ok: true });
+    }
+    if (film.state === "deleting") return json({ error: "This film is being deleted." }, 409);
+
 
     if(body.action==="board_frame"){
       if(film.state!=="draft") return json({error:"Only drafts can generate storyboard frames"},409);
@@ -211,9 +268,8 @@ Deno.serve(async request => {
       if(!film.preparation || film.preparation.phase!=="ready")return json({error:"Prepare the scene-cut draft before video submission."},409);
       for (const shot of shots) if (shot.direction) assertPreparedShot(shot);
       if (film.audio_mode === "uploaded" && film.seconds >= 120 && !(film.narration ?? []).length) return json({ error: "Add the chapter narration audio before generating." }, 400);
-      const { data: started, error } = await admin.from("character_films").update({ state: "running", error: null, updated_at: new Date().toISOString() }).eq("id", film.id).eq("owner_id", owner).eq("state", "draft").select("id").maybeSingle();
+      const { error } = await admin.from("character_films").update({ state: "running", error: null, updated_at: new Date().toISOString() }).eq("id", film.id).eq("owner_id", owner).eq("state", "draft");
       if (error) throw error;
-      if (started) EdgeRuntime.waitUntil(warmCharacterEngine(signed("character-inputs", film.image_path)).catch(console.warn));
       kick(film.id);
       return json(await present(film.id));
     }

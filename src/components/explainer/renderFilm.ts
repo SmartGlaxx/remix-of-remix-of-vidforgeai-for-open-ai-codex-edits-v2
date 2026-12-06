@@ -7,6 +7,8 @@ import { drawChart, drawOperations, type DataOperation, type DataBeat, type Char
 import { boardStrokes, drawBoard, drawComic, type StoryFormat } from "./sceneStyles";
 import { handForVoice, loadDrawingHand } from "./drawingHand";
 export interface FilmScene {
+  timelineSeconds?: number;
+  legacyDrawingHold?: boolean;
   cameraRange?: {source:number;from:number;to:number;direction:BeatDirection};
   boardRange?: {source:number;from:number;to:number};
   edit?: {effect:string;seconds:number};
@@ -73,7 +75,7 @@ export async function renderFilm(scenes: FilmScene[], progress: (seconds: number
       }
       const [image, chunks] = await Promise.all([
         format === "data" && scene.chart && scene.presentation?.family!=="illustration" || format === "scientific" && scene.technical ? null : loadImage(scene.image!),
-        scene.direction?.sound==="silence" ? Promise.resolve([ctx.createBuffer(1,Math.max(1,Math.round(ctx.sampleRate*scene.direction.seconds)),ctx.sampleRate)]) : Promise.all((scene.voiceParts?.map(part=>part.audio) ?? [scene.audio!]).map(decode)),
+        scene.direction?.sound==="silence" ? Promise.resolve([ctx.createBuffer(1,Math.max(1,Math.round(ctx.sampleRate*(scene.timelineSeconds ?? scene.direction.seconds))),ctx.sampleRate)]) : Promise.all((scene.voiceParts?.map(part=>part.audio) ?? [scene.audio!]).map(decode)),
       ]);
       const beat = scene.dataBeat;
       const pause = Math.min(3,Math.max(0,beat?.pause_seconds || 0));
@@ -100,7 +102,9 @@ export async function renderFilm(scenes: FilmScene[], progress: (seconds: number
       return {priorPlate,image, shadow, shadowEnd, audio, last, cueSeconds, hand, strokes: format === "whiteboard" && image ? revealOrder(boardStrokes(image),scene.boardRange ? undefined : scene.direction) : []};
     }));
     signal.throwIfAborted();
-    const sceneDurations = assets.map(asset => asset.audio.duration * (asset.strokes.length ? 2 : 1));
+    const sceneDurations = assets.map((asset, i) => format === "whiteboard"
+      ? scenes[i].timelineSeconds ?? asset.audio.duration * (scenes[i].legacyDrawingHold && asset.strokes.length ? 2 : 1)
+      : asset.audio.duration);
     const duration = sceneDurations.reduce((sum, seconds) => sum + seconds, 0);
     if (!(duration > 0)) throw new Error("Narration has no playable duration.");
     onNarrationTiming?.(assets.map(asset => asset.audio.duration));

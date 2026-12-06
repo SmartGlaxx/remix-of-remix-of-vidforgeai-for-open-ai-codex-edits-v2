@@ -22,12 +22,12 @@ export function HandSelect({value,onChange,voice,gender}:{value:HandTone;onChang
     <label id="hand-label" className="block text-sm font-medium">Drawing hand skin tone</label>
     <Select value={value} onValueChange={tone=>onChange(tone as HandTone)}>
       <SelectTrigger aria-labelledby="hand-label" className="w-full rounded-xl">
-        <div className="flex items-center gap-2">
+        <div className="flex w-full items-center justify-between gap-2 pr-2">
           <span>{handTones.find(tone=>tone.id===value)?.label}</span><HandPreview model={model} tone={value}/>
         </div>
       </SelectTrigger>
-      <SelectContent>{handTones.map(tone=><SelectItem key={tone.id} value={tone.id}>
-        <span className="flex items-center gap-2"><span>{tone.label}</span><HandPreview model={model} tone={tone.id}/></span>
+      <SelectContent>{handTones.map(tone=><SelectItem key={tone.id} value={tone.id} className="[&>span:last-child]:w-full">
+        <span className="flex w-full items-center justify-between gap-2 pr-2"><span>{tone.label}</span><HandPreview model={model} tone={tone.id}/></span>
       </SelectItem>)}</SelectContent>
     </Select>
     <span className="block text-xs text-muted-foreground">{model==="male"?"Male":"Female"} hand follows the selected narrator voice.</span>
