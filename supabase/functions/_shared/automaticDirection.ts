@@ -25,7 +25,7 @@ export type FrameCheck = {
   edit_region?: { x: number; y: number; width: number; height: number } | null;
 };
 export type FrameEditReceipt = { source: string; target: string; model: string; quality: string; prompt: string; edit_region: FrameCheck["edit_region"]; source_sha256: string; provider_request_id: string | null; status: number };
-export type Preparation = { camera_mode?: CameraMode; narrated?: boolean; warmup_started_at?: number; image_policy?: "economy" | "paired"; shot_style?: "cuts" | "adaptive"; phase: "script" | "scene" | "direction" | "frames" | "review" | "replan" | "ready"; chapter: number; authorized: boolean; topic?: string; prompt?: string; budget: PreparationBudget; task?: string | null; recovery_shot?: string; frame_revision?: number; located_ending?: { target: string; region: NonNullable<FrameCheck["edit_region"]> }; edits?: FrameEditReceipt[]; replans?: Record<string, number>; evidence?: { shot_id: string; start: string; end: string; attempt: number; check: FrameCheck }[] };
+export type Preparation = { parallel_shots?: true; camera_mode?: CameraMode; narrated?: boolean; warmup_started_at?: number; image_policy?: "economy" | "paired"; shot_style?: "cuts" | "adaptive"; phase: "script" | "scene" | "direction" | "frames" | "review" | "replan" | "ready"; chapter: number; authorized: boolean; topic?: string; prompt?: string; budget: PreparationBudget; task?: string | null; recovery_shot?: string; frame_revision?: number; located_ending?: { target: string; region: NonNullable<FrameCheck["edit_region"]> }; edits?: FrameEditReceipt[]; replans?: Record<string, number>; evidence?: { shot_id: string; start: string; end: string; attempt: number; check: FrameCheck }[] };
 export type DirectedEvent = { line: string; purpose: string; visual: string; action: string; transition: "cut" | "continue"; duration: number; direction: EventDirection };
 export type DirectedChapter = { scenes: SceneRecord[]; shots: DirectedEvent[] };
 // New explainers use independent single-image clips; existing paired drafts stay paired.
@@ -75,7 +75,7 @@ export function validateDirectedChapter(plan: DirectedChapter, _targetSeconds: n
   for (const [index, event] of plan.shots.entries()) {
     if (!sceneIds.has(event.direction.scene_id) || event.duration < 2 || event.duration > 10 || !Number.isInteger(event.duration) || event.direction.movements.length < 1 || event.direction.movements.length > 5) throw new Error("The director returned an overloaded action or unknown scene.");
     if (event.direction.continuity === "independent" && event.transition !== "cut") throw new Error("Independent explainer shots require a cut.");
-    if (event.transition === "continue" && event.direction.continuity === "shared" && (!prior?.direction || event.direction.start_pose !== prior.direction.end_pose || event.direction.start_state !== prior.direction.end_state || event.direction.camera !== prior.direction.camera || event.direction.scene_id !== prior.direction.scene_id)) throw new Error("A camera or scene-state change requires a cut between clips.");
+    if (event.transition === "continue" && event.direction.continuity === "shared" && (!prior?.direction || event.direction.start_pose !== prior.direction.end_pose || event.direction.start_state !== prior.direction.end_state || event.direction.camera !== (prior.direction.chain?.camera_end ?? prior.direction.camera) || event.direction.scene_id !== prior.direction.scene_id)) throw new Error("A camera or scene-state change requires a cut between clips.");
     prior = { ...event, id: "planned-" + index, request_id: "", index, chapter: 0, state: "pending", image_path: "" };
   }
 }
@@ -105,7 +105,7 @@ export function checkPassed(check?: FrameCheck | null) {
 export function sharesBoundary(shot: Shot, previous?: Shot) {
   return Boolean(shot.direction?.continuity === "shared" && shot.transition === "continue" && previous?.board_end_path &&
     shot.board_start_path === previous.board_end_path && shot.direction.scene_id === previous.direction?.scene_id &&
-    shot.direction.camera === previous.direction?.camera && shot.direction.start_state === previous.direction?.end_state &&
+    shot.direction.camera === (previous.direction?.chain?.camera_end ?? previous.direction?.camera) && shot.direction.start_state === previous.direction?.end_state &&
     shot.direction.start_pose === previous.direction?.end_pose);
 }
 export function requiresExtraction(shot: Shot) {

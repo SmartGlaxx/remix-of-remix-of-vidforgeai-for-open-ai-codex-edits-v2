@@ -107,3 +107,99 @@ it("waits across a chapter boundary, then submits the extracted first frame and 
   expect(calls[1]).toMatchObject({image_path:"actual-0.png",end_image_path:"board-2.png",duration:4,require_end_frame:true});
   expect(shots[1].direction?.chain?.first_frame).toEqual({path:"actual-0.png",sha256:"actual-hash",predecessor_id:"shot-0"});
 });
+
+function parallelShots(): Shot[] {
+  const templates = Array.from({length:8}, (_, index) => {
+    const shot = event();
+    const continues = [1,2,4].includes(index);
+    shot.transition = continues ? "continue" : "cut";
+    shot.direction.continuity = continues ? "extracted" : "independent";
+    shot.direction.camera = index < 3 ? "Counter wide" : "Counter close";
+    shot.direction.end_pose = "Cup held at mark " + index;
+    shot.direction.chain!.end = sceneState("mark " + index,"host right");
+    return shot;
+  });
+  return frameChainChapter({scenes:[],shots:templates},undefined,scene,"automatic",true).shots.map((shot,index)=>{
+    const start = shot.transition === "continue" ? `ending-${index-1}.png` : `opening-${index}.png`;
+    const ending = `ending-${index}.png`;
+    return {
+      ...shot, index, chapter:0, id:`shot-${index}`, request_id:`attempt-${index}`, state:"pending",
+      image_path:start,board_start_path:start,board_end_path:ending,
+      direction:{...shot.direction,chain:{...shot.direction.chain!,boards:{start_sha256:start,end_sha256:ending}}},
+    };
+  });
+}
+
+it("allows a new view while keeping world state, and limits consecutive extracted boundaries", () => {
+  const [a,b,c,d] = parallelShots();
+  expect([a,b,c,d].map(s=>s.direction!.continuity)).toEqual(["independent","extracted","shared","independent"]);
+  expect(c.board_start_path).toBe(b.board_end_path);
+  expect(c.direction!.camera).toBe(b.direction!.chain!.camera_end);
+  expect(d.direction!.camera).toBe("Counter close");
+  expect(d.direction!.chain!.start.cup).toEqual(c.direction!.chain!.end.cup);
+  expect(d.board_start_path).not.toBe(c.board_end_path);
+});
+
+it("prepares a fresh composition for cuts and only one storyboard image at shared boundaries", async () => {
+  const shots = parallelShots().slice(0,4);
+  for (const shot of shots) {
+    shot.board_start_path = undefined;
+    shot.board_end_path = undefined;
+    shot.direction!.chain!.boards = undefined;
+    shot.direction!.edit_region = {x:0.4,y:0.4,width:0.1,height:0.1};
+  }
+  const film = { id:"film", owner_id:"owner", state:"preparing", image_path:"reference.png", scenes:[scene],
+    preparation:{camera_mode:"automatic",parallel_shots:true,phase:"frames",chapter:0,authorized:false,budget:frameChainBudget(30,true)} } as Film;
+  const generated = new Set<string>();
+  const draw = vi.fn(async (_source:string, target:string) => { generated.add(target); });
+  const services = {load:async()=>({film,shots}),film:async (values:object)=>Object.assign(film,values),
+    shot:async (id:string, values:object)=>Object.assign(shots.find(s=>s.id===id)!,values),
+    draw, exists:async (path:string)=>generated.has(path), frameDigest:async (path:string)=>path } as unknown as PreparationServices;
+  for (let tick=0;tick<20;tick++) await prepareFilm(services);
+  expect(film.preparation?.phase).toBe("ready");
+  expect(draw).toHaveBeenCalledTimes(5);
+  expect(film.preparation?.budget.image_calls).toBe(5);
+  expect(shots[2].board_start_path).toBe(shots[1].board_end_path);
+  expect(draw).toHaveBeenCalledWith(shots[2].board_end_path,shots[3].board_start_path,expect.stringContaining("New editorial camera angle"));
+});
+
+it("fills five slots around frame extraction, then stitches once with the saved narrator", async () => {
+  const shots = parallelShots();
+  const film = {
+    state:"running", owner_id:"owner", audio_mode:"native", preparation:{ camera_mode:"automatic", parallel_shots:true, narrated:true },
+    chapters:[{key:"chapter-0",indices:shots.map(s=>s.index),state:"pending"}],
+    narration:[{chapter:0,path:"narration.wav",seconds:32}],
+  } as Film;
+  const inputs = new Map<number, ReturnType<typeof filmAnimationRequest>>();
+  const lastFrame = vi.fn(async (shot:Shot) => shot.direction!.chain!.extraction_job_id
+    ? {job_id:`extract-${shot.index}`,path:`actual-${shot.index}.png`,sha256:`actual-hash-${shot.index}`}
+    : {job_id:`extract-${shot.index}`});
+  const stitch = vi.fn(async () => ({state:"saving",output_url:"https://example.com/film.mp4"}));
+  const services = {
+    load:async()=>structuredClone({film,shots}),
+    film:async (values:object)=>Object.assign(film,values),
+    shot:async (id:string,values:object)=>Object.assign(shots.find(s=>s.id===id)!,values),
+    lastFrame, stitch, video:async (path:string)=>`https://saved.test/${path}`, audio:async (path:string)=>path, save:async()=>"film.mp4",
+    animate:async (shot:Shot) => {
+      if (inputs.has(shot.index)) return {id:shot.request_id,state:"ready",video_path:`clip-${shot.index}.mp4`};
+      inputs.set(shot.index,filmAnimationRequest(shot,"owner","uploaded",shots[shot.index-1]));
+      return {id:shot.request_id,state:"generating"};
+    },
+  } as FilmServices;
+  await advanceFilm(services);
+  expect([...inputs.keys()]).toEqual([0,3,2,5,6]);
+  expect(inputs.get(2)?.image_path).toBe(shots[1].board_end_path);
+  expect(lastFrame).not.toHaveBeenCalled();
+  await advanceFilm(services);
+  expect(lastFrame).toHaveBeenCalledTimes(1);
+  expect(inputs.has(1)).toBe(false);
+  expect(inputs.has(7)).toBe(true);
+  for (let tick=0;tick<10 && film.state!=="ready";tick++) await advanceFilm(services);
+  expect(inputs.size).toBe(shots.length);
+  expect(inputs.get(1)?.image_path).toBe("actual-0.png");
+  expect(inputs.get(4)?.image_path).toBe("actual-3.png");
+  expect(lastFrame.mock.calls.map(([shot])=>shot.index)).toEqual([0,0,3,3]);
+  expect(stitch).toHaveBeenCalledTimes(1);
+  expect(stitch).toHaveBeenCalledWith(expect.objectContaining({key:"chapter-0"}),shots.map(s=>({url:`https://saved.test/${s.video_path}`,shot_index:s.index})),"narration.wav");
+  expect(film.final_video_path).toBe("film.mp4");
+});

@@ -1,5 +1,5 @@
 import { planCharacterFilm, stitchInputs } from "./characterFilmPlan.ts";
-import { hasPreparedFrames, requiresExtraction } from "./automaticDirection.ts";
+import { hasPreparedFrames, requiresExtraction, sharesBoundary } from "./automaticDirection.ts";
 import type { Shot } from "./filmEngine.ts";
 export type FilmDirection = {index:number; chapter:number; duration:number; line:string; purpose:string; visual:string; action:string; transition:"cut"|"continue"; image_path:string};
 export type Assembly = {key:string; indices:number[]; state:string; job_id?:string; video_path?:string; error?:string; output_url?:string};
@@ -14,12 +14,31 @@ export function draftDirections(script:string, seconds:number, image_path=""):Fi
   }));
 }
 export const FILM_VIDEO_CONCURRENCY = 5;
-export function readyShots(shots:Shot[],limit=FILM_VIDEO_CONCURRENCY) {
-  const active=shots.filter(s=>["submitting","checking","queued","generating","saving"].includes(s.state)).length;
-  return shots.filter(shot => {
+export function pendingExtraction(shots: Shot[], parallel = false) {
+  const needed = parallel ? new Set(shots.filter(shot => shot.state === "pending" && requiresExtraction(shot))
+    .map(shot => shot.index - 1)) : undefined;
+  return shots.find(shot => shot.state === "ready" && shot.video_path && shot.direction?.chain &&
+    !shot.direction.chain.last_frame && (!needed || needed.has(shot.index)));
+}
+export function readyShots(shots: Shot[], limit = FILM_VIDEO_CONCURRENCY, parallel = false) {
+  const active = shots.filter(shot => ["submitting","checking","queued","generating","saving"].includes(shot.state)).length;
+  const byIndex = new Map(shots.map(shot => [shot.index, shot]));
+  const ready = shots.filter(shot => {
     if (shot.state !== "pending" || (shot.direction && !hasPreparedFrames(shot))) return false;
-    return !requiresExtraction(shot) || shots.some(previous => previous.index === shot.index - 1 && previous.state === "ready");
-  }).slice(0, Math.max(0, limit - active));
+    const previous = byIndex.get(shot.index - 1);
+    if (parallel && shot.transition === "continue" && shot.direction?.continuity === "shared") return sharesBoundary(shot, previous);
+    if (!requiresExtraction(shot)) return true;
+    return previous?.state === "ready" && (!parallel || !shot.direction?.chain || Boolean(previous.direction?.chain?.last_frame));
+  });
+  if (parallel) {
+    const priority = (shot: Shot) => {
+      if (requiresExtraction(shot)) return 0;
+      const next = byIndex.get(shot.index + 1);
+      return next?.state === "pending" && requiresExtraction(next) ? 1 : 2;
+    };
+    ready.sort((a,b) => priority(a) - priority(b) || a.index - b.index);
+  }
+  return ready.slice(0, Math.max(0, limit - active));
 }
 export function assemblies(seconds:number):Assembly[] {
   return planCharacterFilm(seconds).chapters.map(c=>({key:`chapter-${c.chapterIndex}`,indices:c.shots.map(s=>s.index),state:"pending"}));

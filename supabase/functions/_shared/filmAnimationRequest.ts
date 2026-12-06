@@ -1,5 +1,5 @@
 import type { Shot } from "./filmEngine.ts";
-import { assertPreparedShot, requiresExtraction } from "./automaticDirection.ts";
+import { assertPreparedShot, requiresExtraction, sharesBoundary } from "./automaticDirection.ts";
 
 // Chained shots use the decoded predecessor ending; older paired shots can render independently.
 export function filmAnimationRequest(shot: Shot, owner: string, audioMode: string, previous?: Shot) {
@@ -14,6 +14,9 @@ export function filmAnimationRequest(shot: Shot, owner: string, audioMode: strin
       image !== previous.direction.chain.last_frame.path)))) {
     throw new Error("The selected opening does not match its saved chain boundary.");
   }
+  if (chain && shot.transition === "continue" && shot.direction?.continuity === "shared" && !sharesBoundary(shot, previous)) {
+    throw new Error("The planned opening does not match the preceding storyboard ending.");
+  }
   const choreography = chain ? [
     `Start camera: ${shot.direction!.camera.slice(0, 240)}. End camera: ${chain.camera_end.slice(0, 240)}.`,
     chain.camera_mode === "static" ? "Lock the camera." : "Carry out the directed subject or camera move smoothly.",
@@ -21,7 +24,7 @@ export function filmAnimationRequest(shot: Shot, owner: string, audioMode: strin
     `Action: ${shot.action}. Changes: ${JSON.stringify(chain.changes).slice(0, 500)}.`,
   ].join(" ") + "\n" : "";
   const continuity = shot.transition === "continue"
-    ? chain ? "Start at the exact previous ending. Perform the new beat from that pose and prop placement." : "Continue the movement from this exact frame. Previous action: " + (previous?.action ?? "") + ". Preserve pose, props, direction and camera."
+    ? chain && shot.direction?.continuity === "shared" ? "Start at the shared storyboard frame. Follow the next beat from this planned pose and prop placement." : chain ? "Start at the exact previous ending. Perform the new beat from that pose and prop placement." : "Continue the movement from this exact frame. Previous action: " + (previous?.action ?? "") + ". Preserve pose, props, direction and camera."
     : "Start at the composed opening frame.";
   return {
     action: "submit", model:"ltx", request_id: shot.request_id, owner_id: owner,

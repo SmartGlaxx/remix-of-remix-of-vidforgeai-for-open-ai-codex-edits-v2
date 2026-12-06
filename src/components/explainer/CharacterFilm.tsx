@@ -273,7 +273,7 @@ function Builder({ owner,simple }: { owner: string; simple:boolean }) {
   const running = view ? ["preparing", "running", "assembling"].includes(view.film.state) : false;
   const draft = view?.film.state === "draft";
   const estimate = plan_ ? plan_.shotCount * ESTIMATED_COST : 0;
-  const allowance=simple ? frameChainBudget(seconds) : automaticBudget(seconds,"paired");
+  const allowance=simple ? frameChainBudget(seconds, true) : automaticBudget(seconds,"paired");
   const imageEstimate=allowance.max_image_calls*0.05;
   const sameContent=matchesBrief;
   const prepared=view?.film.state==="draft" && view.film.preparation?.phase==="ready" && sameContent && matchesCamera && view.film.image_path===path && view.film.seconds===seconds && view.film.audio_mode===audioMode;
