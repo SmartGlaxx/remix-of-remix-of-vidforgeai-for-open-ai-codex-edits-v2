@@ -1,3 +1,8 @@
+# PR #73 deployment and safe verification
+
+- [x] Confirm merged commit b7d88db; deploy character-film, character-film-worker and generate-script. No migration.
+- [x] Signed-in disposable fixtures: playback/download with local media responses, live Retry charge confirmation/cancel, intercepted confirmed Retry, live Delete and preserved reusable reference. Actual manage/planner handlers verified with provider mocks for ready-clip reuse and the 360-word minimum. Five right-side hand previews painted; no page errors; 297 tests passed, 8 opt-in skipped. Both disposable films and the test upload were cleaned up; no paid render or migration.
+
 # PR #72 slower whiteboard drawing
 
 - [x] Confirmed merged main at 6fc2e0f; Preview source includes the slower drawing and smooth pen-travel changes.

@@ -1,0 +1,16 @@
+import { readFileSync } from 'node:fs';
+import ts from 'typescript';
+import { expect, it } from 'vitest';
+const source=readFileSync('supabase/functions/character-film/manage.ts','utf8').replace(/^import .*;\n/gm,'');
+const code=ts.transpile(source,{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS});
+function harness(states:string[]){
+ const writes:any[]=[];const removed:any[]=[];
+ const film:any={id:'film',owner_id:'owner',image_path:'owner/reusable.png',preparation:{phase:'ready',authorized:false},chapters:[]};
+ const shots=states.map((state,index)=>({id:`s${index}`,index,state,request_id:`original-${index}`,video_path:`owner/saved-${index}.mp4`}));
+ const admin={from:(table:string)=>({update:(values:any)=>{writes.push({table,values});const q:any={eq:()=>q,then:(resolve:any)=>resolve({error:null})};return q;},delete:()=>{writes.push({table,delete:true});const q:any={eq:()=>q,then:(resolve:any)=>resolve({error:null})};return q;}}),storage:{from:(bucket:string)=>({remove:async(paths:string[])=>{removed.push({bucket,paths});return {error:null};}})}};
+ const exports:any={};new Function('exports','admin','loadFilm','retiredReviewPhase',code)(exports,admin,async()=>({film,shots}),()=>false);
+ return {film,shots,writes,removed,...exports};
+}
+it('Retry preserves every ready clip and original request ID',async()=>{const h=harness(['ready','save_failed']);expect(await h.retryFilm('film','owner','lease',false)).toBe(true);expect(h.writes.filter((w:any)=>w.table==='character_film_shots')).toEqual([{table:'character_film_shots',values:{state:'saving',error:null}}]);expect(h.shots[0]).toMatchObject({request_id:'original-0',video_path:'owner/saved-0.mp4',state:'ready'});});
+it('a possible new generation charge requires confirmation before any changes',async()=>{const h=harness(['ready','failed']);expect(await h.retryFilm('film','owner','lease',false)).toBe(false);expect(h.writes).toHaveLength(0);expect(await h.retryFilm('film','owner','lease',true)).toBe(true);expect(h.writes[0].values.state).toBe('pending');expect(h.writes[0].values.request_id).not.toBe('original-1');});
+it('Delete removes the film and its output without deleting reusable reference or narration uploads',async()=>{const h=harness(['ready']);h.film.final_video_path='owner/film-film-final.mp4';h.film.narration=[{path:'owner/reusable.wav'}];await h.deleteFilm(h.film,h.shots,'lease');expect(h.writes).toContainEqual({table:'character_films',delete:true});expect(h.removed.flatMap((r:any)=>r.paths)).toContain('owner/film-film-final.mp4');expect(h.removed.flatMap((r:any)=>r.paths)).not.toContain('owner/reusable.png');expect(h.removed.flatMap((r:any)=>r.paths)).not.toContain('owner/reusable.wav');});

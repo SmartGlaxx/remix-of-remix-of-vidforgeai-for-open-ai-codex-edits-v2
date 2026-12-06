@@ -23,7 +23,7 @@ async function runPlanner(plans: unknown[]) {
     z, {}, directingBrief, performanceBrief, paceBeats, treatments, resolveTreatment, reconcileSceneDirection, pacingBrief, fetchMock,
   );
   if (!handler) throw new Error("Planner handler not installed");
-  const response = await handler(new Request("https://test.invalid", { method: "POST", body: JSON.stringify({ explainerBrief: "Explain a lever", sceneCount: 1, format: "whiteboard" }) }));
+  const response = await handler(new Request("https://test.invalid", { method: "POST", body: JSON.stringify({ explainerBrief: "Explain a lever", sceneCount: 1, format: "illustrated" }) }));
   return { response, body: await response.json(), fetchMock };
 }
 

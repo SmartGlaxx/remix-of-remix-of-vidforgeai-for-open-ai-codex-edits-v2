@@ -6,6 +6,7 @@ const upload = vi.hoisted(() => vi.fn());
 const invoke = vi.hoisted(() => vi.fn());
 const convert = vi.hoisted(() => vi.fn());
 vi.mock("./referencePng", () => ({ referencePng: convert }));
+vi.mock("./CharacterVideoHistory", () => ({ default: () => null }));
 vi.mock("@/contexts/AuthContext", () => ({ useAuth: () => ({ user: { id: "owner" } }) }));
 vi.mock("@/integrations/supabase/client", () => ({
   supabase: {
