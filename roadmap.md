@@ -1,3 +1,8 @@
+# PR #76 Preview deployment and private measurement
+
+- [x] Deployed merged PR #76 (`975a627`) to Preview and generate-script, character-animation, character-film-worker, character-film and generate-speech; repaired its incomplete regression fixture. All 54 targeted tests pass; latest automatic build OK. Signed-in phone Preview loads Character Animation and survives refresh without runtime errors; no Generate click, paid media request, migration or public publish.
+- [ ] Muse: create one new private 60-second Character Animation film, deliver the finished video, measure storyboard-preparation-to-export time and maximum actual simultaneous rendering. Blocked on an available Muse handoff channel; do not substitute mocks or dispatch a duplicate generation.
+
 # Character Animation parallel rendering and voice
 
 - [x] Allow five eligible video attempts per film and reconcile all five without duplicating requests; retain actual-final-frame dependencies and saved budgets. Independent economy/paired jobs fill five slots; restart polls the same five request IDs.

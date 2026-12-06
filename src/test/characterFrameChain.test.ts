@@ -175,17 +175,22 @@ it("fills five slots around frame extraction, then stitches once with the saved 
     ? {job_id:`extract-${shot.index}`,path:`actual-${shot.index}.png`,sha256:`actual-hash-${shot.index}`}
     : {job_id:`extract-${shot.index}`});
   const stitch = vi.fn(async () => ({state:"saving",output_url:"https://example.com/film.mp4"}));
-  const services = {
+  const services: FilmServices = {
     load:async()=>structuredClone({film,shots}),
-    film:async (values:object)=>Object.assign(film,values),
-    shot:async (id:string,values:object)=>Object.assign(shots.find(s=>s.id===id)!,values),
+    film:async values=>{ Object.assign(film,values); },
+    shot:async (id,values)=>{
+      const shot = shots.find(s=>s.id===id);
+      if (!shot) throw new Error(`Missing fixture shot ${id}`);
+      Object.assign(shot,values);
+    },
+    frame:async()=>{ throw new Error("Prepared parallel shots must not request legacy frames"); },
     lastFrame, stitch, video:async (path:string)=>`https://saved.test/${path}`, audio:async (path:string)=>path, save:async()=>"film.mp4",
     animate:async (shot:Shot) => {
       if (inputs.has(shot.index)) return {id:shot.request_id,state:"ready",video_path:`clip-${shot.index}.mp4`};
       inputs.set(shot.index,filmAnimationRequest(shot,"owner","uploaded",shots[shot.index-1]));
       return {id:shot.request_id,state:"generating"};
     },
-  } as FilmServices;
+  };
   await advanceFilm(services);
   expect([...inputs.keys()]).toEqual([0,3,2,5,6]);
   expect(inputs.get(2)?.image_path).toBe(shots[1].board_end_path);
