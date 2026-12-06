@@ -1,3 +1,4 @@
+import { recordedSeconds } from "./narratedCuts.ts";
 import { assembleScript } from "./spokenScript.ts";
 import { validMovementRegion } from "./frameMask.ts";
 import { Output, streamText } from "npm:ai@6";
@@ -63,6 +64,28 @@ export function preparationServices(id: string, owner: string, signal?: AbortSig
       const text = assembleScript(data.sections);
       if (!text || text.length > 20000) throw new Error("The writer returned an invalid script.");
       return text;
+    },
+    async narrate(text, path, recoverOnly) {
+      const bucket = admin.storage.from("film-media");
+      if ((await bucket.info(path)).data) {
+        const cached = await bucket.download(path);
+        if (cached.error) throw cached.error;
+        return recordedSeconds(await cached.data.arrayBuffer());
+      }
+      if (recoverOnly) throw new Error("Narration was interrupted before a saved recording could be confirmed. Reconcile the voice attempt before retrying.");
+      const response = await fetch(backend + "/functions/v1/generate-speech", {
+        method: "POST", headers: { Authorization: "Bearer " + serviceKey, "Content-Type": "application/json" },
+        body: JSON.stringify({ text, provider: "pyai", response_format: "wav", private_chapter:true }), signal,
+      });
+      if (!response.ok || !response.headers.get("Content-Type")?.includes("audio/wav")) {
+        const result = await response.json().catch(() => ({}));
+        throw new Error(result.error || "Chapter narration could not be recorded.");
+      }
+      const bytes = await response.arrayBuffer();
+      const seconds = recordedSeconds(bytes);
+      const { error } = await bucket.upload(path, bytes, { contentType: "audio/wav" });
+      if (error) throw error;
+      return seconds;
     },
     async observe(path, script) {
       const key = Deno.env.get("LOVABLE_API_KEY");

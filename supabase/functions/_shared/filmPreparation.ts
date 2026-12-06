@@ -1,3 +1,4 @@
+import { spokenBeats } from "./narratedCuts.ts";
 import { checkedScript } from "./spokenScript.ts";
 import { openingTag, tightRegion, validRegion, type EditRegion } from "./frameMask.ts";
 import type { Film, Shot } from "./filmEngine.ts";
@@ -8,6 +9,7 @@ export interface PreparationServices {
   film(values: Partial<Film>): Promise<void>;
   shot(id: string, values: Partial<Shot>): Promise<void>;
   script(topic: string, seconds: number): Promise<string>;
+  narrate?(text: string, path: string, recoverOnly: boolean): Promise<number>;
   observe(path: string, script: string): Promise<SceneRecord>;
   plan(lines: string[], seconds: number, scenes: SceneRecord[], previous?: Shot, maxShots?: number, adaptiveAction?:boolean): Promise<DirectedChapter>;
   replan(shots: Shot[], scene: SceneRecord, check: FrameCheck): Promise<DirectedChapter>;
@@ -28,7 +30,9 @@ export async function prepareFilm(s: PreparationServices) {
     await s.film({ preparation: { ...p, phase: "frames", task: null } });
     return;
   }
-  if (p.task) throw new Error("Preparation was interrupted during " + p.task + ". No automatic duplicate request was sent; saved work is retained.");
+  const voiceTask = "recording narration for chapter " + (p.chapter + 1);
+  const recoverVoice = p.narrated && p.phase === "direction" && p.task === voiceTask;
+  if (p.task && !recoverVoice) throw new Error("Preparation was interrupted during " + p.task + ". No automatic duplicate request was sent; saved work is retained.");
   const edits = [...(p.edits ?? [])];
   const persist = async (next: Preparation) => s.film({ preparation: { ...next, edits } });
   const draw: PreparationServices["draw"] = async (...args) => { const receipt = await s.draw(...args); if (receipt) edits.push(receipt); return receipt; };
@@ -65,12 +69,23 @@ export async function prepareFilm(s: PreparationServices) {
     const group = shots.filter(shot => shot.chapter === p.chapter);
     const chapterSeconds = group.reduce((sum, shot) => sum + shot.duration, 0);
     // Use script slices by chapter, not stale generic lines after topic writing.
-    const words = checkedScript(film.script ?? "").split(/\s+/);
-    const line = words.slice(Math.floor(p.chapter * words.length / film.chapters.length), Math.floor((p.chapter + 1) * words.length / film.chapters.length)).join(" ");
+    const script = checkedScript(film.script ?? "");
+    const words = script.split(/\s+/);
+    const line = p.narrated ? spokenBeats(script, film.chapters.length)[p.chapter] :
+      words.slice(Math.floor(p.chapter * words.length / film.chapters.length),
+        Math.floor((p.chapter + 1) * words.length / film.chapters.length)).join(" ");
+    if (p.narrated && !film.narration.some(track => track.chapter === p.chapter)) {
+      if (!s.narrate) throw new Error("Chapter narration is unavailable.");
+      const path = `${film.owner_id}/narration-${film.id}-${p.chapter}.wav`;
+      await persist({ ...p, task: voiceTask });
+      const seconds = await s.narrate(line, path, !!recoverVoice);
+      await s.film({ narration: [...film.narration, { chapter: p.chapter, path, seconds }],
+        preparation: { ...p, task: null } });
+      return;
+    }
     const previous = shots.filter(shot => shot.chapter < p.chapter).at(-1);
     await persist({ ...p, task: "direction chapter " + (p.chapter + 1) });
-    const chapterWords = line.split(/\s+/);
-    const lines = group.map((_, i) => chapterWords.slice(Math.floor(i * chapterWords.length / group.length), Math.floor((i + 1) * chapterWords.length / group.length)).join(" "));
+    const lines = spokenBeats(line, group.length);
     const maxShots = Math.ceil(chapterSeconds / (economy ? 10 : 5));
     const directed = await s.plan(lines, chapterSeconds, film.scenes ?? [], previous, economy ? maxShots : undefined, p.shot_style==="adaptive");
     const plan = p.shot_style==="adaptive" ? performanceChapter(directed,previous) : p.shot_style === "cuts" ? cutDirectedChapter(directed) : anchorDirectedChapter(directed, previous);
@@ -104,7 +119,10 @@ export async function prepareFilm(s: PreparationServices) {
         if (!shared && shot.index !== 0 && !(await s.exists(target))) {
           const budget = reservePreparationCall(p.budget, "image");
           await persist({ ...p, budget, task: "opening frame " + shot.id });
-          await draw(economy ? film.image_path ?? "" : scene.reference_path ?? film.image_path ?? "", target, sceneFramePrompt(scene, shot.direction, "start"));
+          await draw(economy ? film.image_path ?? "" : scene.reference_path ?? film.image_path ?? "", target, sceneFramePrompt(scene, shot.direction, "start") +
+            (p.narrated && previous?.direction?.scene_id === scene.id
+              ? "\nLast established positions and prop ownership: " + previous.direction.end_state +
+                ". Preserve these facts in the new camera view unless a staged action explains a change." : ""));
           await persist({ ...p, budget, task: null });
         }
         await s.shot(shot.id, { image_path: target, board_start_path: target });

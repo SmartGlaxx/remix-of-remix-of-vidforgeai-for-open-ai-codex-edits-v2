@@ -39,7 +39,7 @@ export async function advanceFilm(s:FilmServices) {
       if(!previous?.video_path)continue;
       const frame=await s.frame(shot,previous);
       await s.shot(shot.id,{frame_path:frame.path,frame_job_id:frame.job_id,error:frame.error});
-      if(frame.error && shot.direction?.single_opening && shot.board_start_path){
+      if(frame.error && !film.preparation?.narrated && shot.direction?.single_opening && shot.board_start_path){
         const direction:EventDirection={...shot.direction,continuity:"independent",
           boundary_note:"Used the prepared camera cut because the preceding final frame was unavailable."};
         await s.shot(shot.id,{transition:"cut",direction,error:undefined});
@@ -72,7 +72,11 @@ export async function advanceFilm(s:FilmServices) {
   if(assembly.state==="failed"||assembly.state==="checking"&&!assembly.job_id){await s.film({state:"attention",error:assembly.error??"Assembly submission needs reconciliation; no automatic resubmission."});return;}
   const isFinal=assembly.key==="final";
   const sources=isFinal?new Map(await Promise.all(chapters.filter(a=>a.key!=="final").map(async(a,i)=>[i,await s.video(a.video_path??"")] as const))):saved;
-  const narration=!isFinal&&film.audio_mode==="uploaded"?film.narration.find(n=>`chapter-${n.chapter}`===assembly.key):undefined;
+  const narration=!isFinal&&(film.audio_mode==="uploaded" || film.preparation?.narrated)?film.narration.find(n=>`chapter-${n.chapter}`===assembly.key):undefined;
+  if (!isFinal && film.preparation?.narrated && !narration) {
+    await s.film({state:"attention",error:"The saved chapter narration is missing. Restore it before assembly."});
+    return;
+  }
   try {
     if(assembly.output_url) {
       assembly.video_path=await s.save(assembly.output_url,assembly.key);assembly.state="ready";

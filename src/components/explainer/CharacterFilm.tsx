@@ -287,7 +287,7 @@ function Builder({ owner,simple }: { owner: string; simple:boolean }) {
     <Button variant="outline" disabled={(!topic.trim()&&!prompt.trim()&&!script.trim())||running||!!busy} onClick={()=>createVideo(true)}><Wand2 className="mr-2 h-4 w-4"/>Prepare scene-cut draft</Button>
     </div>
     {!prepared && <p className="text-xs text-muted-foreground">Prepare a scene-cut draft before generating video. You can review the draft first.</p>}
-    <p className="text-xs text-muted-foreground">New draft images: approximately US${imageEstimate.toFixed(2)} for up to {allowance.max_image_calls} storyboard images, plus reference-image input charges. Video and planning are separate. No automatic image corrections.</p>
+    <p className="text-xs text-muted-foreground">New draft images: approximately US${imageEstimate.toFixed(2)} for up to {allowance.max_image_calls} storyboard images, plus reference-image input charges. New automatic drafts also generate a paid narrator track per chapter. Video and planning are separate. No automatic image corrections.</p>
     </div><div className="min-w-0 space-y-5"><div className="explainer-panel space-y-4"><h3 className="font-semibold">Film preview</h3>{!view?.film.final_video_url && <img alt="Selected host" src={image||host.image} className="aspect-video w-full rounded-xl bg-muted object-contain"/>}<FallbackNotice reason={view?.shots.find(s=>s.fallback)?.fallback} ready={view?.film.state==="ready"}/>
     <p role="status">{busy||view?.film.error||view?.progress.phase}</p>{view?.film.preparation?.phase==="ready" && <p className="text-sm text-muted-foreground">Planned runtime · {view.film.planned_seconds ?? view.shots.reduce((total, shot) => total + shot.duration, 0)} seconds</p>}{error&&<p role="alert">{error}</p>}
     {view?.film.final_video_url&&<><video controls src={view.film.final_video_url} className="w-full"/><Button onClick={download}>Download MP4</Button></>}
@@ -366,7 +366,7 @@ function Builder({ owner,simple }: { owner: string; simple:boolean }) {
           <p className="text-xs text-muted-foreground">Automatic video allowance: up to {allowance.max_video_clips} clips · estimated US${(allowance.max_video_clips*ESTIMATED_COST).toFixed(2)}. Estimates are not a billing cap.</p>
           {!prepared && <p className="text-xs text-muted-foreground">Prepare a scene-cut draft before generating video. You can review the draft first.</p>}
     <p className="text-xs text-muted-foreground">New draft images: approximately US${imageEstimate.toFixed(2)} for up to {allowance.max_image_calls} storyboard images, plus reference-image input charges. No automatic image corrections or separate scene-reference images.</p>
-          <p className="text-xs text-muted-foreground">Separate charges: video, script planning and Lovable AI scene checks (up to {allowance.max_check_calls}). Estimates are not a dollar cap; existing drafts keep their saved allowance. Saved ready drafts are reused.</p>
+          <p className="text-xs text-muted-foreground">Separate charges: chapter narration for new automatic drafts, video, script planning and Lovable AI scene checks (up to {allowance.max_check_calls}). Estimates are not a dollar cap; existing drafts keep their saved allowance. Saved ready drafts are reused.</p>
         </div>
 
         <div className="flex flex-wrap gap-2">
