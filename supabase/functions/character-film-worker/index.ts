@@ -1,6 +1,7 @@
 import { corsHeaders } from "npm:@supabase/supabase-js@2/cors";
 import { authenticateCronRequest } from "../_shared/cron-auth.ts";
 import { admin, serviceKey, loadFilm, filmServices, kick } from "../_shared/filmRuntime.ts";
+import { pendingExtraction } from "../_shared/filmWorkflow.ts";
 import { advanceFilm } from "../_shared/filmEngine.ts";
 import { prepareFilm } from "../_shared/filmPreparation.ts";
 import { preparationServices } from "../_shared/filmPreparationRuntime.ts";
@@ -26,7 +27,7 @@ Deno.serve(async request=>{
     finally {await admin.from("character_films").update({lease_token:null,lease_until:null}).eq("id",id).eq("lease_token",token);}
     const {film,shots}=await loadFilm(id);
     const inFlight=shots.some(s=>["submitting","checking","queued","generating","saving"].includes(s.state));
-    const extracting = film.preparation?.camera_mode && shots.some(s => s.state === "ready" && s.direction?.chain && !s.direction.chain.last_frame);
+    const extracting = film.preparation?.camera_mode && pendingExtraction(shots, film.preparation.parallel_shots);
     if(film.state==="preparing"||film.state==="assembling"&&!film.chapters.some(c=>c.state==="queued")||film.state==="running"&&(extracting||inFlight||shots.some(s=>s.state==="pending"&&!s.frame_job_id))) {
       if(cooldown || (inFlight || extracting) && film.state==="running") await new Promise(resolve=>setTimeout(resolve,Math.max(4000,cooldown)));
       kick(id);

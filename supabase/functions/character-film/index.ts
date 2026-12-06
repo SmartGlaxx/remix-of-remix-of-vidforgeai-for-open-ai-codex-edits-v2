@@ -14,7 +14,7 @@ import { admin, kick, loadFilm, serviceKey, signed } from "../_shared/filmRuntim
 import { openingTag, tightRegion } from "../_shared/frameMask.ts";
 import { locateMovement } from "../_shared/filmPreparationRuntime.ts";
 import { drawFrame } from "../_shared/shotBoard.ts";
-import { assertPreparedShot, automaticBudget, retiredReviewPhase } from "../_shared/automaticDirection.ts";
+import { sharesBoundary, assertPreparedShot, automaticBudget, retiredReviewPhase } from "../_shared/automaticDirection.ts";
 
 const json = (data: unknown, status = 200) => new Response(JSON.stringify(data), { status, headers: { ...corsHeaders, "Content-Type": "application/json" } });
 
@@ -161,9 +161,9 @@ Deno.serve(async request => {
       if(body.action==="create" && body.audio_mode==="uploaded")return json({error:"Plan a draft and attach chapter narration before creating the video."},400);
       const id = await insertFilm(owner, { script: body.script || (body.action==="create"?(body.topic || body.prompt || ""):""), seconds: body.seconds, image_path: body.image_path, audio_mode: body.audio_mode, request_id: body.request_id });
       if(body.action==="create"){
-        const budget=body.camera_mode ? frameChainBudget(body.seconds) : automaticBudget(body.seconds,"economy");
+        const budget=body.camera_mode ? frameChainBudget(body.seconds, true) : automaticBudget(body.seconds,"economy");
         const warmupStartedAt = Date.now();
-        const {error}=await admin.from("character_films").update({state:"preparing",preparation:{camera_mode:body.camera_mode,narrated:true,warmup_started_at:warmupStartedAt,phase:body.script?"scene":"script",chapter:0,authorized:!body.camera_mode && !body.prepare_only,shot_style:"adaptive",image_policy:"economy",topic:body.topic,prompt:body.prompt,budget},estimated_usd:budget.max_video_clips*0.08}).eq("id",id).eq("owner_id",owner);
+        const {error}=await admin.from("character_films").update({state:"preparing",preparation:{camera_mode:body.camera_mode,parallel_shots:body.camera_mode ? true : undefined,narrated:true,warmup_started_at:warmupStartedAt,phase:body.script?"scene":"script",chapter:0,authorized:!body.camera_mode && !body.prepare_only,shot_style:"adaptive",image_policy:"economy",topic:body.topic,prompt:body.prompt,budget},estimated_usd:budget.max_video_clips*0.08}).eq("id",id).eq("owner_id",owner);
         if(error)throw error;
         startFilmWarmup(id, body.image_path, warmupStartedAt);
         kick(id);
@@ -271,9 +271,16 @@ Deno.serve(async request => {
       const {shots}=await loadFilm(film.id);
       if(!film.preparation || film.preparation.phase!=="ready")return json({error:"Prepare the scene-cut draft before video submission."},409);
       for (const [index, shot] of shots.entries()) {
-        if (film.preparation.camera_mode && (!shot.direction?.chain ||
-          (index > 0 && (shot.transition !== "continue" || shot.board_start_path !== shots[index - 1].board_end_path)))) {
-          return json({ error:"A shot is missing its approved frame chain. Prepare the draft again." },409);
+        if (film.preparation.camera_mode) {
+          const previous = shots[index - 1];
+          const parallel = film.preparation.parallel_shots;
+          const validBoundary = shot.transition === "cut"
+            ? shot.direction?.continuity === "independent" && (!previous || parallel)
+            : !!previous && shot.board_start_path === previous.board_end_path &&
+              (shot.direction?.continuity === "extracted" || (parallel && sharesBoundary(shot, previous)));
+          if (!shot.direction?.chain || !validBoundary) {
+            return json({ error:"A shot is missing its approved frame chain. Prepare the draft again." },409);
+          }
         }
         if (shot.direction) assertPreparedShot(shot);
       }

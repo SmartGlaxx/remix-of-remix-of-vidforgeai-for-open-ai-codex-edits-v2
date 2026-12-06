@@ -99,8 +99,8 @@ export function preparationServices(id: string, owner: string, signal?: AbortSig
       const observed = await result.output;
       return sceneSchema.parse(observed.scene);
     },
-    async plan(lines, seconds, scenes, previous, maxShots, adaptiveAction, cameraMode) {
-      return directedChapterSchema.parse(await planner({ automatic: true, adaptiveAction, cameraMode, shotLines: lines, chapterSeconds: seconds, sceneRecords: scenes, previousBeat: previous?.direction ?? null, ...(maxShots ? { maxShots } : {}) }));
+    async plan(lines, seconds, scenes, previous, maxShots, adaptiveAction, cameraMode, parallelShots) {
+      return directedChapterSchema.parse(await planner({ automatic: true, adaptiveAction, cameraMode, parallelShots, shotLines: lines, chapterSeconds: seconds, sceneRecords: scenes, previousBeat: previous?.direction ?? null, ...(maxShots ? { maxShots } : {}) }));
     },
     async replan(shots, scene, check) {
       const first = shots[0];

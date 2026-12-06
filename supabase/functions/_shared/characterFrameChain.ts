@@ -16,18 +16,18 @@ export type FrameChain = {
   extraction_job_id?: string;
 };
 
-export function frameChainBudget(seconds: number): PreparationBudget {
+export function frameChainBudget(seconds: number, parallel = false): PreparationBudget {
   // Each chapter gets enough 5-second clips to cover its target, plus room
-  // to split a longer action. One distinct ending and at most one mask lookup per clip.
+  // to split a longer action. Each clip gets an ending and one mask lookup; a cut may need a new opening.
   const clips = planCharacterFilm(seconds).chapters.reduce((sum, chapter) =>
     sum + Math.ceil(chapter.shots.reduce((total, shot) => total + shot.duration, 0) / 3), 0);
-  return { max_video_clips: clips, max_image_calls: clips, max_check_calls: clips + 1, image_calls: 0, check_calls: 0 };
+  return { max_video_clips: clips, max_image_calls: parallel ? 2 * clips - 1 : clips, max_check_calls: clips + 1, image_calls: 0, check_calls: 0 };
 }
 
-export function frameChainChapter(plan: DirectedChapter, previous: EventDirection | undefined, scene: SceneRecord, mode: CameraMode): DirectedChapter {
+export function frameChainChapter(plan: DirectedChapter, previous: EventDirection | undefined, scene: SceneRecord, mode: CameraMode, parallel = false): DirectedChapter {
   let prior = previous;
   const ids = [...new Set([...scene.cast, ...scene.props].map(entity => entity.id))].sort();
-  if (plan.scenes.length) throw new Error("A continuous sequence must stay in the reference location.");
+  if (plan.scenes.length) throw new Error("Use the observed reference location for these shots.");
   if (ids.length !== scene.cast.length + scene.props.length) throw new Error("The reference has duplicate cast or prop IDs.");
   const equal = (a: FrameState[string], b: FrameState[string]) =>
     a.position === b.position && a.holder === b.holder && a.visibility === b.visibility;
@@ -36,7 +36,20 @@ export function frameChainChapter(plan: DirectedChapter, previous: EventDirectio
     const chain = direction.chain && { ...direction.chain };
     if (!chain || direction.scene_id !== scene.id || event.duration < 2 || event.duration > 5 ||
       (mode !== "automatic" && chain.camera_mode !== mode)) throw new Error(`Shot ${i + 1}: use the reference scene, selected camera mode, and a 2–5 second action.`);
-    const start = prior?.chain?.end ?? chain.start;
+    const continues = Boolean(prior?.chain && (!parallel || event.transition === "continue"));
+    // A second consecutive extraction would extend the render dependency. It can still
+    // use the preceding planned ending with the same camera, pose, and world state.
+    const extract = !parallel || (direction.continuity === "extracted" && prior?.continuity !== "extracted");
+    const continuity = !continues ? "independent" : extract ? "extracted" : "shared";
+    let start = continues ? prior!.chain!.end : chain.start;
+    if (!continues && prior?.chain) {
+      // A new view can change which objects are visible. A cut can't move them or transfer ownership.
+      const priorEnd = prior.chain.end;
+      start = Object.fromEntries(Object.entries(start).map(([id, state]) => [id,
+        priorEnd[id] ? { ...priorEnd[id], visibility: state.visibility } : state]));
+      direction.start_pose = prior.end_pose;
+      direction.start_state = prior.end_state;
+    }
     if ([start, chain.end].some(state => Object.keys(state).length !== ids.length || ids.some(id => !Object.prototype.hasOwnProperty.call(state, id)))) {
       throw new Error(`Shot ${i + 1}: every cast member and prop must stay in the scene record, including off-camera items.`);
     }
@@ -45,7 +58,7 @@ export function frameChainChapter(plan: DirectedChapter, previous: EventDirectio
         throw new Error(`Shot ${i + 1}: explain what changes for ${id}.`);
     }
     if (Object.keys(chain.changes).some(id => !ids.includes(id))) throw new Error(`Shot ${i + 1}: use only established cast and prop IDs.`);
-    if (prior?.chain) {
+    if (continues && prior?.chain) {
       direction.start_pose = prior.end_pose;
       direction.start_state = prior.end_state;
       direction.camera = prior.chain.camera_end;
@@ -61,8 +74,8 @@ export function frameChainChapter(plan: DirectedChapter, previous: EventDirectio
     }
     direction.chain = { ...chain, start };
     direction.single_opening = false;
-    direction.continuity = prior ? "extracted" : "independent";
-    const transition = prior ? "continue" as const : "cut" as const;
+    direction.continuity = continuity;
+    const transition = continues ? "continue" as const : "cut" as const;
     prior = direction;
     return { ...event, transition, direction };
   });
