@@ -1,4 +1,5 @@
 import { assembleScript } from "../../../supabase/functions/_shared/spokenScript";
+import CharacterVideoHistory from "./CharacterVideoHistory";
 import FallbackNotice from "./FallbackNotice";
 import ShotBoard from "./ShotBoard";
 import { referencePng } from "./referencePng";
@@ -267,10 +268,10 @@ function Builder({ owner,simple }: { owner: string; simple:boolean }) {
     </div>
     {!prepared && <p className="text-xs text-muted-foreground">Prepare a scene-cut draft before generating video. You can review the draft first.</p>}
     <p className="text-xs text-muted-foreground">New draft images: approximately US${imageEstimate.toFixed(2)} for up to {allowance.max_image_calls} storyboard images, plus reference-image input charges. Video and planning are separate. No automatic image corrections.</p>
-    </div><div className="explainer-panel space-y-4"><h3 className="font-semibold">Film preview</h3>{!view?.film.final_video_url && <img alt="Selected host" src={image||host.image} className="aspect-video w-full rounded-xl bg-muted object-contain"/>}<FallbackNotice reason={view?.shots.find(s=>s.fallback)?.fallback} ready={view?.film.state==="ready"}/>
+    </div><div className="min-w-0 space-y-5"><div className="explainer-panel space-y-4"><h3 className="font-semibold">Film preview</h3>{!view?.film.final_video_url && <img alt="Selected host" src={image||host.image} className="aspect-video w-full rounded-xl bg-muted object-contain"/>}<FallbackNotice reason={view?.shots.find(s=>s.fallback)?.fallback} ready={view?.film.state==="ready"}/>
     <p role="status">{busy||view?.film.error||view?.progress.phase}</p>{view?.film.preparation?.phase==="ready" && <p className="text-sm text-muted-foreground">Planned runtime · {view.film.planned_seconds ?? view.shots.reduce((total, shot) => total + shot.duration, 0)} seconds</p>}{error&&<p role="alert">{error}</p>}
     {view?.film.final_video_url&&<><video controls src={view.film.final_video_url} className="w-full"/><Button onClick={download}>Download MP4</Button></>}
-  </div></section>;
+  </div><CharacterVideoHistory owner={owner} completedFilm={view?.film.final_video_url ? view.film.id : null}/></div></section>;
 
   return <section aria-label="Create a film" className="space-y-5">
     <div className="flex flex-wrap items-center justify-between gap-2">

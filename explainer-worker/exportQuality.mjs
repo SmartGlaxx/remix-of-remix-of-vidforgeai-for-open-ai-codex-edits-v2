@@ -36,3 +36,34 @@ export function narrationAlignmentArgs(metadata) {
     "-movflags", "+faststart",
   ];
 }
+
+// Fit the whole board to the requested runtime, using measured speech instead
+// of guessing from the number of words in each scene.
+export function whiteboardTimeline(narration, seconds) {
+  const sum = narration.reduce((total, value) => total + value, 0);
+  if (!(sum > 0) || !narration.every(value => Number.isFinite(value) && value > 0)) {
+    throw new Error("Whiteboard narration has an unreadable duration.");
+  }
+  const frames = Math.round(seconds * 30);
+  let elapsed = 0;
+  let start = 0;
+  return narration.map((value, i) => {
+    elapsed += value;
+    const remaining = narration.length - i - 1;
+    const end = Math.min(frames - remaining, Math.max(start + 1, Math.round(frames * elapsed / sum)));
+    const duration = (end - start) / 30;
+    start = end;
+    return duration;
+  });
+}
+
+export function whiteboardVoiceFilter(source, target) {
+  const hold = Math.min(0.25, target * 0.04);
+  const spoken = target - hold;
+  let tempo = source / spoken;
+  const filters = [];
+  while (tempo > 2) { filters.push("atempo=2"); tempo /= 2; }
+  while (tempo < 0.5) { filters.push("atempo=0.5"); tempo *= 2; }
+  filters.push(`atempo=${tempo.toFixed(8)}`, `atrim=duration=${spoken}`);
+  return filters.join(",");
+}
