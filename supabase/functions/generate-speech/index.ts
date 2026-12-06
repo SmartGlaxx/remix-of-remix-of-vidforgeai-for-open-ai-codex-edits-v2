@@ -15,7 +15,10 @@ Deno.serve(async (req) => {
     // PyAI is the default engine; Kokoro voices (af_/am_/bf_/bm_) stay available as the alternative.
     const requestedVoice: string = typeof body?.voice === "string" && body.voice ? body.voice : "stock_ava_en_us";
     if (!body?.job_id && (body?.provider === "pyai" || (body?.provider !== "kokoro" && requestedVoice.startsWith("stock_")))) {
-      return await pyaiSpeech(body?.text, requestedVoice, body?.response_format === "wav" ? "wav" : "mp3");
+      const serviceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
+      const privateChapter = body.private_chapter === true && !!serviceKey &&
+        req.headers.get("Authorization") === `Bearer ${serviceKey}`;
+      return await pyaiSpeech(body?.text, requestedVoice, body?.response_format === "wav" ? "wav" : "mp3", privateChapter);
     }
     const RUNPOD_API_KEY = Deno.env.get("RUNPOD_API_KEY");
     if (!RUNPOD_API_KEY) {
@@ -182,7 +185,7 @@ async function listPyaiVoices() {
   return json({voices:selected});
 }
 
-async function pyaiSpeech(text: unknown, voice: string, format: "mp3" | "wav") {
+async function pyaiSpeech(text: unknown, voice: string, format: "mp3" | "wav", privateChapter: boolean) {
   const key = Deno.env.get("PYAI_API_KEY");
   if (!key) return errJson("PyAI voice isn't set up yet. Add PYAI_API_KEY in Project Settings → Secrets, or pick Kokoro.");
   if (typeof text !== "string" || !text.trim()) return errJson("Please enter some text to turn into a voiceover.");
@@ -196,6 +199,7 @@ async function pyaiSpeech(text: unknown, voice: string, format: "mp3" | "wav") {
     console.error("PyAI error:", resp.status, (await resp.text()).slice(0, 500));
     return errJson(resp.status === 401 || resp.status === 403 ? "PyAI rejected the API key. Check PYAI_API_KEY in Project Settings → Secrets." : "PyAI voice generation failed. Please try again or pick Kokoro.");
   }
+  if (privateChapter) return new Response(resp.body, { headers: { "Content-Type": format === "wav" ? "audio/wav" : "audio/mpeg" } });
   const bytes = new Uint8Array(await resp.arrayBuffer());
   const admin = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!);
   const path = `${crypto.randomUUID()}.${format}`;

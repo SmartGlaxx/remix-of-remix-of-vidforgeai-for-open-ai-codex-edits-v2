@@ -3,6 +3,7 @@ import { createClient } from "npm:@supabase/supabase-js@2";
 import { STITCH_ENDPOINT, stitchEnvelope } from "./stitchContract.ts";
 import type { Film, Shot, FilmServices } from "./filmEngine.ts";
 import type { Assembly } from "./filmWorkflow.ts";
+import { narrationCue } from "./narratedCuts.ts";
 import { filmAnimationRequest } from "./filmAnimationRequest.ts";
 declare global {
   const EdgeRuntime: { waitUntil(promise: Promise<unknown>): void };
@@ -41,7 +42,7 @@ export function filmServices(id:string,owner:string):FilmServices {
       const {data:current}=await admin.from("character_animation_jobs").select().eq("request_id",shot.request_id).eq("owner_id",owner).maybeSingle();
       const context=await loadFilm(id);
       const previous=context.shots.find(s=>s.index===shot.index-1);
-      const body=current?{action:"status",id:current.id,owner_id:owner}:filmAnimationRequest(shot,owner,context.film.audio_mode,previous);
+      const body=current?{action:"status",id:current.id,owner_id:owner}:filmAnimationRequest(shot,owner,context.film.preparation?.narrated ? "uploaded" : context.film.audio_mode,previous);
       const response=await fetch(`${backend}/functions/v1/character-animation`,{method:"POST",headers:{Authorization:`Bearer ${serviceKey}`,"Content-Type":"application/json"},body:JSON.stringify(body),signal:AbortSignal.timeout(100000)});
       const result=await response.json();if(!result.job)throw new Error(result.error??"Could not check the clip attempt");return result.job;
     },
@@ -69,7 +70,14 @@ export function filmServices(id:string,owner:string):FilmServices {
     async stitch(a:Assembly,inputs,narration){
       if(!a.job_id){
         try {
-          const envelope=stitchEnvelope({video_clips:inputs,voiceover_url:narration});
+          const context = narration ? await loadFilm(id) : null;
+          const narrated = !!context?.film.preparation?.narrated;
+          const clips = narrated ? inputs.map((input, i) => {
+            const shot = context!.shots.find(s => s.index === a.indices[i]);
+            if (!shot) throw new Error("Chapter shot is missing.");
+            return { ...input, ...narrationCue(shot.line) };
+          }) : inputs;
+          const envelope=stitchEnvelope({video_clips:clips,voiceover_url:narration,...(narrated ? { narrated_cuts:true } : {})});
           // Narration replaces scene speech, instead of merely ducking a second voice.
           if(narration)envelope.input.params.preserve_clip_audio=false;
           const result=await rpcVideo(STITCH_ENDPOINT,"run",{...envelope,webhook:`${backend}/functions/v1/character-film?callback=${id}`});

@@ -12,6 +12,6 @@ export function filmAnimationRequest(shot: Shot, owner: string, audioMode: strin
   return {
     action: "submit", model:"ltx", request_id: shot.request_id, owner_id: owner,
     image_path: image, ...(shot.board_end_path ? { end_image_path: shot.board_end_path } : {}), duration: shot.duration,
-    prompt: `${continuity}\n${shot.direction?.motion_prompt ?? `${shot.visual}\nPhysical action: ${shot.action}`}\nOne continuous take. No dissolve, frozen-picture crossfade, midpoint cut or camera morph.\n${audioMode === "native" ? `Native scene sound; dialogue, if appropriate: ${shot.line}` : "Environmental sound only. No speech, no dialogue, no music; narration will be added separately."}`.slice(0, 4000),
+    prompt: `${continuity}\n${shot.direction?.motion_prompt ?? `${shot.visual}\nPhysical action: ${shot.action}`}\nNo on-screen lettering, floating figures or numerical graphics. One continuous take. No dissolve, frozen-picture crossfade, midpoint cut or camera morph.\n${audioMode === "native" ? `Native scene sound; dialogue, if appropriate: ${shot.line}` : "Environmental sound only. No speech, no dialogue, no music; narration will be added separately."}`.slice(0, 4000),
   };
 }

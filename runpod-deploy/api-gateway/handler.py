@@ -638,6 +638,33 @@ def _vtt_to_srt(text):
     return "\n".join(l.replace(".", ",") if "-->" in l else l for l in lines)
 
 
+def narrated_frame_counts(voice_path, clips):
+    """Snap weighted sentence breaks to nearby pauses on the real voice track."""
+    import re
+    import subprocess
+    duration = _ffprobe_duration(voice_path)
+    frames = round(duration * 24)
+    if frames < len(clips):
+        raise ValueError("Chapter narration is too short for its shots")
+    scan = subprocess.run(["ffmpeg", "-i", voice_path, "-af",
+                           "silencedetect=n=-38dB:d=0.18", "-f", "null", "-"],
+                          capture_output=True, text=True, timeout=180, check=True)
+    pauses = [round(float(x) * 24) for x in re.findall(r"silence_end: ([0-9.]+)", scan.stderr)]
+    weights = [max(1, int(c.get("words", 1))) for c in clips]
+    total = sum(weights)
+    edges = [0]
+    spoken = 0
+    for i, weight in enumerate(weights[:-1]):
+        spoken += weight
+        target = round(frames * spoken / total)
+        low, high = edges[-1] + 1, frames - (len(clips) - i - 1)
+        choices = [p for p in pauses if low <= p <= high and abs(p - target) <= 18]
+        boundary = min(choices, key=lambda p: abs(p-target)) if choices else target
+        edges.append(min(high, max(low, boundary)))
+    edges.append(frames)
+    return [b - a for a, b in zip(edges, edges[1:])]
+
+
 def capscify_stitch_final(params):
     """
     Phase 2 contract:
@@ -686,6 +713,17 @@ def capscify_stitch_final(params):
     os.makedirs(work_dir, exist_ok=True)
     try:
         # 1. download + normalize each clip to identical codec/geometry/fps
+        narrated = bool(params.get("narrated_cuts"))
+        frame_counts = []
+        if narrated:
+            if not voiceover_url or preserve_clip_audio:
+                return {"error": "Narrated cuts require a separate chapter voice track"}
+            voice_path = os.path.join(work_dir, "narration.wav")
+            voice_response = requests.get(voiceover_url, timeout=180)
+            voice_response.raise_for_status()
+            with open(voice_path, "wb") as f:
+                f.write(voice_response.content)
+            frame_counts = narrated_frame_counts(voice_path, clips)
         norm_files = []
         for i, clip in enumerate(clips):
             url = clip.get("url")
@@ -701,6 +739,19 @@ def capscify_stitch_final(params):
             norm = os.path.join(work_dir, f"norm_{i}.mp4")
             vf = (f"scale={W}:{H}:force_original_aspect_ratio=decrease,"
                   f"pad={W}:{H}:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=24")
+            if narrated:
+                import re
+                source_duration = _ffprobe_duration(src)
+                if source_duration <= 0:
+                    return {"error": f"Cannot time clip {i}"}
+                frames = frame_counts[i]
+                vf += (f",setpts=(PTS-STARTPTS)*{frames / (24 * source_duration):.8f},fps=24,"
+                       f"tpad=stop_mode=clone:stop=-1,trim=end_frame={frames}")
+                figure = clip.get("figure")
+                if isinstance(figure, str) and re.fullmatch(r"[$£€]?[0-9][0-9,.]{0,15}%?", figure):
+                    vf += (f",drawtext=text='{figure}':expansion=none:fontsize={max(14,H//24)}:"
+                           "fontcolor=white:box=1:boxcolor=black@0.65:boxborderw=8:"
+                           "x=w-tw-w*0.05:y=h*0.07")
             if preserve_clip_audio and _clip_has_audio(src):
                 # keep native audio, normalized to AAC 48kHz stereo
                 cmd = ["ffmpeg", "-y", "-i", src, "-vf", vf,
@@ -747,11 +798,12 @@ def capscify_stitch_final(params):
         has_voice = False
         has_music = False
         if voiceover_url:
-            vp = os.path.join(work_dir, "voice.mp3")
-            r = requests.get(voiceover_url, timeout=180)
-            r.raise_for_status()
-            with open(vp, "wb") as f:
-                f.write(r.content)
+            vp = voice_path if narrated else os.path.join(work_dir, "voice.mp3")
+            if not narrated:
+                r = requests.get(voiceover_url, timeout=180)
+                r.raise_for_status()
+                with open(vp, "wb") as f:
+                    f.write(r.content)
             inputs += ["-i", vp]
             has_voice = True
         if soundtrack_url:

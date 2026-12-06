@@ -162,7 +162,7 @@ Deno.serve(async request => {
       if(body.action==="create"){
         const budget=automaticBudget(body.seconds,"economy");
         const warmupStartedAt = Date.now();
-        const {error}=await admin.from("character_films").update({state:"preparing",preparation:{warmup_started_at:warmupStartedAt,phase:body.script?"scene":"script",chapter:0,authorized:!body.prepare_only,shot_style:"adaptive",image_policy:"economy",topic:body.topic,prompt:body.prompt,budget},estimated_usd:budget.max_video_clips*0.08}).eq("id",id).eq("owner_id",owner);
+        const {error}=await admin.from("character_films").update({state:"preparing",preparation:{narrated:true,warmup_started_at:warmupStartedAt,phase:body.script?"scene":"script",chapter:0,authorized:!body.prepare_only,shot_style:"adaptive",image_policy:"economy",topic:body.topic,prompt:body.prompt,budget},estimated_usd:budget.max_video_clips*0.08}).eq("id",id).eq("owner_id",owner);
         if(error)throw error;
         startFilmWarmup(id, body.image_path, warmupStartedAt);
         kick(id);
