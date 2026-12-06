@@ -1,3 +1,10 @@
+# PR #74 narrated-cut rollout
+
+- [x] Confirm PR #74 merged at f2d9c1d; Preview source is synced and no migration is required.
+- [x] Check targeted narration/film tests and gateway Python syntax; prepare Muse's saved-clip/local-narration deployment gate. Twelve tests passed; local three-saved-clip/30-second synthetic-narration stitch produced 240 frames per clip, 30.000000s audio and video, and clean strict decode at 640x360. This is offline evidence, not live-gateway confirmation.
+- [ ] Muse deploys the updated RunPod stitch gateway and reports its commit/image plus measured audio/video durations and clean decode; app functions remain held until this confirmation.
+- [ ] After the gateway gate passes, deploy generate-speech, generate-script, character-film-worker and character-film, then verify Preview and report measured gateway durations. No paid generation or public publish.
+
 # PR #73 deployment and safe verification
 
 - [x] Confirm merged commit b7d88db; deploy character-film, character-film-worker and generate-script. No migration.
