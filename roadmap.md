@@ -1,16 +1,17 @@
 # PR #75 frame-chain rollout (current priority)
 
 - [x] Confirm PR #75 merged at 56c6e33; current Preview source includes it. No migration is required.
-- [ ] Muse deploys the updated RunPod stitch/API gateway, verifies lossless PNG extraction against a saved clip, and confirms first/last-frame conditioning configuration on both LTX endpoints. Blocker: Muse's live deployment and verification evidence.
-- [ ] After Muse confirms the gateway gate, deploy generate-script, character-animation, character-film-worker and character-film, plus the pending PR #74 generate-speech update; verify updated Preview and report deployed commits. Blocker: gateway gate above.
+- [x] Muse reports gateway image pinned to 56c6e33, live saved-clip PNG extraction, and both endpoints configured for first/last conditioning. Conditioning is config/code evidence, not a paid generation proof.
+- [x] Fix missing start_pose planning failure using strict provider schemas requiring both poses, retain semantic rejection and one bounded repair. Actual-handler mock tests cover repaired/exhausted and chained output; no paid planner/media calls.
+- [x] Deploy generate-script, character-animation, character-film-worker, character-film and generate-speech with shared imports. Signed-in Preview refresh retains the selected saved film and shows its existing attention error; no Retry/Prepare/Generate was clicked. Build OK; deployed source hashes recorded in rollout verification.
 - [ ] First paid café generation is reserved for the user's click; no operator-initiated generation.
 
 # PR #74 narrated-cut rollout (return after PR #75 gate)
 
 - [x] Confirm PR #74 merged at f2d9c1d; Preview source is synced and no migration is required.
 - [x] Check targeted narration/film tests and gateway Python syntax; prepare Muse's saved-clip/local-narration deployment gate. Twelve tests passed; local three-saved-clip/30-second synthetic-narration stitch produced 240 frames per clip, 30.000000s audio and video, and clean strict decode at 640x360. This is offline evidence, not live-gateway confirmation.
-- [ ] Muse deploys the updated RunPod stitch gateway and reports its commit/image plus measured audio/video durations and clean decode; app functions remain held until this confirmation.
-- [ ] After the gateway gate passes, deploy generate-speech, generate-script, character-film-worker and character-film, then verify Preview and report measured gateway durations. No paid generation or public publish.
+- [x] Muse reports gateway 56c6e33 includes narrated cuts. Live narrated stitching remains untested because asset upload was declined; first real proof is reserved for the owner's café test, including measured audio/video durations.
+- [x] Deploy generate-speech, generate-script, character-film-worker and character-film after PR #75 gateway confirmation; signed-in Preview refreshed. No new measured live stitch durations, paid generation, migration or public publish.
 
 # PR #73 deployment and safe verification
 

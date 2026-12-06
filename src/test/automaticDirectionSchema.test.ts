@@ -6,6 +6,7 @@ import { prepareFilm, type PreparationServices } from "../../supabase/functions/
 import type { Film, Shot } from "../../supabase/functions/_shared/filmEngine";
 import type { DirectedChapter } from "../../supabase/functions/_shared/automaticDirection";
 import { validateDirectedChapter } from "../../supabase/functions/_shared/automaticDirection";
+import { frameChainChapter } from "../../supabase/functions/_shared/characterFrameChain";
 
 // Execute the deployed schema source with the installed version of Zod, not a copy.
 const source = readFileSync("supabase/functions/_shared/automaticDirectionSchema.ts", "utf8")
@@ -54,10 +55,90 @@ it.each(["", "   ", {}, [], { body: "" }, { hands: {} }])("rejects empty pose de
   expect(schema.safeParse(chapter(value)).success).toBe(false);
   expect(schema.safeParse(chapter("seated", value)).success).toBe(false);
 });
+it("rejects a missing start_pose instead of inventing it from the state", () => {
+  const plan = chapter();
+  delete (plan.shots[0].direction as Record<string, unknown>).start_pose;
+  expect(schema.safeParse(plan).success).toBe(false);
+});
+it("rejects incomplete nested poses rather than dropping malformed parts", () => {
+  expect(schema.safeParse(chapter({ body: "seated", hands: {} })).success).toBe(false);
+});
+it.each([true, false])("repairs missing first-shot start_pose once, accepting only complete repairs (%s)", async repairSucceeds => {
+  const complete = chapter("Standing with left palm on desk, right hand at side", "Standing, right hand raised");
+  const incomplete = structuredClone(complete);
+  delete (incomplete.shots[0].direction as Record<string, unknown>).start_pose;
+  const outputs = [incomplete, repairSucceeds ? complete : incomplete];
+  const provider = vi.fn().mockImplementation(async () => new Response(JSON.stringify({
+    choices: [{ message: { content: JSON.stringify(outputs.shift()) } }],
+  })));
+  const plannerSource = readFileSync("supabase/functions/generate-script/index.ts", "utf8").replace(/^import .*;\n/gm, "");
+  const plannerCode = ts.transpile(plannerSource, { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.None });
+  let handler: ((request: Request) => Promise<Response>) | undefined;
+  new Function("Deno", "z", "corsHeaders", "directedChapterSchema", "sceneSchema", "performanceBrief", "treatments", "fetch", plannerCode)(
+    { env: { get: () => "test-only" }, serve: (fn: typeof handler) => { handler = fn; } }, z, {}, schema,
+    z.object({ id: z.string() }).passthrough(), "Performance", {}, provider,
+  );
+  if (!handler) throw new Error("Planner handler not installed");
+  const response = await handler(new Request("https://test.invalid", { method: "POST", body: JSON.stringify({
+    automatic: true, shotLines: ["One", "Two", "Three"], chapterSeconds: 30, sceneRecords: [scene], maxShots: 3,
+  }) }));
+  expect(provider).toHaveBeenCalledTimes(2);
+  for (const call of provider.mock.calls) {
+    const request = JSON.parse(call[1].body);
+    expect(request.response_format.type).toBe("json_schema");
+    expect(request.response_format.json_schema.strict).toBe(true);
+    const direction = request.response_format.json_schema.schema.properties.shots.items.properties.direction;
+    expect(direction.required).toContain("start_pose");
+    expect(direction.required).toContain("end_pose");
+    expect(direction.properties.start_pose).toEqual({ type: "string" });
+  }
+  expect(response.status).toBe(repairSucceeds ? 200 : 502);
+  if (repairSucceeds) {
+    const result = await response.json() as DirectedChapter;
+    expect(result.shots[0].direction.start_pose).toBe("Standing with left palm on desk, right hand at side");
+    expect(result.shots.map(shot => shot.line)).toEqual(["One", "Two", "Three"]);
+    expect(() => validateDirectedChapter(schema.parse(result), 30, 3)).not.toThrow();
+  } else {
+    expect((await response.json()).error).toContain("shots.0.direction.start_pose Required");
+  }
+});
 it("rejects strings and labeled nested descriptions over 1800 characters", () => {
   expect(schema.safeParse(chapter("a".repeat(1801))).success).toBe(false);
   expect(schema.safeParse(chapter(nested, { body: "a".repeat(1800) })).success).toBe(false);
   expect(schema.safeParse(chapter("a".repeat(1800))).success).toBe(true);
+});
+it("requires both poses on chained plans and removes only null no-change entries", async () => {
+  const lines = ["One", "Two", "Three", "Four", "Five", "Six"];
+  const state = { host: { position: "Chair", holder: "", visibility: "visible" } };
+  const plan = { scenes: [], shots: lines.map((line, index) => ({
+    ...chapter("Seated with hands on desk", `Seated with right hand pointing ${index + 1}`).shots[0], line, duration: 5,
+    direction: { ...chapter("Seated with hands on desk", `Seated with right hand pointing ${index + 1}`).shots[0].direction,
+      chain: { camera_mode: "static", camera_end: "Medium", start: state, end: state, changes: { host: null } },
+    },
+  })) };
+  const provider = vi.fn().mockResolvedValue(new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify(plan) } }] })));
+  const plannerSource = readFileSync("supabase/functions/generate-script/index.ts", "utf8").replace(/^import .*;\n/gm, "");
+  const plannerCode = ts.transpile(plannerSource, { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.None });
+  let handler: ((request: Request) => Promise<Response>) | undefined;
+  new Function("Deno", "z", "corsHeaders", "directedChapterSchema", "sceneSchema", "performanceBrief", "treatments", "fetch", "frameChainChapter", plannerCode)(
+    { env: { get: () => "test-only" }, serve: (fn: typeof handler) => { handler = fn; } }, z, {}, schema,
+    z.object({ id: z.string() }).passthrough(), "Performance", {}, provider, frameChainChapter,
+  );
+  if (!handler) throw new Error("Planner handler not installed");
+  const response = await handler(new Request("https://test.invalid", { method: "POST", body: JSON.stringify({
+    automatic: true, cameraMode: "static", shotLines: lines, chapterSeconds: 30, sceneRecords: [scene], maxShots: 10,
+  }) }));
+  expect(response.status).toBe(200);
+  const accepted = await response.json() as DirectedChapter;
+  expect(accepted.shots[0].direction.start_pose).toBe("Seated with hands on desk");
+  expect(accepted.shots[0].direction.chain?.changes).toEqual({});
+  expect(accepted.shots.reduce((total, shot) => total + shot.duration, 0)).toBe(30);
+  expect(provider).toHaveBeenCalledOnce();
+  const request = JSON.parse(provider.mock.calls[0][1].body);
+  const direction = request.response_format.json_schema.schema.properties.shots.items.properties.direction;
+  expect(direction.required).toContain("start_pose");
+  expect(direction.required).toContain("end_pose");
+  expect(direction.properties.chain.properties.start.required).toEqual(["host"]);
 });
 it("advances prepare-only direction past nested poses without images or changing saved work and counters", async () => {
   const budget = { check_calls: 1, image_calls: 0, max_check_calls: 19, max_image_calls: 35, max_video_clips: 18 };

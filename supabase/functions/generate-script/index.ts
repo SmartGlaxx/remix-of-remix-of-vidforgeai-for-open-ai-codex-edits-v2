@@ -133,6 +133,41 @@ Write a full script. Reply with ONLY this JSON:
 Each section text should be a punchy paragraph. Respect the requested total spoken word count and duration, even for a 30-second script. Adjust section timestamps to match the requested duration.`);
 
     const messages = [{ role: "system", content: chainMode ? "Direct a continuous animated explainer with two distinct keyframes per shot. Return strictly typed JSON in the requested schema. Carry observable world state and camera across all boundaries; stage every physical change." : automatic ? "Direct a physically coherent animated scene using the provided observed reference. Return strictly typed JSON. All fields named in the user schema are required INSIDE each object. Use the supplied performance direction. Every field is a string except scenes/shots/cast/props/landmarks/movements arrays and integer duration. start_pose and end_pose describe the CHARACTER'S BODY, HANDS, SEATING AND PROPS, never camera coordinates; camera is a separate string. For the first shot, start_pose and start_state must match the observed opening image exactly. Keep existing cast appearance and room facts unchanged. Use one opening per clip, steady camera and motivated actions. Carry every visible person, prop owner and body position across same-location cuts. Show a handoff, exit or sit-down before depicting its result, or use an explicit insert to motivate elapsed time. Keep numerical typography out of the picture and motion prompts. Honor the requested cut or continuation policy." : shortFilm ? `Plan the requested genre in its selected medium. Return strict JSON with title and exactly ${count} scenes. Include production and direction in the required schema. endPrompt and transitionText must be inside each scene, never at the root.` : characterScript===true ? characterScriptFormat+" "+performanceBrief : SYSTEM }, { role: "user", content: userPrompt }];
+    // Require complete direction records at the provider, not only after JSON generation.
+    // Keep scene semantics in the model output; never substitute a state for a missing pose.
+    const wireObject = (properties: Record<string, unknown>) => ({
+      type: "object", properties, required: Object.keys(properties), additionalProperties: false,
+    });
+    const wireText = { type: "string" };
+    const wireArray = (items: unknown) => ({ type: "array", items });
+    const wireScene = wireObject({
+      id: wireText, layout: wireText, materials: wireText, lighting: wireText,
+      cast: wireArray(wireObject({ id: wireText, appearance: wireText, position: wireText, facing: wireText })),
+      props: wireArray(wireObject({ id: wireText, position: wireText, owner: wireText, hand: wireText })),
+      landmarks: wireArray(wireObject({ id: wireText, position: wireText })),
+    });
+    const wireDirection: Record<string, unknown> = {
+      scene_id: wireText, camera: wireText, start_pose: wireText, end_pose: wireText,
+      movements: wireArray(wireText), motion_prompt: wireText, start_state: wireText, end_state: wireText,
+      continuity: { type: "string", enum: ["shared", "extracted", "independent"] },
+    };
+    if (chainMode) {
+      const ids: string[] = [...sceneRecords[0].cast, ...sceneRecords[0].props].map((entity: { id: string }) => entity.id);
+      const state = wireObject(Object.fromEntries(ids.map(id => [id, wireObject({
+        position: wireText, holder: wireText, visibility: { type: "string", enum: ["visible", "occluded", "offscreen"] },
+      })])));
+      // Fixed entity keys satisfy strict output schemas; remove null/no-change entries before validation.
+      const changes = wireObject(Object.fromEntries(ids.map(id => [id, { type: ["string", "null"] }])));
+      wireDirection.chain = wireObject({
+        camera_mode: { type: "string", enum: ["static", "moving"] }, camera_end: wireText,
+        start: state, end: state, changes,
+      });
+    }
+    const plannerOutput = wireObject({ scenes: wireArray(wireScene), shots: wireArray(wireObject({
+      line: wireText, purpose: wireText, visual: wireText, action: wireText,
+      transition: { type: "string", enum: ["cut", "continue"] }, duration: { type: "integer" },
+      direction: wireObject(wireDirection),
+    })) });
     async function completion(){
       const r = await fetch("https://api.openai.com/v1/chat/completions", {
       method: "POST",
@@ -140,7 +175,9 @@ Each section text should be a punchy paragraph. Respect the requested total spok
       body: JSON.stringify({
         model: "gpt-4.1-mini",
         messages,
-        response_format: { type: "json_object" },
+        response_format: automatic ? { type: "json_schema", json_schema: {
+          name: "character_shot_plan", strict: true, schema: plannerOutput,
+        } } : { type: "json_object" },
       }),
     });
     if (r.status === 429) return json({ error: "Rate limit exceeded." }, 429);
@@ -169,11 +206,15 @@ Each section text should be a punchy paragraph. Respect the requested total spok
       // otherwise map the source lines to the planned shot durations.
       const restoreLines = (value: unknown) => {
         if (!value || typeof value !== "object" || !("shots" in value) || !Array.isArray(value.shots)) return value;
-        const shots = value.shots;
+        const shots = value.shots.map(shot => {
+          if (!chainMode || !shot?.direction?.chain?.changes) return shot;
+          const changes = Object.fromEntries(Object.entries(shot.direction.chain.changes).filter(([, cause]) => cause !== null));
+          return { ...shot, direction: { ...shot.direction, chain: { ...shot.direction.chain, changes } } };
+        });
         if (!shots.length || !shots.every(s => s && typeof s.line === "string" && Number.isInteger(s.duration) && s.duration >= 2 && s.duration <= 10)) return value;
         const normalize = (text: string) => text.trim().replace(/\s+/g, " ");
         const script = normalize(shotLines.join(" "));
-        if (normalize(shots.map(s => s.line).join(" ")) === script) return value;
+        if (normalize(shots.map(s => s.line).join(" ")) === script) return { ...value, shots };
         const words = script.split(" ");
         const seconds = shots.reduce((sum, s) => sum + s.duration, 0);
         let elapsed = 0, start = 0;
@@ -201,7 +242,7 @@ Each section text should be a punchy paragraph. Respect the requested total spok
       let plan = validate(parsed);
       if (!plan.success) {
         messages.push({role:"assistant",content:JSON.stringify(parsed)}, {role:"user",content:
-          `Repair this entire JSON chapter once. Every shot requires 1–5 concrete physical movements; an idle shot still needs a described breath, blink or gesture. Every duration must be an integer from 2 to ${chainMode ? 5 : 10} seconds. Split longer events into additional shots, keeping at most ${shotAllowance} shots and natural pacing around the ${chapterSeconds}-second target. The total may differ from that target. Preserve every narration word in order, scene IDs, cast and setting. Return the complete JSON, not a patch. Errors: ` + JSON.stringify(plan.error.issues)});
+          `Repair this entire JSON chapter once. Every direction MUST include nonempty start_pose and end_pose strings describing the character's body, hands, seating and props. The first start_pose must match the observed reference; do not replace it with start_state or omit it. Keep camera and scene state separate. Every shot requires 1–5 concrete physical movements; an idle shot still needs a described breath, blink or gesture. Every duration must be an integer from 2 to ${chainMode ? 5 : 10} seconds. Split longer events into additional shots, keeping at most ${shotAllowance} shots and natural pacing around the ${chapterSeconds}-second target. The total may differ from that target. Preserve every narration word in order, scene IDs, cast and setting. Return the complete JSON, not a patch. Errors: ` + JSON.stringify(plan.error.issues)});
         response = await completion();
         if (response instanceof Response) return response;
         plan = validate(response.parsed);

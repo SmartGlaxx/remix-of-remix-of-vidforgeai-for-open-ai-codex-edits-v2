@@ -37,11 +37,11 @@ export function frameChainChapter(plan: DirectedChapter, previous: EventDirectio
     if (!chain || direction.scene_id !== scene.id || event.duration < 2 || event.duration > 5 ||
       (mode !== "automatic" && chain.camera_mode !== mode)) throw new Error(`Shot ${i + 1}: use the reference scene, selected camera mode, and a 2–5 second action.`);
     const start = prior?.chain?.end ?? chain.start;
-    if ([start, chain.end].some(state => Object.keys(state).length !== ids.length || ids.some(id => !Object.hasOwn(state, id)))) {
+    if ([start, chain.end].some(state => Object.keys(state).length !== ids.length || ids.some(id => !Object.prototype.hasOwnProperty.call(state, id)))) {
       throw new Error(`Shot ${i + 1}: every cast member and prop must stay in the scene record, including off-camera items.`);
     }
     for (const id of ids) {
-      if (!equal(start[id], chain.end[id]) && !Object.hasOwn(chain.changes, id))
+      if (!equal(start[id], chain.end[id]) && !Object.prototype.hasOwnProperty.call(chain.changes, id))
         throw new Error(`Shot ${i + 1}: explain what changes for ${id}.`);
     }
     if (Object.keys(chain.changes).some(id => !ids.includes(id))) throw new Error(`Shot ${i + 1}: use only established cast and prop IDs.`);
