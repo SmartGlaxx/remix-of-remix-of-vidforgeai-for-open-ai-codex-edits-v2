@@ -1,3 +1,9 @@
+# Latest Character Animation failure and PR #78
+
+- [x] Inspect the owner's saved farm draft and signed-in Preview without Retry/Prepare/Generate. Mixed, 15 animation seconds/minute, moving camera, requested 60s; attention at direction chapter 1, 81.6s saved narration, six pending clips and no video paths. Exact saved error: “The director could not complete this chapter.” Historical logs at 01:20:49 UTC are no longer returned; do not infer a timeout or storyboard validation cause.
+- [x] Deployed merged PR #78 (`84b5614`) in generate-script, character-film-worker and character-film, plus planner HTTP status/message diagnostics. All 29 targeted tests pass. Live authenticated 30s no-charge validation accepts empty unheld ownership and a known offscreen prop, then returns the expected infeasible-shot-allowance 400 before calling AI. Signed-in Preview refresh preserves the farm draft/images with zero page errors and status/list-only film calls. Original cause remains unclassified because historical logs are unavailable; no claim of successful storyboard generation.
+- [ ] A real successful storyboard retry requires owner approval for AI spending; the existing 60s draft also exceeds the owner's new 30s test cap. Do not retry it or create another test without appropriate approval.
+
 # Email/password for Google accounts
 
 - [x] Add an optional password to the signed-in Google account from Settings, using the existing account email and keeping Google connected. Existing profile storage remains unchanged and no migration is needed.

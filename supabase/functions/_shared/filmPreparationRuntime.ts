@@ -15,8 +15,13 @@ import type { SceneRecord } from "./automaticDirection.ts";
 
 async function planner(body: object) {
   const response = await fetch(`${backend}/functions/v1/generate-script`, { method: "POST", headers: { Authorization: `Bearer ${serviceKey}`, "Content-Type": "application/json" }, body: JSON.stringify(body) });
-  const data = await response.json();
-  if (!response.ok || data.error) throw new Error(data.error ?? "The director could not complete this chapter.");
+  const data = await response.json().catch(() => null);
+  if (!response.ok || data?.error) {
+    // Platform failures use message rather than error; never erase their HTTP status.
+    const detail = typeof data?.error === "string" ? data.error : typeof data?.message === "string" ? data.message : undefined;
+    throw new Error(`Chapter planner failed (HTTP ${response.status}): ${detail?.slice(0, 500) || "No error detail was returned. Saved work is retained; no automatic retry was sent."}`);
+  }
+  if (!data) throw new Error("Chapter planner returned an invalid JSON response. Saved work is retained; no automatic retry was sent.");
   return data;
 }
 

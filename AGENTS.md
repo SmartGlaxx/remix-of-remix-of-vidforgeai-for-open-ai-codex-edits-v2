@@ -35,3 +35,4 @@
 - Declare the EdgeRuntime waitUntil global in the shared film runtime for compile-time checks; the host still supplies its implementation.
 - Require strict provider JSON schemas for automatic character shot plans while retaining local semantic validation and one repair; missing poses must not be fabricated from scene states.
 - Share one five-attempt Character film limit between dispatch and reconciliation; only eligible reviewed shots overlap, while actual-final-frame dependencies still wait. Pin chapter narration explicitly to one voice ID so service-default changes cannot switch voices mid-film.
+- Preserve chapter-planner HTTP status and bounded error/message details without automatic retries, because platform failures otherwise become indistinguishable generic draft errors.
