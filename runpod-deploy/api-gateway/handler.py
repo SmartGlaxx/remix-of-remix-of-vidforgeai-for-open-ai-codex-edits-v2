@@ -602,6 +602,19 @@ def _ffprobe_duration(path):
         return 0.0
 
 
+def _decoded_narration_duration(path):
+    import re
+    import subprocess
+    # Count decoded samples without MP3 encoder delay or container padding.
+    cmd = ["ffmpeg", "-v", "error", "-nostats", "-progress", "pipe:1", "-i", path,
+           "-map", "0:a:0", "-af", "asetpts=N/SR/TB", "-f", "null", "-"]
+    proc = subprocess.run(cmd, capture_output=True, text=True, timeout=180)
+    times = re.findall(r"^out_time_us=(\d+)$", proc.stdout, re.MULTILINE)
+    if proc.returncode != 0 or not times or int(times[-1]) <= 0:
+        raise ValueError("Could not measure the decoded chapter narration")
+    return int(times[-1]) / 1_000_000
+
+
 def _clip_has_audio(path):
     import subprocess
     cmd = ["ffprobe", "-v", "error", "-select_streams", "a",
@@ -644,11 +657,12 @@ def narrated_frame_counts(voice_path, clips):
     """Use the saved Mixed timeline; legacy drafts keep pause-snapped word weights."""
     import re
     import subprocess
-    duration = _ffprobe_duration(voice_path)
+    explicit = ["narration_frames" in c for c in clips]
+    duration = (_decoded_narration_duration(voice_path) if any(explicit)
+                else _ffprobe_duration(voice_path))
     frames = round(duration * 24)
     if frames < len(clips):
         raise ValueError("Chapter narration is too short for its shots")
-    explicit = ["narration_frames" in c for c in clips]
     if any(explicit):
         if not all(explicit):
             raise ValueError("Every shot must use the same saved narration timeline")
