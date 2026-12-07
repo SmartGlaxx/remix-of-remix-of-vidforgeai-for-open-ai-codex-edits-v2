@@ -1,4 +1,4 @@
-import { animationDensities, type FilmImage, type FilmStyle } from "../../../supabase/functions/_shared/characterCreative";
+import { animationDensities, mixedBudget, type FilmImage, type FilmStyle } from "../../../supabase/functions/_shared/characterCreative";
 import { frameChainBudget, type CameraMode } from "../../../supabase/functions/_shared/characterFrameChain";
 import { assembleScript } from "../../../supabase/functions/_shared/spokenScript";
 import { NARRATION_FPS } from "../../../supabase/functions/_shared/narratedCuts";
@@ -260,7 +260,7 @@ function Builder({ owner,simple }: { owner: string; simple:boolean }) {
   const matchesBrief = Boolean(topic.trim() || prompt.trim())
     ? (view?.film.preparation?.topic ?? "") === topic.trim() && (view?.film.preparation?.prompt ?? "") === prompt.trim() && !script.trim()
     : view?.film.script === script.trim();
-  const matchesCamera = !simple || style === "talking" || (view?.film.preparation?.camera_mode ?? "automatic") === cameraMode;
+  const matchesCamera = !simple || style !== "animated" || (view?.film.preparation?.camera_mode ?? "automatic") === cameraMode;
   const matchesStyle = !simple || ((view?.film.preparation?.style ?? "animated") === style &&
     (style !== "mixed" || view?.film.preparation?.animation_density === density));
   const matchesImage = Boolean(view && (view.film.preparation?.auto_reference ? !path && (view.film.preparation.image_prompt ?? "") === imagePrompt.trim() : view.film.image_path === path));
@@ -276,7 +276,7 @@ function Builder({ owner,simple }: { owner: string; simple:boolean }) {
     const key=`film-create-${owner}`;
     try {
       const input={action:"create",script:script.trim(),topic:topic.trim(),prompt:prompt.trim(),seconds,image_path:simple ? path : await referencePath(),audio_mode:audioMode,prepare_only:prepareOnly,...(simple ? {
-        camera_mode:style === "talking" ? undefined : cameraMode, style, image_prompt:imagePrompt.trim(), animation_density:style==="mixed" ? density : undefined, asset_paths:assets.map(a=>a.path),
+        camera_mode:style === "animated" ? cameraMode : undefined, style, image_prompt:imagePrompt.trim(), animation_density:style==="mixed" ? density : undefined, asset_paths:assets.map(a=>a.path),
       } : {})};
       const pending=localStorage.getItem(key);
       const previous=pending?JSON.parse(pending):null;
@@ -332,8 +332,8 @@ function Builder({ owner,simple }: { owner: string; simple:boolean }) {
   const running = view ? ["preparing", "running", "assembling"].includes(view.film.state) : false;
   const draft = view?.film.state === "draft";
   const estimate = plan_ ? plan_.shotCount * ESTIMATED_COST : 0;
-  const allowance=simple ? frameChainBudget(seconds, true) : automaticBudget(seconds,"paired");
-  const imageCount = simple ? (style==="talking" ? 0 : allowance.max_image_calls + Number(style==="mixed")) + Number(!path) : allowance.max_image_calls;
+  const allowance=simple ? style === "mixed" ? mixedBudget(seconds) : frameChainBudget(seconds, true) : automaticBudget(seconds,"paired");
+  const imageCount = simple ? (style==="talking" ? 0 : allowance.max_image_calls) + Number(!path) : allowance.max_image_calls;
   const imageEstimate=imageCount*0.05;
   const animatedShots=view?.shots.filter(item=>!item.direction?.still_motion) ?? [];
   const timelineSeconds=(item:Shot)=>(item.direction?.narration_frames ?? item.duration*NARRATION_FPS)/NARRATION_FPS;
@@ -355,7 +355,7 @@ function Builder({ owner,simple }: { owner: string; simple:boolean }) {
     {style==="mixed" && <label className="block">Animation per minute<select className="block w-full rounded border bg-background p-2" value={density} disabled={running||!!busy} onChange={e=>setDensity(Number(e.target.value))}>
       {animationDensities.map(n=><option key={n} value={n}>{n} seconds</option>)}
     </select></label>}
-    {style!=="talking" && <label className="block">Scene movement<select className="block w-full rounded border bg-background p-2" value={cameraMode} disabled={running || !!busy} onChange={e=>setCameraMode(e.target.value as CameraMode)}>
+    {style==="animated" && <label className="block">Scene movement<select className="block w-full rounded border bg-background p-2" value={cameraMode} disabled={running || !!busy} onChange={e=>setCameraMode(e.target.value as CameraMode)}>
       <option value="automatic">Automatic</option><option value="static">Static camera</option><option value="moving">Moving camera</option>
     </select></label>}
     <details><summary>Use your own script</summary><Label htmlFor="simple-film-script">Script</Label><Textarea id="simple-film-script" value={script} disabled={running||!!busy} maxLength={20000} onChange={e=>{setScript(e.target.value);setTopic("");setPrompt("");}} /></details>

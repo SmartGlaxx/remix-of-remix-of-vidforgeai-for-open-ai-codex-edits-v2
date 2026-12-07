@@ -204,11 +204,12 @@ it("submits a script as Mixed without a host or uploaded image", async () => {
   render(<CharacterFilm simple />);
   fireEvent.change(screen.getByLabelText("Video style"),{target:{value:"mixed"}});
   expect(screen.getByLabelText("Animation per minute")).toHaveValue("20");
+  expect(screen.queryByLabelText("Scene movement")).not.toBeInTheDocument();
   fireEvent.change(screen.getByLabelText("Animation per minute"),{target:{value:"25"}});
   fireEvent.change(screen.getByLabelText("Script"),{target:{value:"Two roommates negotiate with their very lazy cat."}});
   fireEvent.click(screen.getByRole("button",{name:"Prepare storyboard"}));
   await waitFor(()=>expect(invoke).toHaveBeenCalledWith("character-film",{body:expect.objectContaining({
-    action:"create",image_path:"",style:"mixed",animation_density:25,
+    action:"create",image_path:"",style:"mixed",animation_density:25,camera_mode:undefined,
     script:"Two roommates negotiate with their very lazy cat.",
   })}));
   expect(upload).not.toHaveBeenCalled();

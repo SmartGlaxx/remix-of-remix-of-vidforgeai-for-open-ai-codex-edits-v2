@@ -11,6 +11,7 @@ import { createLovableAiGatewayRunIdFetch } from "./run-id.ts";
 import type { PreparationServices } from "./filmPreparation.ts";
 import type { Shot } from "./filmEngine.ts";
 import { independentShot } from "./automaticDirection.ts";
+import { ownsImage } from "./prunaContract.ts";
 import type { SceneRecord } from "./automaticDirection.ts";
 
 async function planner(body: object) {
@@ -106,6 +107,15 @@ export function preparationServices(id: string, owner: string, signal?: AbortSig
     },
     async generateReference(path, prompt) {
       const result = await generateAndStore(prompt,"16:9","character-inputs",owner,"medium",undefined,path);
+      if (!result.ok) throw new Error(result.error);
+    },
+    async illustrate(source, target, prompt, quality) {
+      if (!ownsImage(owner, source) || !ownsImage(owner, target)) throw new Error("Invalid scene artwork path.");
+      const bucket = admin.storage.from("character-inputs");
+      if ((await bucket.info(target)).data) return;
+      const reference = await bucket.download(source);
+      if (reference.error || !reference.data) throw new Error("The scene art reference is unavailable.");
+      const result = await generateAndStore(prompt, "16:9", "character-inputs", owner, quality, reference.data, target);
       if (!result.ok) throw new Error(result.error);
     },
     async plan(lines, seconds, scenes, previous, maxShots, adaptiveAction, cameraMode, parallelShots, mixed) {

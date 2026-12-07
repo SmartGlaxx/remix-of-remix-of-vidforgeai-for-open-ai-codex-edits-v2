@@ -1,4 +1,4 @@
-import { filmImagePrompt, mixedChapter } from "./characterCreative.ts";
+import { filmImagePrompt, mixedChapter, mixedScenePrompt } from "./characterCreative.ts";
 import { chainedFramePrompt, frameChainChapter, type CameraMode } from "./characterFrameChain.ts";
 import { spokenBeats } from "./narratedCuts.ts";
 import { checkedScript } from "./spokenScript.ts";
@@ -13,6 +13,7 @@ export interface PreparationServices {
   script(topic: string, seconds: number): Promise<string>;
   narrate?(text: string, path: string, recoverOnly: boolean): Promise<number>;
   generateReference?(path: string, prompt: string): Promise<void>;
+  illustrate?(source: string, target: string, prompt: string, quality: "low" | "medium"): Promise<void>;
   observe(path: string, script: string): Promise<SceneRecord>;
   plan(lines: string[], seconds: number, scenes: SceneRecord[], previous?: Shot, maxShots?: number, adaptiveAction?:boolean, cameraMode?:CameraMode, parallelShots?:boolean, mixed?:boolean): Promise<DirectedChapter>;
   replan(shots: Shot[], scene: SceneRecord, check: FrameCheck): Promise<DirectedChapter>;
@@ -30,6 +31,7 @@ export async function prepareFilm(s: PreparationServices) {
   const p = film.preparation;
   if (film.state !== "preparing" || !p) return;
   const economy = Boolean(p.image_policy) && (p.shot_style === "cuts" || p.shot_style === "adaptive");
+  const independentMixed = p.style === "mixed" && !p.camera_mode;
   if (retiredReviewPhase(p)) {
     await s.film({ preparation: { ...p, phase: "frames", task: null } });
     return;
@@ -112,12 +114,12 @@ export async function prepareFilm(s: PreparationServices) {
     const previous = previousIndex === undefined ? undefined : shots.find(shot => shot.index === previousIndex);
     await persist({ ...p, task: "direction chapter " + (p.chapter + 1) });
     const lines = spokenBeats(line, group.length);
-    const maxShots = p.camera_mode ? Math.ceil(chapterSeconds / 3) : Math.ceil(chapterSeconds / (economy ? 10 : 5));
+    const maxShots = p.camera_mode ? Math.ceil(chapterSeconds / 3) : Math.ceil(chapterSeconds / (independentMixed ? 5 : economy ? 10 : 5));
     const recording = film.narration?.find(track => track.chapter === p.chapter);
-    const directionTarget = p.camera_mode && recording ? Math.max(2, Math.min(120, Math.round(recording.seconds))) : chapterSeconds;
-    const directed = await s.plan(lines, directionTarget, film.scenes ?? [], previous, economy || p.camera_mode ? maxShots : undefined, p.shot_style==="adaptive", p.camera_mode, p.parallel_shots, p.style === "mixed");
-    const selected = p.style === "mixed" ? mixedChapter(directed, recording?.seconds ?? directionTarget, p.animation_density ?? 20) : directed;
-    const plan = p.camera_mode ? frameChainChapter(selected, previous?.direction, film.scenes![0], p.camera_mode, p.parallel_shots) : p.shot_style==="adaptive" ? performanceChapter(directed,previous) : p.shot_style === "cuts" ? cutDirectedChapter(directed) : anchorDirectedChapter(directed, previous);
+    const directionTarget = (p.camera_mode || independentMixed) && recording ? Math.max(2, Math.min(120, Math.round(recording.seconds))) : chapterSeconds;
+    const directed = await s.plan(lines, directionTarget, film.scenes ?? [], previous, economy || p.camera_mode || independentMixed ? maxShots : undefined, p.shot_style==="adaptive", p.camera_mode, p.parallel_shots, p.style === "mixed");
+    const selected = p.style === "mixed" ? mixedChapter(directed, recording?.seconds ?? directionTarget, p.animation_density ?? 20, independentMixed) : directed;
+    const plan = independentMixed ? selected : p.camera_mode ? frameChainChapter(selected, previous?.direction, film.scenes![0], p.camera_mode, p.parallel_shots) : p.shot_style==="adaptive" ? performanceChapter(directed,previous) : p.shot_style === "cuts" ? cutDirectedChapter(directed) : anchorDirectedChapter(directed, previous);
     validateDirectedChapter(plan, chapterSeconds, maxShots, previous, film.scenes);
     if (plan.shots.map(shot => shot.line).join(" ").replace(/\s+/g, " ").trim() !== line.replace(/\s+/g, " ").trim()) throw new Error("The director changed the narration. Saved script retained; no video submitted.");
     await s.install(p.chapter, plan);
@@ -127,6 +129,38 @@ export async function prepareFilm(s: PreparationServices) {
   if (p.phase === "frames") {
     if (p.style === "talking") {
       await s.film({ state:"draft", preparation:{ ...p, phase:"ready" },error:undefined });
+      return;
+    }
+    if (independentMixed) {
+      if (!s.illustrate) throw new Error("Scene artwork generation is unavailable.");
+      for (const shot of shots) {
+        const scene = film.scenes?.find(scene => scene.id === shot.direction?.scene_id);
+        if (!shot.direction || !scene) throw new Error("Scene direction is incomplete.");
+        if (!shot.board_start_path) {
+          const target = `${film.owner_id}/boards/${shot.id}-mixed-start.png`;
+          if (!(await s.exists(target))) {
+            const budget = reservePreparationCall(p.budget, "image");
+            await persist({ ...p, budget, task: "opening frame " + shot.id });
+            await s.illustrate(film.image_path ?? "", target, mixedScenePrompt(scene, shot, "start", p.image_prompt), shot.direction.still_motion ? "low" : "medium");
+            await persist({ ...p, budget, task: null });
+          }
+          await s.shot(shot.id, { image_path: target, board_start_path: target });
+          return;
+        }
+        if (!shot.direction.still_motion && !shot.board_end_path) {
+          const target = `${film.owner_id}/boards/${shot.id}-mixed-end-${await openingTag(shot.board_start_path)}.png`;
+          if (!(await s.exists(target))) {
+            const budget = reservePreparationCall(p.budget, "image");
+            await persist({ ...p, budget, task: "ending frame " + shot.id });
+            await s.illustrate(shot.board_start_path, target, mixedScenePrompt(scene, shot, "end", p.image_prompt), "medium");
+            await persist({ ...p, budget, task: null });
+          }
+          await s.shot(shot.id, { board_end_path: target });
+          return;
+        }
+        assertPreparedShot(shot);
+      }
+      await s.film({ state: "draft", preparation: { ...p, phase: "ready" }, error: undefined });
       return;
     }
     if (p.camera_mode) {
