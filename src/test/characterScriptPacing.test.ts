@@ -230,3 +230,23 @@ it("still rejects a chained shot that names a different scene after repair", asy
   const repairRequest = JSON.parse(provider.mock.calls[1][1].body);
   expect(repairRequest.messages.at(-1).content).toContain('Use "farm" for every direction.scene_id');
 });
+
+it("returns the validation issue after a slow first completion without buying a repair", async () => {
+  let now = 0;
+  const clock = vi.spyOn(Date, "now").mockImplementation(() => now);
+  try {
+    const provider = vi.fn(async () => {
+      now += 71_000;
+      return Response.json({ choices: [{ message: { content: '{"shots":[]}' } }] });
+    });
+    const response = await installPlanner(provider)(requestBody({
+      automatic: true, cameraMode: "static", shotLines: ["The farmer opens the gate."],
+      chapterSeconds: 30, sceneRecords: [scene], maxShots: 10,
+    }));
+    expect(response.status).toBe(502);
+    expect((await response.json()).error).toMatch(/repair skipped.*shots .+/);
+    expect(provider).toHaveBeenCalledTimes(1);
+  } finally {
+    clock.mockRestore();
+  }
+});

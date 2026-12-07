@@ -108,7 +108,8 @@ export async function prepareFilm(s: PreparationServices) {
       await persist({ ...p, chapter:p.chapter + 1, task:null });
       return;
     }
-    const previous = shots.filter(shot => shot.chapter < p.chapter).at(-1);
+    const previousIndex = film.chapters[p.chapter - 1]?.indices.at(-1);
+    const previous = previousIndex === undefined ? undefined : shots.find(shot => shot.index === previousIndex);
     await persist({ ...p, task: "direction chapter " + (p.chapter + 1) });
     const lines = spokenBeats(line, group.length);
     const maxShots = p.camera_mode ? Math.ceil(chapterSeconds / 3) : Math.ceil(chapterSeconds / (economy ? 10 : 5));

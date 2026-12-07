@@ -327,7 +327,7 @@ function Builder({ owner,simple }: { owner: string; simple:boolean }) {
     finally { setDownloading(false); }
   }
 
-  const plan_ = (() => { try { return planCharacterFilm(seconds); } catch { return null; } })();
+  const plan_ = (() => { try { return planCharacterFilm(seconds, simple && style !== "talking"); } catch { return null; } })();
   const shot = view?.shots[selected];
   const running = view ? ["preparing", "running", "assembling"].includes(view.film.state) : false;
   const draft = view?.film.state === "draft";
