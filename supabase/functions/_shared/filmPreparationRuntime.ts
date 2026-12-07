@@ -14,16 +14,46 @@ import { independentShot } from "./automaticDirection.ts";
 import { ownsImage } from "./prunaContract.ts";
 import type { SceneRecord } from "./automaticDirection.ts";
 
+const plannerConnectionError = /error reading a body from connection|fetch failed|econnreset|socket hang up|connection reset|error sending request|connection closed|unexpected eof/i;
+
 async function planner(body: object) {
-  const response = await fetch(`${backend}/functions/v1/generate-script`, { method: "POST", headers: { Authorization: `Bearer ${serviceKey}`, "Content-Type": "application/json" }, body: JSON.stringify(body) });
-  const data = await response.json().catch(() => null);
-  if (!response.ok || data?.error) {
-    // Platform failures use message rather than error; never erase their HTTP status.
-    const detail = typeof data?.error === "string" ? data.error : typeof data?.message === "string" ? data.message : undefined;
-    throw new Error(`Chapter planner failed (HTTP ${response.status}): ${detail?.slice(0, 500) || "No error detail was returned. Saved work is retained; no automatic retry was sent."}`);
+  const url = `${backend}/functions/v1/generate-script`;
+  const request = { method: "POST", headers: { Authorization: `Bearer ${serviceKey}`, "Content-Type": "application/json" }, body: JSON.stringify(body) };
+  for (let attempt = 1; attempt <= 2; attempt++) {
+    let response: Response | undefined;
+    let data;
+    try {
+      response = await fetch(url, request);
+      // Read the stream separately so malformed JSON and a dropped body are distinguishable.
+      const raw = await response.text().catch(error => {
+        if (response?.ok || response?.status === 500) throw error;
+        return "";
+      });
+      try { data = JSON.parse(raw); } catch { data = null; }
+    } catch (error) {
+      if (!plannerConnectionError.test(String(error))) throw error;
+      if (attempt === 1) {
+        console.warn("Chapter planner connection dropped. Retrying once.");
+        continue;
+      }
+      console.warn("Chapter planner connection dropped on the retry.");
+      throw error;
+    }
+    if (!response.ok || data?.error) {
+      const detail = typeof data?.error === "string" ? data.error : typeof data?.message === "string" ? data.message : undefined;
+      // generate-script reports upstream transport errors as HTTP 500.
+      if (response.status === 500 && detail && plannerConnectionError.test(detail)) {
+        if (attempt === 1) {
+          console.warn("Chapter planner reported a connection drop (HTTP 500). Retrying once.");
+          continue;
+        }
+        console.warn("Chapter planner reported a connection drop again (HTTP 500).");
+      }
+      throw new Error(`Chapter planner failed (HTTP ${response.status}): ${detail?.slice(0, 500) || "No error detail was returned. Saved work is retained."}`);
+    }
+    if (!data) throw new Error("Chapter planner returned an invalid JSON response. Saved work is retained.");
+    return data;
   }
-  if (!data) throw new Error("Chapter planner returned an invalid JSON response. Saved work is retained; no automatic retry was sent.");
-  return data;
 }
 
 function continuityModel() {
