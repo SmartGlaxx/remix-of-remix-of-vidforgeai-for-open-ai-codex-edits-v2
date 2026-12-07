@@ -1,4 +1,4 @@
-import { animationDensities, filmImagePrompt } from "../_shared/characterCreative.ts";
+import { animationDensities, filmImagePrompt, mixedBudget } from "../_shared/characterCreative.ts";
 import { generateAndStore } from "../_shared/openai-image.ts";
 /// <reference types="jsr:@supabase/functions-js/edge-runtime.d.ts" />
 import { frameChainBudget } from "../_shared/characterFrameChain.ts";
@@ -183,14 +183,14 @@ Deno.serve(async request => {
       if (duplicate) return json(await present(duplicate.id));
       if(body.action==="create" && !body.script && !body.topic && !body.prompt)return json({error:"Enter a topic or script."},400);
       if(body.action==="create" && body.audio_mode==="uploaded")return json({error:"Plan a draft and attach chapter narration before creating the video."},400);
-      const camera = body.action === "create" ? body.camera_mode ?? (body.style === "mixed" ? "automatic" : undefined) : undefined;
-      const chained = Boolean(camera) && body.action === "create" && body.style !== "talking";
-      const id = await insertFilm(owner, { script: body.script || (body.action==="create"?(body.topic || body.prompt || ""):""), seconds: body.seconds, image_path: imagePath, audio_mode: body.audio_mode, request_id: body.request_id }, chained);
+      const camera = body.action === "create" && (body.style ?? "animated") === "animated" ? body.camera_mode : undefined;
+      const shortChapters = body.action === "create" && (Boolean(camera) || body.style === "mixed");
+      const id = await insertFilm(owner, { script: body.script || (body.action==="create"?(body.topic || body.prompt || ""):""), seconds: body.seconds, image_path: imagePath, audio_mode: body.audio_mode, request_id: body.request_id }, shortChapters);
       if(body.action==="create"){
         const style = body.style ?? "animated";
         const budget = style === "talking" ? { max_image_calls:0,image_calls:0,max_video_clips:0,max_check_calls:0,check_calls:0 }
-          : camera ? frameChainBudget(body.seconds,true) : automaticBudget(body.seconds,"economy");
-        budget.max_image_calls += Number(automaticReference) + Number(style === "mixed");
+          : style === "mixed" ? mixedBudget(body.seconds) : camera ? frameChainBudget(body.seconds,true) : automaticBudget(body.seconds,"economy");
+        budget.max_image_calls += Number(automaticReference);
         const warmupStartedAt = Date.now();
         const {error}=await admin.from("character_films").update({state:"preparing",preparation:{style,animation_density:style==="mixed" ? body.animation_density ?? 20 : undefined,auto_reference:automaticReference,image_prompt:automaticReference ? body.image_prompt : undefined,asset_paths:body.asset_paths,camera_mode:camera,parallel_shots:camera ? true : undefined,narrated:true,warmup_started_at:style==="talking" || automaticReference ? undefined : warmupStartedAt,phase:body.script?"scene":"script",chapter:0,authorized:style==="animated" && !camera && !body.prepare_only,shot_style:"adaptive",image_policy:"economy",topic:body.topic,prompt:body.prompt,budget},estimated_usd:budget.max_video_clips*0.08}).eq("id",id).eq("owner_id",owner);
         if(error)throw error;

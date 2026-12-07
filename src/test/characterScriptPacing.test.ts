@@ -279,3 +279,29 @@ it("plans a seedling reveal and carries it through a hold without a second compl
   expect(plan.shots[1].direction.chain?.start[id]).toEqual(shown);
   expect(plan.shots[1].direction.chain?.end[id]).toEqual(shown);
 });
+
+it("plans Mixed scenes in different locations without requesting chained entity states", async () => {
+  const locations = ["road", "house", "forest"];
+  const lines = ["A car crosses the road.", "A house overlooks the lake.", "A tree shelters nesting birds."];
+  const scenes = locations.map(id => ({...scene, id, layout:id, cast:[], props:[]}));
+  const shots = lines.map((line, index) => {
+    const shot = chainedShot(line, index, 10);
+    const {chain, ...direction} = shot.direction;
+    return {...shot, direction:{...direction, scene_id:locations[index], animation_priority:index ? 0 : 3, still_motion:"pan"}};
+  });
+  const provider = providerOutputs([{scenes, shots}]);
+  const response = await installPlanner(provider)(requestBody({
+    automatic:true, mixed:true, shotLines:lines, chapterSeconds:30, sceneRecords:[scene], maxShots:6,
+  }));
+  expect(response.status).toBe(200);
+  expect(provider).toHaveBeenCalledTimes(1);
+  const plan: DirectedChapter = await response.json();
+  expect(plan.shots.map(shot => shot.direction.scene_id)).toEqual(locations);
+  expect(plan.shots.map(shot => shot.line)).toEqual(lines);
+  const request = JSON.parse(provider.mock.calls[0][1].body);
+  const direction = request.response_format.json_schema.schema.properties.shots.items.properties.direction;
+  expect(direction.properties.chain).toBeUndefined();
+  expect(direction.required).toContain("animation_priority");
+  expect(direction.properties.continuity.enum).toEqual(["independent"]);
+  expect(request.messages[1].content).toContain("Choose subjects and locations freely");
+});

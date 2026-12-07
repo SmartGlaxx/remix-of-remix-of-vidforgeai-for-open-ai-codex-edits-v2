@@ -54,7 +54,7 @@ export function performanceChapter(plan:DirectedChapter, previous?:Shot): Direct
   return {...plan,shots};
 }
 export function singleOpening(shot:Pick<Shot,"direction"|"transition">) {
-  return !shot.direction?.chain && (independentShot(shot) || shot.direction?.single_opening===true);
+  return !shot.direction?.chain && (shot.direction?.single_opening ?? independentShot(shot));
 }
 export function independentShot(shot: Pick<Shot, "direction" | "transition">) {
   return shot.transition === "cut" && shot.direction?.continuity === "independent";
