@@ -98,6 +98,7 @@ Deno.serve(async (req) => {
     if(directing && !z.array(z.string().max(600)).min(1).max(chainMode ? 48 : 12).safeParse(shotLines).success)return json({error:"Invalid chapter"},400);
     if(automatic && (!directing || !z.number().int().min(2).max(120).safeParse(chapterSeconds).success || !z.array(sceneSchema.passthrough()).max(360).safeParse(sceneRecords).success))return json({error:"Invalid automatic direction request"},400);
     if (chainMode && (!automatic || sceneRecords.length !== 1)) return json({error:"Frame chaining needs one observed reference scene."},400);
+    const referenceSceneId = chainMode ? sceneRecords[0].id : undefined;
     if (automatic && maxShots !== undefined && (!z.number().int().min(1).max(chainMode ? 48 : 24).safeParse(maxShots).success || maxShots < 1)) return json({ error: "Invalid shot allowance" }, 400);
     const shotAllowance = maxShots ?? Math.ceil(chapterSeconds / 5);
     const shotGoal = chainMode ? chainedShotGoal(chapterSeconds, shotAllowance) : undefined;
@@ -125,7 +126,10 @@ Deno.serve(async (req) => {
       ? Math.ceil((batchStart + count) * wordsPerScene) - Math.ceil(batchStart * wordsPerScene)
       : 0;
 
-    const chainedPrompt = chainMode ? `Direct a Character Animation explainer in the supplied location. Return JSON with scenes:[] and shots:[{line,purpose,visual,action,transition,duration,direction:{scene_id,camera,start_pose,end_pose,movements:[string],motion_prompt,start_state,end_state,continuity,chain:{camera_mode,camera_end,start,end,changes}}}].
+    const referenceInstruction = chainMode
+      ? `Return shots only. Use ${JSON.stringify(referenceSceneId)} for every direction.scene_id. A close-up or cutaway of the same setting is a new camera view within that scene.`
+      : "";
+    const chainedPrompt = chainMode ? `Direct a Character Animation explainer in the supplied location. Return JSON with shots:[{line,purpose,visual,action,transition,duration,direction:{scene_id,camera,start_pose,end_pose,movements:[string],motion_prompt,start_state,end_state,continuity,chain:{camera_mode,camera_end,start,end,changes}}}]. ${referenceInstruction}
 Use integer durations from 2 to 5 seconds. Plan exactly ${shotGoal?.target} shots (accepted range ${shotGoal?.minimum}-${shotAllowance}), around ${chapterSeconds} seconds total; never collapse the chapter into fewer shots. Keep each shot line below 600 characters and allocate the narration across all shots. Use enough shots to fill the narration naturally and keep each event short. Preserve every spoken word in order. End a shot near a spoken phrase boundary when possible. One physical action per shot. A prop handoff and walking to a seat span separate shots. The shot's purpose and two images must explain this part of the narration even on mute; the motion prompt describes how the body and camera get between them. No on-screen text, fades, location changes or simultaneous before/after poses.
 For each chain.start and chain.end, key a record by EVERY exact cast and prop ID in the reference, values {position:string,holder:string,visibility:"visible"|"occluded"|"offscreen"}. holder is empty for unheld objects and people; use character ID + hand for held objects. Copy the observed position for each entity in the first shot, including the explicit offscreen unknown position when provided. Keep those props offscreen until a depicted action brings them into view. Use concise canonical wording unchanged from the preceding chain.end. Offscreen and occluded entities keep their established world positions and ownership unless a shown action changes them. changes is a record keyed by entity ID describing the physical cause of each change in position, holder or visibility. Use the same light, layout, materials, wardrobe and camera geography throughout.
 For the first opening use the reference as it exists. ${parallelShots === true
@@ -181,6 +185,7 @@ Each section text should be a punchy paragraph. Respect the requested total spok
     };
     if (chainMode) {
       const ids: string[] = [...sceneRecords[0].cast, ...sceneRecords[0].props].map((entity: { id: string }) => entity.id);
+      wireDirection.scene_id = { type: "string", enum: [referenceSceneId] };
       const state = wireObject(Object.fromEntries(ids.map(id => [id, wireObject({
         position: wireText, holder: wireText, visibility: { type: "string", enum: ["visible", "occluded", "offscreen"] },
       })])));
@@ -195,7 +200,7 @@ Each section text should be a punchy paragraph. Respect the requested total spok
       wireDirection.animation_priority = {type:"integer",enum:[0,1,2,3]};
       wireDirection.still_motion = {type:"string",enum:["push","pan","hold"]};
     }
-    const plannerOutput = wireObject({ scenes: wireArray(wireScene), shots: wireArray(wireObject({
+    const plannerOutput = wireObject({ ...(chainMode ? {} : { scenes: wireArray(wireScene) }), shots: wireArray(wireObject({
       line: wireText, purpose: wireText, visual: wireText, action: wireText,
       transition: { type: "string", enum: ["cut", "continue"] }, duration: { type: "integer" },
       direction: wireObject(wireDirection),
@@ -238,19 +243,22 @@ Each section text should be a punchy paragraph. Respect the requested total spok
       // otherwise map the source lines to the planned shot durations.
       const restoreLines = (value: unknown) => {
         if (!value || typeof value !== "object" || !("shots" in value) || !Array.isArray(value.shots)) return value;
+        // Chained plans inherit the saved scene. Keep the internal chapter shape
+        // without asking the model to emit an empty list of new scenes.
+        const chapter = chainMode && !("scenes" in value) ? { ...value, scenes: [] } : value;
         const shots = value.shots.map(shot => {
           if (!chainMode || !shot?.direction?.chain?.changes) return shot;
           const changes = Object.fromEntries(Object.entries(shot.direction.chain.changes).filter(([, cause]) => cause !== null));
           return { ...shot, direction: { ...shot.direction, chain: { ...shot.direction.chain, changes } } };
         });
-        if (!shots.length || !shots.every(s => s && typeof s.line === "string" && Number.isInteger(s.duration) && s.duration >= 2 && s.duration <= 10)) return value;
+        if (!shots.length || !shots.every(s => s && typeof s.line === "string" && Number.isInteger(s.duration) && s.duration >= 2 && s.duration <= 10)) return chapter;
         const normalize = (text: string) => text.trim().replace(/\s+/g, " ");
         const script = normalize(shotLines.join(" "));
-        if (normalize(shots.map(s => s.line).join(" ")) === script) return { ...value, shots };
+        if (normalize(shots.map(s => s.line).join(" ")) === script) return { ...chapter, shots };
         const words = script.split(" ");
         const seconds = shots.reduce((sum, s) => sum + s.duration, 0);
         let elapsed = 0, start = 0;
-        return {...value, shots: shots.map((shot, i) => {
+        return {...chapter, shots: shots.map((shot, i) => {
           elapsed += shot.duration;
           const end = Math.round(words.length * elapsed / seconds);
           const line = shots.length === shotLines.length ? shotLines[i] : words.slice(start, end).join(" ");
@@ -274,7 +282,7 @@ Each section text should be a punchy paragraph. Respect the requested total spok
       let plan = validate(parsed);
       if (!plan.success) {
         messages.push({role:"assistant",content:JSON.stringify(parsed)}, {role:"user",content:
-          `Repair this entire JSON chapter once. Every direction MUST include nonempty start_pose and end_pose strings describing the character's body, hands, seating and props. The first start_pose must match the observed reference; do not replace it with start_state or omit it. Keep camera and scene state separate. Every shot requires 1–5 concrete physical movements; an idle shot still needs a described breath, blink or gesture. Every duration must be an integer from 2 to ${chainMode ? 5 : 10} seconds. ${chainMode ? `Return exactly ${shotGoal?.target} shots, never fewer than ${shotGoal?.minimum}, and keep every shot line below 600 characters.` : "Split longer events into additional shots."} Keep at most ${shotAllowance} shots and natural pacing around the ${chapterSeconds}-second target. The total may differ from that target. Preserve every narration word in order, scene IDs, cast and setting. Return the complete JSON, not a patch. Errors: ` + JSON.stringify(plan.error.issues)});
+          `Repair this entire JSON chapter once. ${referenceInstruction} Every direction MUST include nonempty start_pose and end_pose strings describing the character's body, hands, seating and props. The first start_pose must match the observed reference; do not replace it with start_state or omit it. Keep camera and scene state separate. Every shot requires 1–5 concrete physical movements; an idle shot still needs a described breath, blink or gesture. Every duration must be an integer from 2 to ${chainMode ? 5 : 10} seconds. ${chainMode ? `Return exactly ${shotGoal?.target} shots, never fewer than ${shotGoal?.minimum}, and keep every shot line below 600 characters.` : "Split longer events into additional shots."} Keep at most ${shotAllowance} shots and natural pacing around the ${chapterSeconds}-second target. The total may differ from that target. Preserve every narration word in order, scene IDs, cast and setting. Return the complete JSON, not a patch. Errors: ` + JSON.stringify(plan.error.issues)});
         response = await completion();
         if (response instanceof Response) return response;
         plan = validate(response.parsed);

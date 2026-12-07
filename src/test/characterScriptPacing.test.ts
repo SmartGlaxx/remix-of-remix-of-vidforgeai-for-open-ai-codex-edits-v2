@@ -127,3 +127,64 @@ it("repairs an 82-second one-shot collapse into the explicit 17–20 shot range"
   const repairRequest = JSON.parse(provider.mock.calls[1][1].body);
   expect(repairRequest.messages.at(-1).content).toContain("Return exactly 20 shots, never fewer than 17");
 });
+
+it("plans a Mixed soil cutaway as a view of the observed windowsill", async () => {
+  const windowsill = {
+    id: "windowsill", layout: "A green bean pot on the windowsill", materials: "Ceramic and soil", lighting: "Daylight",
+    cast: [{ id: "gardener", appearance: "One gardener in a green sleeve", position: "By the pot", facing: "Pot" }],
+    props: [{ id: "pot", position: "On the windowsill", owner: "", hand: "" }],
+    landmarks: [{ id: "window", position: "Behind the pot" }],
+  };
+  const positions = {
+    gardener: { position: "By the pot", holder: "", visibility: "visible" },
+    pot: { position: "On the windowsill", holder: "", visibility: "visible" },
+  };
+  const lines = ["Water soaks into the soil.", "The seed absorbs water.", "Its coat splits.",
+    "The first root grows down.", "The shoot moves up.", "The shoot reaches the light."];
+  const shots = lines.map((line, index) => {
+    const shot = chainedShot(line, index, 5);
+    const camera = index === 0 ? "Windowsill overview" : "Macro cutaway inside the same pot";
+    return { ...shot, visual: camera, direction: { ...shot.direction, scene_id: windowsill.id, camera,
+      animation_priority: index === 0 ? 3 : 0, still_motion: "hold",
+      chain: { ...shot.direction.chain, camera_end: camera, start: positions, end: positions,
+        changes: { gardener: null, pot: null } } } };
+  });
+  const provider = vi.fn(async (_url: string, init: RequestInit) => {
+    const schema = JSON.parse(String(init.body)).response_format.json_schema.schema;
+    // With the old schema the provider could introduce a separate location
+    // for the cutaway, reproducing the reported 502 on both attempts.
+    const output = Object.hasOwn(schema.properties, "scenes")
+      ? { shots, scenes: [{ ...windowsill, id: "underground" }] }
+      : { shots };
+    return new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify(output) } }] }));
+  });
+  const response = await installPlanner(provider)(requestBody({
+    automatic: true, cameraMode: "automatic", parallelShots: true, mixed: true,
+    shotLines: lines, chapterSeconds: 30, sceneRecords: [windowsill], maxShots: 10,
+  }));
+  expect(response.status).toBe(200);
+  expect(provider).toHaveBeenCalledTimes(1);
+  const output = await response.json() as DirectedChapter;
+  expect(output.scenes).toEqual([]);
+  expect(output.shots.map(shot => shot.line)).toEqual(lines);
+  expect(output.shots[1].direction).toMatchObject({ scene_id: "windowsill", camera: "Macro cutaway inside the same pot" });
+  const schema = JSON.parse(String(provider.mock.calls[0][1].body)).response_format.json_schema.schema;
+  expect(schema.required).toEqual(["shots"]);
+  expect(schema.properties.shots.items.properties.direction.properties.scene_id.enum).toEqual(["windowsill"]);
+});
+
+it("still rejects a chained shot that names a different scene after repair", async () => {
+  const lines = ["The farmer walks to the barn.", "The farmer gestures toward the pasture."];
+  const shots = lines.map((line, index) => chainedShot(line, index, 5));
+  shots[1].direction.scene_id = "different_farm";
+  const provider = providerOutputs([{ shots }, { shots }]);
+  const response = await installPlanner(provider)(requestBody({
+    automatic: true, cameraMode: "automatic", parallelShots: true, shotLines: lines,
+    chapterSeconds: 10, sceneRecords: [scene], maxShots: 4,
+  }));
+  expect(response.status).toBe(502);
+  expect((await response.json()).error).toContain("use the reference scene");
+  expect(provider).toHaveBeenCalledTimes(2);
+  const repairRequest = JSON.parse(provider.mock.calls[1][1].body);
+  expect(repairRequest.messages.at(-1).content).toContain('Use "farm" for every direction.scene_id');
+});
