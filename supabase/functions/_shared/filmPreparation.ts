@@ -18,7 +18,7 @@ export interface PreparationServices {
   replan(shots: Shot[], scene: SceneRecord, check: FrameCheck): Promise<DirectedChapter>;
   install(chapter: number, plan: DirectedChapter): Promise<void>;
   draw(source: string, target: string, prompt: string, region?: FrameCheck["edit_region"]): Promise<void | FrameEditReceipt>;
-  locate(opening: string, shot: Shot): Promise<EditRegion>;
+  locate(opening: string, shot: Shot): Promise<EditRegion | null>;
   frameDigest?(path: string): Promise<string>;
   exists(path: string): Promise<boolean>;
   review(shot: Shot, scene: SceneRecord): Promise<FrameCheck>;
@@ -51,8 +51,8 @@ export async function prepareFilm(s: PreparationServices) {
     const budget = reservePreparationCall(state.budget, "check");
     await persist({ ...state, budget, task: "localizing movement " + shot.id });
     const region = await s.locate(opening, shot);
-    if (!validRegion(region)) throw new Error("Invalid localized movement in the opening frame.");
-    return { region, budget };
+    // Broad movement falls back to a whole-frame ending edit; frame review still checks continuity.
+    return { region: validRegion(region) ? region : null, budget };
   }
   if (p.phase === "script") {
     await persist({ ...p, task: "script" });
@@ -162,7 +162,7 @@ export async function prepareFilm(s: PreparationServices) {
         if (!(await s.exists(target))) {
           let region: EditRegion | undefined;
           if (chain.camera_mode === "static") {
-            if (p.located_ending?.target === target) region = p.located_ending.region;
+            if (p.located_ending?.target === target) region = p.located_ending.region ?? undefined;
             else {
               const located = await endingRegion(shot, p);
               await persist({ ...p, budget: located.budget, located_ending: { target, region: located.region }, task: null });
@@ -221,8 +221,8 @@ export async function prepareFilm(s: PreparationServices) {
         const target = `${film.owner_id}/boards/${shot.id}-auto-end-masked-${await openingTag(shot.board_start_path)}-${shot.correction_attempts ?? 0}-r${p.frame_revision ?? 0}.png`;
         if (!(await s.exists(target))) {
           let region = shot.direction.edit_region;
-          if (p.located_ending?.target === target && validRegion(p.located_ending.region)) {
-            region = p.located_ending.region;
+          if (p.located_ending?.target === target) {
+            region = validRegion(p.located_ending.region) ? p.located_ending.region : undefined;
           } else if (!tightRegion(region)) {
             const located = await endingRegion(shot, p);
             await persist({ ...p, budget: located.budget, located_ending: { target, region: located.region }, task: null });

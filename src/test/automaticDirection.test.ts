@@ -5,7 +5,7 @@ import { anchorDirectedChapter, cutDirectedChapter, automaticBudget, openingImag
 import { filmAnimationRequest } from "../../supabase/functions/_shared/filmAnimationRequest";
 import { prepareFilm, type PreparationServices } from "../../supabase/functions/_shared/filmPreparation";
 import { validateRecoveryPlan } from "../../supabase/functions/_shared/filmRecovery";
-import { maskPixels, validMovementRegion } from "../../supabase/functions/_shared/frameMask";
+import { maskPixels, movementRegion } from "../../supabase/functions/_shared/frameMask";
 
 beforeAll(() => vi.stubGlobal("crypto", webcrypto));
 afterAll(() => vi.unstubAllGlobals());
@@ -184,18 +184,21 @@ it("uses a tight directed box without buying a localization call", async () => {
   expect(h.film.preparation?.budget).toMatchObject({ check_calls: 0, image_calls: 1 });
 });
 
-it("localizes a broad suggestion on the actual opening and blocks an invalid result before drawing", async () => {
+it("falls back to one whole-frame ending edit when movement cannot be localized", async () => {
   const h = preparationHarness();
   h.shots[0].direction!.edit_region = { x: 0, y: 0, width: 1, height: 0.5 };
   h.services.locate = async (opening, shot) => {
     expect(opening).toBe(shot.board_start_path);
     expect(h.film.preparation?.budget.check_calls).toBe(1);
+    located++;
     return { x: 0.95, y: 0, width: 0.1, height: 0.1 };
   };
-  await prepareFilm(h.services);
-  await expect(prepareFilm(h.services)).rejects.toThrow("Invalid localized");
-  expect(h.draws).toHaveLength(0);
-  expect(h.film.preparation?.budget.image_calls).toBe(0);
+  let located = 0;
+  for (let tick = 0; tick < 4 && h.draws.length === 0; tick++) await prepareFilm(h.services);
+  expect(located).toBe(1);
+  expect(h.draws).toHaveLength(1);
+  expect(h.draws[0].region).toBeUndefined();
+  expect(h.film.preparation?.budget.check_calls).toBe(1);
 });
 
 it("directs new explainers as independent cuts without rewriting narration or durations", () => {
@@ -229,10 +232,11 @@ it.each(["economy", "paired"] as const)("prepares independent cuts under the %s 
 
 it("accepts natural arm-sweep localization boxes without allowing whole-frame edits", () => {
   const armSweep = { x: 0.2, y: 0.25, width: 0.5, height: 0.5 };
-  expect(validMovementRegion(armSweep, true)).toBe(true);
-  expect(validMovementRegion({ x: 0.1, y: 0.1, width: 0.7, height: 0.5 }, true)).toBe(true);
-  expect(() => validMovementRegion({ x: 0, y: 0, width: 0.8, height: 0.5 }, true)).toThrow("localize");
-  expect(() => validMovementRegion({ x: 0, y: 0, width: 1, height: 1 }, false)).toThrow("localize");
+  expect(movementRegion(armSweep, true)).toEqual(armSweep);
+  expect(movementRegion({ x: 0.1, y: 0.1, width: 0.7, height: 0.5 }, true)).not.toBeNull();
+  expect(movementRegion({ x: 0, y: 0, width: 0.8, height: 0.5 }, true)).toBeNull();
+  expect(movementRegion({ x: 0, y: 0, width: 1, height: 1 }, false)).toBeNull();
+  expect(movementRegion(null, false)).toBeNull();
 });
 
 

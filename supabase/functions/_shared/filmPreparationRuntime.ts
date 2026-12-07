@@ -1,7 +1,7 @@
 import { generateAndStore } from "./openai-image.ts";
 import { recordedSeconds } from "./narratedCuts.ts";
 import { assembleScript } from "./spokenScript.ts";
-import { validMovementRegion } from "./frameMask.ts";
+import { movementRegion } from "./frameMask.ts";
 import { Output, streamText } from "npm:ai@6";
 import { createOpenAI } from "npm:@ai-sdk/openai@3";
 import { admin, backend, serviceKey, signed, loadFilm, filmServices } from "./filmRuntime.ts";
@@ -41,8 +41,7 @@ export async function locateMovement(opening: string, shot: Shot, signal?: Abort
     output: Output.object({ schema: movementLocationSchema }),
   });
   const { region, localized_limb_or_prop } = await result.output;
-  if (!validMovementRegion(region, localized_limb_or_prop)) throw new Error("Invalid localized movement in the opening frame.");
-  return region;
+  return movementRegion(region, localized_limb_or_prop);
 }
 
 export async function reviewFrames(shot: Shot, scene: SceneRecord, signal?: AbortSignal) {

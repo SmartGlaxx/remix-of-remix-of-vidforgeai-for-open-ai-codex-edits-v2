@@ -11,11 +11,9 @@ export function tightRegion(region: EditRegion | null | undefined): region is Ed
   return validRegion(region, 0.12);
 }
 // Arm and prop sweeps can span more than a hand-sized box while remaining localized.
-export function validMovementRegion(region: EditRegion | null | undefined, localizedLimbOrProp: boolean): region is EditRegion {
-  if (!validRegion(region, localizedLimbOrProp ? 0.35 : 0.5)) {
-    throw new Error("Could not localize the directed movement tightly enough in the opening frame.");
-  }
-  return true;
+// Broad or unlocatable movement returns null so the ending is drawn as a whole-frame edit instead of failing.
+export function movementRegion(region: EditRegion | null | undefined, localizedLimbOrProp: boolean): EditRegion | null {
+  return validRegion(region, localizedLimbOrProp ? 0.35 : 0.5) ? region : null;
 }
 // Normalized bounds cover the moving object AND its destination, not the whole frame.
 export function maskPixels(width: number, height: number, region: EditRegion): Uint8Array {

@@ -37,3 +37,4 @@
 - Share one five-attempt Character film limit between dispatch and reconciliation; only eligible reviewed shots overlap, while actual-final-frame dependencies still wait. Pin chapter narration explicitly to one voice ID so service-default changes cannot switch voices mid-film.
 - Preserve chapter-planner HTTP status and bounded error/message details without automatic retries, because platform failures otherwise become indistinguishable generic draft errors.
 - Save one 24 fps narration-frame timeline in each Mixed shot and use it for animation selection, Preview totals and stitching; keep the original render duration for generation and convert over-budget beats to stills so narration alignment cannot exceed the selected animation allowance.
+- Static-camera endings fall back to one whole-frame edit when movement cannot be localized; saved null regions are reused so the vision check is never bought twice, and frame review still gates continuity.
