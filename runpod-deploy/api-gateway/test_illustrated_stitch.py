@@ -194,5 +194,61 @@ class IllustratedStitchTest(unittest.TestCase):
                     self.assertIn("720 measured frames", message)
 
 
+    def test_finished_scenes_keep_narration_and_discard_ltx_audio(self):
+        import array
+        import math
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            clip, image, voice = [root / name for name in ("raw-ltx.mp4", "still.png", "narrator.wav")]
+            def ffmpeg(*args):
+                return subprocess.check_output(["ffmpeg", "-loglevel", "error", "-y", *args])
+            ffmpeg("-f", "lavfi", "-i", "color=c=red:s=160x90:r=24:d=2",
+                   "-f", "lavfi", "-i", "sine=frequency=400:duration=2",
+                   "-c:v", "libx264", "-c:a", "aac", "-shortest", str(clip))
+            ffmpeg("-f", "lavfi", "-i", "color=c=blue:s=160x90", "-frames:v", "1", str(image))
+            ffmpeg("-f", "lavfi", "-i", "sine=frequency=800:duration=2", str(voice))
+            sources = {f"https://saved.test/{path.name}": path.read_bytes() for path in (clip, image, voice)}
+            completed = []
+            def upload(path, _prefix):
+                saved = root / f"complete-{len(completed)}.mp4"
+                shutil.copyfile(path, saved)
+                url = f"https://saved.test/{saved.name}"
+                sources[url] = saved.read_bytes()
+                completed.append(saved)
+                return url
+            namespace = {"os":os, "tempfile":tempfile, "uuid":uuid,
+                         "requests":SimpleNamespace(get=lambda url, **_: SimpleNamespace(content=sources[url], raise_for_status=lambda:None)),
+                         "upload_file_to_filebase":upload}
+            names = {"_ffprobe_duration", "_decoded_narration_duration", "narrated_frame_counts", "illustrated_filter", "_clip_has_audio", "capscify_stitch_final"}
+            tree = ast.parse(Path(__file__).with_name("handler.py").read_text())
+            selected = ast.Module(body=[node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name in names], type_ignores=[])
+            exec(compile(selected, "handler.py", "exec"), namespace)
+            render = namespace["capscify_stitch_final"]
+            scenes = []
+            for index, source in enumerate((clip, image)):
+                result = render({"video_clips":[{"url":f"https://saved.test/{source.name}", "shot_index":0,
+                          "narration_frames":48, **({"still_motion":"pan"} if index else {})}],
+                          "voiceover_url":"https://saved.test/narrator.wav", "narrated_cuts":True,
+                          "preserve_clip_audio":False, "resolution":"160x90"})
+                self.assertEqual(result.get("status"), "success", result)
+                scenes.append({"url":result["output"]["final_video_url"], "shot_index":index})
+            result = render({"video_clips":list(reversed(scenes)), "preserve_clip_audio":True, "resolution":"160x90"})
+            self.assertEqual(result.get("status"), "success", result)
+            final = completed[-1]
+            metadata = json.loads(subprocess.check_output(["ffprobe", "-v", "error", "-show_streams", "-of", "json", str(final)]))
+            streams = {stream["codec_type"]:stream for stream in metadata["streams"]}
+            self.assertEqual(int(streams["video"]["nb_frames"]), 96)
+            self.assertLess(abs(float(streams["video"]["duration"])-float(streams["audio"]["duration"])), 0.1)
+            raw = ffmpeg("-i", str(final), "-map", "0:a:0", "-ar", "8000", "-ac", "1", "-f", "s16le", "-")
+            samples = array.array("h", raw)
+            def energy(values, frequency):
+                sine = sum(value*math.sin(2*math.pi*frequency*i/8000) for i,value in enumerate(values))
+                cosine = sum(value*math.cos(2*math.pi*frequency*i/8000) for i,value in enumerate(values))
+                return sine*sine + cosine*cosine
+            for second in (0,2):
+                window = samples[int((second+0.3)*8000):int((second+1.3)*8000)]
+                self.assertGreater(energy(window,800), 100*energy(window,400))
+
+
 if __name__ == "__main__":
     unittest.main()

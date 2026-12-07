@@ -71,3 +71,40 @@ export function recordedSeconds(bytes: ArrayBuffer) {
   }
   throw new Error("The narrator returned an unreadable WAV recording.");
 }
+
+// Slice saved PCM/float WAV audio on sample boundaries. This copies bytes only,
+// preserving the original narrator's voice and delivery without another TTS call.
+export function sliceNarrationWav(bytes: ArrayBuffer, startSeconds: number, endSeconds: number) {
+  const view = new DataView(bytes);
+  const input = new Uint8Array(bytes);
+  const tag = (offset: number) => String.fromCharCode(...input.subarray(offset, offset + 4));
+  if (bytes.byteLength < 44 || tag(0) !== "RIFF" || tag(8) !== "WAVE" ||
+      !Number.isFinite(startSeconds) || !Number.isFinite(endSeconds) || startSeconds < 0 || endSeconds <= startSeconds)
+    throw new Error("Cannot split the saved narration.");
+  let rate = 0, alignment = 0;
+  for (let pos = 12; pos + 8 <= bytes.byteLength;) {
+    const length = view.getUint32(pos + 4, true);
+    if (tag(pos) === "fmt " && length >= 16 && pos + 24 <= bytes.byteLength) {
+      const format = view.getUint16(pos + 8, true);
+      if (![1, 3, 65534].includes(format)) throw new Error("Narration must use uncompressed WAV audio.");
+      rate = view.getUint32(pos + 12, true);
+      alignment = view.getUint16(pos + 20, true);
+    }
+    if (tag(pos) === "data" && rate && alignment) {
+      const available = Math.floor(Math.min(length, bytes.byteLength - pos - 8) / alignment);
+      const first = Math.min(available, Math.round(startSeconds * rate));
+      const last = Math.min(available, Math.round(endSeconds * rate));
+      if (last <= first) throw new Error("A scene has no saved narration samples.");
+      const size = (last - first) * alignment;
+      const output = new Uint8Array(pos + 8 + size + size % 2);
+      output.set(input.subarray(0, pos + 8));
+      output.set(input.subarray(pos + 8 + first * alignment, pos + 8 + last * alignment), pos + 8);
+      const header = new DataView(output.buffer);
+      header.setUint32(4, output.length - 8, true);
+      header.setUint32(pos + 4, size, true);
+      return output;
+    }
+    pos += 8 + length + length % 2;
+  }
+  throw new Error("The saved narration has no readable audio samples.");
+}

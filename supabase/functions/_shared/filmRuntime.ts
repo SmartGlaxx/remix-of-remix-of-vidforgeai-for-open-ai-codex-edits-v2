@@ -114,7 +114,8 @@ export function filmServices(id:string,owner:string):FilmServices {
       const endpoint = talking ? Deno.env.get("HALLO2_ENDPOINT_ID") || "sbzo98l4kq8x5x" : STITCH_ENDPOINT;
       if(!a.job_id){
         try {
-          const narrated = !!context?.film.preparation?.narrated;
+          const narrated = !!context?.film.preparation?.narrated &&
+            (!context.film.preparation.scene_narration || a.key.startsWith("scene-"));
           const clips = narrated && !talking ? inputs.map((input, i) => {
             const shot = context!.shots.find(s => s.index === a.indices[i]);
             if (!shot) throw new Error("Chapter shot is missing.");

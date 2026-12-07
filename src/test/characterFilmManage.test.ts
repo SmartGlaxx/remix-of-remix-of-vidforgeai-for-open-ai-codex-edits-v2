@@ -14,3 +14,17 @@ function harness(states:string[]){
 it('Retry preserves every ready clip and original request ID',async()=>{const h=harness(['ready','save_failed']);expect(await h.retryFilm('film','owner','lease',false)).toBe(true);expect(h.writes.filter((w:any)=>w.table==='character_film_shots')).toEqual([{table:'character_film_shots',values:{state:'saving',error:null}}]);expect(h.shots[0]).toMatchObject({request_id:'original-0',video_path:'owner/saved-0.mp4',state:'ready'});});
 it('a possible new generation charge requires confirmation before any changes',async()=>{const h=harness(['ready','failed']);expect(await h.retryFilm('film','owner','lease',false)).toBe(false);expect(h.writes).toHaveLength(0);expect(await h.retryFilm('film','owner','lease',true)).toBe(true);expect(h.writes[0].values.state).toBe('pending');expect(h.writes[0].values.request_id).not.toBe('original-1');});
 it('Delete removes the film and its output without deleting reusable reference or narration uploads',async()=>{const h=harness(['ready']);h.film.final_video_path='owner/film-film-final.mp4';h.film.narration=[{path:'owner/reusable.wav'}];await h.deleteFilm(h.film,h.shots,'lease');expect(h.writes).toContainEqual({table:'character_films',delete:true});expect(h.removed.flatMap((r:any)=>r.paths)).toContain('owner/film-film-final.mp4');expect(h.removed.flatMap((r:any)=>r.paths)).not.toContain('owner/reusable.png');expect(h.removed.flatMap((r:any)=>r.paths)).not.toContain('owner/reusable.wav');});
+it('retries saving a completed voiced scene while reusing its LTX clip and narration',async()=>{
+ const h=harness(['ready']);h.shots[0].direction={scene_audio:{path:'owner/narration-film-scene-s0.wav',seconds:5},scene_render:{key:'scene-original-0',indices:[0],state:'save_failed',output_url:'https://saved.test/completed.mp4'}};
+ expect(await h.retryFilm('film','owner','lease',false)).toBe(true);
+ const update=h.writes.find((w:any)=>w.table==='character_film_shots');
+ expect(update.values.direction.scene_render).toMatchObject({state:'pending',output_url:'https://saved.test/completed.mp4'});
+ expect(update.values).not.toHaveProperty('request_id');
+ expect(update.values.direction.scene_audio.path).toBe('owner/narration-film-scene-s0.wav');
+});
+it('deletes owned completed scenes and their audio segments with the film',async()=>{
+ const h=harness(['ready']);h.shots[0].direction={scene_audio:{path:'owner/narration-film-scene-s0.wav',seconds:5},scene_render:{key:'scene-original-0',indices:[0],state:'ready',video_path:'owner/film-film-scene-original-0.mp4'}};
+ await h.deleteFilm(h.film,h.shots,'lease');
+ expect(h.removed.flatMap((r:any)=>r.paths)).toContain('owner/film-film-scene-original-0.mp4');
+ expect(h.removed.flatMap((r:any)=>r.paths)).toContain('owner/narration-film-scene-s0.wav');
+});

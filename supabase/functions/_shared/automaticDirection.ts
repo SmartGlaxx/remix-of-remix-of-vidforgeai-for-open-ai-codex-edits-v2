@@ -1,6 +1,7 @@
 import type { CameraMode, FrameChain } from "./characterFrameChain.ts";
 import type { FilmStyle, StillMotion } from "./characterCreative.ts";
 import type { Shot } from "./filmEngine.ts";
+import type { Assembly } from "./filmWorkflow.ts";
 
 export type SceneRecord = {
   id: string; layout: string; materials: string; lighting: string;
@@ -14,6 +15,8 @@ export type EventDirection = {
   chain?: FrameChain;
   still_motion?: StillMotion;
   narration_frames?: number;
+  scene_audio?: { path: string; seconds: number };
+  scene_render?: Assembly;
   animation_priority?: number;
   single_opening?: boolean;
   boundary_note?: string;
@@ -29,7 +32,7 @@ export type FrameCheck = {
   edit_region?: { x: number; y: number; width: number; height: number } | null;
 };
 export type FrameEditReceipt = { source: string; target: string; model: string; quality: string; prompt: string; edit_region: FrameCheck["edit_region"]; source_sha256: string; provider_request_id: string | null; status: number };
-export type Preparation = { style?: FilmStyle; animation_density?: number; asset_paths?: string[]; image_prompt?: string; auto_reference?: boolean; parallel_shots?: true; camera_mode?: CameraMode; narrated?: boolean; warmup_started_at?: number; image_policy?: "economy" | "paired"; shot_style?: "cuts" | "adaptive"; phase: "script" | "scene" | "direction" | "frames" | "review" | "replan" | "ready"; chapter: number; authorized: boolean; topic?: string; prompt?: string; budget: PreparationBudget; task?: string | null; recovery_shot?: string; frame_revision?: number; located_ending?: { target: string; region: FrameCheck["edit_region"] }; edits?: FrameEditReceipt[]; replans?: Record<string, number>; evidence?: { shot_id: string; start: string; end: string; attempt: number; check: FrameCheck }[] };
+export type Preparation = { scene_narration?: boolean; style?: FilmStyle; animation_density?: number; asset_paths?: string[]; image_prompt?: string; auto_reference?: boolean; parallel_shots?: true; camera_mode?: CameraMode; narrated?: boolean; warmup_started_at?: number; image_policy?: "economy" | "paired"; shot_style?: "cuts" | "adaptive"; phase: "script" | "scene" | "direction" | "frames" | "review" | "replan" | "ready"; chapter: number; authorized: boolean; topic?: string; prompt?: string; budget: PreparationBudget; task?: string | null; recovery_shot?: string; frame_revision?: number; located_ending?: { target: string; region: FrameCheck["edit_region"] }; edits?: FrameEditReceipt[]; replans?: Record<string, number>; evidence?: { shot_id: string; start: string; end: string; attempt: number; check: FrameCheck }[] };
 export type DirectedEvent = { line: string; purpose: string; visual: string; action: string; transition: "cut" | "continue"; duration: number; direction: EventDirection };
 export type DirectedChapter = { scenes: SceneRecord[]; shots: DirectedEvent[] };
 // New explainers use independent single-image clips; existing paired drafts stay paired.

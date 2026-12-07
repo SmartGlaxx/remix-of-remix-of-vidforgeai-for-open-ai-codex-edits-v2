@@ -6,7 +6,7 @@ import { assemblies, draftDirections } from "../../supabase/functions/_shared/fi
 import { filmAnimationRequest } from "../../supabase/functions/_shared/filmAnimationRequest";
 import { assertPreparedShot, type DirectedChapter, type SceneRecord } from "../../supabase/functions/_shared/automaticDirection";
 
-it("routes unrelated Mixed scenes to animation and illustration, then assembles the saved order under one narration", async () => {
+it.each([false, true])("assembles unrelated Mixed scenes in order with scene narration mode %s", async sceneNarration => {
   const subjects = ["car on a road", "house beside a lake", "tree in a forest", "boat on a river", "clock in a classroom", "wheel in a workshop"];
   const lines = subjects.map(subject => `Now observe the ${subject}.`);
   const scenes: SceneRecord[] = subjects.map((subject, index) => ({
@@ -22,7 +22,7 @@ it("routes unrelated Mixed scenes to animation and illustration, then assembles 
   const film: Film = {id:"film", owner_id:"owner", state:"preparing", seconds:30, audio_mode:"native",
     script:lines.join(" "), image_path:"owner/style.png", scenes:[], chapters:assemblies(30, true),
     narration:[{chapter:0, path:"owner/voice.wav", seconds:30}],
-    preparation:{style:"mixed", phase:"direction", chapter:0, authorized:false, narrated:true,
+    preparation:{style:"mixed", scene_narration:sceneNarration, phase:"direction", chapter:0, authorized:false, narrated:true,
       animation_density:20, image_policy:"economy", budget:mixedBudget(30)},
   };
   let shots: Shot[] = draftDirections(film.script!, 30, film.image_path, true).map(s => ({...s, id:"shot-" + s.index, request_id:"request-" + s.index, state:"pending"}));
@@ -34,10 +34,11 @@ it("routes unrelated Mixed scenes to animation and illustration, then assembles 
   const planner = vi.fn<PreparationServices["plan"]>(async () => plan);
   const updateFilm = async (values:Partial<Film>) => { Object.assign(film, values); };
   const updateShot = async (id:string, values:Partial<Shot>) => { Object.assign(shots.find(s => s.id === id)!, values); };
+  const segment = vi.fn(async (_source:string, _target:string, start:number, end:number) => end - start);
   const preparation: PreparationServices = {
     load:async () => ({film, shots}), film:updateFilm, shot:updateShot, plan:planner,
     script:forbidden, observe:forbidden, draw:forbidden, review:forbidden, replan:forbidden, locate:forbidden, frameDigest:forbidden,
-    exists:async path => saved.has(path), illustrate,
+    exists:async path => saved.has(path), illustrate, narrationSegment:segment, narrate:forbidden,
     install:async (_chapter, selected) => {
       film.scenes = selected.scenes;
       shots = selected.shots.map((shot,index) => ({...shot, id:"shot-" + index, index, chapter:0, request_id:"request-" + index, state:"pending", image_path:""}));
@@ -65,21 +66,35 @@ it("routes unrelated Mixed scenes to animation and illustration, then assembles 
       submitted.push(shot.index);
       const request = filmAnimationRequest(shot, film.owner_id, "uploaded");
       expect(request.model).toBe("ltx");
+      expect(request.audio_enabled).toBe(false);
       expect(request.end_image_path).toBe(shot.board_end_path);
       expect(request.prompt).toContain("No speech, no dialogue");
       return {id:"job-" + shot.index, state:"ready", video_path:`owner/clip-${shot.index}.mp4`};
     }, frame:forbidden, lastFrame:forbidden, stitch,
     image:async path => "https://saved.test/" + path, video:async path => "https://saved.test/" + path,
-    audio:async path => "https://saved.test/" + path, save:async () => "owner/final.mp4",
+    audio:async path => "https://saved.test/" + path, save:async (_url,key) => `owner/${key}.mp4`,
   };
   film.state = "running";
-  for (let tick=0; tick<5 && film.state !== "ready"; tick++) await advanceFilm(services);
+  for (let tick=0; tick<20 && film.state !== "ready"; tick++) await advanceFilm(services);
   expect(submitted).toEqual([0, 3]);
   expect(film.state).toBe("ready");
-  expect(stitch).toHaveBeenCalledTimes(1);
-  const [chapter, inputs, narration] = stitch.mock.calls[0];
+  expect(stitch).toHaveBeenCalledTimes(sceneNarration ? 7 : 1);
+  const [chapter, inputs, narration] = stitch.mock.calls.at(-1)!;
   expect(chapter.key).toBe("chapter-0");
   expect(inputs.map(input => input.shot_index)).toEqual([0,1,2,3,4,5]);
-  expect(inputs.map(input => input.url)).toEqual(shots.map(shot => "https://saved.test/" + (shot.direction?.still_motion ? shot.board_start_path : shot.video_path)));
-  expect(narration).toBe("https://saved.test/owner/voice.wav");
+  if (sceneNarration) {
+    expect(segment).toHaveBeenCalledTimes(6);
+    expect(segment.mock.calls.map(call => call.slice(2))).toEqual([[0,5],[5,10],[10,15],[15,20],[20,25],[25,30]]);
+    expect(stitch.mock.calls.slice(0,6).map(call => call[2])).toEqual(shots.map(shot => `https://saved.test/${shot.direction?.scene_audio?.path}`));
+    expect(inputs.map(input => input.url)).toEqual(shots.map(shot => `https://saved.test/${shot.direction?.scene_render?.video_path}`));
+    expect(narration).toBeUndefined();
+    film.state = "running";
+    await advanceFilm(services);
+    expect(stitch).toHaveBeenCalledTimes(7);
+    expect(submitted).toEqual([0,3]);
+  } else {
+    expect(segment).not.toHaveBeenCalled();
+    expect(inputs.map(input => input.url)).toEqual(shots.map(shot => "https://saved.test/" + (shot.direction?.still_motion ? shot.board_start_path : shot.video_path)));
+    expect(narration).toBe("https://saved.test/owner/voice.wav");
+  }
 });
