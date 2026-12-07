@@ -24,7 +24,7 @@ const propSchema = z.object({ id:text, position:text, owner:propContact, hand:pr
 
 export const sceneSchema = z.object({
   id: z.string().min(1).max(80), layout: text, materials: text, lighting: text,
-  cast: z.array(z.object({ id: text, appearance: text, position: text, facing: text })).min(1).max(8),
+  cast: z.array(z.object({ id: text, appearance: text, position: text, facing: text })).max(8),
   props: z.array(propSchema).max(20),
   landmarks: z.array(z.object({ id: text, position: text })).min(1).max(20),
 });

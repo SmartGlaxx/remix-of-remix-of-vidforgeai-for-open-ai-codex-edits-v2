@@ -177,4 +177,8 @@ it("advances prepare-only direction past nested poses without images or changing
   expect(film.preparation).toMatchObject({ phase: "direction", chapter: 1, authorized: false, task: null, budget });
   expect([film.script, film.image_path, film.scenes, film.chapters]).toEqual([before.script, before.image_path, before.scenes, before.chapters]);
   expect(unexpected).not.toHaveBeenCalled();
+});it("accepts an observed opening with no people, such as a plant growth cutaway", () => {
+  const observed = observeScene({ scene: { ...scene, cast: [], props: [{ id:"seed_01", position:"In the soil", owner:"", hand:"", in_opening:true }] } });
+  expect(observed.props.map(prop => prop.id)).toEqual(["seed_01"]);
+  expect(schema.safeParse({ ...chapter(), scenes: [observed] }).success).toBe(true);
 });
