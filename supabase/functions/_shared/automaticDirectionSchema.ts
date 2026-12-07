@@ -53,7 +53,7 @@ export const sceneObservationSchema = z.object({ scene: z.object({
   })),
   landmarks: z.array(z.object({ id: z.string(), position: z.string() })),
 }) });
-export function normalizeObservedScene(observation: z.infer<typeof sceneObservationSchema>) {
+export const normalizeObservedScene = (observation: z.infer<typeof sceneObservationSchema>) => {
   return sceneSchema.parse({
     ...observation.scene,
     props: observation.scene.props.map(({ in_opening, ...prop }) =>
@@ -61,4 +61,4 @@ export function normalizeObservedScene(observation: z.infer<typeof sceneObservat
         ? { ...prop, position: "Offscreen, position unknown from the opening image" }
         : prop),
   });
-}
+};
