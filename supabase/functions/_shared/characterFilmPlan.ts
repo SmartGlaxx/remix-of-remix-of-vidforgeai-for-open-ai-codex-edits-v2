@@ -2,14 +2,15 @@
 import { ESTIMATED_COST, PRESET } from "./prunaContract.ts";
 
 export const filmPresets = [30, 60, 180, 300, 600, 900, 1800] as const;
-const chapterLimit = 120;
+const chainedChapterLimit = 30;
+const standardChapterLimit = 120;
 
-export function planCharacterFilm(seconds: number) {
+export function planCharacterFilm(seconds: number, chained = false) {
   if (!Number.isInteger(seconds) || seconds < 30 || seconds > 1800) {
     throw new RangeError("Choose a duration from 30 to 1,800 whole seconds.");
   }
   const count = Math.ceil(seconds / PRESET.duration);
-  const chapterCount = Math.ceil(seconds / chapterLimit);
+  const chapterCount = Math.ceil(seconds / (chained ? chainedChapterLimit : standardChapterLimit));
   // Balance the final partial chapter rather than leaving a one-shot chapter.
   const chapters = Array.from({length:chapterCount}, (_,chapterIndex) => {
     const first = Math.floor(chapterIndex * count / chapterCount);

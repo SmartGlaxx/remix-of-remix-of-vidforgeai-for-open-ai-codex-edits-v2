@@ -81,15 +81,15 @@ async function latestImage(owner: string) {
   return typeof name === "string" && ownsImage(owner, `${owner}/${name}`) ? `${owner}/${name}` : "";
 }
 
-async function insertFilm(owner: string, values: { script: string; seconds: number; image_path: string; audio_mode: string; request_id: string }) {
-  const plan = planCharacterFilm(values.seconds);
+async function insertFilm(owner: string, values: { script: string; seconds: number; image_path: string; audio_mode: string; request_id: string }, chained = false) {
+  const plan = planCharacterFilm(values.seconds, chained);
   const { data: film, error } = await admin.from("character_films").insert({
     owner_id: owner, request_id: values.request_id, title: titleOf(values.script), script: values.script,
     seconds: values.seconds, image_path: values.image_path, audio_mode: values.audio_mode,
-    chapters: assemblies(values.seconds), state: "draft", estimated_usd: plan.estimatedUsd,
+    chapters: assemblies(values.seconds, chained), state: "draft", estimated_usd: plan.estimatedUsd,
   }).select().single();
   if (error) throw error;
-  const directions = draftDirections(values.script, values.seconds, values.image_path);
+  const directions = draftDirections(values.script, values.seconds, values.image_path, chained);
   const { error: shotError } = await admin.from("character_film_shots").insert(directions.map(d => ({
     film_id: film.id, owner_id: owner, index: d.index, chapter: d.chapter, duration: d.duration,
     line: d.line, purpose: d.purpose, visual: d.visual, action: d.action, transition: d.transition, image_path: d.image_path,
@@ -183,10 +183,11 @@ Deno.serve(async request => {
       if (duplicate) return json(await present(duplicate.id));
       if(body.action==="create" && !body.script && !body.topic && !body.prompt)return json({error:"Enter a topic or script."},400);
       if(body.action==="create" && body.audio_mode==="uploaded")return json({error:"Plan a draft and attach chapter narration before creating the video."},400);
-      const id = await insertFilm(owner, { script: body.script || (body.action==="create"?(body.topic || body.prompt || ""):""), seconds: body.seconds, image_path: imagePath, audio_mode: body.audio_mode, request_id: body.request_id });
+      const camera = body.action === "create" ? body.camera_mode ?? (body.style === "mixed" ? "automatic" : undefined) : undefined;
+      const chained = Boolean(camera) && body.action === "create" && body.style !== "talking";
+      const id = await insertFilm(owner, { script: body.script || (body.action==="create"?(body.topic || body.prompt || ""):""), seconds: body.seconds, image_path: imagePath, audio_mode: body.audio_mode, request_id: body.request_id }, chained);
       if(body.action==="create"){
         const style = body.style ?? "animated";
-        const camera = body.camera_mode ?? (style === "mixed" ? "automatic" : undefined);
         const budget = style === "talking" ? { max_image_calls:0,image_calls:0,max_video_clips:0,max_check_calls:0,check_calls:0 }
           : camera ? frameChainBudget(body.seconds,true) : automaticBudget(body.seconds,"economy");
         budget.max_image_calls += Number(automaticReference) + Number(style === "mixed");

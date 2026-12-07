@@ -19,3 +19,20 @@ it("assembles in story order after out-of-order completion and refuses missing c
   expect(stitchInputs([7,6],saved)).toEqual([{url:saved.get(6),shot_index:0},{url:saved.get(7),shot_index:1}]);
   expect(()=>stitchInputs([6,8],saved)).toThrow();
 });
+
+it("uses separate 30-second assemblies and matching draft shots only for chained films", async () => {
+  const { assemblies, draftDirections } = await import("../../supabase/functions/_shared/filmWorkflow");
+  expect(assemblies(60)).toHaveLength(1);
+  expect(assemblies(60, true).map(c => c.indices)).toEqual([[0, 1, 2], [3, 4, 5]]);
+  for (const seconds of [30, 31, 59, 60, 61, 90, 1800]) {
+    const shots = draftDirections("An example story.", seconds, "", true);
+    const chapters = assemblies(seconds, true);
+    expect(chapters).toHaveLength(Math.ceil(seconds / 30));
+    for (const [i, chapter] of chapters.entries()) {
+      const group = shots.filter(shot => shot.chapter === i);
+      expect(group.map(shot => shot.index)).toEqual(chapter.indices);
+      expect(group.reduce((sum, shot) => sum + shot.duration, 0)).toBeLessThanOrEqual(30);
+    }
+    expect(shots.reduce((sum, shot) => sum + shot.duration, 0)).toBe(seconds);
+  }
+});

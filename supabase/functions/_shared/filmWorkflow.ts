@@ -5,8 +5,8 @@ export type FilmDirection = {index:number; chapter:number; duration:number; line
 export type Assembly = {key:string; indices:number[]; state:string; job_id?:string; video_path?:string; error?:string; output_url?:string};
 export function narrationSeconds(script:string) { return script.trim().split(/\s+/).filter(Boolean).length / 2.5; }
 export function narrationMismatch(script:string, seconds:number) { return Math.abs(narrationSeconds(script)-seconds)>seconds*0.25; }
-export function draftDirections(script:string, seconds:number, image_path=""):FilmDirection[] {
-  const plan=planCharacterFilm(seconds);
+export function draftDirections(script:string, seconds:number, image_path="", chained=false):FilmDirection[] {
+  const plan=planCharacterFilm(seconds, chained);
   const words=script.trim().split(/\s+/).filter(Boolean);
   return plan.chapters.flatMap(c=>c.shots.map(s=>{
     const line=words.slice(Math.floor(s.index*words.length/plan.shotCount),Math.floor((s.index+1)*words.length/plan.shotCount)).join(" ");
@@ -40,8 +40,8 @@ export function readyShots(shots: Shot[], limit = FILM_VIDEO_CONCURRENCY, parall
   }
   return ready.slice(0, Math.max(0, limit - active));
 }
-export function assemblies(seconds:number):Assembly[] {
-  return planCharacterFilm(seconds).chapters.map(c=>({key:`chapter-${c.chapterIndex}`,indices:c.shots.map(s=>s.index),state:"pending"}));
+export function assemblies(seconds:number, chained=false):Assembly[] {
+  return planCharacterFilm(seconds, chained).chapters.map(c=>({key:`chapter-${c.chapterIndex}`,indices:c.shots.map(s=>s.index),state:"pending"}));
 }
 export function orderedInputs(a:Assembly, saved:ReadonlyMap<number,string>) { return stitchInputs(a.indices,saved); }
 export const SAMPLE_SCRIPT="A small habit can change your whole day. Daniel puts his phone aside and opens a notebook. Instead of trying to do everything, he writes down one useful task. He takes a breath, starts with the first step, and finishes it before reaching for his phone again. One clear choice creates momentum. Tomorrow, he can repeat the same simple routine and build on the progress he made today.";

@@ -19,7 +19,7 @@ export type FrameChain = {
 export function frameChainBudget(seconds: number, parallel = false): PreparationBudget {
   // Each chapter gets enough 5-second clips to cover its target, plus room
   // to split a longer action. Each clip gets an ending and one mask lookup; a cut may need a new opening.
-  const clips = planCharacterFilm(seconds).chapters.reduce((sum, chapter) =>
+  const clips = planCharacterFilm(seconds, true).chapters.reduce((sum, chapter) =>
     sum + Math.ceil(chapter.shots.reduce((total, shot) => total + shot.duration, 0) / 3), 0);
   return { max_video_clips: clips, max_image_calls: parallel ? 2 * clips - 1 : clips, max_check_calls: clips + 1, image_calls: 0, check_calls: 0 };
 }

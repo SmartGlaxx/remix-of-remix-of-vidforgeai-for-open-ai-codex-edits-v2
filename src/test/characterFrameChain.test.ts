@@ -261,3 +261,44 @@ it("creates a private opening for a script-only Talking Person film before prepa
   expect(film.state).toBe("draft");
   expect(film.image_path).toBe("owner/film-draft-reference.png");
 });
+
+it("plans a minute over two worker ticks and carries the installed ending into the second request", async () => {
+  const { draftDirections, assemblies } = await import("../../supabase/functions/_shared/filmWorkflow");
+  const line = event().line;
+  const script = Array(12).fill(line).join(" ");
+  const film = { id:"film", state:"preparing", seconds:60, script, scenes:[scene],
+    narration:[], chapters:assemblies(60, true),
+    preparation:{phase:"direction", chapter:0, camera_mode:"static", budget:frameChainBudget(60)} } as Film;
+  let shots: Shot[] = draftDirections(script, 60, "", true).map(s => ({
+    ...s, id:String(s.index), request_id:"", state:"pending",
+  }));
+  const plan = vi.fn<PreparationServices["plan"]>(async () => ({
+    scenes:[], shots:Array.from({length:6}, (_, i) => {
+      const shot = event();
+      shot.direction.end_pose = i % 2 ? "Cup held at chest height" : "Cup raised to lips";
+      return { ...shot, duration:5 };
+    }),
+  }));
+  const services = { load:async () => ({ film, shots }), plan,
+    film:async (values:Partial<Film>) => { Object.assign(film, values); },
+    install:async (chapter:number, result: Awaited<ReturnType<PreparationServices["plan"]>>) => {
+      const first = chapter * 6;
+      const installed = result.shots.map((s,i) => ({
+        ...s, chapter, index:first+i, id:String(first+i), request_id:"", image_path:"", state:"pending",
+      }));
+      const later = shots.filter(s => s.chapter > chapter).map(s => ({ ...s, index:s.index + 3 }));
+      shots = [...shots.filter(s => s.chapter < chapter), ...installed, ...later];
+      film.chapters.forEach((c,i) => { c.indices = shots.filter(s => s.chapter === i).map(s => s.index); });
+    },
+  } as unknown as PreparationServices;
+  await prepareFilm(services);
+  expect(plan).toHaveBeenCalledTimes(1);
+  expect(plan.mock.calls[0][3]).toBeUndefined();
+  const ending = shots[5];
+  await prepareFilm(services);
+  expect(plan.mock.calls.map(call => call[1])).toEqual([30, 30]);
+  expect(plan.mock.calls[1][3]).toBe(ending);
+  expect(shots[6].direction?.chain?.start).toEqual(ending.direction?.chain?.end);
+  expect(shots[6].direction?.start_pose).toBe(ending.direction?.end_pose);
+  expect(shots[6].direction?.camera).toBe(ending.direction?.chain?.camera_end);
+});
