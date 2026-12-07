@@ -209,6 +209,8 @@ Each section text should be a punchy paragraph. Respect the requested total spok
       duration: chainMode ? { type: "integer", enum: [2, 3, 4, 5] } : { type: "integer" },
       direction: wireObject(wireDirection),
     })) });
+    // Strict outputs enforce the chained shot count so short narration cannot collapse into too few clips.
+    if (shotGoal) Object.assign((plannerOutput as { properties: { shots: Record<string, unknown> } }).properties.shots, { minItems: shotGoal.minimum, maxItems: shotAllowance });
     async function completion(){
       const r = await fetch("https://api.openai.com/v1/chat/completions", {
       method: "POST",

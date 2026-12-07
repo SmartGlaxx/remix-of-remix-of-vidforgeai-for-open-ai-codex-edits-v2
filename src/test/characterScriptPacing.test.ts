@@ -150,6 +150,9 @@ it("locks a fixed moving camera and 2–5 second durations in the strict schema"
   const shotSchema = request.response_format.json_schema.schema.properties.shots.items.properties;
   expect(shotSchema.duration.enum).toEqual([2, 3, 4, 5]);
   expect(shotSchema.direction.properties.chain.properties.camera_mode.enum).toEqual(["moving"]);
+  // 30 seconds needs at least six 5-second clips; the draft allows ten.
+  expect(request.response_format.json_schema.schema.properties.shots.minItems).toBe(6);
+  expect(request.response_format.json_schema.schema.properties.shots.maxItems).toBe(10);
   expect(request.messages[1].content).toContain('return exactly "moving"; this selected mode is fixed for every shot');
 });
 
