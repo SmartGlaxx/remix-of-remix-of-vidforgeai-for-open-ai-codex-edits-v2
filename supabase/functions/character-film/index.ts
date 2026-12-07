@@ -239,7 +239,7 @@ Deno.serve(async request => {
           return json({
             error: "Retrying this step may incur another charge. Saved clips will be reused.",
             requires_confirmation: true,
-          }, 409);
+          }, 200);
         }
       } finally {
         await unlockFilm(film.id, owner, token);

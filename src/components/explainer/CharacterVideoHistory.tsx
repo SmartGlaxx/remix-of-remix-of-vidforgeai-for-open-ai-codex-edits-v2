@@ -80,7 +80,7 @@ export default function CharacterVideoHistory({ owner, currentFilm, onChanged }:
       });
       if (error || !data?.ok) {
         const detail = await error?.context?.json?.().catch(() => null);
-        if (action === "retry" && detail?.requires_confirmation) {
+        if (action === "retry" && (detail?.requires_confirmation || data?.requires_confirmation)) {
           setManageTarget({ action, film });
           return;
         }
