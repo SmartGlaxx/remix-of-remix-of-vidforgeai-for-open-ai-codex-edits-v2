@@ -33,7 +33,7 @@ export function frameChainChapter(plan: DirectedChapter, previous: EventDirectio
     a.position === b.position && a.holder === b.holder && a.visibility === b.visibility;
   const shots = plan.shots.map((event, i) => {
     const direction = { ...event.direction };
-    const chain = direction.chain && { ...direction.chain };
+    const chain = direction.chain && { ...direction.chain, end: { ...direction.chain.end } };
     if (!chain) throw new Error(`Shot ${i + 1}: include frame-chain camera, start state, end state, and changes.`);
     if (direction.scene_id !== scene.id) throw new Error(`Shot ${i + 1}: use the reference scene ${JSON.stringify(scene.id)} instead of ${JSON.stringify(direction.scene_id)}.`);
     if (event.duration < 2 || event.duration > 5) throw new Error(`Shot ${i + 1}: use a 2–5 second action; received ${event.duration} seconds.`);
@@ -56,6 +56,9 @@ export function frameChainChapter(plan: DirectedChapter, previous: EventDirectio
       throw new Error(`Shot ${i + 1}: every cast member and prop must stay in the scene record, including off-camera items.`);
     }
     for (const id of ids) {
+      // A declared hold inherits the effective opening, including corrections at a chapter boundary.
+      if (prior?.chain && chain.start[id] && !Object.prototype.hasOwnProperty.call(chain.changes, id) && equal(chain.start[id], chain.end[id]))
+        chain.end[id] = start[id];
       if (!equal(start[id], chain.end[id]) && !Object.prototype.hasOwnProperty.call(chain.changes, id))
         throw new Error(`Shot ${i + 1}: explain what changes for ${id}.`);
     }

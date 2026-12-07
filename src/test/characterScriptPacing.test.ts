@@ -250,3 +250,32 @@ it("returns the validation issue after a slow first completion without buying a 
     clock.mockRestore();
   }
 });
+
+it("plans a seedling reveal and carries it through a hold without a second completion", async () => {
+  const id = "stage_03_germinating_seedling";
+  const hidden = { position:"behind planter", holder:"", visibility:"offscreen" };
+  const shown = { ...hidden, visibility:"visible" };
+  const lines = ["The seedling emerges.", "Its leaves unfold."];
+  const shots = lines.map((line, i) => {
+    const shot = chainedShot(line, i, 5);
+    return { ...shot, transition: i ? "continue" : "cut", direction: { ...shot.direction,
+      chain: { camera_mode:"static", camera_end:"Medium", start:{ ...state, [id]: hidden },
+        updates:{ farmer:null, [id]: i ? null : {end:shown, cause:"The shoot grows above the planter rim."} } },
+    } };
+  });
+  const provider = providerOutputs([{ shots }]);
+  const reference = { ...scene, props:[{id, position:hidden.position, owner:"", hand:""}] };
+  const response = await installPlanner(provider)(requestBody({
+    automatic:true, cameraMode:"static", sceneRecords:[reference], shotLines:lines, chapterSeconds:10, maxShots:3,
+  }));
+  expect(response.status).toBe(200);
+  expect(provider).toHaveBeenCalledTimes(1);
+  const schema = JSON.parse(provider.mock.calls[0][1].body).response_format.json_schema.schema;
+  const chain = schema.properties.shots.items.properties.direction.properties.chain;
+  expect(chain.required).toContain("updates");
+  expect(chain.properties.updates.properties[id].anyOf[1].required).toEqual(["end", "cause"]);
+  const plan: DirectedChapter = await response.json();
+  expect(plan.shots[0].direction.chain?.changes[id]).toBe("The shoot grows above the planter rim.");
+  expect(plan.shots[1].direction.chain?.start[id]).toEqual(shown);
+  expect(plan.shots[1].direction.chain?.end[id]).toEqual(shown);
+});
