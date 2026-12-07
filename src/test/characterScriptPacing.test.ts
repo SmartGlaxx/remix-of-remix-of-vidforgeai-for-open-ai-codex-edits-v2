@@ -153,7 +153,7 @@ it("plans a Mixed soil cutaway as a view of the observed windowsill", async () =
     const schema = JSON.parse(String(init.body)).response_format.json_schema.schema;
     // With the old schema the provider could introduce a separate location
     // for the cutaway, reproducing the reported 502 on both attempts.
-    const output = Object.hasOwn(schema.properties, "scenes")
+    const output = Object.prototype.hasOwnProperty.call(schema.properties, "scenes")
       ? { shots, scenes: [{ ...windowsill, id: "underground" }] }
       : { shots };
     return new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify(output) } }] }));

@@ -1,3 +1,9 @@
+# PR #80 shared planner deployment
+
+- [x] Deployed generate-script from merged PR #80 (`699bdca`, implementation `2fca127`); submitted source SHA-256 `269ccfbcf8a164effb30f24e0bf9ffc40ba2fe3a5103da033305b4567b27a08e`.
+- [x] Tested three fresh 30-second briefs with live writing and planning only. Mixed car repair passed (8 shots), same-garage close-ups and exact narration preservation. Fully Animated kitchen failed on unaccounted pan changes; Mixed nature failed on a moving-camera/subject-change rule. No completed plans for those failures, so their close-ups/narration remain unverified. No customer draft writes or media calls. Details in docs/pr80-planner-verification.md.
+- [x] All 15 planner/frame-chain regressions passed; replaced the imported test's unsupported Object.hasOwn call with hasOwnProperty.call. Preview build OK.
+
 # Mixed gateway narration-frame tolerance
 
 - [x] Reproduced a 719-frame saved plan against 720 measured MP3 narration frames; the old exact-match check failed the export.
