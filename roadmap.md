@@ -1,3 +1,10 @@
+# Mixed gateway narration-frame tolerance
+
+- [x] Reproduced a 719-frame saved plan against 720 measured MP3 narration frames; the old exact-match check failed the export.
+- [x] Absorb only one- or two-frame differences in a positive final still, preserving planned animation and narration; reject larger or unabsorbable mismatches with both frame counts.
+- [x] Kept the existing WAV export regression and added a real 30-second MP3 export using sample media: 9s planned and exported animation, 21s stills, 720 video frames and 30.00s audio. Seven gateway tests and all 342 application tests pass; no paid generation.
+- [ ] Build, deploy and verify the live external RunPod stitching gateway; report its planned/exported animation timing. The endpoint is reachable through RunPod management, but the updated image requires the external GitHub container build after source sync; no suitable saved 30-second Mixed export exists for the live check.
+
 # Mixed mode narration timing
 
 - [x] Reproduced the old schedule numerically: two five-second shots planned 10 seconds, but their narration weights aligned to 18 seconds of a 30-second track.

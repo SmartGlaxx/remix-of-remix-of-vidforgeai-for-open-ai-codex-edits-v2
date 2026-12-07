@@ -112,6 +112,86 @@ class IllustratedStitchTest(unittest.TestCase):
             self.assertLess(after_cut[0], 60)
             self.assertGreater(after_cut[2], 200)
 
+    def test_mp3_one_frame_difference_extends_final_still(self):
+        """A 719-frame plan fits 720 measured frames without changing animation."""
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            clip, image, audio, final = [root / name for name in ("shot.mp4", "image.png", "voice.mp3", "final.mp4")]
+
+            def render(*args):
+                return subprocess.check_output(["ffmpeg", "-loglevel", "error", "-y", *args])
+
+            render("-f", "lavfi", "-i", "color=c=red:s=160x90:r=24:d=2", "-c:v", "libx264", str(clip))
+            render("-f", "lavfi", "-i", "color=c=blue:s=160x90:r=24", "-frames:v", "1", str(image))
+            render("-f", "lavfi", "-i", "sine=frequency=700:sample_rate=48000:duration=30",
+                   "-c:a", "libmp3lame", "-b:a", "128k", str(audio))
+            sources = {f"https://saved.test/{path.name}": path.read_bytes() for path in (clip, image, audio)}
+
+            def get(url, **_options):
+                return SimpleNamespace(content=sources[url], raise_for_status=lambda: None)
+
+            names = {"_ffprobe_duration", "narrated_frame_counts", "illustrated_filter", "capscify_stitch_final"}
+            tree = ast.parse(Path(__file__).with_name("handler.py").read_text())
+            selected = ast.Module(body=[node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name in names], type_ignores=[])
+            namespace = {"os": os, "tempfile": tempfile, "uuid": uuid, "requests": SimpleNamespace(get=get),
+                         "upload_file_to_filebase": lambda path, _prefix: shutil.copyfile(path, final)}
+            exec(compile(selected, "handler.py", "exec"), namespace)
+            timeline = [216, 216, 72, 72, 72, 71]
+            self.assertEqual(sum(timeline), 719)
+            clips = [{"url": "https://saved.test/shot.mp4", "shot_index": 0,
+                      "words": 9, "narration_frames": timeline[0]}]
+            clips += [{"url": "https://saved.test/image.png", "shot_index": index,
+                       "words": 9 if index == 1 else 3, "narration_frames": timeline[index],
+                       "still_motion": "hold"} for index in range(1, 6)]
+            planned_animation = timeline[0] / 24
+            result = namespace["capscify_stitch_final"]({
+                "video_clips": clips, "voiceover_url": "https://saved.test/voice.mp3",
+                "narrated_cuts": True, "preserve_clip_audio": False, "resolution": "160x90",
+            })
+            self.assertEqual(result.get("status"), "success", result)
+            self.assertEqual(result["output"]["planned_animation_seconds"], planned_animation)
+            self.assertEqual(result["output"]["animation_seconds"], planned_animation)
+            self.assertEqual(result["output"]["illustrated_seconds"], 21)
+            probe = json.loads(subprocess.check_output([
+                "ffprobe", "-v", "error", "-show_entries", "stream=codec_type,codec_name,nb_frames,duration",
+                "-of", "json", str(final),
+            ]))
+            streams = {stream["codec_type"]: stream for stream in probe["streams"]}
+            self.assertEqual(int(streams["video"]["nb_frames"]), 720)
+            self.assertAlmostEqual(float(streams["audio"]["duration"]), 30.0, places=2)
+
+    def test_frame_tolerance_and_errors_use_planned_and_measured_counts(self):
+        with tempfile.TemporaryDirectory() as directory:
+            audio = Path(directory) / "voice.mp3"
+            subprocess.check_output([
+                "ffmpeg", "-loglevel", "error", "-y", "-f", "lavfi", "-i",
+                "sine=frequency=700:sample_rate=48000:duration=30",
+                "-c:a", "libmp3lame", "-b:a", "128k", str(audio),
+            ])
+            names = {"_ffprobe_duration", "narrated_frame_counts"}
+            tree = ast.parse(Path(__file__).with_name("handler.py").read_text())
+            selected = ast.Module(body=[node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name in names], type_ignores=[])
+            namespace = {}
+            exec(compile(selected, "handler.py", "exec"), namespace)
+            count_frames = namespace["narrated_frame_counts"]
+
+            def clips_with_final_still(final_frames):
+                return [{"narration_frames": 24},
+                        {"narration_frames": final_frames, "still_motion": "hold"}]
+
+            self.assertEqual(count_frames(str(audio), clips_with_final_still(694)), [24, 696])
+            self.assertEqual(count_frames(str(audio), clips_with_final_still(698)), [24, 696])
+
+            for clips, planned in ((clips_with_final_still(693), 717),
+                                   (clips_with_final_still(699), 723),
+                                   ([{"narration_frames": 24}, {"narration_frames": 695}], 719)):
+                with self.subTest(planned=planned):
+                    with self.assertRaises(ValueError) as raised:
+                        count_frames(str(audio), clips)
+                    message = str(raised.exception)
+                    self.assertIn(f"{planned} planned frames", message)
+                    self.assertIn("720 measured frames", message)
+
 
 if __name__ == "__main__":
     unittest.main()

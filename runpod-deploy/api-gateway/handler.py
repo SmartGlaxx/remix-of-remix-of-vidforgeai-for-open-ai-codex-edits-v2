@@ -655,8 +655,18 @@ def narrated_frame_counts(voice_path, clips):
         counts = [c.get("narration_frames") for c in clips]
         if any(isinstance(count, bool) or not isinstance(count, int) or count < 1 for count in counts):
             raise ValueError("Saved narration frames must be positive integers")
-        if sum(counts) != frames:
-            raise ValueError("Saved narration timeline does not match the chapter audio")
+        planned_frames = sum(counts)
+        difference = frames - planned_frames
+        if difference:
+            detail = (f"Saved narration timeline has {planned_frames} planned frames; "
+                      f"chapter audio has {frames} measured frames")
+            if abs(difference) > 2:
+                raise ValueError(f"{detail}; only a one- or two-frame difference can be absorbed")
+            # Never retime an animated shot. Only the final still can absorb
+            # codec/rounding drift while preserving the saved animation plan.
+            if not clips[-1].get("still_motion") or counts[-1] + difference < 1:
+                raise ValueError(f"{detail}; a positive final still is required to absorb it")
+            counts[-1] += difference
         return counts
     scan = subprocess.run(["ffmpeg", "-i", voice_path, "-af",
                            "silencedetect=n=-38dB:d=0.18", "-f", "null", "-"],
@@ -967,6 +977,9 @@ def capscify_stitch_final(params):
                                                    if not clip.get("still_motion")) / 24, 3),
                     "illustrated_seconds": round(sum(count for count, clip in zip(frame_counts, clips)
                                                      if clip.get("still_motion")) / 24, 3)} if narrated else {}),
+                **({"planned_animation_seconds": round(sum(clip["narration_frames"] for clip in clips
+                                                           if not clip.get("still_motion")) / 24, 3)}
+                   if narrated and all("narration_frames" in clip for clip in clips) else {}),
             },
         }
     finally:
