@@ -115,7 +115,7 @@ export async function prepareFilm(s: PreparationServices) {
     const recording = film.narration?.find(track => track.chapter === p.chapter);
     const directionTarget = p.camera_mode && recording ? Math.max(2, Math.min(120, Math.round(recording.seconds))) : chapterSeconds;
     const directed = await s.plan(lines, directionTarget, film.scenes ?? [], previous, economy || p.camera_mode ? maxShots : undefined, p.shot_style==="adaptive", p.camera_mode, p.parallel_shots, p.style === "mixed");
-    const selected = p.style === "mixed" ? mixedChapter(directed, directionTarget, p.animation_density ?? 20) : directed;
+    const selected = p.style === "mixed" ? mixedChapter(directed, recording?.seconds ?? directionTarget, p.animation_density ?? 20) : directed;
     const plan = p.camera_mode ? frameChainChapter(selected, previous?.direction, film.scenes![0], p.camera_mode, p.parallel_shots) : p.shot_style==="adaptive" ? performanceChapter(directed,previous) : p.shot_style === "cuts" ? cutDirectedChapter(directed) : anchorDirectedChapter(directed, previous);
     validateDirectedChapter(plan, chapterSeconds, maxShots, previous, film.scenes);
     if (plan.shots.map(shot => shot.line).join(" ").replace(/\s+/g, " ").trim() !== line.replace(/\s+/g, " ").trim()) throw new Error("The director changed the narration. Saved script retained; no video submitted.");

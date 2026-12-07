@@ -1,6 +1,7 @@
 import { animationDensities, type FilmImage, type FilmStyle } from "../../../supabase/functions/_shared/characterCreative";
 import { frameChainBudget, type CameraMode } from "../../../supabase/functions/_shared/characterFrameChain";
 import { assembleScript } from "../../../supabase/functions/_shared/spokenScript";
+import { NARRATION_FPS } from "../../../supabase/functions/_shared/narratedCuts";
 import CharacterVideoHistory from "./CharacterVideoHistory";
 import FallbackNotice from "./FallbackNotice";
 import ShotBoard from "./ShotBoard";
@@ -335,7 +336,10 @@ function Builder({ owner,simple }: { owner: string; simple:boolean }) {
   const imageCount = simple ? (style==="talking" ? 0 : allowance.max_image_calls + Number(style==="mixed")) + Number(!path) : allowance.max_image_calls;
   const imageEstimate=imageCount*0.05;
   const animatedShots=view?.shots.filter(item=>!item.direction?.still_motion) ?? [];
-  const plannedAnimation=animatedShots.reduce((total,shot)=>total+shot.duration,0);
+  const timelineSeconds=(item:Shot)=>(item.direction?.narration_frames ?? item.duration*NARRATION_FPS)/NARRATION_FPS;
+  const plannedAnimation=animatedShots.reduce((total,shot)=>total+timelineSeconds(shot),0);
+  const plannedIllustrated=(view?.shots ?? []).filter(item=>item.direction?.still_motion).reduce((total,shot)=>total+timelineSeconds(shot),0);
+  const displaySeconds=(value:number)=>Number(value.toFixed(1));
   const imageAssets=[...new Map([...(view?.film.asset_paths ?? []),...assets].map(asset=>[asset.path,asset])).values()];
   const sameContent=matchesBrief;
   const prepared=view?.film.state==="draft" && view.film.preparation?.phase==="ready" && sameContent && matchesCamera && matchesStyle && matchesImage && view.film.seconds===seconds && view.film.audio_mode===audioMode;
@@ -382,7 +386,7 @@ function Builder({ owner,simple }: { owner: string; simple:boolean }) {
     </div><div className="min-w-0 space-y-5"><div className="explainer-panel space-y-4"><h3 className="font-semibold">Film preview</h3>{!view?.film.final_video_url && image && <img alt="Selected film image" src={image} className="aspect-video w-full rounded-xl bg-muted object-contain"/>}<FallbackNotice reason={view?.shots.find(s=>s.fallback)?.fallback} ready={view?.film.state==="ready"}/>
     <p role="status">{busy||view?.film.error||view?.progress.phase}</p>{view?.film.preparation?.phase==="ready" && <p className="text-sm text-muted-foreground">Planned runtime · {view.film.planned_seconds ?? view.shots.reduce((total, shot) => total + shot.duration, 0)} seconds</p>}{error&&<p role="alert">{error}</p>}
     {view?.film.final_video_url&&<><video controls src={view.film.final_video_url} className="w-full"/><Button onClick={download}>Download MP4</Button></>}
-    {view?.film.preparation?.style === "mixed" && view.film.preparation.phase === "ready" && <p className="text-sm text-muted-foreground">Planned mix · {plannedAnimation}s animated · {view.shots.reduce((total,shot)=>total+shot.duration,0)-plannedAnimation}s illustrated</p>}
+    {view?.film.preparation?.style === "mixed" && view.film.preparation.phase === "ready" && <p className="text-sm text-muted-foreground">Planned mix · {displaySeconds(plannedAnimation)}s animated · {displaySeconds(plannedIllustrated)}s illustrated</p>}
     {view?.film.preparation?.style !== "talking" && view?.film.preparation?.camera_mode && view.film.preparation.phase === "ready" && view.film.state==="draft" && (
       <StoryboardReview shots={view.shots} selected={Math.min(selected, view.shots.length - 1)} onSelect={setSelected}/>
     )}

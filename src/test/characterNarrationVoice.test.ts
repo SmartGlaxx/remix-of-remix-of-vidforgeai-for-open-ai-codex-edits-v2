@@ -32,7 +32,7 @@ it("removes native LTX voices from the actual narrated stitch request", async ()
   const code = ts.transpile(source, { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.None });
   const query = { select() { return this; }, eq() { return this; },
     single: async () => ({ data: { owner_id: "owner", preparation: { narrated: true } } }),
-    order: async () => ({ data: [{ index: 0, line: "One same voice." }] }) };
+    order: async () => ({ data: [{ index: 0, line: "One same voice.", direction: { narration_frames: 72 } }] }) };
   const fetchMock = vi.fn(async () => Response.json({ id: "stitch-saved-clips" }));
   const services = new Function("Deno", "createClient", "STITCH_ENDPOINT", "stitchEnvelope", "narrationCue", "fetch", "AbortSignal", code + "\nreturn filmServices;")(
     { env: { get: () => "https://backend.test" } }, () => ({ from: () => query }), STITCH_ENDPOINT, stitchEnvelope, narrationCue, fetchMock, { timeout: () => undefined },
@@ -44,6 +44,7 @@ it("removes native LTX voices from the actual narrated stitch request", async ()
   expect(request.input.params.preserve_clip_audio).toBe(false);
   expect(request.input.params.narrated_cuts).toBe(true);
   expect(request.input.params.voiceover_url).toBe("https://saved.test/narrator.wav");
+  expect(request.input.params.video_clips[0].narration_frames).toBe(72);
 });
 it("submits Talking Person with the saved portrait and audio and polls the same lip-sync worker", async () => {
   const source = readFileSync("supabase/functions/_shared/filmRuntime.ts","utf8")

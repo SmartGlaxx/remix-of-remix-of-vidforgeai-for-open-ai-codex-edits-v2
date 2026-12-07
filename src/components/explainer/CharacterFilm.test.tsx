@@ -214,6 +214,20 @@ it("submits a script as Mixed without a host or uploaded image", async () => {
   expect(upload).not.toHaveBeenCalled();
 });
 
+it("shows the same narration-timed animation and still totals used by Mixed export", async () => {
+  window.history.replaceState(null, "", "/?film=film-1");
+  const timeline = [216, 216, 72, 72, 72, 72];
+  const shots = timeline.map((frames, index) => shot(index, {
+    duration: 5,
+    direction: { narration_frames: frames, ...(index ? { still_motion: "push" } : {}) },
+  }));
+  invoke.mockResolvedValue({ data: { ...view, shots, film: { ...view.film,
+    preparation: { phase: "ready", style: "mixed", animation_density: 20, authorized: false },
+  } }, error: null });
+  render(<CharacterFilm simple />);
+  expect(await screen.findByText("Planned mix · 9s animated · 21s illustrated")).toBeInTheDocument();
+});
+
 it("uses a generated presenter asset in a Talking Person draft", async () => {
   const asset={path:"owner/presenter.png",url:"https://private.test/presenter.png"};
   invoke.mockImplementation(async (_name,{body})=>({

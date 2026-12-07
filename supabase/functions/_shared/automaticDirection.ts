@@ -13,6 +13,7 @@ export type EventDirection = {
   scene_id: string; camera: string; start_pose: string; end_pose: string;
   chain?: FrameChain;
   still_motion?: StillMotion;
+  narration_frames?: number;
   animation_priority?: number;
   single_opening?: boolean;
   boundary_note?: string;

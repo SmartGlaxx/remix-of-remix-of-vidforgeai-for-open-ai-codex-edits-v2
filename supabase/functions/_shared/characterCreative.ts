@@ -1,4 +1,5 @@
 import type { DirectedChapter } from "./automaticDirection.ts";
+import { narrationFramePlan } from "./narratedCuts.ts";
 
 export const animationDensities = [10, 15, 20, 25, 30] as const;
 export type FilmStyle = "animated" | "mixed" | "talking";
@@ -6,17 +7,19 @@ export type StillMotion = "push" | "pan" | "hold";
 export type FilmImage = { path: string; url?: string };
 
 export function mixedChapter(plan: DirectedChapter, seconds: number, density: number): DirectedChapter {
-  let remaining = Math.floor(seconds * density / 60);
+  const timeline = narrationFramePlan(plan.shots.map(shot => shot.line), seconds);
+  let remaining = Math.floor(timeline.reduce((sum, frames) => sum + frames, 0) * density / 60);
   const animated = new Set<number>();
   const ranked = plan.shots.map((shot, index) => ({ shot, index })).sort((a, b) =>
     (b.shot.direction.animation_priority ?? 1) - (a.shot.direction.animation_priority ?? 1) || a.index - b.index);
-  for (const { shot, index } of ranked) {
-    if (shot.duration > remaining) continue;
+  for (const { index } of ranked) {
+    if (timeline[index] > remaining) continue;
     animated.add(index);
-    remaining -= shot.duration;
+    remaining -= timeline[index];
   }
   return { ...plan, shots: plan.shots.map((shot, index) => ({
     ...shot, transition: "cut", direction: { ...shot.direction, continuity: "independent",
+      narration_frames: timeline[index],
       still_motion: animated.has(index) ? undefined : shot.direction.still_motion ?? "push" },
   })) };
 }

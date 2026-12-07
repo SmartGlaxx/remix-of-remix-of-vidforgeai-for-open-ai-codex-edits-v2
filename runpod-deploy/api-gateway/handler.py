@@ -641,13 +641,23 @@ def _vtt_to_srt(text):
 
 
 def narrated_frame_counts(voice_path, clips):
-    """Snap weighted sentence breaks to nearby pauses on the real voice track."""
+    """Use the saved Mixed timeline; legacy drafts keep pause-snapped word weights."""
     import re
     import subprocess
     duration = _ffprobe_duration(voice_path)
     frames = round(duration * 24)
     if frames < len(clips):
         raise ValueError("Chapter narration is too short for its shots")
+    explicit = ["narration_frames" in c for c in clips]
+    if any(explicit):
+        if not all(explicit):
+            raise ValueError("Every shot must use the same saved narration timeline")
+        counts = [c.get("narration_frames") for c in clips]
+        if any(isinstance(count, bool) or not isinstance(count, int) or count < 1 for count in counts):
+            raise ValueError("Saved narration frames must be positive integers")
+        if sum(counts) != frames:
+            raise ValueError("Saved narration timeline does not match the chapter audio")
+        return counts
     scan = subprocess.run(["ffmpeg", "-i", voice_path, "-af",
                            "silencedetect=n=-38dB:d=0.18", "-f", "null", "-"],
                           capture_output=True, text=True, timeout=180, check=True)
@@ -953,6 +963,10 @@ def capscify_stitch_final(params):
                 "soundtrack": has_music,
                 "subtitles": bool(srt_text and srt_text.strip()),
                 "clip_audio_preserved": preserve_clip_audio,
+                **({"animation_seconds": round(sum(count for count, clip in zip(frame_counts, clips)
+                                                   if not clip.get("still_motion")) / 24, 3),
+                    "illustrated_seconds": round(sum(count for count, clip in zip(frame_counts, clips)
+                                                     if clip.get("still_motion")) / 24, 3)} if narrated else {}),
             },
         }
     finally:

@@ -3,7 +3,7 @@ import { FILM_VIDEO_CONCURRENCY, readyShots, orderedInputs, pendingExtraction, t
 import { assertPreparedShot, hasPreparedFrames, requiresExtraction, type EventDirection, type FrameCheck, type Preparation, type SceneRecord } from "./automaticDirection.ts";
 export type Shot = FilmDirection & {id:string;request_id:string;state:string;animation_id?:string;video_path?:string;frame_path?:string;board_start_path?:string;board_end_path?:string|null;frame_job_id?:string;error?:string;direction?:EventDirection;frame_check?:FrameCheck|null;correction_attempts?:number};
 export type Film = {asset_paths?:FilmImage[];id:string;owner_id:string;state:string;seconds:number;estimated_usd?:number;script?:string;image_path?:string;scenes?:SceneRecord[];preparation?:Preparation|null;audio_mode:string;narration:{chapter:number;path:string;seconds:number}[];chapters:Assembly[];final_video_path?:string;error?:string};
-export type AssemblyClip = {url:string;shot_index:number;still_motion?:StillMotion};
+export type AssemblyClip = {url:string;shot_index:number;still_motion?:StillMotion;narration_frames?:number};
 export interface FilmServices {
   load():Promise<{film:Film;shots:Shot[]}>;
   film(values:Partial<Film>):Promise<void>;

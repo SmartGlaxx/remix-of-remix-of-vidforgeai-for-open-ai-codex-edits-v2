@@ -30,6 +30,30 @@ export function narrationCue(line: string) {
     figure: figures?.at(-1)?.slice(0, 18) };
 }
 
+export const NARRATION_FPS = 24;
+
+// This saved timeline is authoritative for both Mixed shot selection and export.
+// Frames avoid independent rounding decisions in the browser and stitching worker.
+export function narrationFramePlan(lines: string[], seconds: number): number[] {
+  const frames = Math.round(seconds * NARRATION_FPS);
+  if (!lines.length || !Number.isFinite(seconds) || frames < lines.length) {
+    throw new Error("Chapter narration is too short for its shots");
+  }
+  const weights = lines.map(line => narrationCue(line).words);
+  const total = weights.reduce((sum, weight) => sum + weight, 0);
+  const edges = [0];
+  let spoken = 0;
+  for (const [index, weight] of weights.slice(0, -1).entries()) {
+    spoken += weight;
+    const target = Math.round(frames * spoken / total);
+    const low = edges[index] + 1;
+    const high = frames - (lines.length - index - 1);
+    edges.push(Math.min(high, Math.max(low, target)));
+  }
+  edges.push(frames);
+  return lines.map((_, index) => edges[index + 1] - edges[index]);
+}
+
 export function recordedSeconds(bytes: ArrayBuffer) {
   const view = new DataView(bytes);
   const tag = (offset: number) => String.fromCharCode(...new Uint8Array(bytes, offset, 4));

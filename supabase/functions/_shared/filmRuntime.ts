@@ -118,7 +118,9 @@ export function filmServices(id:string,owner:string):FilmServices {
           const clips = narrated && !talking ? inputs.map((input, i) => {
             const shot = context!.shots.find(s => s.index === a.indices[i]);
             if (!shot) throw new Error("Chapter shot is missing.");
-            return { ...input, ...narrationCue(shot.line), ...(shot.direction?.still_motion ? {still_motion:shot.direction.still_motion} : {}) };
+            return { ...input, ...narrationCue(shot.line),
+              ...(shot.direction?.narration_frames ? {narration_frames:shot.direction.narration_frames} : {}),
+              ...(shot.direction?.still_motion ? {still_motion:shot.direction.still_motion} : {}) };
           }) : inputs;
           const envelope=stitchEnvelope({video_clips:clips,voiceover_url:narration,...(narrated ? { narrated_cuts:true } : {})});
           // Narration replaces scene speech, instead of merely ducking a second voice.

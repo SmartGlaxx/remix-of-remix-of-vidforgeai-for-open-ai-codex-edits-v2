@@ -1,3 +1,12 @@
+# Mixed mode narration timing
+
+- [x] Reproduced the old schedule numerically: two five-second shots planned 10 seconds, but their narration weights aligned to 18 seconds of a 30-second track.
+- [x] Save one 24 fps narration-frame timeline in each Mixed shot; use it for animation selection, Preview totals and the stitch request while retaining render durations and every narration word. The only saved Mixed draft is still at direction with no installed shots, so no settled film needed changes.
+- [x] Make the stitching gateway consume the explicit timeline, reject partial/mismatched timelines, retain legacy word-weight timing for older drafts, and report animation/illustrated seconds.
+- [x] Local sample-media export: 30.00 seconds narration/video, planned 9 seconds animation + 21 seconds stills within the 10-second allowance; actual 9 seconds animation + 21 seconds stills. Pixel checks before/after 9 seconds confirm the animated-to-still cut. Focused tests 35 passed; full suite 342 passed, 8 opt-in skipped; Preview build OK. No paid render.
+- [x] Deploy character-film-worker (`87073a4d402933962506a97c10f36fa4df589fcf4976023bac01d385dc031f99`) and character-film (`fd511c53db1e7e42a28f96d065e3a833a55126ea9f79c9a7daeb402689f8c042`).
+- [ ] Redeploy the external RunPod stitching gateway with the updated handler and confirm its returned timing metadata; blocked on external gateway deployment access.
+
 # Latest Character Animation failure and PR #78
 
 - [x] Inspect the owner's saved farm draft and signed-in Preview without Retry/Prepare/Generate. Mixed, 15 animation seconds/minute, moving camera, requested 60s; attention at direction chapter 1, 81.6s saved narration, six pending clips and no video paths. Exact saved error: “The director could not complete this chapter.” Historical logs at 01:20:49 UTC are no longer returned; do not infer a timeout or storyboard validation cause.
