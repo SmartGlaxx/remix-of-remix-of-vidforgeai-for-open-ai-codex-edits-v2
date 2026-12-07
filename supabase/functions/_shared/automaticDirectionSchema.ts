@@ -1,5 +1,6 @@
 import { z } from "npm:zod@3.25.76";
-const text = z.preprocess(value => Array.isArray(value) && value.every(item => typeof item === "string") ? value.join("; ") : value, z.string().trim().min(1).max(1800));
+const joinDescriptions = (value: unknown) => Array.isArray(value) && value.every(item => typeof item === "string") ? value.join("; ") : value;
+const text = z.preprocess(joinDescriptions, z.string().trim().min(1).max(1800));
 // Some planners describe the body and hands separately. Keep their labels when
 // converting those descriptions into the text consumed by the storyboard.
 function describePose(value: unknown, depth = 0): string | undefined {
@@ -18,10 +19,13 @@ function describePose(value: unknown, depth = 0): string | undefined {
 const pose = z.preprocess(value => describePose(value), z.string().min(1).max(1800));
 const regionSchema = z.object({ x: z.number(), y: z.number(), width: z.number(), height: z.number() });
 export const movementLocationSchema = z.object({ localized_limb_or_prop: z.boolean(), region: regionSchema.nullable() });
+const propContact = z.preprocess(joinDescriptions, z.string().trim().max(1800));
+const propSchema = z.object({ id:text, position:text, owner:propContact, hand:propContact });
+
 export const sceneSchema = z.object({
   id: z.string().min(1).max(80), layout: text, materials: text, lighting: text,
   cast: z.array(z.object({ id: text, appearance: text, position: text, facing: text })).min(1).max(8),
-  props: z.array(z.object({ id: text, position: text, owner: text, hand: text })).max(20),
+  props: z.array(propSchema).max(20),
   landmarks: z.array(z.object({ id: text, position: text })).min(1).max(20),
 });
 const frameState = z.record(z.object({ position: text, holder: z.string().trim().max(160), visibility: z.enum(["visible", "occluded", "offscreen"]) }));
@@ -44,6 +48,17 @@ export const frameCheckSchema = z.object({ identity: z.boolean(), pose: z.boolea
 export const sceneObservationSchema = z.object({ scene: z.object({
   id: z.string(), layout: z.string(), materials: z.string(), lighting: z.string(),
   cast: z.array(z.object({ id: z.string(), appearance: z.string(), position: z.string(), facing: z.string() })),
-  props: z.array(z.object({ id: z.string(), position: z.string(), owner: z.string(), hand: z.string() })),
+  props: z.array(z.object({
+    id: z.string(), position: z.string(), owner: z.string(), hand: z.string(), in_opening: z.boolean(),
+  })),
   landmarks: z.array(z.object({ id: z.string(), position: z.string() })),
 }) });
+export const normalizeObservedScene = (observation: z.infer<typeof sceneObservationSchema>) => {
+  return sceneSchema.parse({
+    ...observation.scene,
+    props: observation.scene.props.map(({ in_opening, ...prop }) =>
+      !in_opening && !prop.position.trim()
+        ? { ...prop, position: "Offscreen, position unknown from the opening image" }
+        : prop),
+  });
+};

@@ -10,10 +10,32 @@ import { frameChainChapter } from "../../supabase/functions/_shared/characterFra
 
 // Execute the deployed schema source with the installed version of Zod, not a copy.
 const source = readFileSync("supabase/functions/_shared/automaticDirectionSchema.ts", "utf8")
-  .replace(/^import .*;\n/gm, "").replace(/export const /g, "const ");
+  .replace(/^import .*;\n/gm, "").replace(/^export /gm, "");
 const code = ts.transpile(source, { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.None });
 const schema = new Function("z", code + "\nreturn directedChapterSchema;")(z) as z.ZodType<DirectedChapter>;
 const scene = { id: "desk", layout: "Desk by window", materials: "Wood", lighting: "Daylight", cast: [{ id: "host", appearance: "Cartoon host", position: "Chair", facing: "Desk" }], props: [], landmarks: [{ id: "window", position: "Left wall" }] };
+const observeScene = new Function("z", code + "\nreturn normalizeObservedScene;")(z) as (
+  input: { scene: Omit<typeof scene, "props"> & { props: unknown[] } },
+) => { props: { id:string; position:string; owner:string; hand:string }[] };
+
+it("records unheld props and explicitly offscreen props without inventing where they are", () => {
+  const props = [
+    { id:"cup", position:"Desk", owner:"", hand:"", in_opening:true },
+    { id:"book", position:" ", owner:"", hand:"", in_opening:false },
+  ];
+  const observed = observeScene({scene:{ ...scene, props }});
+  expect(observed.props).toEqual([
+    { id:"cup", position:"Desk", owner:"", hand:"" },
+    { id:"book", position:"Offscreen, position unknown from the opening image", owner:"", hand:"" },
+  ]);
+  expect(schema.safeParse({ ...chapter(), scenes:[observed] }).success).toBe(true);
+});
+
+it("still rejects a visible prop whose position is missing", () => {
+  const props = [{id:"cup", position:" ", owner:"", hand:"", in_opening:true}];
+  expect(() => observeScene({scene:{ ...scene, props }})).toThrow("position");
+});
+
 const nested = { body: "seated", hands: { left: "on desk" } };
 function chapter(start: unknown = nested, end: unknown = nested) {
   return { scenes: [scene], shots: ["One", "Two", "Three"].map(line => ({ line, purpose: "Explain saving", visual: "Host at desk", action: "Blink", transition: "cut", duration: 10,
