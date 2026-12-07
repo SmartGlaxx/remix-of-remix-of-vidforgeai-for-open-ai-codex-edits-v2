@@ -85,14 +85,20 @@ it("rejects a missing start_pose instead of inventing it from the state", () => 
 it("rejects incomplete nested poses rather than dropping malformed parts", () => {
   expect(schema.safeParse(chapter({ body: "seated", hands: {} })).success).toBe(false);
 });
-it.each([true, false])("repairs missing first-shot start_pose once, accepting only complete repairs (%s)", async repairSucceeds => {
-  const complete = chapter("Standing with left palm on desk, right hand at side", "Standing, right hand raised");
-  const incomplete = structuredClone(complete);
-  delete (incomplete.shots[0].direction as Record<string, unknown>).start_pose;
-  const outputs = [incomplete, repairSucceeds ? complete : incomplete];
-  const provider = vi.fn().mockImplementation(async () => new Response(JSON.stringify({
-    choices: [{ message: { content: JSON.stringify(outputs.shift()) } }],
-  })));
+it("sanitizes movements and poses in one planner completion while preserving timing and narration", async () => {
+  const plan = chapter("  Seated at the desk  ", " ");
+  const directions = plan.shots.map(shot => shot.direction as Record<string, unknown>);
+  const [first, second, third] = plan.shots;
+  Reflect.deleteProperty(first.direction, "start_pose");
+  directions[0].movements = [" ", null, " Look up ", "Breathe", "Blink", "Smile", "Nod", "Raise a hand"];
+  second.direction.movements = ["  "];
+  directions[1].end_pose = { face: "eyes open", hands: { left: "on desk" } };
+  directions[2].end_pose = { hands: {} };
+  directions[2].movements = "Blink";
+  third.line = "Rewritten narration";
+  const provider = vi.fn(async (_url: string, _init: RequestInit) => Response.json({
+    choices: [{ message: { content: JSON.stringify(plan) } }],
+  }));
   const plannerSource = readFileSync("supabase/functions/generate-script/index.ts", "utf8").replace(/^import .*;\n/gm, "");
   const plannerCode = ts.transpile(plannerSource, { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.None });
   let handler: ((request: Request) => Promise<Response>) | undefined;
@@ -104,25 +110,25 @@ it.each([true, false])("repairs missing first-shot start_pose once, accepting on
   const response = await handler(new Request("https://test.invalid", { method: "POST", body: JSON.stringify({
     automatic: true, shotLines: ["One", "Two", "Three"], chapterSeconds: 30, sceneRecords: [scene], maxShots: 3,
   }) }));
-  expect(provider).toHaveBeenCalledTimes(2);
-  for (const call of provider.mock.calls) {
-    const request = JSON.parse(call[1].body);
-    expect(request.response_format.type).toBe("json_schema");
-    expect(request.response_format.json_schema.strict).toBe(true);
-    const direction = request.response_format.json_schema.schema.properties.shots.items.properties.direction;
-    expect(direction.required).toContain("start_pose");
-    expect(direction.required).toContain("end_pose");
-    expect(direction.properties.start_pose).toEqual({ type: "string" });
-  }
-  expect(response.status).toBe(repairSucceeds ? 200 : 502);
-  if (repairSucceeds) {
-    const result = await response.json() as DirectedChapter;
-    expect(result.shots[0].direction.start_pose).toBe("Standing with left palm on desk, right hand at side");
-    expect(result.shots.map(shot => shot.line)).toEqual(["One", "Two", "Three"]);
-    expect(() => validateDirectedChapter(schema.parse(result), 30, 3)).not.toThrow();
-  } else {
-    expect((await response.json()).error).toContain("shots.0.direction.start_pose Required");
-  }
+  expect(response.status).toBe(200);
+  expect(provider).toHaveBeenCalledOnce();
+  const request = JSON.parse(String(provider.mock.calls[0][1].body));
+  const direction = request.response_format.json_schema.schema.properties.shots.items.properties.direction;
+  expect(request.response_format.json_schema.strict).toBe(true);
+  expect(direction.required).toEqual(expect.arrayContaining(["start_pose", "end_pose", "movements"]));
+  expect(direction.properties.movements).toEqual({ type: "array", items: { type: "string" }, minItems: 1, maxItems: 5 });
+  const result = schema.parse(await response.json());
+  expect(result.shots[0].direction).toMatchObject({
+    start_pose: "Pose immediately before: Blink", end_pose: "Pose immediately after: Blink",
+    movements: ["Look up", "Breathe", "Blink", "Smile", "Nod"],
+  });
+  expect(result.shots[1].direction).toMatchObject({
+    start_pose: "Seated at the desk", end_pose: "face: eyes open; hands: left: on desk", movements: ["Blink"],
+  });
+  expect(result.shots[2].direction).toMatchObject({ end_pose: "Pose immediately after: Blink", movements: ["Blink"] });
+  expect(result.shots.map(shot => shot.line)).toEqual(["One", "Two", "Three"]);
+  expect(result.shots.map(shot => shot.duration)).toEqual([10, 10, 10]);
+  expect(() => validateDirectedChapter(result, 30, 3)).not.toThrow();
 });
 it("rejects strings and labeled nested descriptions over 1800 characters", () => {
   expect(schema.safeParse(chapter("a".repeat(1801))).success).toBe(false);

@@ -33,7 +33,7 @@
 - Keep export canvases attached and explicitly request captured frames; retry recording saved inputs at most once, requiring video and audio streams before saving, so recorder glitches cannot publish audio-only clips or regenerate assets.
 - Character worker ticks honor reported rate-limit cooldowns and clear only the same stale warning after success; never reset attempt IDs or automatically retry uncertain paid submissions.
 - Declare the EdgeRuntime waitUntil global in the shared film runtime for compile-time checks; the host still supplies its implementation.
-- Require strict provider JSON schemas for automatic character shot plans while retaining local semantic validation and one repair; missing poses must not be fabricated from scene states.
+- Require strict provider JSON schemas and local semantic validation for automatic character shot plans. Normalize movements and poses locally, using the shot action as context for a missing pose. Return validation issues after one planning completion.
 - Share one five-attempt Character film limit between dispatch and reconciliation; only eligible reviewed shots overlap, while actual-final-frame dependencies still wait. Pin chapter narration explicitly to one voice ID so service-default changes cannot switch voices mid-film.
 - Preserve chapter-planner HTTP status and bounded error/message details without automatic retries, because platform failures otherwise become indistinguishable generic draft errors.
 - Save one 24 fps narration-frame timeline in each Mixed shot and use it for animation selection, Preview totals and stitching; keep the original render duration for generation and convert over-budget beats to stills so narration alignment cannot exceed the selected animation allowance.

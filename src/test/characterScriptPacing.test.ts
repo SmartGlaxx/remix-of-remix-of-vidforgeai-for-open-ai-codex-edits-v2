@@ -102,33 +102,22 @@ it("rejects an impossible 120-second chapter allowance before calling the planne
   expect(provider).not.toHaveBeenCalled();
 });
 
-it("repairs an 82-second one-shot collapse into the explicit 17–20 shot range", async () => {
+it("rejects an 82-second chapter collapsed into one shot after a single completion", async () => {
   const lines = Array.from({ length: 20 }, (_, index) => words(index < 9 ? 12 : 11));
   const collapsed = { scenes: [], shots: [chainedShot(lines.join(" "), 0, 5)] };
-  const repaired = {
-    scenes: [],
-    shots: lines.map((line, index) => chainedShot(line, index, index < 2 ? 5 : 4)),
-  };
-  const provider = providerOutputs([collapsed, repaired]);
-  const handler = installPlanner(provider);
-  const response = await handler(requestBody({
+  const provider = providerOutputs([collapsed]);
+  const response = await installPlanner(provider)(requestBody({
     automatic: true, cameraMode: "static", parallelShots: true, shotLines: lines,
     chapterSeconds: 82, sceneRecords: [scene], maxShots: 20,
   }));
-  expect(response.status).toBe(200);
-  const body = await response.json() as DirectedChapter;
-  expect(body.shots).toHaveLength(20);
-  expect(body.shots.reduce((total, shot) => total + shot.duration, 0)).toBe(82);
-  expect(body.shots.every(shot => shot.line.length < 600)).toBe(true);
-  expect(body.shots.map(shot => shot.line).join(" ")).toBe(lines.join(" "));
-  expect(provider).toHaveBeenCalledTimes(2);
+  expect(response.status).toBe(502);
+  expect((await response.json()).error).toMatch(/^Chapter validation failed: shots\.0\.line .+; shots Use at least 17 short clips/);
+  expect(provider).toHaveBeenCalledOnce();
   const firstRequest = JSON.parse(provider.mock.calls[0][1].body);
   expect(firstRequest.messages[1].content).toContain("Plan exactly 20 shots (accepted range 17-20)");
   const firstSchema = firstRequest.response_format.json_schema.schema;
   expect(firstSchema.properties.shots.items.properties.duration.enum).toEqual([2, 3, 4, 5]);
   expect(firstSchema.properties.shots.items.properties.direction.properties.chain.properties.camera_mode.enum).toEqual(["static"]);
-  const repairRequest = JSON.parse(provider.mock.calls[1][1].body);
-  expect(repairRequest.messages.at(-1).content).toContain("Return exactly 20 shots, never fewer than 17");
 });
 
 it("locks a fixed moving camera and 2–5 second durations in the strict schema", async () => {
@@ -156,18 +145,17 @@ it("locks a fixed moving camera and 2–5 second durations in the strict schema"
   expect(request.messages[1].content).toContain('return exactly "moving"; this selected mode is fixed for every shot');
 });
 
-it("tells the repair exactly which fixed camera mode was violated", async () => {
+it("reports exactly which fixed camera mode was violated", async () => {
   const lines = ["The farmer walks forward.", "The farmer points to the barn."];
   const shots = lines.map((line, index) => chainedShot(line, index, 5));
-  const provider = providerOutputs([{ shots }, { shots }]);
+  const provider = providerOutputs([{ shots }]);
   const response = await installPlanner(provider)(requestBody({
     automatic: true, cameraMode: "moving", parallelShots: true, shotLines: lines,
     chapterSeconds: 10, sceneRecords: [scene], maxShots: 4,
   }));
   expect(response.status).toBe(502);
   expect((await response.json()).error).toContain('use the selected "moving" camera mode instead of "static"');
-  const repairRequest = JSON.parse(provider.mock.calls[1][1].body);
-  expect(repairRequest.messages.at(-1).content).toContain('use the selected \\"moving\\" camera mode instead of \\"static\\"');
+  expect(provider).toHaveBeenCalledOnce();
 });
 
 it("plans a Mixed soil cutaway as a view of the observed windowsill", async () => {
@@ -215,20 +203,18 @@ it("plans a Mixed soil cutaway as a view of the observed windowsill", async () =
   expect(schema.properties.shots.items.properties.direction.properties.scene_id.enum).toEqual(["windowsill"]);
 });
 
-it("still rejects a chained shot that names a different scene after repair", async () => {
+it("still rejects a chained shot that names a different scene without replanning", async () => {
   const lines = ["The farmer walks to the barn.", "The farmer gestures toward the pasture."];
   const shots = lines.map((line, index) => chainedShot(line, index, 5));
   shots[1].direction.scene_id = "different_farm";
-  const provider = providerOutputs([{ shots }, { shots }]);
+  const provider = providerOutputs([{ shots }]);
   const response = await installPlanner(provider)(requestBody({
     automatic: true, cameraMode: "automatic", parallelShots: true, shotLines: lines,
     chapterSeconds: 10, sceneRecords: [scene], maxShots: 4,
   }));
   expect(response.status).toBe(502);
   expect((await response.json()).error).toContain('use the reference scene "farm" instead of "different_farm"');
-  expect(provider).toHaveBeenCalledTimes(2);
-  const repairRequest = JSON.parse(provider.mock.calls[1][1].body);
-  expect(repairRequest.messages.at(-1).content).toContain('Use "farm" for every direction.scene_id');
+  expect(provider).toHaveBeenCalledOnce();
 });
 
 it("returns the validation issue after a slow first completion without buying a repair", async () => {
@@ -244,7 +230,7 @@ it("returns the validation issue after a slow first completion without buying a 
       chapterSeconds: 30, sceneRecords: [scene], maxShots: 10,
     }));
     expect(response.status).toBe(502);
-    expect((await response.json()).error).toMatch(/repair skipped.*shots .+/);
+    expect((await response.json()).error).toMatch(/^Chapter validation failed: shots .+\. No video was submitted\.$/);
     expect(provider).toHaveBeenCalledTimes(1);
   } finally {
     clock.mockRestore();
@@ -304,4 +290,16 @@ it("plans Mixed scenes in different locations without requesting chained entity 
   expect(direction.required).toContain("animation_priority");
   expect(direction.properties.continuity.enum).toEqual(["independent"]);
   expect(request.messages[1].content).toContain("Choose subjects and locations freely");
+});
+
+
+it("reports the exact path for an invalid duration without changing that duration", async () => {
+  const line = "The farmer opens the gate.";
+  const provider = providerOutputs([{ scenes: [scene], shots: [chainedShot(line, 0, 11)] }]);
+  const response = await installPlanner(provider)(requestBody({
+    automatic: true, shotLines: [line], chapterSeconds: 10, sceneRecords: [scene], maxShots: 2,
+  }));
+  expect(response.status).toBe(502);
+  expect((await response.json()).error).toMatch(/^Chapter validation failed: shots\.0\.duration .+\. No video was submitted\.$/);
+  expect(provider).toHaveBeenCalledOnce();
 });
