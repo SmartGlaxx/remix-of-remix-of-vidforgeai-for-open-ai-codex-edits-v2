@@ -302,3 +302,32 @@ it("plans a minute over two worker ticks and carries the installed ending into t
   expect(shots[6].direction?.start_pose).toBe(ending.direction?.end_pose);
   expect(shots[6].direction?.camera).toBe(ending.direction?.chain?.camera_end);
 });
+
+it("reattaches an interrupted ending-frame upload without redrawing or reserving another image", async () => {
+  const [shot] = chainShots();
+  shot.board_end_path = undefined;
+  const opening = shot.board_start_path!;
+  const budget = { ...frameChainBudget(30), image_calls: 1 };
+  const film = {
+    id: "film", owner_id: "owner", state: "preparing", image_path: opening, scenes: [scene],
+    preparation: { camera_mode: "static", phase: "frames", chapter: 0, authorized: false, budget, task: "ending frame " + shot.id },
+  } as Film;
+  const draw = vi.fn();
+  let stored = false;
+  const exists = vi.fn(async () => stored);
+  const services = {
+    load: async () => ({ film, shots: [shot] }),
+    film: async (values: Partial<Film>) => { Object.assign(film, values); },
+    shot: async (_id: string, values: Partial<Shot>) => { Object.assign(shot, values); },
+    draw, exists, frameDigest: async (path: string) => path,
+  } as unknown as PreparationServices;
+  await expect(prepareFilm(services)).rejects.toThrow("No automatic duplicate request");
+  stored = true;
+  await prepareFilm(services);
+  expect(film.preparation?.task).toBeNull();
+  await prepareFilm(services);
+  expect(shot.board_end_path).toMatch(/^owner\/boards\/shot-0-chain-[a-f0-9]+\.png$/);
+  expect(exists.mock.calls[0]).toEqual([shot.board_end_path]);
+  expect(film.preparation?.budget.image_calls).toBe(1);
+  expect(draw).not.toHaveBeenCalled();
+});

@@ -28,3 +28,14 @@ it('deletes owned completed scenes and their audio segments with the film',async
  expect(h.removed.flatMap((r:any)=>r.paths)).toContain('owner/film-film-scene-original-0.mp4');
  expect(h.removed.flatMap((r:any)=>r.paths)).toContain('owner/narration-film-scene-s0.wav');
 });
+it("clears an interrupted ending task on explicit Retry while keeping the saved plan and allowance",async()=>{
+ const h=harness(["pending"]);
+ const budget={image_calls:2,max_image_calls:5};
+ const located_ending={target:"owner/boards/s0-chain.png",region:null};
+ h.film.preparation={phase:"frames",task:"ending frame s0",located_ending,budget};
+ expect(await h.retryFilm("film","owner","lease",false)).toBe(false);
+ expect(h.writes).toHaveLength(0);
+ expect(await h.retryFilm("film","owner","lease",true)).toBe(true);
+ expect(h.writes).toHaveLength(1);
+ expect(h.writes[0].values).toMatchObject({state:"preparing",preparation:{phase:"frames",task:null,located_ending,budget}});
+});

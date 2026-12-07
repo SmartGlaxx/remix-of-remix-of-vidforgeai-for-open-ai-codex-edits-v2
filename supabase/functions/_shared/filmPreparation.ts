@@ -26,6 +26,14 @@ export interface PreparationServices {
   review(shot: Shot, scene: SceneRecord): Promise<FrameCheck>;
 }
 
+async function endingFrameTarget(film: Film, shot: Shot, preparation: Preparation) {
+  const opening = await openingTag(shot.board_start_path!);
+  const prefix = `${film.owner_id}/boards/${shot.id}`;
+  if (preparation.camera_mode) return `${prefix}-chain-${opening}.png`;
+  if (preparation.style === "mixed") return `${prefix}-mixed-end-${opening}.png`;
+  return `${prefix}-auto-end-masked-${opening}-${shot.correction_attempts ?? 0}-r${preparation.frame_revision ?? 0}.png`;
+}
+
 // One provider operation per durable tick. Intent and allowance are saved BEFORE each call.
 export async function prepareFilm(s: PreparationServices) {
   const { film, shots } = await s.load();
@@ -39,7 +47,17 @@ export async function prepareFilm(s: PreparationServices) {
   }
   const voiceTask = "recording narration for chapter " + (p.chapter + 1);
   const recoverVoice = p.narrated && p.phase === "direction" && p.task === voiceTask;
-  if (p.task && !recoverVoice) throw new Error("Preparation was interrupted during " + p.task + ". No automatic duplicate request was sent; saved work is retained.");
+  if (p.task && !recoverVoice) {
+    if (p.phase === "frames" && p.task.startsWith("ending frame ")) {
+      const shot = shots.find(shot => p.task === "ending frame " + shot.id);
+      if (shot?.board_start_path && await s.exists(await endingFrameTarget(film, shot, p))) {
+        // A crash after upload can be reconciled without another provider call or reservation.
+        await s.film({ preparation: { ...p, task: null, located_ending: undefined } });
+        return;
+      }
+    }
+    throw new Error("Preparation was interrupted during " + p.task + ". No automatic duplicate request was sent; saved work is retained.");
+  }
   const edits = [...(p.edits ?? [])];
   const persist = async (next: Preparation) => s.film({ preparation: { ...next, edits } });
   const draw: PreparationServices["draw"] = async (...args) => { const receipt = await s.draw(...args); if (receipt) edits.push(receipt); return receipt; };
@@ -160,7 +178,7 @@ export async function prepareFilm(s: PreparationServices) {
           return;
         }
         if (!shot.direction.still_motion && !shot.board_end_path) {
-          const target = `${film.owner_id}/boards/${shot.id}-mixed-end-${await openingTag(shot.board_start_path)}.png`;
+          const target = await endingFrameTarget(film, shot, p);
           if (!(await s.exists(target))) {
             const budget = reservePreparationCall(p.budget, "image");
             await persist({ ...p, budget, task: "ending frame " + shot.id });
@@ -205,7 +223,7 @@ export async function prepareFilm(s: PreparationServices) {
           return;
         }
         if (direction.still_motion) continue;
-        const target = `${film.owner_id}/boards/${shot.id}-chain-${await openingTag(start)}.png`;
+        const target = await endingFrameTarget(film, shot, p);
         if (!(await s.exists(target))) {
           let region: EditRegion | undefined;
           if (chain.camera_mode === "static") {
@@ -265,7 +283,7 @@ export async function prepareFilm(s: PreparationServices) {
         return;
       }
       if (!singleOpening(shot) && !shot.board_end_path) {
-        const target = `${film.owner_id}/boards/${shot.id}-auto-end-masked-${await openingTag(shot.board_start_path)}-${shot.correction_attempts ?? 0}-r${p.frame_revision ?? 0}.png`;
+        const target = await endingFrameTarget(film, shot, p);
         if (!(await s.exists(target))) {
           let region = shot.direction.edit_region;
           if (p.located_ending?.target === target) {

@@ -5,7 +5,7 @@ import { expect, it, vi } from "vitest";
 const source = readFileSync("supabase/functions/_shared/filmPreparationRuntime.ts", "utf8")
   .replace(/^import .*;\n/gm, "").replace(/export /g, "");
 const code = ts.transpile(source, { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.None });
-function plannerFor(response: Response) {
+function plannerFor(response?: Response) {
   const fetch = vi.fn().mockResolvedValue(response);
   const planner = new Function("backend", "serviceKey", "fetch", code + "\nreturn planner;")(
     "https://backend.test", "test-only", fetch,
@@ -33,4 +33,35 @@ it("reports non-JSON service failures by status rather than losing their cause",
 it("passes a valid saved plan through unchanged", async () => {
   const { planner } = plannerFor(Response.json({ scenes: [], shots: [] }));
   await expect(planner({ automatic: true })).resolves.toEqual({ scenes: [], shots: [] });
+});
+
+it("retries once when fetch rejects with a lost planner connection", async () => {
+  const result = { scenes: [], shots: [] };
+  const { planner, fetch } = plannerFor(Response.json(result));
+  fetch.mockRejectedValueOnce(new TypeError("error reading a body from connection"));
+  await expect(planner({ automatic: true })).resolves.toEqual(result);
+  expect(fetch).toHaveBeenCalledTimes(2);
+  expect(fetch.mock.calls[0]).toEqual(fetch.mock.calls[1]);
+});
+
+it("retries if the response stream disconnects after sending its headers", async () => {
+  const { planner, fetch } = plannerFor(Response.json({ shots: [] }));
+  fetch.mockResolvedValueOnce(new Response(new ReadableStream({
+    start(controller) { controller.error(new Error("ECONNRESET")); },
+  })));
+  await expect(planner({})).resolves.toEqual({ shots: [] });
+  expect(fetch).toHaveBeenCalledTimes(2);
+});
+
+it("retries a reported upstream disconnect, then preserves the error if it recurs", async () => {
+  const { planner, fetch } = plannerFor();
+  fetch.mockImplementation(async () => Response.json({ error: "error reading a body from connection" }, { status: 500 }));
+  await expect(planner({})).rejects.toThrow("HTTP 500): error reading a body from connection");
+  expect(fetch).toHaveBeenCalledTimes(2);
+});
+
+it.each([400, 502])("does not retry HTTP %s even when the error quotes a connection message", async status => {
+  const { planner, fetch } = plannerFor(Response.json({ error: "Validation failed for text: fetch failed" }, { status }));
+  await expect(planner({})).rejects.toThrow(`HTTP ${status}): Validation failed`);
+  expect(fetch).toHaveBeenCalledTimes(1);
 });
