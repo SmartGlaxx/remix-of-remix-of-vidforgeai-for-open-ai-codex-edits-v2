@@ -1,7 +1,7 @@
 import type { DirectedChapter, PreparationBudget, SceneRecord } from "./automaticDirection.ts";
 import type { Shot } from "./filmEngine.ts";
 import { planCharacterFilm } from "./characterFilmPlan.ts";
-import { formatArt, sceneArtPrompt } from "../../../src/components/explainer/formatArt.mjs";
+import { formatArt, sceneArtPrompt } from "./formatArt.mjs";
 import { narrationFramePlan } from "./narratedCuts.ts";
 
 export const animationDensities = [10, 15, 20, 25, 30] as const;
