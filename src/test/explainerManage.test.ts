@@ -35,7 +35,9 @@ it.each(["retry", "delete"])("rejects %s for another owner's export before mutat
 });
 it("preserves an uncertain paid operation until explicit confirmation", async () => {
   const test = setup("Generating artwork");
-  expect((await test.call()).status).toBe(409);
+  const response = await test.call();
+  expect(response.status).toBe(200);
+  expect(await response.json()).toMatchObject({ requires_confirmation: true });
   expect(test.update).not.toHaveBeenCalled();
 });
 it("requeues the same failed export without changing assets or settings", async () => {

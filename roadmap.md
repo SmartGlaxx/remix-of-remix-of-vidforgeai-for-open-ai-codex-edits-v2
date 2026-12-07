@@ -1,3 +1,9 @@
+# Email/password for Google accounts
+
+- [x] Add an optional password to the signed-in Google account from Settings, using the existing account email and keeping Google connected. Existing profile storage remains unchanged and no migration is needed.
+- [x] Require the current password for subsequent password changes; validate matching passwords and keep email/password sign-in enabled.
+- [x] All 332 regressions passed (8 opt-in live tests skipped). Signed-in Preview shows the owner's Google-connected account, read-only Gmail address and enabled Add password action after fresh account lookup, with zero page errors. No password was submitted or changed; actual Google-to-email credential creation remains for the owner to perform.
+
 # Character Animation script length and shot planning
 
 - [x] Cap generated Character Animation narration at 2.2 spoken words per requested second (132 words for 60 seconds), with one writer repair and no media submission on failure. Both manual Write and automatic preparation use this server-side limit.

@@ -8,6 +8,7 @@ import { useTheme } from "next-themes";
 import { useProject } from "@/contexts/ProjectContext";
 import { activeTake, approveTake, rejectTake, sequenceSummary, takeCost } from "./studioClipUtils";
 import StudioClipPlayer from "./StudioClipPlayer";
+import AccountSecuritySettings from "./AccountSecuritySettings";
 
 export function ProjectsPage() {
   const { topic, selectedTitle, setTopic, setSelectedTitle, resetProject, studioClips, visualScenes } = useProject();
@@ -86,7 +87,8 @@ export function SettingsPage() {
   const { theme, setTheme } = useTheme();
   const { accent, setAccent } = useWorkspaceAppearance();
   const { poolRate, setPoolRate } = useProject();
-  return <div className="space-y-5"><div className="workspace-page-head"><div><h2>Settings</h2><p>Appearance and workspace preferences. Pick one theme colour for the app — it applies everywhere, in both modes.</p></div></div>
+  return <div className="space-y-5"><div className="workspace-page-head"><div><h2>Settings</h2><p>Manage your sign-in methods, appearance and workspace preferences.</p></div></div>
+    <AccountSecuritySettings />
     <section className="workspace-card space-y-5"><div><h3 className="font-bold">Theme colour — choose one for the app</h3><p className="text-sm text-muted-foreground mt-2">Five options. Generate and Export keep their action colour.</p></div><div className="workspace-swatches">{workspaceAccents.map((item) => <button key={item.id} className="workspace-swatch" aria-pressed={accent === item.id} onClick={() => setAccent(item.id)}><i style={{ background: item.color }} /><b>{item.name}</b><span>{item.description}</span></button>)}</div>
     <h3 className="font-bold">Appearance</h3><div className="flex gap-2">{["dark", "light", "system"].map((mode) => <Button key={mode} variant={theme === mode ? "default" : "outline"} onClick={() => setTheme(mode)}>{mode === "system" ? "Use device setting" : mode === "dark" ? "Dark" : "Light"}</Button>)}</div></section>
     <section className="workspace-card space-y-5"><h3 className="font-bold">Generation</h3><div className="grid gap-4 sm:grid-cols-3"><div className="rounded-xl border border-border p-4"><p className="text-xs text-muted-foreground">Primary engine</p><p className="mt-2 font-bold">LTX-2.5</p></div><div className="rounded-xl border border-border p-4"><p className="text-xs text-muted-foreground">Automatic failover</p><p className="mt-2 font-bold">LTX-2.3</p></div><label className="rounded-xl border border-border p-4"><span className="text-xs text-muted-foreground">Pool rate ($/hour)</span><Input aria-label="Pool rate" className="mt-2" type="number" min={0} step={0.01} value={poolRate} onChange={(e) => setPoolRate(Math.max(0, Number(e.target.value) || 0))} /></label></div><p className="text-xs text-muted-foreground">Preferences are saved automatically on this device.</p></section>

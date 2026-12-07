@@ -3,8 +3,15 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { MemoryRouter } from "react-router-dom";
 import Dashboard from "./Dashboard";
 
-vi.mock("@/contexts/AuthContext", () => ({ useAuth: () => ({ user: { email: "director@example.com" }, signOut: vi.fn() }) }));
-vi.mock("@/integrations/supabase/client", () => ({ supabase: { functions: { invoke: vi.fn() } } }));
+const authUser = vi.hoisted(() => ({ email: "director@example.com", app_metadata: { provider: "email", providers: ["email"] } }));
+vi.mock("@/contexts/AuthContext", () => ({ useAuth: () => ({ user: authUser, signOut: vi.fn() }) }));
+vi.mock("@/integrations/supabase/client", () => ({ supabase: {
+  functions: { invoke: vi.fn() },
+  auth: {
+    getUser: vi.fn().mockResolvedValue({ data: { user: authUser }, error: null }),
+    updateUser: vi.fn(),
+  },
+} }));
 beforeEach(() => {
   localStorage.clear();
   Element.prototype.scrollTo = vi.fn();
