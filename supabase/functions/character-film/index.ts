@@ -192,7 +192,7 @@ Deno.serve(async request => {
           : style === "mixed" ? mixedBudget(body.seconds) : camera ? frameChainBudget(body.seconds,true) : automaticBudget(body.seconds,"economy");
         budget.max_image_calls += Number(automaticReference);
         const warmupStartedAt = Date.now();
-        const {error}=await admin.from("character_films").update({state:"preparing",preparation:{style,animation_density:style==="mixed" ? body.animation_density ?? 20 : undefined,auto_reference:automaticReference,image_prompt:automaticReference ? body.image_prompt : undefined,asset_paths:body.asset_paths,camera_mode:camera,parallel_shots:camera ? true : undefined,narrated:true,warmup_started_at:style==="talking" || automaticReference ? undefined : warmupStartedAt,phase:body.script?"scene":"script",chapter:0,authorized:style==="animated" && !camera && !body.prepare_only,shot_style:"adaptive",image_policy:"economy",topic:body.topic,prompt:body.prompt,budget},estimated_usd:budget.max_video_clips*0.08}).eq("id",id).eq("owner_id",owner);
+        const {error}=await admin.from("character_films").update({state:"preparing",preparation:{style,scene_narration:style === "mixed" ? true : undefined,animation_density:style==="mixed" ? body.animation_density ?? 20 : undefined,auto_reference:automaticReference,image_prompt:automaticReference ? body.image_prompt : undefined,asset_paths:body.asset_paths,camera_mode:camera,parallel_shots:camera ? true : undefined,narrated:true,warmup_started_at:style==="talking" || automaticReference ? undefined : warmupStartedAt,phase:body.script?"scene":"script",chapter:0,authorized:style==="animated" && !camera && !body.prepare_only,shot_style:"adaptive",image_policy:"economy",topic:body.topic,prompt:body.prompt,budget},estimated_usd:budget.max_video_clips*0.08}).eq("id",id).eq("owner_id",owner);
         if(error)throw error;
         if (style!=="talking" && !automaticReference) startFilmWarmup(id,imagePath,warmupStartedAt);
         kick(id);
@@ -315,6 +315,9 @@ Deno.serve(async request => {
       if(!film.preparation || film.preparation.phase!=="ready")return json({error:"Prepare the scene-cut draft before video submission."},409);
       for (const [index, shot] of shots.entries()) {
         if (film.preparation.style === "talking") break;
+        if (film.preparation.scene_narration && !shot.direction?.scene_audio) {
+          return json({ error: "Prepare every scene's narration before starting video generation." }, 409);
+        }
         if (film.preparation.camera_mode) {
           const previous = shots[index - 1];
           const parallel = film.preparation.parallel_shots;
@@ -367,9 +370,15 @@ Deno.serve(async request => {
       if (!["ready", "failed", "save_failed"].includes(shot.state)) return json({ error: "This shot is still working." }, 409);
       const { error } = await admin.from("character_film_shots").update({
         state: "pending", request_id: crypto.randomUUID(), animation_id: null, video_path: null, frame_path: null, frame_job_id: null, error: null,
+        ...(film.preparation?.scene_narration && shot.direction ? { direction: { ...shot.direction, scene_render: undefined } } : {}),
       }).eq("id", shot.id).eq("film_id", film.id);
       if (error) throw error;
-      const start = await admin.from("character_films").update({ state: "running", error: null, updated_at: new Date().toISOString() }).eq("id", film.id).eq("owner_id", owner);
+      const start = await admin.from("character_films").update({ state: "running", error: null,
+        ...(film.preparation?.scene_narration ? { chapters: film.chapters.map(chapter =>
+          chapter.key === "final" || chapter.key === `chapter-${shot.chapter}` ? {
+            key: chapter.key, indices: chapter.indices, state: "pending", version: crypto.randomUUID(),
+          } : chapter), final_video_path: null } : {}),
+        updated_at: new Date().toISOString() }).eq("id", film.id).eq("owner_id", owner);
       if (start.error) throw start.error;
       kick(film.id);
       return json(await present(film.id));

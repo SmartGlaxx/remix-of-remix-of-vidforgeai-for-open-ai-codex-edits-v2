@@ -1,4 +1,5 @@
 import type { FilmImage, StillMotion } from "./characterCreative.ts";
+import { completeFilmScenes } from "./filmSceneAssembly.ts";
 import { FILM_VIDEO_CONCURRENCY, readyShots, orderedInputs, pendingExtraction, type Assembly, type FilmDirection } from "./filmWorkflow.ts";
 import { assertPreparedShot, hasPreparedFrames, requiresExtraction, type EventDirection, type FrameCheck, type Preparation, type SceneRecord } from "./automaticDirection.ts";
 export type Shot = FilmDirection & {id:string;request_id:string;state:string;animation_id?:string;video_path?:string;frame_path?:string;board_start_path?:string;board_end_path?:string|null;frame_job_id?:string;error?:string;direction?:EventDirection;frame_check?:FrameCheck|null;correction_attempts?:number};
@@ -25,6 +26,7 @@ export async function advanceFilm(s:FilmServices) {
   // The primary LTX pool can run five workers. Existing films retain their original limits.
   const parallel = film.preparation?.parallel_shots === true;
   const talking = film.preparation?.style === "talking";
+  const sceneNarration = film.preparation?.scene_narration === true;
   const limit = talking ? 0 : FILM_VIDEO_CONCURRENCY;
   // Inspect existing attempts first, but never create a new request ID during recovery.
   for(const shot of shots.filter(x=>["submitting","checking","queued","generating","saving"].includes(x.state)).slice(0,limit)) {
@@ -92,11 +94,16 @@ export async function advanceFilm(s:FilmServices) {
     if(["failed","save_failed"].includes(job.state)){await s.film({state:job.error?.toLowerCase().includes("billing")?"billing_paused":"attention",error:`Shot ${shot.index+1}: ${job.error??"Generation needs attention"}`});return;}
   }
   ({film,shots}=await s.load());
+  if (sceneNarration) {
+    if (!(await completeFilmScenes(s, shots))) return;
+    ({film,shots}=await s.load());
+  }
   if(!["running","assembling"].includes(film.state)||(!talking && !shots.every(x=>x.direction?.still_motion ? x.board_start_path : x.state==="ready"&&x.video_path)))return;
   await s.film({state:"assembling"});
   const saved=new Map<number,string>();
   if (!talking) for (const shot of shots) {
-    if (shot.direction?.still_motion && shot.board_start_path && s.image) saved.set(shot.index,await s.image(shot.board_start_path));
+    if (sceneNarration && shot.direction?.scene_render?.video_path) saved.set(shot.index, await s.video(shot.direction.scene_render.video_path));
+    else if (shot.direction?.still_motion && shot.board_start_path && s.image) saved.set(shot.index,await s.image(shot.board_start_path));
     else if (shot.video_path) saved.set(shot.index,await s.video(shot.video_path));
   }
   const chapters=film.chapters.map(a=>({...a}));
@@ -110,14 +117,14 @@ export async function advanceFilm(s:FilmServices) {
   if(assembly.state==="failed"||assembly.state==="checking"&&!assembly.job_id){await s.film({state:"attention",error:assembly.error??"Assembly submission needs reconciliation; no automatic resubmission."});return;}
   const isFinal=assembly.key==="final";
   const sources=isFinal?new Map(await Promise.all(chapters.filter(a=>a.key!=="final").map(async(a,i)=>[i,await s.video(a.video_path??"")] as const))):saved;
-  const narration=!isFinal&&(film.audio_mode==="uploaded" || film.preparation?.narrated)?film.narration.find(n=>`chapter-${n.chapter}`===assembly.key):undefined;
-  if (!isFinal && film.preparation?.narrated && !narration) {
+  const narration=!sceneNarration&&!isFinal&&(film.audio_mode==="uploaded" || film.preparation?.narrated)?film.narration.find(n=>`chapter-${n.chapter}`===assembly.key):undefined;
+  if (!sceneNarration && !isFinal && film.preparation?.narrated && !narration) {
     await s.film({state:"attention",error:"The saved chapter narration is missing. Restore it before assembly."});
     return;
   }
   try {
     if(assembly.output_url) {
-      assembly.video_path=await s.save(assembly.output_url,assembly.key);assembly.state="ready";
+      assembly.video_path=await s.save(assembly.output_url,assembly.version ? `${assembly.key}-${assembly.version}` : assembly.key);assembly.state="ready";
     } else {
       // Write intent before any paid POST. A crash without a job ID remains uncertain.
       if(assembly.state==="pending"){assembly.state="checking";await s.film({chapters});}

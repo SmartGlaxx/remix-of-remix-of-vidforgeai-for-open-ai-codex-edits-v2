@@ -2,7 +2,7 @@ import { planCharacterFilm, stitchInputs } from "./characterFilmPlan.ts";
 import { hasPreparedFrames, requiresExtraction, sharesBoundary } from "./automaticDirection.ts";
 import type { Shot } from "./filmEngine.ts";
 export type FilmDirection = {index:number; chapter:number; duration:number; line:string; purpose:string; visual:string; action:string; transition:"cut"|"continue"; image_path:string};
-export type Assembly = {key:string; indices:number[]; state:string; job_id?:string; video_path?:string; error?:string; output_url?:string};
+export type Assembly = {version?:string;key:string; indices:number[]; state:string; job_id?:string; video_path?:string; error?:string; output_url?:string};
 export function narrationSeconds(script:string) { return script.trim().split(/\s+/).filter(Boolean).length / 2.5; }
 export function narrationMismatch(script:string, seconds:number) { return Math.abs(narrationSeconds(script)-seconds)>seconds*0.25; }
 export function draftDirections(script:string, seconds:number, image_path="", chained=false):FilmDirection[] {

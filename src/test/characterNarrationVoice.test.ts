@@ -68,3 +68,21 @@ it("submits Talking Person with the saved portrait and audio and polls the same 
   expect(await services.stitch({...chapter,job_id:"talk-job"},[],audio)).toMatchObject({state:"saving"});
   expect(fetchMock.mock.calls[1][0]).toBe("https://api.runpod.ai/v2/talk-endpoint/status/talk-job");
 });
+it("adds narrator audio to each scene and preserves that finished audio at chapter assembly", async () => {
+  const source=readFileSync("supabase/functions/_shared/filmRuntime.ts","utf8").replace(/^import .*;\n/gm,"").replace(/export /g,"");
+  const code=ts.transpile(source,{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.None});
+  const query={select(){return this;},eq(){return this;},
+    single:async()=>({data:{owner_id:"owner",preparation:{style:"mixed",narrated:true,scene_narration:true}}}),
+    order:async()=>({data:[{index:0,line:"One consistent narrator.",direction:{narration_frames:120,scene_audio:{path:"owner/voice.wav",seconds:5}}}]})};
+  const fetchMock=vi.fn(async()=>Response.json({id:"existing-render"}));
+  const services=new Function("Deno","createClient","STITCH_ENDPOINT","stitchEnvelope","narrationCue","fetch","AbortSignal",code+"\nreturn filmServices;")(
+    {env:{get:()=>"https://backend.test"}},()=>({from:()=>query}),STITCH_ENDPOINT,stitchEnvelope,narrationCue,fetchMock,{timeout:()=>undefined},
+  )("film","owner");
+  await services.stitch({key:"scene-original",indices:[0],state:"pending"},[{url:"https://saved.test/raw-ltx.mp4",shot_index:0}],"https://saved.test/narrator-segment.wav");
+  await services.stitch({key:"chapter-0",indices:[0],state:"pending"},[{url:"https://saved.test/voiced-scene.mp4",shot_index:0}]);
+  const requests=fetchMock.mock.calls.map(call=>JSON.parse((call as unknown as [string,RequestInit])[1].body as string).input.params);
+  expect(requests[0]).toMatchObject({narrated_cuts:true,preserve_clip_audio:false,voiceover_url:"https://saved.test/narrator-segment.wav"});
+  expect(requests[1].preserve_clip_audio).toBe(true);
+  expect(requests[1]).not.toHaveProperty("voiceover_url");
+  expect(requests[1]).not.toHaveProperty("narrated_cuts");
+});

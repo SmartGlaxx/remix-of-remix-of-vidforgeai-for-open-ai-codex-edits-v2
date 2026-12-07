@@ -1,5 +1,5 @@
 import { generateAndStore } from "./openai-image.ts";
-import { recordedSeconds } from "./narratedCuts.ts";
+import { recordedSeconds, sliceNarrationWav } from "./narratedCuts.ts";
 import { assembleScript } from "./spokenScript.ts";
 import { movementRegion } from "./frameMask.ts";
 import { Output, streamText } from "npm:ai@6";
@@ -104,6 +104,20 @@ export function preparationServices(id: string, owner: string, signal?: AbortSig
         output: Output.object({ schema: sceneObservationSchema }), providerOptions: { openai: { forceReasoning: true, reasoningEffort: "low", reasoningSummary: "auto", store: false, include: ["reasoning.encrypted_content"] } } });
       const observed = await result.output;
       return normalizeObservedScene(observed);
+    },
+    async narrationSegment(source, target, start, end) {
+      const prefix = `${owner}/narration-${id}-`;
+      if (!source.startsWith(prefix) || !target.startsWith(prefix) || source.includes("..") || target.includes(".."))
+        throw new Error("Invalid scene narration path.");
+      const bucket = admin.storage.from("film-media");
+      const existing = await bucket.download(target);
+      if (existing.data) return recordedSeconds(await existing.data.arrayBuffer());
+      const recording = await bucket.download(source);
+      if (recording.error || !recording.data) throw new Error("The saved narrator recording is unavailable.");
+      const segment = sliceNarrationWav(await recording.data.arrayBuffer(), start, end);
+      const { error } = await bucket.upload(target, segment, { contentType: "audio/wav" });
+      if (error) throw error;
+      return recordedSeconds(segment.buffer);
     },
     async generateReference(path, prompt) {
       const result = await generateAndStore(prompt,"16:9","character-inputs",owner,"medium",undefined,path);

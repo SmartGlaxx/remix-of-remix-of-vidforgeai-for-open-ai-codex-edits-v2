@@ -1,6 +1,6 @@
 import { filmImagePrompt, mixedChapter, mixedScenePrompt } from "./characterCreative.ts";
 import { chainedFramePrompt, frameChainChapter, type CameraMode } from "./characterFrameChain.ts";
-import { spokenBeats } from "./narratedCuts.ts";
+import { NARRATION_FPS, spokenBeats } from "./narratedCuts.ts";
 import { checkedScript } from "./spokenScript.ts";
 import { openingTag, tightRegion, validRegion, type EditRegion } from "./frameMask.ts";
 import type { Film, Shot } from "./filmEngine.ts";
@@ -12,6 +12,7 @@ export interface PreparationServices {
   shot(id: string, values: Partial<Shot>): Promise<void>;
   script(topic: string, seconds: number): Promise<string>;
   narrate?(text: string, path: string, recoverOnly: boolean): Promise<number>;
+  narrationSegment?(source: string, target: string, start: number, end: number): Promise<number>;
   generateReference?(path: string, prompt: string): Promise<void>;
   illustrate?(source: string, target: string, prompt: string, quality: "low" | "medium"): Promise<void>;
   observe(path: string, script: string): Promise<SceneRecord>;
@@ -136,6 +137,17 @@ export async function prepareFilm(s: PreparationServices) {
       for (const shot of shots) {
         const scene = film.scenes?.find(scene => scene.id === shot.direction?.scene_id);
         if (!shot.direction || !scene) throw new Error("Scene direction is incomplete.");
+        if (p.scene_narration && !shot.direction.scene_audio) {
+          const track = film.narration.find(track => track.chapter === shot.chapter);
+          const chapterShots = shots.filter(item => item.chapter === shot.chapter);
+          if (!track || !s.narrationSegment || !shot.direction.narration_frames) throw new Error("The saved scene narration is missing.");
+          const start = chapterShots.filter(item => item.index < shot.index).reduce((sum, item) => sum + (item.direction?.narration_frames ?? 0), 0) / NARRATION_FPS;
+          const end = chapterShots.at(-1)?.id === shot.id ? track.seconds : start + shot.direction.narration_frames / NARRATION_FPS;
+          const path = `${film.owner_id}/narration-${film.id}-scene-${shot.id}.wav`;
+          const seconds = await s.narrationSegment(track.path, path, start, end);
+          await s.shot(shot.id, { direction: { ...shot.direction, scene_audio: { path, seconds } } });
+          return;
+        }
         if (!shot.board_start_path) {
           const target = `${film.owner_id}/boards/${shot.id}-mixed-start.png`;
           if (!(await s.exists(target))) {

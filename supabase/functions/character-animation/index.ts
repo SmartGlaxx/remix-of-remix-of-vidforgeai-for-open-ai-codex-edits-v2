@@ -6,7 +6,7 @@ import { runpod, warmCharacterEngine } from "../_shared/characterLtx.ts";
 import { BACKUP_ENDPOINT, PRESET, ltxInput, LTX_ENDPOINT, isRunpodJob, runpodState, ownsImage, shouldSubmit, canSave, imageError } from "./contract.ts";
 
 const schema = z.discriminatedUnion("action", [
-  z.object({action:z.literal("submit"),request_id:z.string().uuid(),require_end_frame:z.boolean().optional(),duration:z.number().int().min(1).max(PRESET.duration).default(PRESET.duration),image_path:z.string().max(250),end_image_path:z.string().max(250).nullish().transform(path=>path??undefined),prompt:z.string().max(4000).refine(s=>s.trim().length>0),model:z.enum(["pruna","ltx"]).default("ltx"),owner_id:z.string().uuid().optional()}),
+  z.object({action:z.literal("submit"),audio_enabled:z.boolean().default(true),request_id:z.string().uuid(),require_end_frame:z.boolean().optional(),duration:z.number().int().min(1).max(PRESET.duration).default(PRESET.duration),image_path:z.string().max(250),end_image_path:z.string().max(250).nullish().transform(path=>path??undefined),prompt:z.string().max(4000).refine(s=>s.trim().length>0),model:z.enum(["pruna","ltx"]).default("ltx"),owner_id:z.string().uuid().optional()}),
   z.object({action:z.literal("list"),owner_id:z.string().uuid().optional()}),
   z.object({action:z.literal("status"),id:z.string().uuid(),owner_id:z.string().uuid().optional()}),
 ]);
@@ -74,7 +74,7 @@ async function backup(job:any,reason:string): Promise<Awaited<ReturnType<typeof 
   if(!claimed)return (await admin.from(table).select().eq("id",job.id).single()).data;
   let result;
   try {
-    result=await submitTo(BACKUP_ENDPOINT,ltxInput(settings.duration,job.signed_input_url,job.prompt,settings.end_url,"ltx-2.3"));
+    result=await submitTo(BACKUP_ENDPOINT,ltxInput(settings.duration,job.signed_input_url,job.prompt,settings.end_url,"ltx-2.3",settings.audio_enabled ?? true));
   } catch(e) {
     return patch(job.id,{state:"failed",error:"Primary LTX failed: "+reason+". Backup LTX submission failed: "+String(e)});
   }
@@ -144,7 +144,7 @@ Deno.serve(async req => {
       endUrl=(await bucket.createSignedUrl(body.end_image_path,86400)).data?.signedUrl;
       if(!endUrl)return json({error:"Could not prepare the ending frame"},503);
     }
-    const settings = {...PRESET,duration:body.duration,model:"ltx",endpoint:LTX_ENDPOINT,end_url:endUrl,end_image_path:body.end_image_path,...(body.require_end_frame ? {require_end_frame:true} : {})};
+    const settings = {...PRESET,audio_enabled:body.audio_enabled,duration:body.duration,model:"ltx",endpoint:LTX_ENDPOINT,end_url:endUrl,end_image_path:body.end_image_path,...(body.require_end_frame ? {require_end_frame:true} : {})};
     const {data:job,error} = await admin.from(table).insert({owner_id:owner,request_id:body.request_id,image_path:body.image_path,prompt:body.prompt,settings,signed_input_url:signed.data.signedUrl}).select().single();
     if (error) {
       if (error.code === "23505") {
@@ -156,7 +156,7 @@ Deno.serve(async req => {
     if (bearer!==serviceKey) EdgeRuntime.waitUntil(warmCharacterEngine(signed.data.signedUrl).catch(console.warn));
     let result;
     try {
-      result=await submitTo(LTX_ENDPOINT,ltxInput(body.duration,signed.data.signedUrl,body.prompt,endUrl));
+      result=await submitTo(LTX_ENDPOINT,ltxInput(body.duration,signed.data.signedUrl,body.prompt,endUrl,"ltx-2.5",body.audio_enabled));
     } catch(e) {
       return json({job:await view(await backup(job,String(e).slice(0,180)))});
     }

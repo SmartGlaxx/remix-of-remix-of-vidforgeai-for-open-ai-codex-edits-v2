@@ -23,8 +23,8 @@ export type VideoModel = keyof typeof VIDEO_MODELS;
 export const LTX_ENDPOINT = "brzqdegz3rq3gg";
 /** LTX-2.5 on the owner's RunPod endpoint needs both frames; the illustration anchors start and end. */
 export const BACKUP_ENDPOINT = "7kiw6ag212y7mh";
-export function ltxInput(duration: number, image: string, prompt: string, endImage?:string, model="ltx-2.5") {
-  return { prompt, duration_seconds: duration, resolution: "720p", aspect_ratio: "16:9", first_frame_url: image, last_frame_url: endImage ?? image, model_id: model, audio_enabled: true };
+export function ltxInput(duration: number, image: string, prompt: string, endImage?:string, model="ltx-2.5", audioEnabled=true) {
+  return { prompt, duration_seconds: duration, resolution: "720p", aspect_ratio: "16:9", first_frame_url: image, last_frame_url: endImage ?? image, model_id: model, audio_enabled: audioEnabled };
 }
 export const isRunpodJob = (predictionId: string | null) => Boolean(predictionId?.startsWith("runpod:"));
 export function runpodState(status: string) {
