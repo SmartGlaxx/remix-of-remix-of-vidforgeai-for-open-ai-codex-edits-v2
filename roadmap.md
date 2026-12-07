@@ -1,3 +1,9 @@
+# Character Animation script length and shot planning
+
+- [x] Cap generated Character Animation narration at 2.2 spoken words per requested second (132 words for 60 seconds), with one writer repair and no media submission on failure. Both manual Write and automatic preparation use this server-side limit.
+- [x] Give chained chapters an explicit feasible shot target/range (17–20 for 82 seconds), reject impossible allowances before a provider call, repair one-shot collapse, and preserve every narration word below 600 characters per shot.
+- [x] All 327 full-suite regressions passed (8 opt-in live tests skipped), followed by four passing final planner checks. Deployed generate-script (`b1f45902151963da3e13fc7e3c32cf01d16b9892f03148e082c61bcc0e7aed81`) and character-film-worker (`6f18a28678f19f4410bcd03ae25ca579f3ad4b73fb89da7051833e333409e4d6`). Live invalid-runtime probe returns 400 without AI use; signed-in farm draft survives reload with zero page errors and no planner/warmup/video requests. Existing failed draft remains paused; no paid retry or live writer/planner success was initiated.
+
 # PR #77 gateway-first Preview rollout and private exports
 
 - [x] PR #77 synced at merge `4e08528cab35b3d73207e3e70076687f684d5831` (implementation `75259f85f31a4303d0c153b170b01c6b79172c78`). No migration or public publishing.

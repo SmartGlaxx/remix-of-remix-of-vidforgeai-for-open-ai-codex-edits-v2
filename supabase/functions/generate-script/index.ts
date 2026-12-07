@@ -11,6 +11,26 @@ const characterScriptFormat = "Return JSON {sections:[{section: string, text: st
 const SYSTEM = `You are an elite YouTube long-form scriptwriter. Given a title, tone, duration, hook style, and language, write a high-retention script structured into clearly timed sections.
 Return STRICT JSON only.`;
 
+const spokenWords = (text: string) => text.match(/[\p{L}\p{N}]+(?:['’-][\p{L}\p{N}]+)*/gu)?.length ?? 0;
+function characterRuntimeSeconds(value: unknown) {
+  if (typeof value !== "string") return undefined;
+  const seconds = Number(value.match(/^\s*(\d+)\s*seconds?\b/i)?.[1]);
+  return Number.isInteger(seconds) && seconds >= 30 && seconds <= 1800 ? seconds : undefined;
+}
+const characterScriptPlan = (maxWords: number) => z.object({
+  sections: z.array(z.object({
+    section: z.string().trim().min(1).max(120),
+    text: z.string().trim().min(1).max(10000),
+  })).min(1).max(12),
+}).passthrough().superRefine((plan, ctx) => {
+  const count = plan.sections.reduce((total, section) => total + spokenWords(section.text), 0);
+  if (count > maxWords) ctx.addIssue({ code: "custom", path: ["sections"], message: `Use at most ${maxWords} spoken words for the requested runtime; received ${count}.` });
+});
+function chainedShotGoal(seconds: number, allowance: number) {
+  const minimum = Math.max(2, Math.ceil(seconds / 5));
+  return { minimum, target: Math.max(minimum, Math.min(allowance, Math.round(seconds / 4))) };
+}
+
 const directionPlan=z.object({shots:z.array(z.object({
   purpose:z.string().min(1).max(300), visual:z.string().min(1).max(1200),
   action:z.string().min(1).max(600), transition:z.enum(["cut","continue"])
@@ -80,6 +100,11 @@ Deno.serve(async (req) => {
     if (chainMode && (!automatic || sceneRecords.length !== 1)) return json({error:"Frame chaining needs one observed reference scene."},400);
     if (automatic && maxShots !== undefined && (!z.number().int().min(1).max(chainMode ? 48 : 24).safeParse(maxShots).success || maxShots < 1)) return json({ error: "Invalid shot allowance" }, 400);
     const shotAllowance = maxShots ?? Math.ceil(chapterSeconds / 5);
+    const shotGoal = chainMode ? chainedShotGoal(chapterSeconds, shotAllowance) : undefined;
+    if (shotGoal && shotGoal.minimum > shotAllowance) return json({ error: `This narration needs at least ${shotGoal.minimum} short shots, but the draft allows ${shotAllowance}. Shorten the script before planning again. No video was submitted.` }, 400);
+    const characterSeconds = characterScript === true ? characterRuntimeSeconds(duration) : undefined;
+    if (characterScript === true && characterSeconds === undefined) return json({ error: "Choose a Character Animation runtime from 30 to 1,800 whole seconds." }, 400);
+    const characterWordLimit = characterSeconds ? Math.floor(characterSeconds * 2.2) : 0;
     const count = Number.isInteger(sceneCount) && sceneCount >= 1 && sceneCount <= 6 ? sceneCount : 6;
     const shortFilm = explainerBrief !== undefined;
     if (shortFilm && (typeof explainerBrief !== "string" || !explainerBrief.trim())) {
@@ -101,7 +126,7 @@ Deno.serve(async (req) => {
       : 0;
 
     const chainedPrompt = chainMode ? `Direct a Character Animation explainer in the supplied location. Return JSON with scenes:[] and shots:[{line,purpose,visual,action,transition,duration,direction:{scene_id,camera,start_pose,end_pose,movements:[string],motion_prompt,start_state,end_state,continuity,chain:{camera_mode,camera_end,start,end,changes}}}].
-Use integer durations from 2 to 5 seconds, at most ${shotAllowance} shots, around ${chapterSeconds} seconds total. Use enough shots to fill the narration naturally and keep each event short. Preserve every spoken word in order. End a shot near a spoken phrase boundary when possible. One physical action per shot. A prop handoff and walking to a seat span separate shots. The shot's purpose and two images must explain this part of the narration even on mute; the motion prompt describes how the body and camera get between them. No on-screen text, fades, location changes or simultaneous before/after poses.
+Use integer durations from 2 to 5 seconds. Plan exactly ${shotGoal?.target} shots (accepted range ${shotGoal?.minimum}-${shotAllowance}), around ${chapterSeconds} seconds total; never collapse the chapter into fewer shots. Keep each shot line below 600 characters and allocate the narration across all shots. Use enough shots to fill the narration naturally and keep each event short. Preserve every spoken word in order. End a shot near a spoken phrase boundary when possible. One physical action per shot. A prop handoff and walking to a seat span separate shots. The shot's purpose and two images must explain this part of the narration even on mute; the motion prompt describes how the body and camera get between them. No on-screen text, fades, location changes or simultaneous before/after poses.
 For each chain.start and chain.end, key a record by EVERY exact cast and prop ID in the reference, values {position:string,holder:string,visibility:"visible"|"occluded"|"offscreen"}. holder is empty for unheld objects and people; use character ID + hand for held objects. Use concise canonical wording unchanged from the preceding chain.end. Offscreen and occluded entities keep their established world positions and ownership unless a shown action changes them. changes is a record keyed by entity ID describing the physical cause of each change in position, holder or visibility. Use the same light, layout, materials, wardrobe and camera geography throughout.
 For the first opening use the reference as it exists. ${parallelShots === true
   ? `Choose each boundary by what the audience needs to see. Use transition:"cut", continuity:"independent" for a purposeful new view or detail of the same action or location, keeping world positions and ownership. Use transition:"continue", continuity:"shared" when both clips can be guided by the same planned ending image; exactly copy the preceding ending camera, pose and state. Use transition:"continue", continuity:"extracted" only for an uninterrupted motion that needs the actual previous rendered frame. Never request two extracted boundaries in a row. Prefer cuts and shared frames when either is sufficient. The first shot of the film is cut/independent; a later chapter can continue from the supplied ending.`
@@ -116,7 +141,7 @@ ${format === "data" ? `For each independent data beat, direct a unique concrete 
 Also emit music_brief once for the video: instrumental only, no vocals, quiet beneath narration. Base mood on the story. Sound identities: illustrated warm soft piano/strings; whiteboard barely audible sparse room tone; comic playful light percussion; silhouette slow sparse pads; papercut plucked strings; motiongraphics minimal synth; data subtle steady pulse; kinetic restrained rhythmic pulse; maps reflective strings; scientific minimal ambient; parallax atmospheric pads.
 Return exactly ${count} scenes with line, prompt (precise opening composition, no lettering), label, endPrompt (last pose or second panel), transitionText (visible change), and direction. For kinetic include typography:{text} quoting an exact consecutive phrase from line. For maps include map:{kind:"route"|"timeline",points:[{label,x,y}]} with 2–8 grounded points (x,y normalized 0–1) on EVERY scene; direction.treatment "timeline_reveal" requires kind "timeline", while "route_trace" and "location_reveal" require kind "route". For scientific include technical:{title,parts:[{id,label,x,y,shape}],links:[{from,to}]} with valid ids and shape circle|box|blade|gear|pipe|vessel. For parallax include depth:{planes:[{kind,color,height,offset},{kind,color,height,offset}]}, midground first and foreground second. Include diagram only when useful. Fit the brief and production context. ${directingBrief(workerFormat)} ${pacingBrief(workerFormat,pacing)}
 Existing production context (data): ${JSON.stringify(context ?? {})}
-${format==="data"?'Build each scene around one comparison, trend or worked example. Use only figures supplied by the brief or explicitly identify a hypothetical worked example in the narration. Include chart {type: bar|line|metric_counter|comparison, title, unit, cue_phrase: exact phrase in line, series:[{label,value:number}], highlight_metric?:string}. Convert spoken numbers to numeric values: one hundred and ten dollars becomes value 110 with unit $. Use one unit per chart.':""}` : characterScript===true ? `${characterScriptFormat} Write this creative request for animated performance: ${String(title).slice(0,5000)}. Runtime ${duration}. Honor the requested language, genre and audience. Write connected spoken sentences for an off-screen narrator, paced for the requested runtime. For key amounts use digits with currency or percent signs so the editor can typeset the exact figure later. Return JSON {sections:[{section,text}]}; text contains playable lines. ${performanceBrief}` : `Title: """${String(title).slice(0, 300)}"""
+${format==="data"?'Build each scene around one comparison, trend or worked example. Use only figures supplied by the brief or explicitly identify a hypothetical worked example in the narration. Include chart {type: bar|line|metric_counter|comparison, title, unit, cue_phrase: exact phrase in line, series:[{label,value:number}], highlight_metric?:string}. Convert spoken numbers to numeric values: one hundred and ten dollars becomes value 110 with unit $. Use one unit per chart.':""}` : characterScript===true ? `${characterScriptFormat} Write this creative request for animated performance: ${String(title).slice(0,5000)}. Runtime ${duration}. Write approximately ${Math.round(characterWordLimit / 1.1)} spoken words, with a hard maximum of ${characterWordLimit} spoken words; count every word before returning. Honor the requested language, genre and audience. Write connected spoken sentences for an off-screen narrator, paced for the requested runtime. For key amounts use digits with currency or percent signs so the editor can typeset the exact figure later. Return JSON {sections:[{section,text}]}; text contains playable lines. ${performanceBrief}` : `Title: """${String(title).slice(0, 300)}"""
 Tone: ${tone || "Engaging & Dramatic"}
 Duration: ${duration || "8-10 min"}
 Hook style: ${hook || "Shocking Fact"}
@@ -235,7 +260,7 @@ Each section text should be a punchy paragraph. Respect the requested total spok
       };
       const validate = (value: unknown) => directedChapterSchema.superRefine((plan, ctx) => {
         if (chainMode) {
-          if (plan.shots.length < 2) ctx.addIssue({code:"custom",path:["shots"],message:"Use at least two short clips per chapter."});
+          if (plan.shots.length < (shotGoal?.minimum ?? 2)) ctx.addIssue({code:"custom",path:["shots"],message:`Use at least ${shotGoal?.minimum ?? 2} short clips per chapter; do not collapse the narration into one shot.`});
           const runtime = plan.shots.reduce((sum, shot) => sum + shot.duration, 0);
           const tolerance = Math.max(3, chapterSeconds * 0.25);
           if (Math.abs(runtime - chapterSeconds) > tolerance) ctx.addIssue({code:"custom", path:["shots"], message:`Add or rebalance short shots to cover about ${chapterSeconds} seconds of narration.`});
@@ -249,7 +274,7 @@ Each section text should be a punchy paragraph. Respect the requested total spok
       let plan = validate(parsed);
       if (!plan.success) {
         messages.push({role:"assistant",content:JSON.stringify(parsed)}, {role:"user",content:
-          `Repair this entire JSON chapter once. Every direction MUST include nonempty start_pose and end_pose strings describing the character's body, hands, seating and props. The first start_pose must match the observed reference; do not replace it with start_state or omit it. Keep camera and scene state separate. Every shot requires 1–5 concrete physical movements; an idle shot still needs a described breath, blink or gesture. Every duration must be an integer from 2 to ${chainMode ? 5 : 10} seconds. Split longer events into additional shots, keeping at most ${shotAllowance} shots and natural pacing around the ${chapterSeconds}-second target. The total may differ from that target. Preserve every narration word in order, scene IDs, cast and setting. Return the complete JSON, not a patch. Errors: ` + JSON.stringify(plan.error.issues)});
+          `Repair this entire JSON chapter once. Every direction MUST include nonempty start_pose and end_pose strings describing the character's body, hands, seating and props. The first start_pose must match the observed reference; do not replace it with start_state or omit it. Keep camera and scene state separate. Every shot requires 1–5 concrete physical movements; an idle shot still needs a described breath, blink or gesture. Every duration must be an integer from 2 to ${chainMode ? 5 : 10} seconds. ${chainMode ? `Return exactly ${shotGoal?.target} shots, never fewer than ${shotGoal?.minimum}, and keep every shot line below 600 characters.` : "Split longer events into additional shots."} Keep at most ${shotAllowance} shots and natural pacing around the ${chapterSeconds}-second target. The total may differ from that target. Preserve every narration word in order, scene IDs, cast and setting. Return the complete JSON, not a patch. Errors: ` + JSON.stringify(plan.error.issues)});
         response = await completion();
         if (response instanceof Response) return response;
         plan = validate(response.parsed);
@@ -320,6 +345,19 @@ Each section text should be a punchy paragraph. Respect the requested total spok
       }
 
       if(format==="data" && !finishDataScenes(explainerBrief,result.data.scenes))return json({error:"Data plan contains an incomplete comparison or a missing spoken cue."},502);
+      return json(result.data);
+    }
+    if (characterScript === true) {
+      const schema = characterScriptPlan(characterWordLimit);
+      let result = schema.safeParse(parsed);
+      if (!result.success) {
+        messages.push({ role: "assistant", content: JSON.stringify(parsed).slice(0, 32000) }, { role: "user", content:
+          `Rewrite the complete script to fit the ${characterSeconds}-second runtime with at most ${characterWordLimit} spoken words. Keep only spoken narration in each section's text string, preserve the story and requested language, and return the entire JSON. Errors: ` + JSON.stringify(result.error.issues.slice(0, 6)) });
+        response = await completion();
+        if (response instanceof Response) return response;
+        result = schema.safeParse(response.parsed);
+      }
+      if (!result.success) return json({ error: `The writer could not fit the script within ${characterWordLimit} spoken words. Shorten the brief or retry before planning scenes. No video was submitted.` }, 502);
       return json(result.data);
     }
     return json(parsed);
