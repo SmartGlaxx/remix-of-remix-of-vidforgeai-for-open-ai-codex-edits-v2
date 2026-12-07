@@ -1,3 +1,9 @@
+# Fixed-camera Character Animation planner repair
+
+- [x] Constrain fixed-camera plans to the selected mode and chained shots to integer 2–5 second durations in the strict provider schema; the prompt now repeats the fixed selection instead of offering both modes.
+- [x] Replace the combined frame-chain rejection with specific scene, camera-mode, duration, and missing-chain errors so the single repair receives actionable feedback. Mocked actual-handler tests cover fixed static/moving schemas, exact camera mismatch feedback, scene IDs, durations, and missing chains without provider spending.
+- [x] All 348 regressions passed (8 opt-in live tests skipped). Deployed generate-script (source SHA-256 `c6a8b98aaa014dc25c9364c115adfbadfa42a4efaf9bccd76ad3116e4a21d628`), character-film (`a89af1e19fdbd4abb2b7efdb9154b20de5a7b361c728ac56c660f84d467c7e82`) and character-film-worker (`2db12822c319aaf04e8265c8f129137a657f38f6007df7bac0939efc42868cda`). Live invalid-runtime probe returns the expected 400 without AI use; signed-in Preview loads saved farm/seed drafts with status/list only and no planning/generation requests. Existing saved errors remain unchanged; no paid planning retry or media generation was started.
+
 # PR #80 shared planner deployment
 
 - [x] Deployed generate-script from merged PR #80 (`699bdca`, implementation `2fca127`); submitted source SHA-256 `269ccfbcf8a164effb30f24e0bf9ffc40ba2fe3a5103da033305b4567b27a08e`.

@@ -124,8 +124,47 @@ it("repairs an 82-second one-shot collapse into the explicit 17–20 shot range"
   expect(provider).toHaveBeenCalledTimes(2);
   const firstRequest = JSON.parse(provider.mock.calls[0][1].body);
   expect(firstRequest.messages[1].content).toContain("Plan exactly 20 shots (accepted range 17-20)");
+  const firstSchema = firstRequest.response_format.json_schema.schema;
+  expect(firstSchema.properties.shots.items.properties.duration.enum).toEqual([2, 3, 4, 5]);
+  expect(firstSchema.properties.shots.items.properties.direction.properties.chain.properties.camera_mode.enum).toEqual(["static"]);
   const repairRequest = JSON.parse(provider.mock.calls[1][1].body);
   expect(repairRequest.messages.at(-1).content).toContain("Return exactly 20 shots, never fewer than 17");
+});
+
+it("locks a fixed moving camera and 2–5 second durations in the strict schema", async () => {
+  const lines = Array.from({ length: 8 }, (_, index) => `The farmer explains step ${index + 1}.`);
+  const shots = lines.map((line, index) => {
+    const shot = chainedShot(line, index, index < 6 ? 4 : 3);
+    return { ...shot, direction: { ...shot.direction, chain: {
+      ...shot.direction.chain, camera_mode: "moving", camera_end: `Closer barn view ${index + 1}`,
+    } } };
+  });
+  const provider = providerOutputs([{ shots }]);
+  const response = await installPlanner(provider)(requestBody({
+    automatic: true, cameraMode: "moving", parallelShots: true, shotLines: lines,
+    chapterSeconds: 30, sceneRecords: [scene], maxShots: 10,
+  }));
+  expect(response.status).toBe(200);
+  expect(provider).toHaveBeenCalledTimes(1);
+  const request = JSON.parse(provider.mock.calls[0][1].body);
+  const shotSchema = request.response_format.json_schema.schema.properties.shots.items.properties;
+  expect(shotSchema.duration.enum).toEqual([2, 3, 4, 5]);
+  expect(shotSchema.direction.properties.chain.properties.camera_mode.enum).toEqual(["moving"]);
+  expect(request.messages[1].content).toContain('return exactly "moving"; this selected mode is fixed for every shot');
+});
+
+it("tells the repair exactly which fixed camera mode was violated", async () => {
+  const lines = ["The farmer walks forward.", "The farmer points to the barn."];
+  const shots = lines.map((line, index) => chainedShot(line, index, 5));
+  const provider = providerOutputs([{ shots }, { shots }]);
+  const response = await installPlanner(provider)(requestBody({
+    automatic: true, cameraMode: "moving", parallelShots: true, shotLines: lines,
+    chapterSeconds: 10, sceneRecords: [scene], maxShots: 4,
+  }));
+  expect(response.status).toBe(502);
+  expect((await response.json()).error).toContain('use the selected "moving" camera mode instead of "static"');
+  const repairRequest = JSON.parse(provider.mock.calls[1][1].body);
+  expect(repairRequest.messages.at(-1).content).toContain('use the selected \\"moving\\" camera mode instead of \\"static\\"');
 });
 
 it("plans a Mixed soil cutaway as a view of the observed windowsill", async () => {
@@ -183,7 +222,7 @@ it("still rejects a chained shot that names a different scene after repair", asy
     chapterSeconds: 10, sceneRecords: [scene], maxShots: 4,
   }));
   expect(response.status).toBe(502);
-  expect((await response.json()).error).toContain("use the reference scene");
+  expect((await response.json()).error).toContain('use the reference scene "farm" instead of "different_farm"');
   expect(provider).toHaveBeenCalledTimes(2);
   const repairRequest = JSON.parse(provider.mock.calls[1][1].body);
   expect(repairRequest.messages.at(-1).content).toContain('Use "farm" for every direction.scene_id');

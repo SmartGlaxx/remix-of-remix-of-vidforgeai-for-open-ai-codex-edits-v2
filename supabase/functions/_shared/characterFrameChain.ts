@@ -34,8 +34,10 @@ export function frameChainChapter(plan: DirectedChapter, previous: EventDirectio
   const shots = plan.shots.map((event, i) => {
     const direction = { ...event.direction };
     const chain = direction.chain && { ...direction.chain };
-    if (!chain || direction.scene_id !== scene.id || event.duration < 2 || event.duration > 5 ||
-      (mode !== "automatic" && chain.camera_mode !== mode)) throw new Error(`Shot ${i + 1}: use the reference scene, selected camera mode, and a 2–5 second action.`);
+    if (!chain) throw new Error(`Shot ${i + 1}: include frame-chain camera, start state, end state, and changes.`);
+    if (direction.scene_id !== scene.id) throw new Error(`Shot ${i + 1}: use the reference scene ${JSON.stringify(scene.id)} instead of ${JSON.stringify(direction.scene_id)}.`);
+    if (event.duration < 2 || event.duration > 5) throw new Error(`Shot ${i + 1}: use a 2–5 second action; received ${event.duration} seconds.`);
+    if (mode !== "automatic" && chain.camera_mode !== mode) throw new Error(`Shot ${i + 1}: use the selected ${JSON.stringify(mode)} camera mode instead of ${JSON.stringify(chain.camera_mode)}.`);
     const continues = Boolean(prior?.chain && (!parallel || event.transition === "continue"));
     // A second consecutive extraction would extend the render dependency. It can still
     // use the preceding planned ending with the same camera, pose, and world state.

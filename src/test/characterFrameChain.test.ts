@@ -52,7 +52,20 @@ it("rejects a disappeared cup, an unexplained transfer, and clips beyond five se
   a.direction.chain!.changes = {};
   expect(()=>frameChainChapter({scenes:[],shots:[a]},undefined,scene,"automatic")).toThrow("what changes for cup");
   a.duration = 6;
-  expect(()=>frameChainChapter({scenes:[],shots:[a]},undefined,scene,"automatic")).toThrow("2–5 second");
+  expect(()=>frameChainChapter({scenes:[],shots:[a]},undefined,scene,"automatic")).toThrow("2–5 second action; received 6 seconds");
+});
+
+it("names a missing frame chain separately from scene and camera errors", () => {
+  const a = event();
+  delete a.direction.chain;
+  expect(() => frameChainChapter({ scenes: [], shots: [a] }, undefined, scene, "automatic"))
+    .toThrow("Shot 1: include frame-chain camera, start state, end state, and changes.");
+});
+
+it("names the exact selected camera mode mismatch", () => {
+  const a = event();
+  expect(() => frameChainChapter({ scenes: [], shots: [a] }, undefined, scene, "moving"))
+    .toThrow('Shot 1: use the selected "moving" camera mode instead of "static".');
 });
 
 it("uses one localized static edit and reuses its approved ending as the following opening", async () => {
