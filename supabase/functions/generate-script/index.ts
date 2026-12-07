@@ -133,9 +133,9 @@ Deno.serve(async (req) => {
     const cameraInstruction = chainMode === "static" || chainMode === "moving"
       ? `In each chain.camera_mode return exactly ${JSON.stringify(chainMode)}; this selected mode is fixed for every shot.`
       : `In each chain.camera_mode return "static" or "moving". Automatic chooses either per beat.`;
-    const chainedPrompt = chainMode ? `Direct a Character Animation explainer in the supplied location. Return JSON with shots:[{line,purpose,visual,action,transition,duration,direction:{scene_id,camera,start_pose,end_pose,movements:[string],motion_prompt,start_state,end_state,continuity,chain:{camera_mode,camera_end,start,end,changes}}}]. ${referenceInstruction}
+    const chainedPrompt = chainMode ? `Direct a Character Animation explainer in the supplied location. Return JSON with shots:[{line,purpose,visual,action,transition,duration,direction:{scene_id,camera,start_pose,end_pose,movements:[string],motion_prompt,start_state,end_state,continuity,chain:{camera_mode,camera_end,start,updates}}}]. ${referenceInstruction}
 Use integer durations from 2 to 5 seconds. Plan exactly ${shotGoal?.target} shots (accepted range ${shotGoal?.minimum}-${shotAllowance}), around ${chapterSeconds} seconds total; never collapse the chapter into fewer shots. Keep each shot line below 600 characters and allocate the narration across all shots. Use enough shots to fill the narration naturally and keep each event short. Preserve every spoken word in order. End a shot near a spoken phrase boundary when possible. One physical action per shot. A prop handoff and walking to a seat span separate shots. The shot's purpose and two images must explain this part of the narration even on mute; the motion prompt describes how the body and camera get between them. No on-screen text, fades, location changes or simultaneous before/after poses.
-For each chain.start and chain.end, key a record by EVERY exact cast and prop ID in the reference, values {position:string,holder:string,visibility:"visible"|"occluded"|"offscreen"}. holder is empty for unheld objects and people; use character ID + hand for held objects. ${previousBeat ? "Begin from the previous chapter ending, preserving each entity’s world position and holder." : "Copy the observed position for each entity in the first shot, including the explicit offscreen unknown position when provided."} Keep those props offscreen until a depicted action brings them into view. Use concise canonical wording unchanged from the preceding chain.end. Offscreen and occluded entities keep their established world positions and ownership unless a shown action changes them. changes is a record keyed by entity ID describing the physical cause of each change in position, holder or visibility. Use the same light, layout, materials, wardrobe and camera geography throughout.
+For each chain.start, key a record by EVERY exact cast and prop ID in the reference, values {position:string,holder:string,visibility:"visible"|"occluded"|"offscreen"}. holder is empty for unheld objects and people; use character ID + hand for held objects. ${previousBeat ? "Begin from the previous chapter ending, preserving each entity’s world position and holder." : "Copy the observed position for each entity in the first shot, including the explicit offscreen unknown position when provided."} Keep those props offscreen until a depicted action brings them into view. Use concise canonical wording unchanged from the preceding chain.end. Offscreen and occluded entities keep their established world positions and ownership unless a shown action changes them. For every entity ID set updates[id] to null if its position, holder and visibility stay the same. Otherwise give {end:{position,holder,visibility},cause:string}, describing the depicted action that explains the change. A reveal, growth or handoff needs its own cause. Never repeat an unchanged ending state. Use the same light, layout, materials, wardrobe and camera geography throughout.
 ${previousBeat ? "Build the opening from the supplied previous ending pose and camera." : "For the first opening use the reference as it exists."} ${parallelShots === true
   ? `Choose each boundary by what the audience needs to see. Use transition:"cut", continuity:"independent" for a purposeful new view or detail of the same action or location, keeping world positions and ownership. Use transition:"continue", continuity:"shared" when both clips can be guided by the same planned ending image; exactly copy the preceding ending camera, pose and state. Use transition:"continue", continuity:"extracted" only for an uninterrupted motion that needs the actual previous rendered frame. Never request two extracted boundaries in a row. Prefer cuts and shared frames when either is sufficient. The first shot of the film is cut/independent; a later chapter can continue from the supplied ending.`
   : `Every later opening uses the previous ending camera, pose and state, even at chapter boundaries. Set transition:"continue", continuity:"extracted" after the first shot; for the first use "cut"/"independent".`}
@@ -190,14 +190,14 @@ Each section text should be a punchy paragraph. Respect the requested total spok
     if (chainMode) {
       const ids: string[] = [...sceneRecords[0].cast, ...sceneRecords[0].props].map((entity: { id: string }) => entity.id);
       wireDirection.scene_id = { type: "string", enum: [referenceSceneId] };
-      const state = wireObject(Object.fromEntries(ids.map(id => [id, wireObject({
+      const entityState = wireObject({
         position: wireText, holder: wireText, visibility: { type: "string", enum: ["visible", "occluded", "offscreen"] },
-      })])));
-      // Fixed entity keys satisfy strict output schemas; remove null/no-change entries before validation.
-      const changes = wireObject(Object.fromEntries(ids.map(id => [id, { type: ["string", "null"] }])));
+      });
+      const byEntity = (schema: unknown) => wireObject(Object.fromEntries(ids.map(id => [id, schema])));
+      const update = wireObject({ end: entityState, cause: wireText });
       wireDirection.chain = wireObject({
         camera_mode: { type: "string", enum: chainMode === "automatic" ? ["static", "moving"] : [chainMode] }, camera_end: wireText,
-        start: state, end: state, changes,
+        start: byEntity(entityState), updates: byEntity({ anyOf: [{ type: "null" }, update] }),
       });
     }
     if (chainMode && mixed === true) {
@@ -254,7 +254,15 @@ Each section text should be a punchy paragraph. Respect the requested total spok
         // without asking the model to emit an empty list of new scenes.
         const chapter = chainMode && !("scenes" in value) ? { ...value, scenes: [] } : value;
         const shots = value.shots.map(shot => {
-          if (!chainMode || !shot?.direction?.chain?.changes) return shot;
+          const chain = shot?.direction?.chain;
+          if (!chainMode || !chain) return shot;
+          if (chain.updates && typeof chain.updates === "object") {
+            const updates = Object.entries(chain.updates as Record<string, { end?: unknown; cause?: unknown } | null>);
+            const end = Object.fromEntries(updates.map(([id, update]) => [id, update === null ? chain.start?.[id] : update?.end]));
+            const changes = Object.fromEntries(updates.filter(([, update]) => update !== null).map(([id, update]) => [id, update?.cause]));
+            return { ...shot, direction: { ...shot.direction, chain: { ...chain, end, changes } } };
+          }
+          if (!chain.changes) return shot;
           const changes = Object.fromEntries(Object.entries(shot.direction.chain.changes).filter(([, cause]) => cause !== null));
           return { ...shot, direction: { ...shot.direction, chain: { ...shot.direction.chain, changes } } };
         });
@@ -279,7 +287,7 @@ Each section text should be a punchy paragraph. Respect the requested total spok
           const runtime = plan.shots.reduce((sum, shot) => sum + shot.duration, 0);
           const tolerance = Math.max(3, chapterSeconds * 0.25);
           if (Math.abs(runtime - chapterSeconds) > tolerance) ctx.addIssue({code:"custom", path:["shots"], message:`Add or rebalance short shots to cover about ${chapterSeconds} seconds of narration.`});
-          try { frameChainChapter(plan, previousBeat as EventDirection | undefined, sceneRecords[0], chainMode, parallelShots === true); }
+          try { plan.shots = frameChainChapter(plan, previousBeat as EventDirection | undefined, sceneRecords[0], chainMode, parallelShots === true).shots; }
           catch (error) { ctx.addIssue({code:"custom", path:["shots"], message:error instanceof Error ? error.message : "Invalid frame chain"}); }
         }
         if (plan.shots.length > shotAllowance) ctx.addIssue({code:"custom",path:["shots"],message:"Exceeded shot allowance"});
