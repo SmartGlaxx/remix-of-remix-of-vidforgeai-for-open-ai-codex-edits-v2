@@ -151,6 +151,7 @@ function ExportForm({owner,format}:{owner:string;format:Exclude<Format,"characte
     setManaging(true);setError("");
     try{
       const {data,error}=await supabase.functions.invoke("explainer-manage",{body:{action,export_id:job.id,...(ackUncertain?{ack_uncertain:true}:{})}});
+      if(action==="retry"&&data?.requires_confirmation){setRetryCandidate(job);return;}
       if(error || data?.error){
         const details=error?.context && typeof error.context.json==="function" ? await error.context.json().catch(()=>null) : null;
         throw new Error(data?.error||details?.error||error?.message||"Video action failed.");

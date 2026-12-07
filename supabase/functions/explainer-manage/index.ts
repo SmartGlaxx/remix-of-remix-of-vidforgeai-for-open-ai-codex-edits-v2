@@ -33,7 +33,7 @@ Deno.serve(async request => {
     if(job.operation && !b.ack_uncertain)return json({
       error:"The previous paid request may have completed without saving its result. Confirm a retry that may incur another charge.",
       requires_confirmation:true,
-    },409);
+    },200);
     // Keep the same export ID, scene assets, clip paths and operation history.
     // Only an explicit owner confirmation may release an uncertain paid operation.
     const update=admin.from("explainer_exports")
