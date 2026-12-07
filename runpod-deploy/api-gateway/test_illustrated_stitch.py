@@ -27,7 +27,7 @@ class IllustratedStitchTest(unittest.TestCase):
             def get(url, **_options):
                 return SimpleNamespace(content=sources[url], raise_for_status=lambda: None)
 
-            names = {"_ffprobe_duration", "narrated_frame_counts", "illustrated_filter", "capscify_stitch_final"}
+            names = {"_ffprobe_duration", "_decoded_narration_duration", "narrated_frame_counts", "illustrated_filter", "capscify_stitch_final"}
             tree = ast.parse(Path(__file__).with_name("handler.py").read_text())
             selected = ast.Module(body=[node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name in names], type_ignores=[])
             namespace = {"os": os, "tempfile": tempfile, "uuid": uuid, "requests": SimpleNamespace(get=get),
@@ -67,7 +67,7 @@ class IllustratedStitchTest(unittest.TestCase):
             def get(url, **_options):
                 return SimpleNamespace(content=sources[url], raise_for_status=lambda: None)
 
-            names = {"_ffprobe_duration", "narrated_frame_counts", "illustrated_filter", "capscify_stitch_final"}
+            names = {"_ffprobe_duration", "_decoded_narration_duration", "narrated_frame_counts", "illustrated_filter", "capscify_stitch_final"}
             tree = ast.parse(Path(__file__).with_name("handler.py").read_text())
             selected = ast.Module(body=[node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name in names], type_ignores=[])
             namespace = {"os": os, "tempfile": tempfile, "uuid": uuid, "requests": SimpleNamespace(get=get),
@@ -130,12 +130,13 @@ class IllustratedStitchTest(unittest.TestCase):
             def get(url, **_options):
                 return SimpleNamespace(content=sources[url], raise_for_status=lambda: None)
 
-            names = {"_ffprobe_duration", "narrated_frame_counts", "illustrated_filter", "capscify_stitch_final"}
+            names = {"_ffprobe_duration", "_decoded_narration_duration", "narrated_frame_counts", "illustrated_filter", "capscify_stitch_final"}
             tree = ast.parse(Path(__file__).with_name("handler.py").read_text())
             selected = ast.Module(body=[node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name in names], type_ignores=[])
             namespace = {"os": os, "tempfile": tempfile, "uuid": uuid, "requests": SimpleNamespace(get=get),
                          "upload_file_to_filebase": lambda path, _prefix: shutil.copyfile(path, final)}
             exec(compile(selected, "handler.py", "exec"), namespace)
+            self.assertEqual(namespace["_decoded_narration_duration"](str(audio)), 30.0)
             timeline = [216, 216, 72, 72, 72, 71]
             self.assertEqual(sum(timeline), 719)
             clips = [{"url": "https://saved.test/shot.mp4", "shot_index": 0,
@@ -168,7 +169,7 @@ class IllustratedStitchTest(unittest.TestCase):
                 "sine=frequency=700:sample_rate=48000:duration=30",
                 "-c:a", "libmp3lame", "-b:a", "128k", str(audio),
             ])
-            names = {"_ffprobe_duration", "narrated_frame_counts"}
+            names = {"_ffprobe_duration", "_decoded_narration_duration", "narrated_frame_counts"}
             tree = ast.parse(Path(__file__).with_name("handler.py").read_text())
             selected = ast.Module(body=[node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name in names], type_ignores=[])
             namespace = {}
