@@ -220,7 +220,15 @@ Each section text should be a punchy paragraph. Respect the requested total spok
     // Strict outputs enforce the chained shot count so short narration cannot collapse into too few clips.
     if (shotGoal) Object.assign((plannerOutput as unknown as { properties: { shots: Record<string, unknown> } }).properties.shots, { minItems: shotGoal.minimum, maxItems: shotAllowance });
     async function completion(){
-      const r = await fetch("https://api.openai.com/v1/chat/completions", {
+      // Bound every model call to the time left before the platform's 150s idle limit, so a slow first call
+      // plus repair returns a clear retryable error instead of an opaque gateway 504.
+      const remaining = 135_000 - (Date.now() - startTime);
+      if (remaining < 10_000) return json({ error: "The planner ran out of time for this chapter. Nothing was charged for video; please retry." }, 504);
+      let r: Response;
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(new DOMException("Planner timed out", "TimeoutError")), remaining);
+      try { r = await fetch("https://api.openai.com/v1/chat/completions", {
+      signal: controller.signal,
       method: "POST",
       headers: { "Content-Type": "application/json", Authorization: `Bearer ${LOVABLE_API_KEY}` },
       body: JSON.stringify({
@@ -230,11 +238,18 @@ Each section text should be a punchy paragraph. Respect the requested total spok
           name: "character_shot_plan", strict: true, schema: plannerOutput,
         } } : { type: "json_object" },
       }),
-    });
+    }); } catch (e) {
+      clearTimeout(timer);
+      const timedOut = e instanceof DOMException && (e.name === "TimeoutError" || e.name === "AbortError");
+      console.error("Planner model call failed:", e);
+      return json({ error: timedOut ? "The planner ran out of time for this chapter. Nothing was charged for video; please retry." : "AI request failed (connection)" }, timedOut ? 504 : 502);
+    }
     if (r.status === 429) return json({ error: "Rate limit exceeded." }, 429);
     if (r.status === 402) return json({ error: "AI credits exhausted." }, 402);
-    if (!r.ok) { console.error(await r.text()); return json({ error: "AI request failed" }, 502); }
-    const data = await r.json();
+    if (!r.ok) { const detail = (await r.text()).slice(0, 300); console.error("AI request failed", r.status, detail); return json({ error: `AI request failed (${r.status})` }, 502); }
+    let data: any;
+    try { data = await r.json(); } catch (e) { clearTimeout(timer); console.error("Planner response read failed:", e); return json({ error: "The planner ran out of time for this chapter. Nothing was charged for video; please retry." }, 504); }
+    clearTimeout(timer);
     const content: string = data?.choices?.[0]?.message?.content ?? "{}";
     let parsed: unknown;
     try {
