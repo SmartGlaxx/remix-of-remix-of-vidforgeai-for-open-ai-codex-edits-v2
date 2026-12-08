@@ -22,11 +22,14 @@ export const movementLocationSchema = z.object({ localized_limb_or_prop: z.boole
 const propContact = z.preprocess(joinDescriptions, z.string().trim().max(1800));
 const propSchema = z.object({ id:text, position:text, owner:propContact, hand:propContact });
 
+// Crowded images can list more entities than the plan needs; keep the first (foreground) ones instead of failing.
+const capped = <T extends z.ZodTypeAny>(item: T, max: number, min = 0) =>
+  z.preprocess(value => Array.isArray(value) ? value.slice(0, max) : value, z.array(item).min(min).max(max));
 export const sceneSchema = z.object({
   id: z.string().min(1).max(80), layout: text, materials: text, lighting: text,
-  cast: z.array(z.object({ id: text, appearance: text, position: text, facing: text })).max(8),
-  props: z.array(propSchema).max(20),
-  landmarks: z.array(z.object({ id: text, position: text })).min(1).max(20),
+  cast: capped(z.object({ id: text, appearance: text, position: text, facing: text }), 8),
+  props: capped(propSchema, 20),
+  landmarks: capped(z.object({ id: text, position: text }), 20, 1),
 });
 const frameState = z.record(z.object({ position: text, holder: z.string().trim().max(160), visibility: z.enum(["visible", "occluded", "offscreen"]) }));
 const frameChainPlan = z.object({

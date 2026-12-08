@@ -183,7 +183,7 @@ Each section text should be a punchy paragraph. Respect the requested total spok
     const wireArray = (items: unknown) => ({ type: "array", items });
     const wireScene = wireObject({
       id: wireText, layout: wireText, materials: wireText, lighting: wireText,
-      cast: wireArray(wireObject({ id: wireText, appearance: wireText, position: wireText, facing: wireText })),
+      cast: { ...wireArray(wireObject({ id: wireText, appearance: wireText, position: wireText, facing: wireText })), maxItems: 8 },
       props: wireArray(wireObject({ id: wireText, position: wireText, owner: wireText, hand: wireText })),
       landmarks: wireArray(wireObject({ id: wireText, position: wireText })),
     });

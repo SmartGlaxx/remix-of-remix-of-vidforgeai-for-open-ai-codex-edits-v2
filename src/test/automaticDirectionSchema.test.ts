@@ -188,3 +188,10 @@ it("advances prepare-only direction past nested poses without images or changing
   expect(observed.props.map(prop => prop.id)).toEqual(["seed_01"]);
   expect(schema.safeParse({ ...chapter(), scenes: [observed] }).success).toBe(true);
 });
+
+it("keeps the first eight people when an image shows a crowd", () => {
+  const cast = Array.from({ length: 11 }, (_, i) => ({ id: "person-" + i, appearance: "Student", position: "Row " + i, facing: "Board" }));
+  const result = observeScene({ scene: { ...scene, cast, props: [] } }) as unknown as { cast: { id: string }[] };
+  expect(result.cast).toHaveLength(8);
+  expect(result.cast[0].id).toBe("person-0");
+});
