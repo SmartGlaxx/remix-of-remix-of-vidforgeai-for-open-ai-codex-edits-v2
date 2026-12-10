@@ -39,4 +39,4 @@
 - Save one 24 fps narration-frame timeline in each Mixed shot and use it for animation selection, Preview totals and stitching; keep the original render duration for generation and convert over-budget beats to stills so narration alignment cannot exceed the selected animation allowance.
 - Legacy static endings fall back to a whole-frame edit; saved null regions prevent buying the vision check twice.
 - Functions use _shared/formatArt.mjs, a test-guarded copy of the src file, since functions can't import src/.
-- New Character Animation drafts (incl. Mixed) use single-opening cuts with coverage planning; chaining stays only for old drafts, because ending frames caused CPU exhaustion and rejections.
+- New Character Animation drafts (incl. Mixed) use single-opening cuts with coverage planning; chaining stays only for old drafts, as ending frames exhausted CPU.
