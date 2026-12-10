@@ -159,6 +159,70 @@ export type Database = {
           },
         ]
       }
+      character_film_takes: {
+        Row: {
+          action: string
+          animation_id: string | null
+          created_at: string
+          error: string | null
+          film_id: string
+          id: string
+          motion_prompt: string | null
+          owner_id: string
+          request_id: string
+          shot_id: string
+          state: string
+          updated_at: string
+          video_path: string | null
+        }
+        ComputedFields: never
+        Insert: {
+          action: string
+          animation_id?: string | null
+          created_at?: string
+          error?: string | null
+          film_id: string
+          id?: string
+          motion_prompt?: string | null
+          owner_id: string
+          request_id: string
+          shot_id: string
+          state?: string
+          updated_at?: string
+          video_path?: string | null
+        }
+        Update: {
+          action?: string
+          animation_id?: string | null
+          created_at?: string
+          error?: string | null
+          film_id?: string
+          id?: string
+          motion_prompt?: string | null
+          owner_id?: string
+          request_id?: string
+          shot_id?: string
+          state?: string
+          updated_at?: string
+          video_path?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "character_film_takes_film_id_fkey"
+            columns: ["film_id"]
+            isOneToOne: false
+            referencedRelation: "character_films"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "character_film_takes_shot_id_fkey"
+            columns: ["shot_id"]
+            isOneToOne: false
+            referencedRelation: "character_film_shots"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       character_films: {
         Row: {
           audio_mode: string
@@ -171,7 +235,9 @@ export type Database = {
           image_path: string
           lease_token: string | null
           lease_until: string | null
+          music_path: string | null
           narration: NonNullable<Json>
+          output_history: NonNullable<Json>
           owner_id: string
           preparation: Json | null
           request_id: string
@@ -194,7 +260,9 @@ export type Database = {
           image_path: string
           lease_token?: string | null
           lease_until?: string | null
+          music_path?: string | null
           narration?: NonNullable<Json>
+          output_history?: NonNullable<Json>
           owner_id: string
           preparation?: Json | null
           request_id: string
@@ -216,7 +284,9 @@ export type Database = {
           image_path?: string
           lease_token?: string | null
           lease_until?: string | null
+          music_path?: string | null
           narration?: NonNullable<Json>
+          output_history?: NonNullable<Json>
           owner_id?: string
           preparation?: Json | null
           request_id?: string

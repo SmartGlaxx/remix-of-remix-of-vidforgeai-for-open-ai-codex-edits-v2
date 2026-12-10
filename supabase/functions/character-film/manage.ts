@@ -88,7 +88,10 @@ async function removeFiles(bucket: string, paths: (string | null | undefined)[])
 export async function deleteFilm(film: Film, shots: Shot[], token: string) {
   const { id, owner_id: owner } = film;
   const prefix = `${owner}/film-${id}-`;
-  const finalPaths = [film.final_video_path, ...shots.flatMap(shot => [
+  const { data: takes, error: takeError } = await admin.from("character_film_takes")
+    .select("animation_id").eq("film_id", id).eq("owner_id", owner);
+  if (takeError) throw takeError;
+  const finalPaths = [film.final_video_path, ...(film.output_history ?? []), ...shots.flatMap(shot => [
     shot.direction?.scene_render?.video_path,
     shot.direction?.scene_render && prefix + shot.direction.scene_render.key + ".mp4",
   ]), ...(film.chapters ?? []).flatMap(chapter => [
@@ -106,7 +109,8 @@ export async function deleteFilm(film: Film, shots: Shot[], token: string) {
   const ownedNarration = [...(film.narration ?? []).map(track => track.path),
     ...shots.flatMap(shot => shot.direction?.scene_audio ? [shot.direction.scene_audio.path] : [])]
     .filter(path => path.startsWith(`${owner}/narration-${id}-`));
-  await removeFiles("film-media", [...finalPaths, ...ownedNarration]);
+  const ownedMusic = film.music_path?.startsWith(`${owner}/${id}/music-`) ? [film.music_path] : [];
+  await removeFiles("film-media", [...finalPaths, ...ownedNarration, ...ownedMusic]);
   await removeFiles("character-inputs", [
     ...boardPaths,
     ...shots.map(shot => shot.direction?.chain && `${prefix}chain-${shot.request_id}.png`),
@@ -114,7 +118,8 @@ export async function deleteFilm(film: Film, shots: Shot[], token: string) {
   ]);
   // Only remove outputs for attempts linked to this film. Uploaded reference
   // images and narration can be reused in other films.
-  await removeFiles("videos", shots.flatMap(shot => shot.animation_id ? [`${owner}/character-${shot.animation_id}.mp4`] : []));
+  await removeFiles("videos", [...shots.flatMap(shot => shot.animation_id ? [`${owner}/character-${shot.animation_id}.mp4`] : []),
+    ...(takes ?? []).flatMap(take => take.animation_id ? [`${owner}/character-${take.animation_id}.mp4`] : [])]);
 
   const { error } = await admin.from("character_films").delete()
     .eq("id", id).eq("owner_id", owner).eq("state", "deleting").eq("lease_token", token);

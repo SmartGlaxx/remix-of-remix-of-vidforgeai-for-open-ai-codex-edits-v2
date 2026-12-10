@@ -176,6 +176,13 @@
       "when": 1796504509821,
       "tag": "0023_refresh_explainer_hand_voice_cache",
       "breakpoints": true
+    },
+    {
+      "idx": 24,
+      "version": "7",
+      "when": 1796876581184,
+      "tag": "0024_character_film_scene_editing",
+      "breakpoints": true
     }
   ]
 }

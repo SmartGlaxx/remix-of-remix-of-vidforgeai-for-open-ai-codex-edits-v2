@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Download, Film, Play, RefreshCw, Trash2 } from "lucide-react";
+import { Download, Film, Pencil, Play, RefreshCw, Trash2 } from "lucide-react";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
 import { supabase } from "@/integrations/supabase/client";
@@ -11,10 +11,11 @@ const filmLabels: Record<string, string> = {
   attention: "Needs attention", billing_paused: "Billing paused", stopped: "Paused", deleting: "Deleting",
 };
 
-export default function CharacterVideoHistory({ owner, currentFilm, onChanged }: {
+export default function CharacterVideoHistory({ owner, currentFilm, onChanged, onEdit }: {
   owner: string;
   currentFilm?: { id: string; state: string };
   onChanged: (id: string, action: "retry" | "delete") => void;
+  onEdit: (id: string) => void;
 }) {
   const [films, setFilms] = useState<SavedFilm[]>([]);
   const [page, setPage] = useState(0);
@@ -122,6 +123,7 @@ export default function CharacterVideoHistory({ owner, currentFilm, onChanged }:
             {film.final_video_path && film.state !== "deleting" && <>
               <Button size="sm" variant="outline" disabled={opening || managing} onClick={() => void open(film, false)}><Play className="mr-2 h-4 w-4" />Play</Button>
               <Button size="sm" variant="outline" disabled={opening || managing} onClick={() => void open(film, true)}><Download className="mr-2 h-4 w-4" />Download MP4</Button>
+              <Button size="sm" variant="outline" disabled={opening || managing} onClick={() => onEdit(film.id)}><Pencil className="mr-2 h-4 w-4" />Edit scenes & music</Button>
             </>}
             {["attention", "billing_paused"].includes(film.state) &&
               <Button size="sm" variant="outline" disabled={managing} onClick={() => void manage("retry", film)}><RefreshCw className="mr-2 h-4 w-4" />Retry</Button>}

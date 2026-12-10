@@ -34,8 +34,8 @@ it("removes native LTX voices from the actual narrated stitch request", async ()
     single: async () => ({ data: { owner_id: "owner", preparation: { narrated: true } } }),
     order: async () => ({ data: [{ index: 0, line: "One same voice.", direction: { narration_frames: 72 } }] }) };
   const fetchMock = vi.fn(async () => Response.json({ id: "stitch-saved-clips" }));
-  const services = new Function("Deno", "createClient", "STITCH_ENDPOINT", "stitchEnvelope", "narrationCue", "fetch", "AbortSignal", code + "\nreturn filmServices;")(
-    { env: { get: () => "https://backend.test" } }, () => ({ from: () => query }), STITCH_ENDPOINT, stitchEnvelope, narrationCue, fetchMock, { timeout: () => undefined },
+  const services = new Function("Deno", "createClient", "STITCH_ENDPOINT", "stitchEnvelope", "narrationCue", "musicForAssembly", "fetch", "AbortSignal", code + "\nreturn filmServices;")(
+    { env: { get: () => "https://backend.test" } }, () => ({ from: () => query }), STITCH_ENDPOINT, stitchEnvelope, narrationCue, () => undefined, fetchMock, { timeout: () => undefined },
   )("film", "owner");
   const result = await services.stitch({ key: "chapter-0", indices: [0], state: "pending" },
     [{ url: "https://saved.test/clip.mp4", shot_index: 0 }], "https://saved.test/narrator.wav");
@@ -55,10 +55,10 @@ it("submits Talking Person with the saved portrait and audio and polls the same 
     order:async()=>({data:[]})};
   const fetchMock = vi.fn().mockResolvedValueOnce(Response.json({id:"talk-job"}))
     .mockResolvedValueOnce(Response.json({status:"COMPLETED",output:{output:{url:"https://ipfs.filebase.io/ipfs/talking"}}}));
-  const services = new Function("Deno","createClient","STITCH_ENDPOINT","stitchEnvelope","narrationCue","fetch","AbortSignal",code+"\nreturn filmServices;")(
+  const services = new Function("Deno","createClient","STITCH_ENDPOINT","stitchEnvelope","narrationCue","musicForAssembly","fetch","AbortSignal",code+"\nreturn filmServices;")(
     {env:{get:(key:string)=>key==="HALLO2_ENDPOINT_ID"?"talk-endpoint":"https://backend.test"}},
     ()=>({from:()=>query,storage:{from:()=>({createSignedUrl:async(path:string)=>({data:{signedUrl:`https://saved.test/${path}`}})})}}),
-    STITCH_ENDPOINT,stitchEnvelope,narrationCue,fetchMock,{timeout:()=>undefined},
+    STITCH_ENDPOINT,stitchEnvelope,narrationCue,()=>undefined,fetchMock,{timeout:()=>undefined},
   )("film","owner");
   const chapter={key:"chapter-0",indices:[0,1],state:"pending"};
   const audio="https://saved.test/voice.wav";
@@ -75,8 +75,8 @@ it("adds narrator audio to each scene and preserves that finished audio at chapt
     single:async()=>({data:{owner_id:"owner",preparation:{style:"mixed",narrated:true,scene_narration:true}}}),
     order:async()=>({data:[{index:0,line:"One consistent narrator.",direction:{narration_frames:120,scene_audio:{path:"owner/voice.wav",seconds:5}}}]})};
   const fetchMock=vi.fn(async()=>Response.json({id:"existing-render"}));
-  const services=new Function("Deno","createClient","STITCH_ENDPOINT","stitchEnvelope","narrationCue","fetch","AbortSignal",code+"\nreturn filmServices;")(
-    {env:{get:()=>"https://backend.test"}},()=>({from:()=>query}),STITCH_ENDPOINT,stitchEnvelope,narrationCue,fetchMock,{timeout:()=>undefined},
+  const services=new Function("Deno","createClient","STITCH_ENDPOINT","stitchEnvelope","narrationCue","musicForAssembly","fetch","AbortSignal",code+"\nreturn filmServices;")(
+    {env:{get:()=>"https://backend.test"}},()=>({from:()=>query}),STITCH_ENDPOINT,stitchEnvelope,narrationCue,()=>undefined,fetchMock,{timeout:()=>undefined},
   )("film","owner");
   await services.stitch({key:"scene-original",indices:[0],state:"pending"},[{url:"https://saved.test/raw-ltx.mp4",shot_index:0}],"https://saved.test/narrator-segment.wav");
   await services.stitch({key:"chapter-0",indices:[0],state:"pending"},[{url:"https://saved.test/voiced-scene.mp4",shot_index:0}]);

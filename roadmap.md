@@ -1,3 +1,10 @@
+# Character Animation scene editing and music
+
+- [x] Added owner-scoped durable take history, explicitly confirmed paid retakes, candidate review, restore, save-only recovery, and non-destructive chapter/final assembly invalidation.
+- [x] Added optional owner-scoped MP3/WAV/M4A music up to 30 MB with final-film-only soundtrack, existing ducking/volume settings, and saved-clip reassembly.
+- [x] Added Edit scenes & music to Preview and Your videos, with current/candidate playback and downloadable/restorable previous takes.
+- [x] All 386 regressions passed (8 opt-in live tests skipped); types and Preview build passed. Applied character-film editing migration and deployed character-film + character-film-worker. Signed-in Preview verified the farms editor, 5.04s saved clip metadata, music controls, paid confirmation/cancel, and unconfirmed API rejection with zero takes or animation jobs. No paid retake or music reassembly was started.
+
 # Fixed-camera Character Animation planner repair
 
 - [x] Constrain fixed-camera plans to the selected mode and chained shots to integer 2–5 second durations in the strict provider schema; the prompt now repeats the fixed selection instead of offering both modes.

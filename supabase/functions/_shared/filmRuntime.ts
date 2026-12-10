@@ -6,6 +6,7 @@ import { STITCH_ENDPOINT, stitchEnvelope } from "./stitchContract.ts";
 import type { Film, Shot, FilmServices } from "./filmEngine.ts";
 import type { Assembly } from "./filmWorkflow.ts";
 import { narrationCue } from "./narratedCuts.ts";
+import { musicForAssembly } from "./filmEditing.ts";
 import { filmAnimationRequest } from "./filmAnimationRequest.ts";
 declare global {
   const EdgeRuntime: { waitUntil(promise: Promise<unknown>): void };
@@ -109,24 +110,26 @@ export function filmServices(id:string,owner:string):FilmServices {
       return {path:target,sha256};
     },
     async stitch(a:Assembly,inputs,narration){
-      const context = a.key === "final" ? null : await loadFilm(id);
-      const talking = context?.film.preparation?.style === "talking";
+      const context = await loadFilm(id);
+      const talking = a.key !== "final" && context.film.preparation?.style === "talking";
       const endpoint = talking ? Deno.env.get("HALLO2_ENDPOINT_ID") || "sbzo98l4kq8x5x" : STITCH_ENDPOINT;
       if(!a.job_id){
         try {
-          const narrated = !!context?.film.preparation?.narrated &&
+          const narrated = a.key !== "final" && !!context.film.preparation?.narrated &&
             (!context.film.preparation.scene_narration || a.key.startsWith("scene-"));
           const clips = narrated && !talking ? inputs.map((input, i) => {
-            const shot = context!.shots.find(s => s.index === a.indices[i]);
+            const shot = context.shots.find(s => s.index === a.indices[i]);
             if (!shot) throw new Error("Chapter shot is missing.");
             return { ...input, ...narrationCue(shot.line),
               ...(shot.direction?.narration_frames ? {narration_frames:shot.direction.narration_frames} : {}),
               ...(shot.direction?.still_motion ? {still_motion:shot.direction.still_motion} : {}) };
           }) : inputs;
-          const envelope=stitchEnvelope({video_clips:clips,voiceover_url:narration,...(narrated ? { narrated_cuts:true } : {})});
+          const musicPath = musicForAssembly(context.film, a.key);
+          const soundtrack_url = musicPath ? await signed("film-media", musicPath) : undefined;
+          const envelope=stitchEnvelope({video_clips:clips,voiceover_url:narration,soundtrack_url,...(narrated ? { narrated_cuts:true } : {})});
           // Narration replaces scene speech, instead of merely ducking a second voice.
           if(narration)envelope.input.params.preserve_clip_audio=false;
-          const payload = talking ? { input:{image_url:await signed("character-inputs",context!.film.image_path!),audio_url:narration,pose_weight:0.35} } : envelope;
+          const payload = talking ? { input:{image_url:await signed("character-inputs",context.film.image_path!),audio_url:narration,pose_weight:0.35} } : envelope;
           const result=await rpcVideo(endpoint,"run",{...payload,webhook:`${backend}/functions/v1/character-film?callback=${id}`});
           if(!result.id)return {state:"checking",error:"Stitch submission has no job ID; reconcile before retrying."};
           return {job_id:result.id,state:"queued"};

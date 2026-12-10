@@ -3,11 +3,11 @@ import ts from 'typescript';
 import { expect, it } from 'vitest';
 const source=readFileSync('supabase/functions/character-film/manage.ts','utf8').replace(/^import .*;\n/gm,'');
 const code=ts.transpile(source,{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS});
-function harness(states:string[]){
+function harness(states:string[], takes:{animation_id?:string}[]=[]){
  const writes:any[]=[];const removed:any[]=[];
  const film:any={id:'film',owner_id:'owner',image_path:'owner/reusable.png',preparation:{phase:'ready',authorized:false},chapters:[]};
  const shots=states.map((state,index)=>({id:`s${index}`,index,state,request_id:`original-${index}`,video_path:`owner/saved-${index}.mp4`}));
- const admin={from:(table:string)=>({update:(values:any)=>{writes.push({table,values});const q:any={eq:()=>q,then:(resolve:any)=>resolve({error:null})};return q;},delete:()=>{writes.push({table,delete:true});const q:any={eq:()=>q,then:(resolve:any)=>resolve({error:null})};return q;}}),storage:{from:(bucket:string)=>({remove:async(paths:string[])=>{removed.push({bucket,paths});return {error:null};}})}};
+ const admin={from:(table:string)=>({update:(values:any)=>{writes.push({table,values});const q:any={eq:()=>q,then:(resolve:any)=>resolve({error:null})};return q;},delete:()=>{writes.push({table,delete:true});const q:any={eq:()=>q,then:(resolve:any)=>resolve({error:null})};return q;},select:()=>{const q:any={eq:()=>q,then:(resolve:any)=>resolve({data:takes,error:null})};return q;}}),storage:{from:(bucket:string)=>({remove:async(paths:string[])=>{removed.push({bucket,paths});return {error:null};}})}};
  const exports:any={};new Function('exports','admin','loadFilm','retiredReviewPhase',code)(exports,admin,async()=>({film,shots}),()=>false);
  return {film,shots,writes,removed,...exports};
 }
@@ -27,6 +27,16 @@ it('deletes owned completed scenes and their audio segments with the film',async
  await h.deleteFilm(h.film,h.shots,'lease');
  expect(h.removed.flatMap((r:any)=>r.paths)).toContain('owner/film-film-scene-original-0.mp4');
  expect(h.removed.flatMap((r:any)=>r.paths)).toContain('owner/narration-film-scene-s0.wav');
+});
+it("deletes edited-film history, owned music, and retake outputs with the film",async()=>{
+ const h=harness(['ready'],[{animation_id:'retake-job'}]);
+ h.film.output_history=['owner/film-film-final-old.mp4'];
+ h.film.music_path='owner/film/music-6f5f2c42-1cf4-45f5-a991-f76b83f1431b.mp3';
+ await h.deleteFilm(h.film,h.shots,'lease');
+ const paths=h.removed.flatMap((r:any)=>r.paths);
+ expect(paths).toContain('owner/film-film-final-old.mp4');
+ expect(paths).toContain('owner/film/music-6f5f2c42-1cf4-45f5-a991-f76b83f1431b.mp3');
+ expect(paths).toContain('owner/character-retake-job.mp4');
 });
 it("clears an interrupted ending task on explicit Retry while keeping the saved plan and allowance",async()=>{
  const h=harness(["pending"]);

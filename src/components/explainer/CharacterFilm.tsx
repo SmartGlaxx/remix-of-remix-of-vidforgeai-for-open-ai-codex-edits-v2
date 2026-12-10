@@ -3,6 +3,7 @@ import { frameChainBudget, type CameraMode } from "../../../supabase/functions/_
 import { assembleScript } from "../../../supabase/functions/_shared/spokenScript";
 import { NARRATION_FPS } from "../../../supabase/functions/_shared/narratedCuts";
 import CharacterVideoHistory from "./CharacterVideoHistory";
+import CharacterFilmEditor, { type EditableTake } from "./CharacterFilmEditor";
 import FallbackNotice from "./FallbackNotice";
 import ShotBoard from "./ShotBoard";
 import { referencePng } from "./referencePng";
@@ -18,10 +19,10 @@ import { planCharacterFilm } from "../../../supabase/functions/_shared/character
 import { ESTIMATED_COST, imageError } from "../../../supabase/functions/character-animation/contract";
 import { automaticBudget, openingImageEstimate, singleOpening, type Preparation, type SceneRecord, type EventDirection, type FrameCheck } from "../../../supabase/functions/_shared/automaticDirection";
 
-type Shot = { fallback?:string; direction?:EventDirection;frame_check?:FrameCheck;board_start_path?:string;board_end_path?:string; id: string; index: number; chapter: number; duration: number; line: string; purpose: string; visual: string; action: string; transition: "cut" | "continue"; state: string; error: string | null; video_path: string | null };
+type Shot = { fallback?:string; direction?:EventDirection;frame_check?:FrameCheck;board_start_path?:string;board_end_path?:string; id: string; index: number; chapter: number; duration: number; line: string; purpose: string; visual: string; action: string; transition: "cut" | "continue"; state: string; error: string | null; video_path: string | null; video_url?: string | null };
 type Chapter = { key: string; indices: number[]; state: string; error?: string };
-type Film = { asset_paths?:FilmImage[]; planned_seconds?:number; preparation?:Preparation;scenes?:SceneRecord[]; id: string; state: string; seconds: number; script: string; audio_mode: string; image_path: string; estimated_usd: number; final_video_url: string | null; error: string | null; mismatch: boolean; spoken_seconds: number; narration: { chapter: number; path: string; seconds: number }[]; chapters: Chapter[] };
-type View = { film: Film; shots: Shot[]; progress: { saved: number; total: number; chapter: number; chapters: number; phase: string } };
+type Film = { asset_paths?:FilmImage[]; planned_seconds?:number; preparation?:Preparation;scenes?:SceneRecord[]; id: string; state: string; seconds: number; script: string; audio_mode: string; image_path: string; estimated_usd: number; final_video_url: string | null; music_path?: string | null; error: string | null; mismatch: boolean; spoken_seconds: number; narration: { chapter: number; path: string; seconds: number }[]; chapters: Chapter[] };
+type View = { film: Film; shots: Shot[]; takes?: EditableTake[]; progress: { saved: number; total: number; chapter: number; chapters: number; phase: string } };
 
 const hosts = [
   { id: "studio", name: "Studio presenter", image: "/explainer/studio-host.webp" },
@@ -67,6 +68,7 @@ function Builder({ owner,simple }: { owner: string; simple:boolean }) {
   const [error, setError] = useState("");
   const [selected, setSelected] = useState(0);
   const [downloading, setDownloading] = useState(false);
+  const [editing, setEditing] = useState(false);
   const fileInput = useRef<HTMLInputElement>(null);
   const narrationInput = useRef<HTMLInputElement>(null);
   const polling = useRef<number>();
@@ -122,7 +124,8 @@ function Builder({ owner,simple }: { owner: string; simple:boolean }) {
   // The worker owns progress; the browser only reads it, so closing the tab cannot stop a render.
   useEffect(() => {
     window.clearInterval(polling.current);
-    if (!view || !["preparing", "running", "assembling"].includes(view.film.state)) return;
+    const editingActive = view?.takes?.some(take => ["pending", "submitting", "checking", "queued", "generating", "saving"].includes(take.state));
+    if (!view || !["preparing", "running", "assembling"].includes(view.film.state) && !editingActive) return;
     polling.current = window.setInterval(() => { void load(view.film.id).catch(e => { if (deletedFilm.current !== view.film.id) setError(e instanceof Error ? e.message : "Could not check progress."); }); }, 5000);
     return () => window.clearInterval(polling.current);
   }, [view, load]);
@@ -289,6 +292,13 @@ function Builder({ owner,simple }: { owner: string; simple:boolean }) {
     finally{setBusy("");}
   }
 
+  async function openEditor(id: string) {
+    setError(""); setEditing(true);
+    const url = new URL(window.location.href); url.searchParams.set("film", id); window.history.replaceState(null, "", url);
+    try { await load(id); }
+    catch (cause) { setError(cause instanceof Error ? cause.message : "Could not open this film for editing."); }
+  }
+
   async function act(body: object) {
     if (!view) return;
     setBusy("Working"); setError("");
@@ -344,6 +354,8 @@ function Builder({ owner,simple }: { owner: string; simple:boolean }) {
   const sameContent=matchesBrief;
   const prepared=view?.film.state==="draft" && view.film.preparation?.phase==="ready" && sameContent && matchesCamera && matchesStyle && matchesImage && view.film.seconds===seconds && view.film.audio_mode===audioMode;
   const createEstimate=prepared&&view?animatedShots.length*ESTIMATED_COST:allowance.max_video_clips*ESTIMATED_COST;
+  const editor = view && editing && (view.film.final_video_url || view.film.state === "ready") ? <CharacterFilmEditor key={view.film.id} owner={owner} film={view.film} shots={view.shots} takes={view.takes ?? []} onChanged={() => { void load(view.film.id).catch(cause => setError(cause instanceof Error ? cause.message : "Could not refresh the edited film.")); }} /> : null;
+  const editToggle = view && (view.film.final_video_url || view.film.state === "ready") ? <Button variant="outline" disabled={!!busy} onClick={() => setEditing(value => !value)}>{editing ? "Close scene editor" : "Edit scenes & music"}</Button> : null;
 
   if(simple) return <section className="grid items-start gap-5 lg:grid-cols-2"><div className="explainer-panel space-y-4">
     <label className="block">Topic<Input value={topic} maxLength={300} disabled={running} onChange={e=>{setTopic(e.target.value);setScript("");}} placeholder="What should the video explain?"/></label>
@@ -385,12 +397,13 @@ function Builder({ owner,simple }: { owner: string; simple:boolean }) {
     <p className="text-xs text-muted-foreground">Storyboard image allowance: approximately US${imageEstimate.toFixed(2)} for up to {imageCount} storyboard images, plus reference-image input charges. OpenAI image generation and narration use credits. {style==="talking" ? "Talking-person rendering is billed separately." : "Video rendering is billed separately."}</p>
     </div><div className="min-w-0 space-y-5"><div className="explainer-panel space-y-4"><h3 className="font-semibold">Film preview</h3>{!view?.film.final_video_url && image && <img alt="Selected film image" src={image} className="aspect-video w-full rounded-xl bg-muted object-contain"/>}<FallbackNotice reason={view?.shots.find(s=>s.fallback)?.fallback} ready={view?.film.state==="ready"}/>
     <p role="status">{busy||view?.film.error||view?.progress.phase}</p>{view?.film.preparation?.phase==="ready" && <p className="text-sm text-muted-foreground">Planned runtime · {view.film.planned_seconds ?? view.shots.reduce((total, shot) => total + shot.duration, 0)} seconds</p>}{error&&<p role="alert">{error}</p>}
-    {view?.film.final_video_url&&<><video controls src={view.film.final_video_url} className="w-full"/><Button onClick={download}>Download MP4</Button></>}
+    {view?.film.final_video_url&&<><video controls src={view.film.final_video_url} className="w-full"/><div className="flex flex-wrap gap-2"><Button onClick={download}>Download MP4</Button>{editToggle}</div></>}
+    {!view?.film.final_video_url && editToggle}{editor}
     {view?.film.preparation?.style === "mixed" && view.film.preparation.phase === "ready" && <p className="text-sm text-muted-foreground">Planned mix · {displaySeconds(plannedAnimation)}s animated · {displaySeconds(plannedIllustrated)}s illustrated</p>}
     {view?.film.preparation?.style !== "talking" && view?.film.preparation?.camera_mode && view.film.preparation.phase === "ready" && view.film.state==="draft" && (
       <StoryboardReview shots={view.shots} selected={Math.min(selected, view.shots.length - 1)} onSelect={setSelected}/>
     )}
-  </div><CharacterVideoHistory owner={owner} currentFilm={view?.film} onChanged={historyChanged}/></div></section>;
+  </div><CharacterVideoHistory owner={owner} currentFilm={view?.film} onChanged={historyChanged} onEdit={openEditor}/></div></section>;
 
   return <section aria-label="Create a film" className="space-y-5">
     <div className="flex flex-wrap items-center justify-between gap-2">
@@ -486,10 +499,11 @@ function Builder({ owner,simple }: { owner: string; simple:boolean }) {
         {view?.film.final_video_url
           ? <div className="space-y-2">
             <video key={view.film.final_video_url} controls playsInline preload="metadata" src={view.film.final_video_url} className="max-h-96 w-full rounded-lg bg-muted object-contain" aria-label="Finished film" onError={() => setError("The finished film could not play. Try downloading it.")} />
-            <div className="flex flex-wrap items-center gap-3"><Button variant="outline" disabled={downloading} onClick={download}><Download className="mr-2 h-4 w-4" />{downloading ? "Downloading…" : "Download film"}</Button><span className="text-xs text-muted-foreground">{view.film.planned_seconds ?? view.film.seconds}s planned · US${Number(view.film.estimated_usd).toFixed(2)} video generation</span></div>
+            <div className="flex flex-wrap items-center gap-3"><Button variant="outline" disabled={downloading} onClick={download}><Download className="mr-2 h-4 w-4" />{downloading ? "Downloading…" : "Download film"}</Button>{editToggle}<span className="text-xs text-muted-foreground">{view.film.planned_seconds ?? view.film.seconds}s planned · US${Number(view.film.estimated_usd).toFixed(2)} video generation</span></div>
           </div>
           : <div className="grid aspect-video place-items-center overflow-hidden rounded-xl border bg-muted text-muted-foreground">{image?<img src={image} alt="Film reference preview" className="h-full w-full object-contain"/>:<span className="flex items-center gap-2 text-sm"><Film className="h-5 w-5"/>Film preview</span>}</div>}
 
+        {!view?.film.final_video_url && editToggle}{editor}
         {view?.film.error && <p role="alert" className="text-sm text-destructive">{view.film.error}</p>}
         {view && ["attention", "billing_paused"].includes(view.film.state) && <Button variant="outline" onClick={() => act({ action: "retry_stitch", id: view.film.id })}><RefreshCw className="mr-2 h-4 w-4" />Retry assembly from saved clips</Button>}
 
@@ -544,7 +558,7 @@ function Builder({ owner,simple }: { owner: string; simple:boolean }) {
             <p className="font-medium">{shot.purpose}</p><p className="text-muted-foreground">{shot.visual}</p><p>{shot.action}</p><p className="italic">“{shot.line}”</p>
           </div>}
           {shot.error && <p role="alert" className="text-sm text-destructive">{shot.error}</p>}
-          {!draft && !view.film.preparation?.camera_mode && ["ready", "failed", "save_failed"].includes(shot.state) && <Button variant="outline" size="sm" disabled={!!busy} onClick={() => act({ action: "retake", shot_id: shot.id })}><RefreshCw className="mr-2 h-4 w-4" />Retake this shot · US${ESTIMATED_COST.toFixed(2)}</Button>}
+
         </div>}
         </details>
       </div>

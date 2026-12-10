@@ -13,11 +13,11 @@ async function tick(error: string, failure?: Error) {
     const entry={values,filters:[] as unknown[][]};writes.push(entry);
     const query={eq:(...args:unknown[])=>{entry.filters.push(args);return query;},then:(resolve:(value:unknown)=>void)=>resolve({error:null})};
     return query;
-  }})};
+  },select:()=>{const query:any={eq:()=>query,in:()=>query,limit:()=>query,then:(resolve:(value:unknown)=>void)=>resolve({data:[],error:null})};return query;}})};
   const advance=vi.fn(async()=>{if(failure)throw failure;});
   const kick=vi.fn();const delay=vi.fn((fn:()=>void,_ms:number)=>{fn();});
-  new Function("Deno","corsHeaders","authenticateCronRequest","admin","serviceKey","loadFilm","filmServices","kick","advanceFilm","prepareFilm","preparationServices","rateLimitDelay","setTimeout",code)(
-    {serve:(fn:typeof handler)=>{handler=fn;}},{},()=>null,admin,"test-only",async()=>({film,shots:[{state:"generating",request_id:"original-request"}]}),()=>({}),kick,advance,vi.fn(),vi.fn(),rateLimitDelay,delay,
+  new Function("Deno","corsHeaders","authenticateCronRequest","admin","serviceKey","loadFilm","filmServices","kick","advanceFilm","prepareFilm","preparationServices","rateLimitDelay","advanceFilmTakes","ACTIVE_TAKE_STATES","setTimeout",code)(
+    {serve:(fn:typeof handler)=>{handler=fn;}},{},()=>null,admin,"test-only",async()=>({film,shots:[{state:"generating",request_id:"original-request"}]}),()=>({}),kick,advance,vi.fn(),vi.fn(),rateLimitDelay,vi.fn(),["pending","submitting","checking","queued","generating","saving"],delay,
   );
   if(!handler)throw Error("Worker handler not installed");
   await handler(new Request("https://test.invalid",{method:"POST",body:JSON.stringify({id:film.id})}));
