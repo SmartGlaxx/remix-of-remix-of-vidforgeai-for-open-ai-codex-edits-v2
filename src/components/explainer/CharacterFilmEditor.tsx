@@ -17,6 +17,8 @@ export type EditableFilmShot = {
   state: string;
   video_path?: string | null;
   video_url?: string | null;
+  image_url?: string | null;
+  board_start_path?: string | null;
   direction?: { still_motion?: string } | null;
 };
 export type EditableFilm = {
@@ -37,7 +39,10 @@ export default function CharacterFilmEditor({ owner, film, shots, takes, onChang
   takes: EditableTake[];
   onChanged: () => void;
 }) {
-  const editableShots = useMemo(() => shots.filter(shot => shot.video_path && !shot.direction?.still_motion), [shots]);
+  const [view, setView] = useState<"both" | "videos" | "images">("both");
+  const isStill = (item: EditableFilmShot) => Boolean(item.direction?.still_motion);
+  const hasImages = shots.some(isStill);
+  const editableShots = useMemo(() => shots.filter(item => isStill(item) ? view !== "videos" && !!item.board_start_path : view !== "images" && !!item.video_path), [shots, view]);
   const [selected, setSelected] = useState(0);
   const [instruction, setInstruction] = useState("");
   const [music, setMusic] = useState<File | null>(null);
@@ -52,7 +57,8 @@ export default function CharacterFilmEditor({ owner, film, shots, takes, onChang
   const failed = shotTakes.find(take => ["failed", "save_failed"].includes(take.state));
   const accepted = shotTakes.filter(take => ["current", "archived"].includes(take.state) && take.video_url);
   const ready = film.state === "ready";
-  const canRetake = ready && !active && !candidate && !failed && !film.preparation?.camera_mode && film.preparation?.style !== "talking";
+  const still = !!shot && isStill(shot);
+  const canRetake = !still && ready && !active && !candidate && !failed && !film.preparation?.camera_mode && film.preparation?.style !== "talking";
 
   async function action(body: Record<string, unknown>, message: string) {
     setBusy(message); setError("");
@@ -114,22 +120,24 @@ export default function CharacterFilmEditor({ owner, film, shots, takes, onChang
     <div><h3 className="text-lg font-semibold">Edit scenes &amp; music</h3><p className="text-sm text-muted-foreground">Your current film stays available while replacements render or a new music mix is assembled.</p></div>
     {!ready && <p role="status" className="text-sm text-muted-foreground">Updating the film from saved clips. Editing will reopen when it finishes.</p>}
     {film.preparation?.camera_mode && <p className="text-sm text-muted-foreground">This legacy chained film supports music changes; scene retakes stay disabled to protect its saved frame continuity.</p>}
-    {film.preparation?.style === "mixed" && <p className="text-sm text-muted-foreground">Animated scenes are listed for video retakes. Illustrated beats keep their saved images and narration timing.</p>}
+    {film.preparation?.style === "mixed" && <p className="text-sm text-muted-foreground">Video scenes can be retaken. Image scenes show the saved illustration with its narration timing.</p>}
+    {hasImages && <div className="flex gap-2" role="group" aria-label="Show scenes">{([["both","Both"],["videos","Videos"],["images","Images"]] as const).map(([key,label]) => <Button key={key} size="sm" variant={view === key ? "default" : "outline"} aria-pressed={view === key} onClick={() => { setView(key); setSelected(0); }}>{label}</Button>)}</div>}
+    {editableShots.length === 0 && <p className="text-sm text-muted-foreground">No scenes match this filter.</p>}
     {editableShots.length > 0 && <>
       <div className="grid max-h-48 grid-cols-2 gap-2 overflow-y-auto rounded-xl border bg-muted/20 p-2 sm:grid-cols-3" role="group" aria-label="Editable scenes">
         {editableShots.map((item, index) => <button type="button" key={item.id} aria-pressed={shot?.id === item.id} onClick={() => setSelected(index)} className="rounded-lg border bg-background p-2 text-left text-sm transition hover:border-primary/60 aria-pressed:border-primary aria-pressed:bg-primary/10">
-          <span className="block font-medium">Scene {item.index + 1} · {item.duration}s</span><span className="line-clamp-1 text-xs text-muted-foreground">{item.purpose || item.line}</span>
+          <span className="block font-medium">Scene {item.index + 1} · {isStill(item) ? "Image" : "Video"} · {item.duration}s</span><span className="line-clamp-1 text-xs text-muted-foreground">{item.purpose || item.line}</span>
         </button>)}
       </div>
       {shot && <div className="space-y-4">
         <p className="text-sm text-muted-foreground">Chapter {shot.chapter + 1} · “{shot.line}”</p>
         <div className={candidate ? "grid gap-3 sm:grid-cols-2" : ""}>
-          <div><p className="mb-1 text-xs font-medium uppercase tracking-wide text-muted-foreground">In the film</p>{shot.video_url ? <video key={shot.video_url} src={shot.video_url} controls playsInline className="aspect-video w-full rounded-lg bg-muted" aria-label={`Current scene ${shot.index + 1}`} /> : <p className="text-sm">The saved clip is unavailable.</p>}</div>
+          <div><p className="mb-1 text-xs font-medium uppercase tracking-wide text-muted-foreground">In the film</p>{still ? (shot.image_url ? <img src={shot.image_url} alt={`Image scene ${shot.index + 1}`} className="aspect-video w-full rounded-lg bg-muted object-contain" /> : <p className="text-sm">The saved image is unavailable.</p>) : shot.video_url ? <video key={shot.video_url} src={shot.video_url} controls playsInline className="aspect-video w-full rounded-lg bg-muted" aria-label={`Current scene ${shot.index + 1}`} /> : <p className="text-sm">The saved clip is unavailable.</p>}</div>
           {candidate && <div><p className="mb-1 text-xs font-medium uppercase tracking-wide text-primary">Replacement to review</p><video key={candidate.video_url!} src={candidate.video_url!} controls playsInline className="aspect-video w-full rounded-lg bg-muted" aria-label={`Replacement scene ${shot.index + 1}`} /></div>}
         </div>
         {active && <p role="status" className="text-sm">Creating the replacement ({active.state}). The original remains in the film.</p>}
         {failed && <div className="space-y-2"><p role="alert" className="text-sm text-destructive">{failed.error ?? "The replacement did not finish. The original is unchanged."}</p><div className="flex flex-wrap gap-2">{failed.state === "save_failed" && <Button disabled={!!busy || !ready} onClick={() => void action({ action: "retry_take", take_id: failed.id }, "Retrying saved replacement")}>Retry saving replacement · no new render</Button>}<Button variant="outline" disabled={!!busy || !ready} onClick={() => void action({ action: "discard_take", take_id: failed.id }, "Discarding failed replacement")}>Discard failed replacement</Button></div></div>}
-        {candidate ? <div className="flex flex-wrap gap-2"><Button disabled={!!busy || !ready} onClick={() => void action({ action: "accept_take", take_id: candidate.id }, "Accepting replacement")}>Use replacement in film</Button><Button variant="outline" disabled={!!busy || !ready} onClick={() => void action({ action: "discard_take", take_id: candidate.id }, "Discarding replacement")}>Discard replacement</Button></div> : !active && !failed && <div className="space-y-2">
+        {still ? <p className="text-xs text-muted-foreground">Image scenes keep their saved illustration; only video scenes can be retaken.</p> : candidate ? <div className="flex flex-wrap gap-2"><Button disabled={!!busy || !ready} onClick={() => void action({ action: "accept_take", take_id: candidate.id }, "Accepting replacement")}>Use replacement in film</Button><Button variant="outline" disabled={!!busy || !ready} onClick={() => void action({ action: "discard_take", take_id: candidate.id }, "Discarding replacement")}>Discard replacement</Button></div> : !active && !failed && <div className="space-y-2">
           <label className="block text-sm font-medium">Direction for the replacement<Input value={instruction} maxLength={600} disabled={!!busy} onChange={event => setInstruction(event.target.value)} placeholder="Change the action, framing, or visual treatment…" /></label>
           <Button variant="outline" disabled={!canRetake || !!busy} onClick={() => setRetake({ shotId: shot.id, direction: instruction.trim(), requestId: crypto.randomUUID() })}><RefreshCw className="mr-2 h-4 w-4" />Regenerate this scene · about US${ESTIMATED_COST.toFixed(2)}</Button>
           <p className="text-xs text-muted-foreground">A new video render is charged separately. Narration, scene order, timing, and the current take stay saved.</p>

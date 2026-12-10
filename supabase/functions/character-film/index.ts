@@ -131,7 +131,7 @@ async function present(id: string) {
   const takes = await Promise.all((takeRows ?? []).map(async take => ({ ...take, video_url: await playback(take.video_path) })));
   return {
     film: { ...film, asset_paths, planned_seconds: film.preparation?.narrated && film.narration.length && film.preparation.phase==="ready" ? Math.round(film.narration.reduce((total, track) => total + track.seconds, 0)) : shots.reduce((total, shot) => total + shot.duration, 0), estimated_usd: Number(film.estimated_usd), final_video_url, mismatch: narrationMismatch(film.script ?? "", film.seconds), spoken_seconds: Math.round(narrationSeconds(film.script ?? "")) },
-    shots: await Promise.all(shots.map(async shot=>({...shot,video_url:await playback(shot.video_path),fallback:shot.animation_id ? reasons.get(shot.animation_id) : undefined}))),
+    shots: await Promise.all(shots.map(async shot=>({...shot,video_url:await playback(shot.video_path),image_url:shot.board_start_path ? await signed("character-inputs", shot.board_start_path).catch(() => null) : null,fallback:shot.animation_id ? reasons.get(shot.animation_id) : undefined}))),
     takes,
     progress: { saved, total: talking ? real.length : shots.length, chapter: current && current.key !== "final" ? real.findIndex(a => a.key === current.key) + 1 : real.length, chapters: real.length, phase },
   };
