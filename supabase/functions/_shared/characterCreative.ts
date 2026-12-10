@@ -22,7 +22,7 @@ export function mixedChapter(plan: DirectedChapter, seconds: number, density: nu
   }
   return { ...plan, shots: plan.shots.map((shot, index) => ({
     ...shot, transition: "cut", direction: { ...shot.direction, continuity: "independent",
-      ...(independent ? { chain: undefined, single_opening: !animated.has(index), edit_region: null } : {}),
+      ...(independent ? { chain: undefined, single_opening: true, edit_region: null } : {}),
       narration_frames: timeline[index],
       still_motion: animated.has(index) ? undefined : shot.direction.still_motion ?? "push" },
   })) };

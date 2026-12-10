@@ -181,23 +181,14 @@ it("replaces a reference from the simple screen and requires new preparation", a
   expect(invoke.mock.calls.some(([, args]) => args.body.action === "generate")).toBe(false);
 });
 
-it("shows the prepared frame pair and requires a new storyboard after the camera mode changes", async () => {
-  window.history.replaceState(null, "", "/?film=film-1");
-  invoke.mockResolvedValue({ data: {
-    ...view,
-    film:{ ...view.film, preparation:{phase:"ready",camera_mode:"automatic",authorized:false} },
-    shots:[shot(0,{duration:4,board_start_path:"owner/start.png",board_end_path:"owner/end.png"})],
-  }, error:null });
+it("prepares Fully animated films as independent scene cuts without frame chaining", async () => {
   render(<CharacterFilm simple />);
-  const generate = await screen.findByRole("button", {name:/Generate video/});
-  await waitFor(() => expect(generate).toBeEnabled());
-  expect(await screen.findByAltText("Planned ending frame")).toBeInTheDocument();
-  fireEvent.change(screen.getByLabelText("Scene movement"), {target:{value:"moving"}});
-  expect(generate).toBeDisabled();
+  expect(screen.queryByLabelText("Scene movement")).not.toBeInTheDocument();
+  fireEvent.change(screen.getByLabelText("Script"),{target:{value:"A baker explains why bread rises."}});
   fireEvent.click(screen.getByRole("button",{name:"Prepare storyboard"}));
-  await waitFor(() => expect(invoke).toHaveBeenCalledWith("character-film",{
-    body:expect.objectContaining({action:"create", camera_mode:"moving",prepare_only:true}),
-  }));
+  await waitFor(() => expect(invoke).toHaveBeenCalledWith("character-film",{ body:expect.objectContaining({action:"create",prepare_only:true}) }));
+  const body = invoke.mock.calls.find(([, args]) => args.body.action === "create")![1].body;
+  expect(body.camera_mode).toBeUndefined();
 });
 
 it("submits a script as Mixed without a host or uploaded image", async () => {
@@ -209,7 +200,7 @@ it("submits a script as Mixed without a host or uploaded image", async () => {
   fireEvent.change(screen.getByLabelText("Script"),{target:{value:"Two roommates negotiate with their very lazy cat."}});
   fireEvent.click(screen.getByRole("button",{name:"Prepare storyboard"}));
   await waitFor(()=>expect(invoke).toHaveBeenCalledWith("character-film",{body:expect.objectContaining({
-    action:"create",image_path:"",style:"mixed",animation_density:25,camera_mode:undefined,
+    action:"create",image_path:"",style:"mixed",animation_density:25,
     script:"Two roommates negotiate with their very lazy cat.",
   })}));
   expect(upload).not.toHaveBeenCalled();

@@ -276,7 +276,7 @@ function Builder({ owner,simple }: { owner: string; simple:boolean }) {
     const key=`film-create-${owner}`;
     try {
       const input={action:"create",script:script.trim(),topic:topic.trim(),prompt:prompt.trim(),seconds,image_path:simple ? path : await referencePath(),audio_mode:audioMode,prepare_only:prepareOnly,...(simple ? {
-        camera_mode:style === "animated" ? cameraMode : undefined, style, image_prompt:imagePrompt.trim(), animation_density:style==="mixed" ? density : undefined, asset_paths:assets.map(a=>a.path),
+        style, image_prompt:imagePrompt.trim(), animation_density:style==="mixed" ? density : undefined, asset_paths:assets.map(a=>a.path),
       } : {})};
       const pending=localStorage.getItem(key);
       const previous=pending?JSON.parse(pending):null;
@@ -355,7 +355,7 @@ function Builder({ owner,simple }: { owner: string; simple:boolean }) {
     {style==="mixed" && <label className="block">Animation per minute<select className="block w-full rounded border bg-background p-2" value={density} disabled={running||!!busy} onChange={e=>setDensity(Number(e.target.value))}>
       {animationDensities.map(n=><option key={n} value={n}>{n} seconds</option>)}
     </select></label>}
-    {style==="animated" && <label className="block">Scene movement<select className="block w-full rounded border bg-background p-2" value={cameraMode} disabled={running || !!busy} onChange={e=>setCameraMode(e.target.value as CameraMode)}>
+    {false && <label className="block">Scene movement<select className="block w-full rounded border bg-background p-2" value={cameraMode} disabled={running || !!busy} onChange={e=>setCameraMode(e.target.value as CameraMode)}>
       <option value="automatic">Automatic</option><option value="static">Static camera</option><option value="moving">Moving camera</option>
     </select></label>}
     <details><summary>Use your own script</summary><Label htmlFor="simple-film-script">Script</Label><Textarea id="simple-film-script" value={script} disabled={running||!!busy} maxLength={20000} onChange={e=>{setScript(e.target.value);setTopic("");setPrompt("");}} /></details>

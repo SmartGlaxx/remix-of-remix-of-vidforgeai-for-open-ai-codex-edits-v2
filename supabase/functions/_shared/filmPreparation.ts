@@ -177,7 +177,7 @@ export async function prepareFilm(s: PreparationServices) {
           await s.shot(shot.id, { image_path: target, board_start_path: target });
           return;
         }
-        if (!shot.direction.still_motion && !shot.board_end_path) {
+        if (!shot.direction.still_motion && !shot.direction.single_opening && !shot.board_end_path) {
           const target = await endingFrameTarget(film, shot, p);
           if (!(await s.exists(target))) {
             const budget = reservePreparationCall(p.budget, "image");

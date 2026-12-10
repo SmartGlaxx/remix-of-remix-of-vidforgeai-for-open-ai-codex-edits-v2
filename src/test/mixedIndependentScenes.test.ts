@@ -50,14 +50,12 @@ it.each([false, true])("assembles unrelated Mixed scenes in order with scene nar
   expect(planner).toHaveBeenCalledTimes(1);
   expect(planner.mock.calls[0][6]).toBeUndefined(); // No chained camera mode.
   expect(forbidden).not.toHaveBeenCalled();
-  expect(illustrate).toHaveBeenCalledTimes(7); // Five missing openings, two independent endings.
+  expect(illustrate).toHaveBeenCalledTimes(5); // Five missing openings; animated beats use one opening image, no ending.
   expect(illustrate.mock.calls.some(call => call[1] === "owner/boards/shot-1-mixed-start.png")).toBe(false);
   expect(shots.every(shot => shot.transition === "cut" && !shot.direction?.chain)).toBe(true);
   expect(shots.filter(shot => shot.direction?.still_motion)).toHaveLength(4);
-  expect(shots.filter(shot => !shot.direction?.still_motion).every(shot => shot.board_end_path && shot.board_end_path !== shot.board_start_path)).toBe(true);
-  expect(shots[0].board_end_path).not.toBe(shots[1].board_start_path);
-  const incomplete = { ...shots[0], board_end_path:undefined };
-  expect(() => assertPreparedShot(incomplete)).toThrow("Required storyboard frames");
+  expect(shots.every(shot => !shot.board_end_path && shot.direction?.single_opening)).toBe(true);
+  expect(() => assertPreparedShot(shots[0])).not.toThrow();
 
   const submitted: number[] = [];
   const stitch = vi.fn<FilmServices["stitch"]>(async () => ({state:"saving", output_url:"https://saved.test/final.mp4"}));
