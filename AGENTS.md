@@ -20,7 +20,7 @@
 - Character film links may select an owner-scoped saved film with the film query parameter; direct review links must not silently open a newer draft.
 - Both bulk and per-shot storyboard generation use drawFrame's single-moment, single-character constraints to prevent before/after collages from becoming animation inputs.
 - Keep automatic film preparation as bounded server-owned ticks with saved scene/event records, operation intent, request allowances and frame-review results; preserve uncertain requests without automatic resubmission and authorize video only after every required frame review passes.
-- After two camera/location corrections, replan unstarted actions once against the actual opening within the existing allowance; save edit provenance and review history, use localized PNG masks when available, and retain exact shared-boundary assets so recovery cannot invent a new opening or duplicate charges.
+- Legacy chained drafts: replan unstarted actions once after two corrections within the allowance, keeping provenance and exact boundary assets so recovery cannot duplicate charges.
 - Background explainer exports expose only owner-scoped reads and input-column inserts to authenticated users; only the service role may claim or update exports, because clients must not control ownership, leases, or completion.
 - The external explainer worker talks only to the explainer-bridge function with a shared bearer token; the bridge enforces live leases and job-scoped storage paths, because the service-role key must never leave the backend.
 - Whiteboard sampling returns BoardStroke records with points and average source-ink color; reveal rendering consumes those records so colored artwork survives export.
@@ -37,6 +37,6 @@
 - Share one five-attempt Character film limit between dispatch and reconciliation; only eligible reviewed shots overlap, while actual-final-frame dependencies still wait. Pin chapter narration explicitly to one voice ID so service-default changes cannot switch voices mid-film.
 - Preserve chapter-planner HTTP status and bounded error/message details without automatic retries, because platform failures otherwise become indistinguishable generic draft errors.
 - Save one 24 fps narration-frame timeline in each Mixed shot and use it for animation selection, Preview totals and stitching; keep the original render duration for generation and convert over-budget beats to stills so narration alignment cannot exceed the selected animation allowance.
-- Static-camera endings fall back to one whole-frame edit when movement cannot be localized; saved null regions are reused so the vision check is never bought twice, and frame review still gates continuity.
+- Legacy static endings fall back to a whole-frame edit; saved null regions prevent buying the vision check twice.
 - Functions use _shared/formatArt.mjs, a test-guarded copy of the src file, since functions can't import src/.
-- New Character Animation drafts use independent single-opening cuts (shot_style "cuts", no camera_mode) with coverage/180-degree planning, and Mixed animated beats also use one opening image; frame chaining remains only for older saved drafts, because generated ending frames caused CPU exhaustion, planner rejections and morphing.
+- New Character Animation drafts (incl. Mixed) use single-opening cuts with coverage planning; chaining stays only for old drafts, because ending frames caused CPU exhaustion and rejections.
