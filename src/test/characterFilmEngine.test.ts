@@ -134,7 +134,7 @@ it("stops a running film and refuses further submissions", async () => {
   film.state = "stopped";
   const result = await run();
   expect(result.film.state).toBe("stopped");
-  expect(result.submitted.size).toBeLessThanOrEqual(5);
+  expect(result.submitted.size).toBeLessThanOrEqual(8);
 });
 
 it("submits prepared clips in a ten-minute film while later boards are missing", async()=>{
@@ -163,27 +163,27 @@ it("uses the prepared opening once when an adaptive continuation cannot extract 
   expect(next.request_id).toBe("req-1");
 });
 
-it.each(["economy", "paired"] as const)("fills five workers for independent %s shots and reuses attempts on restart", async image_policy => {
-  const h = harness(60, { clipDelay: 10 });
+it.each(["economy", "paired"] as const)("fills eight workers for independent %s shots and reuses attempts on restart", async image_policy => {
+  const h = harness(90, { clipDelay: 10 });
   h.film.preparation = { image_policy, phase: "ready", chapter: 0, authorized: true,
-    budget: { max_video_clips: 6, max_image_calls: 12, max_check_calls: 6, image_calls: 0, check_calls: 0 } };
+    budget: { max_video_clips: 9, max_image_calls: 12, max_check_calls: 6, image_calls: 0, check_calls: 0 } };
   for (const shot of h.shots) shot.transition = "cut";
   const calls: string[] = [];
   const animate = h.services.animate;
   h.services.animate = async shot => { calls.push(shot.request_id); return animate(shot); };
   await advanceFilm(h.services);
-  expect(h.shots.filter(shot => shot.state === "generating")).toHaveLength(5);
-  expect(h.shots[5].state).toBe("pending");
-  expect(calls).toEqual(["req-0", "req-1", "req-2", "req-3", "req-4"]);
+  expect(h.shots.filter(shot => shot.state === "generating")).toHaveLength(8);
+  expect(h.shots[8].state).toBe("pending");
+  expect(calls).toEqual(["req-0", "req-1", "req-2", "req-3", "req-4", "req-5", "req-6", "req-7"]);
   calls.length = 0;
   await advanceFilm(h.services);
-  expect(calls).toEqual(["req-0", "req-1", "req-2", "req-3", "req-4"]);
-  expect(h.shots[5].state).toBe("pending");
+  expect(calls).toEqual(["req-0", "req-1", "req-2", "req-3", "req-4", "req-5", "req-6", "req-7"]);
+  expect(h.shots[8].state).toBe("pending");
   h.shots[0].state = "ready"; h.shots[0].video_path = "owner/saved.mp4";
   calls.length = 0;
   await advanceFilm(h.services);
-  expect(calls).toEqual(["req-1", "req-2", "req-3", "req-4", "req-5"]);
-  expect(h.shots.filter(shot => shot.state === "generating")).toHaveLength(5);
+  expect(calls).toEqual(["req-1", "req-2", "req-3", "req-4", "req-5", "req-6", "req-7", "req-8"]);
+  expect(h.shots.filter(shot => shot.state === "generating")).toHaveLength(8);
 });
 
 it("passes only the saved narrator track to narrated chapter assembly", async () => {

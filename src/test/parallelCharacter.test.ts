@@ -1,3 +1,6 @@
+import { filmSections,sectionWav } from "../../supabase/functions/_shared/filmSections";
+import { recordedSeconds,silentWav } from "../../supabase/functions/_shared/narratedCuts";
+import { restartFilmAssembly } from "../../supabase/functions/_shared/filmEditing";
 import { expect, it, vi } from "vitest";
 import { advanceFilm, type Film, type FilmServices, type Shot } from "../../supabase/functions/_shared/filmEngine";
 import { clipProgress, filmLimits } from "../../supabase/functions/_shared/filmLimits";
@@ -16,7 +19,7 @@ function fixture(count=6) {
   const film = {id:"film",owner_id:"owner",state:"preparing",seconds:count*10,
     script:shots.map(s=>s.line).join(" "),chapters:assemblies(count*10,true),scenes:[{id:"room"}],
     preparation:{schedule:"speed",style:"animated",chapter:0,authorized:true,phase:"frames",
-      maxParallelShots:5,parallel_shots:true,budget:automaticBudget(count*10,"paired")}} as Film;
+      maxParallelShots:8,parallel_shots:true,budget:automaticBudget(count*10,"paired")}} as Film;
   const services = {
     limits:defaults,
     load:async()=>structuredClone({film,shots}),
@@ -27,8 +30,8 @@ function fixture(count=6) {
   return {film,shots,services:services as unknown as FilmServices};
 }
 
-it("dispatches five simultaneously, refills after completion and uses measured GPU times",async()=>{
-  const {shots,services}=fixture();
+it("dispatches eight simultaneously, refills after completion and uses measured GPU times",async()=>{
+  const {shots,services}=fixture(9);
   let active=0, peak=0;
   services.animate=async shot=>{
     peak=Math.max(peak,++active);
@@ -37,22 +40,22 @@ it("dispatches five simultaneously, refills after completion and uses measured G
     return {id:shot.id,state:"generating"};
   };
   await advanceFilm(services);
-  expect(peak).toBe(5);
-  expect(shots[5].state).toBe("pending");
+  expect(peak).toBe(8);
+  expect(shots[8].state).toBe("pending");
   services.animate=async shot=>shot.index===2
     ? {id:shot.id,state:"ready",video_path:"saved",execution_ms:105000}
     : {id:shot.id,state:"generating"};
   await advanceFilm(services);
-  expect(shots[5].state).toBe("generating");
-  expect(clipProgress(shots)).toMatchObject({completed:1,running:5,averageMs:105000});
+  expect(shots[8].state).toBe("generating");
+  expect(clipProgress(shots)).toMatchObject({completed:1,running:8,averageMs:105000});
   shots[0].state="queued";
-  expect(clipProgress(shots)).toMatchObject({running:4,queued:1});
+  expect(clipProgress(shots)).toMatchObject({running:7,queued:1});
 });
 
 it("respects a smaller film limit and warmup, and follows configured capacity",async()=>{
   const {film,services,shots}=fixture();
-  expect(defaults).toMatchObject({clips:5,stitch:1});
-  expect(filmLimits(key=>key==="FILM_LTX_WORKERS"?"8":undefined,10).clips).toBe(8);
+  expect(defaults).toMatchObject({clips:8,stitch:1,sections:6});
+  expect(filmLimits(key=>key==="FILM_LTX_WORKERS"?"12":undefined,15).clips).toBe(12);
   film.preparation!.maxParallelShots=2;
   film.warmup_id="warm";
   services.warming=async()=>true;
@@ -170,4 +173,56 @@ it("plans independent chapters concurrently and keeps review-only films off the 
   expect(peak).toBe(2);
   expect(installed.sort()).toEqual([0,1]);
   expect(dispatch).not.toHaveBeenCalled();
+});
+
+it("uses six consecutive sections for sixty slots and aligns audio without cutting the final sample",()=>{
+  const sections=filmSections(60,6);
+  expect(sections.map(s=>s.indices.length)).toEqual([10,10,10,10,10,10]);
+  expect(sections.flatMap(s=>s.indices)).toEqual(Array.from({length:60},(_,i)=>i));
+  const source=silentWav(1.01);
+  new Uint8Array(source)[source.byteLength-1]=94;
+  const {bytes,frames}=sectionWav([source,source]);
+  expect(frames).toEqual([25,25]);
+  expect(recordedSeconds(bytes.buffer as ArrayBuffer)).toBeCloseTo(50/24,4);
+  expect(bytes[source.byteLength-1]).toBe(94);
+  expect(bytes[50000+source.byteLength-1]).toBe(94);
+});
+
+it("stitches early while the next section renders and reuses the checkpoint on restart",async()=>{
+  const {film,shots,services}=fixture();
+  Object.assign(film.preparation!,{sectionCount:2,scene_narration:true,narrated:true});
+  for(const shot of shots){
+    shot.direction!.scene_audio={path:"voice-"+shot.id,seconds:10};
+    if(shot.index<3) Object.assign(shot,{state:"ready",video_path:"clip-"+shot.id});
+  }
+  services.video=async path=>"https://example.org/"+path;
+  services.sectionAudio=async(key,group)=>({url:"audio-"+key,frames:group.map(()=>240)});
+  services.save=async (_source,key)=>key;
+  const starts:string[]=[];
+  services.stitch=async(job,inputs,voice)=>{
+    if(job.job_id) return {state:"saving",output_url:"https://example.org/out"};
+    starts.push(job.key);
+    if(job.key==="final"){
+      expect(voice).toBeUndefined();
+      expect(inputs.map(i=>i.url)).toEqual(["https://example.org/section-0","https://example.org/section-1"]);
+    }else{
+      expect(voice).toBe("audio-"+job.key);
+      expect(inputs.map(i=>i.narration_frames)).toEqual([240,240,240]);
+    }
+    return {state:"queued",job_id:job.key};
+  };
+  await advanceFilm(services);
+  expect(starts).toEqual(["section-0"]);
+  expect(shots[3].state).toBe("generating");
+  expect(film.state).toBe("preparing");
+  for(let i=0;i<4;i++) await advanceFilm(services);
+  expect(film.stitch_sections?.[0].video_path).toBe("section-0");
+  expect(starts).toHaveLength(1);
+  film.state="running";
+  film.preparation!.phase="ready";
+  services.animate=async shot=>({id:shot.id,state:"ready",video_path:"clip-"+shot.id});
+  for(let i=0;i<9 && !film.final_video_path;i++) await advanceFilm(services);
+  expect(starts).toEqual(["section-0","section-1","final"]);
+  expect(film.final_video_path).toBe("final");
+  expect(restartFilmAssembly(film,1,"test").stitch_sections?.map(s=>s.state)).toEqual(["ready","pending","pending"]);
 });

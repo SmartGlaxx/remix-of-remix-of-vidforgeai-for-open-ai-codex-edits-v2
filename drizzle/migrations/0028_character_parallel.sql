@@ -1,6 +1,7 @@
 ALTER TABLE public.character_films
   ADD COLUMN IF NOT EXISTS cap_cents integer CHECK (cap_cents > 0),
   ADD COLUMN IF NOT EXISTS reserved_cents integer NOT NULL DEFAULT 0,
+  ADD COLUMN IF NOT EXISTS stitch_sections jsonb,
   ADD COLUMN IF NOT EXISTS warmup_id text;
 ALTER TABLE public.character_film_shots
   ADD COLUMN IF NOT EXISTS started_ms bigint,

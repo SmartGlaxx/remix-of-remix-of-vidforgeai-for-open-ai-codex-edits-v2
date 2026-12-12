@@ -30,7 +30,7 @@ export async function retryFilm(id: string, owner: string, token: string, confir
   const preparation = film.preparation;
   const interrupted = preparation?.task && !retiredReviewPhase(preparation);
   const failedShots = shots.filter(shot => shot.state === "failed");
-  const chapters = (film.chapters ?? []).map(chapter => ({ ...chapter }));
+  const chapters = (film.stitch_sections ?? film.chapters ?? []).map(chapter => ({ ...chapter }));
   const assembly = chapters.find(chapter =>
     ["failed", "save_failed"].includes(chapter.state) || chapter.state === "checking" && !chapter.job_id);
   const sceneAssemblies = shots.filter(shot => {
@@ -80,7 +80,7 @@ export async function retryFilm(id: string, owner: string, token: string, confir
   }
   const state = preparation && preparation.phase !== "ready" ? "preparing" : assembly ? "assembling" : "running";
   const { error } = await admin.from("character_films").update({
-    state, chapters, ...(confirmed && capCents && film.cap_cents && capCents>film.cap_cents ? {cap_cents:capCents} : {}), error: null, updated_at: new Date().toISOString(),
+    state, ...(film.stitch_sections ? {stitch_sections:chapters}:{chapters}), ...(confirmed && capCents && film.cap_cents && capCents>film.cap_cents ? {cap_cents:capCents} : {}), error: null, updated_at: new Date().toISOString(),
     ...(interrupted ? { preparation: { ...preparation, task: null } } : {}),
   }).eq("id", id).eq("owner_id", owner).eq("lease_token", token);
   if (error) throw error;
@@ -104,9 +104,9 @@ export async function deleteFilm(film: Film, shots: Shot[], token: string) {
   const finalPaths = [film.final_video_path, ...(film.output_history ?? []), ...shots.flatMap(shot => [
     shot.direction?.scene_render?.video_path,
     shot.direction?.scene_render && prefix + shot.direction.scene_render.key + ".mp4",
-  ]), ...(film.chapters ?? []).flatMap(chapter => [
+  ]), ...[...(film.chapters ?? []),...(film.stitch_sections ?? [])].flatMap(chapter => [
     chapter.video_path,
-    /^(chapter-\d+|final)$/.test(chapter.key) ? prefix + chapter.key + ".mp4" : undefined,
+    /^(chapter-\d+|section-\d+|final)$/.test(chapter.key) ? prefix + chapter.key + ".mp4" : undefined,
   ])].filter(path => path?.startsWith(prefix) && path.endsWith(".mp4"));
 
   const boardPrefixes = [`${owner}/boards/scene-${id}-`, ...shots.map(shot => `${owner}/boards/${shot.id}-`)];
@@ -116,7 +116,7 @@ export async function deleteFilm(film: Film, shots: Shot[], token: string) {
     film.preparation?.located_ending?.target,
     ...shots.flatMap(shot => [shot.board_start_path, shot.board_end_path]),
   ].filter(path => path !== film.image_path && boardPrefixes.some(prefix => path?.startsWith(prefix)));
-  const ownedNarration = [...(film.narration ?? []).map(track => track.path),
+  const ownedNarration = [...(film.stitch_sections ?? []).filter(a=>a.key.startsWith("section-")).map(a=>`${owner}/narration-${id}-${a.key}.wav`),...(film.narration ?? []).map(track => track.path),
     ...shots.flatMap(shot => shot.direction?.scene_audio ? [shot.direction.scene_audio.path] : [])]
     .filter(path => path.startsWith(`${owner}/narration-${id}-`));
   const ownedMusic = film.music_path?.startsWith(`${owner}/${id}/music-`) ? [film.music_path] : [];

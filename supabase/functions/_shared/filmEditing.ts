@@ -54,12 +54,12 @@ export function shotForTake(shot: Shot, take: Pick<FilmTake, "request_id" | "act
 // Keep the previous finished MP4 and every saved clip. Only the assembly that
 // contains the accepted shot (or the final music mix) needs to be rebuilt.
 export function restartFilmAssembly(film: Film, chapter?: number, version: string = crypto.randomUUID()) {
-  const chapters: Assembly[] = (film.chapters ?? []).map(assembly => ({ ...assembly }));
+  const chapters: Assembly[] = (film.stitch_sections ?? film.chapters ?? []).map(assembly => ({ ...assembly }));
   if (chapter === undefined && chapters.length > 1 && !chapters.some(assembly => assembly.key === "final")) {
     chapters.push({ key: "final", indices: chapters.map((_, index) => index), state: "pending" });
   }
   const keys = new Set(chapter !== undefined
-    ? [`chapter-${chapter}`, "final"]
+    ? [...(film.stitch_sections ? chapters.filter(a=>a.key!=="final" && a.indices.some(i=>film.chapters[chapter].indices.includes(i))).map(a=>a.key) : [`chapter-${chapter}`]), "final"]
     : [chapters.length === 1 ? chapters[0]?.key : "final"]);
   for (const assembly of chapters) {
     if (!keys.has(assembly.key)) continue;
@@ -71,11 +71,11 @@ export function restartFilmAssembly(film: Film, chapter?: number, version: strin
   }
   const output_history = [...(film.output_history ?? [])];
   if (film.final_video_path && !output_history.includes(film.final_video_path)) output_history.push(film.final_video_path);
-  return { chapters, output_history, state: "assembling", error: null };
+  return { chapters:film.stitch_sections ? film.chapters : chapters, ...(film.stitch_sections && {stitch_sections:chapters}), output_history, state: "assembling", error: null };
 }
 
 export function musicForAssembly(film: Film, key: string) {
-  const deliverable = key === "final" || (key.startsWith("chapter-") && film.chapters.length === 1);
+  const deliverable = key === "final" || (key.startsWith("section-") && film.stitch_sections?.length===1) || (key.startsWith("chapter-") && film.chapters.length === 1);
   return deliverable ? film.music_path ?? undefined : undefined;
 }
 

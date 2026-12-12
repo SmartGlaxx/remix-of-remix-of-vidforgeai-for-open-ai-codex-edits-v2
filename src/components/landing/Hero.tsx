@@ -114,7 +114,7 @@ const Hero = () => {
             <div className="grid grid-cols-2 md:grid-cols-4 gap-3 md:gap-4">
               {[
                 { icon: Wand2, label: "Script", value: "Generated", tone: "from-primary/25 to-primary/5" },
-                { icon: Mic2, label: "Voice", value: "af_heart · 00:42", tone: "from-accent/25 to-accent/5" },
+                { icon: Mic2, label: "Voice", value: "Ava · 00:42", tone: "from-accent/25 to-accent/5" },
                 { icon: ImageIcon, label: "Visuals", value: "8 scenes", tone: "from-primary/25 to-accent/10" },
                 { icon: Film, label: "Final cut", value: "1080p · MP4", tone: "from-accent/25 to-primary/10" },
               ].map((tile, i) => (

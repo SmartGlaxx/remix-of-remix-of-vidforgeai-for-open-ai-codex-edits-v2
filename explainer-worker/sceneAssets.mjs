@@ -1,3 +1,12 @@
+export function sceneVoice(job,scene) {
+  return [scene.direction?.voice,job.voice].find(v=>typeof v==="string" && /^stock_[a-z0-9_]+$/.test(v)) ?? "stock_ava_en_us";
+}
+
+export function speechRequest(job,part,scene=part) {
+  if(part.job_id) throw Error("Saved speech request is paused. Confirm its status before replacing it with PyAI.");
+  return {text:part.line,voice:sceneVoice(job,scene),emotion:scene.direction?.emotion ?? job.voice_emotion ?? undefined};
+}
+
 // One durable operation field protects a bounded batch of billable submissions.
 // Save each receipt and its remaining ambiguous requests together, in completion order.
 async function runBatch(tasks, scenes, save, operation) {

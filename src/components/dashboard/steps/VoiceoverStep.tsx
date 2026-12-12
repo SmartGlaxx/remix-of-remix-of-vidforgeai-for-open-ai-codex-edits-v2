@@ -1,183 +1,38 @@
 import { useState, useRef, useEffect, useCallback } from "react";
 import {
-  Volume2, Mic, Play, Pause, Download, Sliders, Loader2, Globe, Search,
+  Volume2, Mic, Play, Pause, Download, Loader2, Globe, Search,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
-import { Slider } from "@/components/ui/slider";
 import { supabase } from "@/integrations/supabase/client";
 import { toast } from "sonner";
-import { EmotionSelect, voiceProvider } from "@/components/explainer/VoiceSettings";
+import { EmotionSelect, stockVoice } from "@/components/explainer/VoiceSettings";
 import { useProject } from "@/contexts/ProjectContext";
 
-// Invoke generate-speech; if the backend returns { status: "processing", job_id, endpoint_id },
-// keep polling via the same function (it finalizes + rehosts on completion).
-async function invokeSpeechWithPolling(
-  initialBody: Record<string, unknown>,
-  { maxAttempts = 30, intervalMs = 5000 }: { maxAttempts?: number; intervalMs?: number } = {},
-): Promise<any> {
-  const { data, error } = await supabase.functions.invoke("generate-speech", { body: initialBody });
+async function invokeSpeech(body:Record<string, unknown>) {
+  const {data,error}=await supabase.functions.invoke("generate-speech",{body});
   if (error) throw error;
-  if (data?.error) throw new Error(data.error);
-
-  let current = data;
-  let attempts = 0;
-  while (current?.status === "processing" && current?.job_id) {
-    if (attempts++ >= maxAttempts) {
-      throw new Error("Voice generation is taking longer than expected. Please try again.");
-    }
-    await new Promise((r) => setTimeout(r, intervalMs));
-    const { data: pollData, error: pollErr } = await supabase.functions.invoke("generate-speech", {
-      body: { job_id: current.job_id, endpoint_id: current.endpoint_id, response_format: initialBody.response_format },
-    });
-    if (pollErr) throw pollErr;
-    if (pollData?.error) throw new Error(pollData.error);
-    current = pollData;
-  }
-  return current;
+  if (data?.error || !data?.audio_url) throw new Error(data?.error ?? "PyAI returned no audio.");
+  return data;
 }
 
 const sampleTexts: Record<string, string> = {
-  af_alloy: "The future belongs to those who believe in the beauty of their dreams.",
-  af_aoede: "Every sunrise brings a new melody to the world, waiting to be heard.",
-  af_bella: "In the heart of every story lies a truth that words alone cannot capture.",
-  af_heart: "Sometimes the smallest step in the right direction ends up being the biggest step of your life.",
-  af_jadzia: "Leadership is not about being in charge. It's about taking care of those in your charge.",
-  af_jessica: "Hey there! Life's too short to take everything so seriously, right?",
-  af_kore: "Close your eyes and imagine a world where anything is possible.",
-  af_nicole: "Our quarterly report shows a significant improvement in overall performance metrics.",
-  af_nova: "Get ready for an incredible journey that will change everything you know!",
-  af_river: "The river flows gently through the valley, carrying stories from the mountains.",
-  af_sarah: "So I was thinking, what if we tried something completely different this time?",
-  af_sky: "Light dances across the morning sky, painting everything in gold.",
-  am_adam: "In a world of constant change, wisdom remains our greatest anchor.",
-  am_echo: "Once upon a time, in a land far away, there lived a traveler with a story to tell.",
-  am_eric: "The data clearly indicates a steady upward trend across all key indicators.",
-  am_fenrir: "Break through the barriers. Push past the limits. This is your moment.",
-  am_liam: "Yeah, I just figured we'd keep things simple and see what happens.",
-  am_michael: "Today we'll be covering the fundamental principles of modern architecture.",
-  am_onyx: "Deep beneath the surface, ancient forces shape the world we know.",
-  am_puck: "Alright, buckle up everyone, because this is going to be a wild ride!",
-  bf_alice: "The exhibition at the Royal Academy this season is absolutely extraordinary.",
-  bf_emma: "I find that a cup of tea and a good conversation can solve most problems.",
-  bf_isabella: "The elegance of simplicity is often overlooked in modern design.",
-  bf_lily: "Let me tell you about the most wonderful garden I discovered last spring.",
-  bm_daniel: "Throughout history, great civilizations have risen on the foundations of knowledge.",
-  bm_fable: "And so the old storyteller began, his voice weaving magic in the firelight.",
-  bm_george: "The traditions we uphold today are the pillars of our shared heritage.",
-  bm_lewis: "If we consider the evidence carefully, a clear pattern begins to emerge.",
-  jf_alpha: "桜の花が風に舞い、春の訪れを告げています。",
-  jf_gongitsune: "昔々、ある山の中に小さな狐が住んでいました。",
-  jf_nezumi: "静かな夜に、月の光が優しく降り注いでいます。",
-  jf_tebukuro: "森の中で見つけた手袋には、不思議な力がありました。",
-  jm_kumo: "空に浮かぶ雲は、自由の象徴のようです。",
-  zf_xiaobei: "阳光透过窗户洒进来，新的一天开始了。",
-  zf_xiaoni: "让我们一起来探索这个美丽的世界吧。",
-  zf_xiaoxiao: "每一个清晨都带来新的希望和可能。",
-  zf_xiaoyi: "知识是通往成功最可靠的桥梁。",
-  zm_yunjian: "在这个伟大的时代，我们都是历史的见证者。",
-  zm_yunxi: "温暖的春风吹过田野，带来了花的芳香。",
-  zm_yunxia: "让我们携手共创美好的明天。",
-  zm_yunyang: "各位听众朋友们，欢迎收听今天的节目。",
-  kf_saebyeok: "새벽의 첫 빛이 세상을 부드럽게 깨우고 있습니다.",
-  kf_soyeon: "오늘도 좋은 하루가 되길 바랍니다.",
-  ff_siwis: "La beauté du monde se révèle à ceux qui prennent le temps de regarder.",
-  hf_alpha: "हर सुबह एक नई शुरुआत और नई उम्मीद लेकर आती है।",
-  hf_beta: "ज़िंदगी में छोटी छोटी खुशियाँ सबसे ज़्यादा मायने रखती हैं।",
-  hm_omega: "ज्ञान ही सबसे बड़ी शक्ति है और शिक्षा उसका मार्ग।",
-  hm_psi: "आइए मिलकर एक बेहतर कल का निर्माण करें।",
-  if_sara: "La bellezza dell'Italia si riflette in ogni angolo delle sue città.",
-  im_nicola: "Buongiorno a tutti, oggi parleremo di un argomento molto interessante.",
-  pf_dora: "A beleza da vida está nas pequenas coisas que muitas vezes não percebemos.",
-  pm_alex: "Vamos descobrir juntos o que o futuro nos reserva.",
-  pm_santa: "Cada dia é uma nova oportunidade para fazer a diferença.",
-  ef_dora: "La vida es un viaje lleno de momentos maravillosos por descubrir.",
-  em_alex: "Vamos a explorar juntos las maravillas que el mundo tiene para ofrecer.",
-  em_santa: "Cada amanecer trae consigo la promesa de un nuevo comienzo.",
+  stock_ava_en_us: "Every sunrise brings a new melody to the world.",
 };
 
 const allVoices = [
   { id: "stock_aria_en", name: "Aria", style: "PyAI · expressive English", lang: "en-us", gender: "female", accent: "English" },
   { id: "stock_ava_en_us", name: "Ava", style: "PyAI · American English", lang: "en-us", gender: "female", accent: "American" },
   { id: "stock_dorit_en_us", name: "Dorit", style: "PyAI · American English", lang: "en-us", gender: "female", accent: "American" },
-  { id: "af_alloy", name: "Alloy", style: "Neutral & Versatile", lang: "en-us", gender: "female", accent: "American" },
-  { id: "af_aoede", name: "Aoede", style: "Bright & Melodic", lang: "en-us", gender: "female", accent: "American" },
-  { id: "af_bella", name: "Bella", style: "Clear & Expressive", lang: "en-us", gender: "female", accent: "American" },
-  { id: "af_heart", name: "Heart", style: "Warm & Natural", lang: "en-us", gender: "female", accent: "American" },
-  { id: "af_jadzia", name: "Jadzia", style: "Confident & Bold", lang: "en-us", gender: "female", accent: "American" },
-  { id: "af_jessica", name: "Jessica", style: "Friendly & Casual", lang: "en-us", gender: "female", accent: "American" },
-  { id: "af_kore", name: "Kore", style: "Gentle & Soothing", lang: "en-us", gender: "female", accent: "American" },
-  { id: "af_nicole", name: "Nicole", style: "Calm & Professional", lang: "en-us", gender: "female", accent: "American" },
-  { id: "af_nova", name: "Nova", style: "Energetic & Bright", lang: "en-us", gender: "female", accent: "American" },
-  { id: "af_river", name: "River", style: "Smooth & Flowing", lang: "en-us", gender: "female", accent: "American" },
-  { id: "af_sarah", name: "Sarah", style: "Friendly & Conversational", lang: "en-us", gender: "female", accent: "American" },
-  { id: "af_sky", name: "Sky", style: "Light & Airy", lang: "en-us", gender: "female", accent: "American" },
-  { id: "am_adam", name: "Adam", style: "Deep & Authoritative", lang: "en-us", gender: "male", accent: "American" },
-  { id: "am_echo", name: "Echo", style: "Warm & Narrative", lang: "en-us", gender: "male", accent: "American" },
-  { id: "am_eric", name: "Eric", style: "Clear & Steady", lang: "en-us", gender: "male", accent: "American" },
-  { id: "am_fenrir", name: "Fenrir", style: "Bold & Dynamic", lang: "en-us", gender: "male", accent: "American" },
-  { id: "am_liam", name: "Liam", style: "Casual & Relaxed", lang: "en-us", gender: "male", accent: "American" },
-  { id: "am_michael", name: "Michael", style: "Neutral & Steady", lang: "en-us", gender: "male", accent: "American" },
-  { id: "am_onyx", name: "Onyx", style: "Rich & Deep", lang: "en-us", gender: "male", accent: "American" },
-  { id: "am_puck", name: "Puck", style: "Playful & Energetic", lang: "en-us", gender: "male", accent: "American" },
-  { id: "bf_alice", name: "Alice", style: "Elegant & Articulate", lang: "en-gb", gender: "female", accent: "British" },
-  { id: "bf_emma", name: "Emma", style: "Warm & Clear", lang: "en-gb", gender: "female", accent: "British" },
-  { id: "bf_isabella", name: "Isabella", style: "Refined & Poised", lang: "en-gb", gender: "female", accent: "British" },
-  { id: "bf_lily", name: "Lily", style: "Gentle & Kind", lang: "en-gb", gender: "female", accent: "British" },
-  { id: "bm_daniel", name: "Daniel", style: "Authoritative & Warm", lang: "en-gb", gender: "male", accent: "British" },
-  { id: "bm_fable", name: "Fable", style: "Storytelling & Rich", lang: "en-gb", gender: "male", accent: "British" },
-  { id: "bm_george", name: "George", style: "Classic & Refined", lang: "en-gb", gender: "male", accent: "British" },
-  { id: "bm_lewis", name: "Lewis", style: "Calm & Measured", lang: "en-gb", gender: "male", accent: "British" },
-  { id: "jf_alpha", name: "Alpha", style: "Natural", lang: "ja", gender: "female", accent: "Japanese" },
-  { id: "jf_gongitsune", name: "Gongitsune", style: "Soft & Warm", lang: "ja", gender: "female", accent: "Japanese" },
-  { id: "jf_nezumi", name: "Nezumi", style: "Gentle", lang: "ja", gender: "female", accent: "Japanese" },
-  { id: "jf_tebukuro", name: "Tebukuro", style: "Clear", lang: "ja", gender: "female", accent: "Japanese" },
-  { id: "jm_kumo", name: "Kumo", style: "Steady", lang: "ja", gender: "male", accent: "Japanese" },
-  { id: "zf_xiaobei", name: "Xiaobei", style: "Bright", lang: "zh", gender: "female", accent: "Chinese" },
-  { id: "zf_xiaoni", name: "Xiaoni", style: "Warm", lang: "zh", gender: "female", accent: "Chinese" },
-  { id: "zf_xiaoxiao", name: "Xiaoxiao", style: "Natural", lang: "zh", gender: "female", accent: "Chinese" },
-  { id: "zf_xiaoyi", name: "Xiaoyi", style: "Clear", lang: "zh", gender: "female", accent: "Chinese" },
-  { id: "zm_yunjian", name: "Yunjian", style: "Strong", lang: "zh", gender: "male", accent: "Chinese" },
-  { id: "zm_yunxi", name: "Yunxi", style: "Warm", lang: "zh", gender: "male", accent: "Chinese" },
-  { id: "zm_yunxia", name: "Yunxia", style: "Gentle", lang: "zh", gender: "male", accent: "Chinese" },
-  { id: "zm_yunyang", name: "Yunyang", style: "Authoritative", lang: "zh", gender: "male", accent: "Chinese" },
-  { id: "kf_saebyeok", name: "Saebyeok", style: "Warm", lang: "ko", gender: "female", accent: "Korean" },
-  { id: "kf_soyeon", name: "Soyeon", style: "Clear", lang: "ko", gender: "female", accent: "Korean" },
-  { id: "ff_siwis", name: "Siwis", style: "Elegant", lang: "fr", gender: "female", accent: "French" },
-  { id: "hf_alpha", name: "Alpha", style: "Natural", lang: "hi", gender: "female", accent: "Hindi" },
-  { id: "hf_beta", name: "Beta", style: "Warm", lang: "hi", gender: "female", accent: "Hindi" },
-  { id: "hm_omega", name: "Omega", style: "Deep", lang: "hi", gender: "male", accent: "Hindi" },
-  { id: "hm_psi", name: "Psi", style: "Clear", lang: "hi", gender: "male", accent: "Hindi" },
-  { id: "if_sara", name: "Sara", style: "Warm", lang: "it", gender: "female", accent: "Italian" },
-  { id: "im_nicola", name: "Nicola", style: "Steady", lang: "it", gender: "male", accent: "Italian" },
-  { id: "pf_dora", name: "Dora", style: "Clear", lang: "pt", gender: "female", accent: "Portuguese" },
-  { id: "pm_alex", name: "Alex", style: "Natural", lang: "pt", gender: "male", accent: "Portuguese" },
-  { id: "pm_santa", name: "Santa", style: "Warm", lang: "pt", gender: "male", accent: "Portuguese" },
-  { id: "ef_dora", name: "Dora", style: "Clear", lang: "es", gender: "female", accent: "Spanish" },
-  { id: "em_alex", name: "Alex", style: "Natural", lang: "es", gender: "male", accent: "Spanish" },
-  { id: "em_santa", name: "Santa", style: "Warm", lang: "es", gender: "male", accent: "Spanish" },
 ];
 
-const languages = [
-  { code: "all", label: "All Languages" },
-  { code: "en-us", label: "English (US)" },
-  { code: "en-gb", label: "English (UK)" },
-  { code: "ja", label: "Japanese" },
-  { code: "zh", label: "Chinese" },
-  { code: "ko", label: "Korean" },
-  { code: "fr", label: "French" },
-  { code: "es", label: "Spanish" },
-  { code: "it", label: "Italian" },
-  { code: "pt", label: "Portuguese" },
-  { code: "hi", label: "Hindi" },
-];
+const languages = [{code:"en-us",label:"English"}];
 
 const VoiceoverStep = () => {
   const { scriptSections, voice: ctxVoice, setVoice: setCtxVoice, voiceEmotion, setVoiceEmotion, setAudioDuration, voiceoverTracks, setVoiceoverTracks } = useProject();
   const scriptText = scriptSections.map((s) => s.text).join("\n\n").trim();
-  const [selectedVoice, setSelectedVoice] = useState(ctxVoice || "af_bella");
+  const [selectedVoice, setSelectedVoice] = useState(stockVoice(ctxVoice));
   const [text, setText] = useState(scriptText);
-  const [speed, setSpeed] = useState(1.0);
   const [isGenerating, setIsGenerating] = useState(false);
   const [audioUrl, setAudioUrl] = useState<string | null>(voiceoverTracks.filter(track => track.status === "done" && track.url).at(-1)?.url ?? null);
   const [isPlaying, setIsPlaying] = useState(false);
@@ -212,7 +67,6 @@ const VoiceoverStep = () => {
   });
 
   const selectedVoiceData = allVoices.find((v) => v.id === selectedVoice);
-  const isPyai = voiceProvider(selectedVoice) === "pyai";
 
   // Main audio event listeners
   useEffect(() => {
@@ -265,8 +119,7 @@ const VoiceoverStep = () => {
       // Stop any currently playing sample
       stopSampleAudio();
 
-      const pyai = voiceProvider(voiceId) === "pyai";
-      const cacheKey = pyai ? `${voiceId}:${voiceEmotion}` : voiceId;
+      const cacheKey = `${voiceId}:${voiceEmotion}`;
       if (sampleCache[cacheKey]) {
         const audio = new Audio(sampleCache[cacheKey]);
         sampleAudioRef.current = audio;
@@ -283,10 +136,10 @@ const VoiceoverStep = () => {
       setLoadingSample(voiceId);
       try {
         const sampleText = sampleTexts[voiceId] || "Hello, this is a sample of my voice.";
-        const data = await invokeSpeechWithPolling({
+        const data = await invokeSpeech({
           text: sampleText,
           voice: voiceId,
-          ...(pyai ? {emotion:voiceEmotion} : {speed:1.0}),
+          emotion:voiceEmotion,
           response_format: "mp3",
           language: voice.lang,
         });
@@ -326,10 +179,10 @@ const VoiceoverStep = () => {
     setIsGenerating(true);
     try {
       const voice = allVoices.find((v) => v.id === selectedVoice);
-      const data = await invokeSpeechWithPolling({
+      const data = await invokeSpeech({
         text: text.trim(),
         voice: selectedVoice,
-        ...(isPyai ? {emotion:voiceEmotion} : {speed}),
+        emotion:voiceEmotion,
         response_format: "mp3",
         language: voice?.lang || "en-us",
       });
@@ -420,7 +273,7 @@ const VoiceoverStep = () => {
           {filteredVoices.map((voice) => {
             const isThisPlaying = playingVoiceId === voice.id;
             const isThisLoading = loadingSample === voice.id;
-            const hasCached = !!sampleCache[voice.id];
+            const hasCached = !!sampleCache[`${voice.id}:${voiceEmotion}`];
 
             return (
               <div
@@ -500,28 +353,10 @@ const VoiceoverStep = () => {
           )}
         </div>
 
-        {isPyai ? <div className="mb-5">
+        <div className="mb-5">
           <EmotionSelect label="Default vocal delivery" value={voiceEmotion} onChange={value => {stopSampleAudio();setVoiceEmotion(value);}} disabled={isGenerating} />
           {voiceEmotion !== "neutral" && <p className="mt-1 text-xs text-muted-foreground">PyAI uses neutral delivery when this voice cannot perform the selected emotion.</p>}
-        </div> : <div className="bg-secondary/30 rounded-xl p-4 mb-5 border border-border/50">
-          <div className="flex items-center gap-2 mb-3">
-            <Sliders className="w-4 h-4 text-muted-foreground" />
-            <span className="text-xs font-medium text-foreground">Speed</span>
-            <span className="ml-auto text-xs text-primary font-semibold">{speed.toFixed(1)}x</span>
-          </div>
-          <Slider
-            value={[speed]}
-            onValueChange={([v]) => setSpeed(v)}
-            min={0.5}
-            max={2.0}
-            step={0.1}
-            className="w-full"
-          />
-          <div className="flex justify-between text-[10px] text-muted-foreground mt-1">
-            <span>0.5x</span>
-            <span>2.0x</span>
-          </div>
-        </div>}
+        </div>
 
         <Button
           onClick={handleGenerate}
@@ -592,7 +427,7 @@ const VoiceoverStep = () => {
               <Volume2 className="w-3 h-3" />
               <span>Voice: {selectedVoiceData?.name}</span>
               <span>•</span>
-              <span>{isPyai ? `Delivery: ${voiceEmotion}` : `Speed: ${speed}x`}</span>
+              <span>Delivery · {voiceEmotion}</span>
               <span>•</span>
               <span>Format: MP3</span>
             </div>

@@ -75,8 +75,8 @@ Deno.serve(async request => {
     const extracting = film.preparation?.camera_mode && pendingExtraction(shots, film.preparation.parallel_shots);
     const { data: activeTakes } = await admin.from("character_film_takes").select("id").eq("film_id", id).in("state", [...ACTIVE_TAKE_STATES]).limit(1);
     if (["preparing","running","assembling"].includes(film.state) || activeTakes?.length) {
-      const waiting = film.state === "assembling" && film.chapters.some(c=>c.state==="queued")
-        || film.state === "running" && (inFlight || extracting || shots.some(shot =>
+      const waiting = film.state === "assembling" && (film.stitch_sections ?? film.chapters).some(c=>c.state==="queued")
+        || film.state === "running" && (film.stitch_sections?.some(c=>c.state==="queued") || inFlight || extracting || shots.some(shot =>
           shot.frame_job_id && !shot.frame_path || shot.direction?.scene_render?.state==="queued"))
         || activeTakes?.length;
       if (cooldown || waiting) await new Promise(resolve => setTimeout(resolve,Math.max(4000,cooldown)));

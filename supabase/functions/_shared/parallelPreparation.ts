@@ -39,7 +39,13 @@ export async function prepareIndependent(s: PreparationServices, film: Film, sho
         for (const scene of plan.scenes) scene.id=names.get(scene.id) ?? scene.id;
         for (const {direction} of plan.shots) direction.scene_id=names.get(direction.scene_id) ?? direction.scene_id;
       }
-      if (!mixed) for (const shot of plan.shots) shot.direction.single_opening = false;
+      if (!mixed) {
+        if (plan.shots.length!==group.length) throw Error("Expected one independent shot per planned slot.");
+        plan.shots.forEach((shot,i)=>{
+          shot.duration=Math.max(2,group[i].duration);
+          shot.direction.single_opening=false;
+        });
+      }
       validateDirectedChapter(plan,seconds,max,undefined,film.scenes);
       if (plan.shots.map(shot=>shot.line).join(" ").replace(/\s+/g," ").trim() !== line.replace(/\s+/g," ").trim())
         throw new Error("The planner changed the saved narration.");

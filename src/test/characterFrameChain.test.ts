@@ -180,7 +180,7 @@ it("prepares a fresh composition for cuts and only one storyboard image at share
 it("fills five slots around frame extraction, then stitches once with the saved narrator", async () => {
   const shots = parallelShots();
   const film = {
-    state:"running", owner_id:"owner", audio_mode:"native", preparation:{ camera_mode:"automatic", parallel_shots:true, narrated:true },
+    state:"running", owner_id:"owner", audio_mode:"native", preparation:{ camera_mode:"automatic", maxParallelShots:5, parallel_shots:true, narrated:true },
     chapters:[{key:"chapter-0",indices:shots.map(s=>s.index),state:"pending"}],
     narration:[{chapter:0,path:"narration.wav",seconds:32}],
   } as Film;

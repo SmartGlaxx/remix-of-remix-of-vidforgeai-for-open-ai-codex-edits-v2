@@ -4,7 +4,7 @@ import { corsHeaders } from "npm:@supabase/supabase-js@2/cors";
 import { z } from "npm:zod@3";
 import { reserveCost } from "../_shared/filmRuntime.ts";
 import { runpod, warmCharacterEngine } from "../_shared/characterLtx.ts";
-import { BACKUP_ENDPOINT, PRESET, ltxInput, LTX_ENDPOINT, isRunpodJob, runpodState, ownsImage, shouldSubmit, canSave, imageError } from "./contract.ts";
+import { PRESET, ltxInput, LTX_ENDPOINT, isRunpodJob, runpodState, ownsImage, shouldSubmit, canSave, imageError } from "./contract.ts";
 
 const schema = z.discriminatedUnion("action", [
   z.object({action:z.literal("submit"),film_id:z.string().uuid().optional(),audio_enabled:z.boolean().default(true),request_id:z.string().uuid(),require_end_frame:z.boolean().optional(),duration:z.number().int().min(1).max(PRESET.duration).default(PRESET.duration),image_path:z.string().max(250),end_image_path:z.string().max(250).nullish().transform(path=>path??undefined),prompt:z.string().max(4000).refine(s=>s.trim().length>0),model:z.enum(["pruna","ltx"]).default("ltx"),owner_id:z.string().uuid().optional()}),
@@ -19,7 +19,7 @@ const json = (data: unknown, status=200) => new Response(JSON.stringify(data), {
 async function applyRunpod(job: any, data: any): Promise<Awaited<ReturnType<typeof patch>>> {
   const out = data.output?.output ?? data.output;
   const failed = ["FAILED","CANCELLED","TIMED_OUT"].includes(data.status);
-  if ((failed || data.status==="COMPLETED" && !out?.video_url) && !job.settings?.failover) return backup(job,String(data.error??data.status).slice(0,180));
+  if ((failed || data.status==="COMPLETED" && !out?.video_url) && !job.settings?.failover) return primaryFailure(job,String(data.error??data.status).slice(0,180));
   if (data.status === "COMPLETED" && out?.video_url && job.settings?.require_end_frame &&
     out.generation_metadata?.end_frame_configured !== true) {
     return patch(job.id, {state:"failed", error:"LTX did not confirm ending-frame conditioning. Verify IMAGE_ARG and the endpoint workflow before retrying."}, job.prediction_id);
@@ -72,24 +72,8 @@ async function submitTo(endpoint:string,input:ReturnType<typeof ltxInput>) {
   if (!result?.id) throw new Error("LTX submission HTTP "+response.status);
   return result;
 }
-async function backup(job:any,reason:string): Promise<Awaited<ReturnType<typeof patch>>> {
-  if (Deno.env.get("CHARACTER_LTX_BACKUP_ENABLED") !== "true") {
-    return patch(job.id,{state:"failed",error:"Primary LTX failed. Backup disabled. "+reason},job.prediction_id);
-  }
-  const settings={...job.settings,endpoint:BACKUP_ENDPOINT,failover:{from:"ltx-2.5",to:"ltx-2.3",reason}};
-  // Atomically claim the sole backup attempt across browser and film worker polls.
-  const {data:claimed,error}=await admin.from(table).update({settings,state:"submitting",prediction_id:null})
-    .eq("id",job.id).is("settings->failover",null).neq("state","ready").select().maybeSingle();
-  if(error)throw error;
-  if(!claimed)return (await admin.from(table).select().eq("id",job.id).single()).data;
-  let result;
-  try {
-    if (settings.film_id) await reserveCost(settings.film_id,job.owner_id,"clip");
-    result=await submitTo(BACKUP_ENDPOINT,ltxInput(settings.duration,job.signed_input_url,job.prompt,settings.end_url,"ltx-2.3",settings.audio_enabled ?? true));
-  } catch(e) {
-    return patch(job.id,{state:"failed",error:"Primary LTX failed: "+reason+". Backup LTX submission failed: "+String(e)});
-  }
-  return applyRunpod(await patch(job.id,{prediction_id:"runpod:"+result.id}),{...result,status:result.status??"IN_QUEUE"});
+async function primaryFailure(job:any,reason:string): Promise<Awaited<ReturnType<typeof patch>>> {
+  return patch(job.id,{state:"failed",error:"Primary LTX failed. Backup paused. "+reason},job.prediction_id);
 }
 async function refresh(job:any) {
   if(job.state==="ready"||job.state==="failed")return job;
@@ -178,7 +162,7 @@ Deno.serve(async req => {
       }
       result=await submitTo(LTX_ENDPOINT,ltxInput(body.duration,signed.data.signedUrl,body.prompt,endUrl,"ltx-2.5",body.audio_enabled));
     } catch(e) {
-      if (e instanceof RejectedSubmission) return json({job:await view(await backup(job,e.message))});
+      if (e instanceof RejectedSubmission) return json({job:await view(await primaryFailure(job,e.message))});
       return json({job:await view(await patch(job.id,{state:"failed",error:"Primary submission uncertain. Check RunPod before confirming another paid attempt."}))});
     }
     const started=await patch(job.id,{prediction_id:"runpod:"+result.id});

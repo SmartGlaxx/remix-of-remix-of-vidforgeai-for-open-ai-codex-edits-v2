@@ -85,7 +85,7 @@ async function present(id: string) {
   const ids = shots.flatMap(shot => shot.animation_id ? [shot.animation_id] : []);
   const {data: attempts} = ids.length ? await admin.from("character_animation_jobs").select("id,settings").eq("owner_id",film.owner_id).in("id",ids) : {data:[]};
   const reasons = new Map((attempts ?? []).map(job => [job.id,job.settings?.failover?.reason]));
-  const chapters = film.chapters ?? [];
+  const chapters = film.stitch_sections ?? film.chapters ?? [];
   const real = chapters.filter(a => a.key !== "final");
   const current = chapters.find(a => a.state !== "ready");
   const talking = film.preparation?.style === "talking";
@@ -126,7 +126,7 @@ Deno.serve(async request => {
       const body = await request.json().catch(() => ({}));
       const job_id = typeof body?.id === "string" ? body.id : "";
       const { film, shots } = await loadFilm(callback).catch(() => ({ film: null as never, shots:[] }));
-      if (!film || !job_id || (!film.chapters.some(a => a.job_id === job_id) && !shots.some(s=>s.direction?.scene_render?.job_id===job_id))) return json({ ok: true });
+      if (!film || !job_id || (!film.stitch_sections?.some(a=>a.job_id===job_id) && !film.chapters.some(a => a.job_id === job_id) && !shots.some(s=>s.direction?.scene_render?.job_id===job_id))) return json({ ok: true });
       kick(callback);
       return json({ ok: true });
     }
@@ -190,10 +190,13 @@ Deno.serve(async request => {
         budget.max_image_calls += Number(automaticReference);
         const warmupStartedAt = Date.now();
         const warm = style!=="talking" && !automaticReference;
-        const maxParallelShots = currentLimits(body.maxParallelShots).clips;
+        const {clips:maxParallelShots,sections} = currentLimits(body.maxParallelShots);
+        // Freeze section boundaries on creation, including across retries.
+        const sectionCount = schedule==="speed" && style==="animated" && Deno.env.get("FILM_SECTION_STITCH")!=="false"
+          ? Math.min(sections,Math.ceil(body.seconds/30)) : undefined;
         const cap_cents = style==="talking" ? null : body.cap_cents ?? (50+budget.max_video_clips*40);
 
-        const {error}=await admin.from("character_films").update({state:"preparing",cap_cents,warmup_id:warm ? "starting":null,preparation:{style,schedule,maxParallelShots,scene_narration:style !== "talking" ? true : undefined,expressive_narration:style !== "talking" ? true : undefined,voice_emotion:body.voice_emotion,narrator_voice:body.narrator_voice,animation_density:style==="mixed" ? body.animation_density ?? 20 : undefined,auto_reference:automaticReference,image_prompt:automaticReference ? body.image_prompt : undefined,asset_paths:body.asset_paths,camera_mode:camera,parallel_shots:schedule ? true : undefined,narrated:true,warmup_started_at:style==="talking" || automaticReference ? undefined : warmupStartedAt,phase:body.script?"scene":"script",chapter:0,authorized:style!=="talking" && body.prepare_only===false,shot_style:"cuts",image_policy:schedule==="speed" && style==="animated" ? "paired":"economy",topic:body.topic,prompt:body.prompt,budget},estimated_usd:budget.max_video_clips*0.08}).eq("id",id).eq("owner_id",owner);
+        const {error}=await admin.from("character_films").update({state:"preparing",cap_cents,warmup_id:warm ? "starting":null,preparation:{style,schedule,maxParallelShots,sectionCount,scene_narration:style !== "talking" ? true : undefined,expressive_narration:style !== "talking" ? true : undefined,voice_emotion:body.voice_emotion,narrator_voice:body.narrator_voice,animation_density:style==="mixed" ? body.animation_density ?? 20 : undefined,auto_reference:automaticReference,image_prompt:automaticReference ? body.image_prompt : undefined,asset_paths:body.asset_paths,camera_mode:camera,parallel_shots:schedule ? true : undefined,narrated:true,warmup_started_at:style==="talking" || automaticReference ? undefined : warmupStartedAt,phase:body.script?"scene":"script",chapter:0,authorized:style!=="talking" && body.prepare_only===false,shot_style:"cuts",image_policy:schedule==="speed" && style==="animated" ? "paired":"economy",topic:body.topic,prompt:body.prompt,budget},estimated_usd:budget.max_video_clips*0.08}).eq("id",id).eq("owner_id",owner);
         if(error)throw error;
         if (warm) startFilmWarmup(id,owner,imagePath);
         kick(id);
@@ -359,12 +362,12 @@ Deno.serve(async request => {
     }
     if (body.action === "retry_stitch") {
       if (!["attention", "assembling"].includes(film.state)) return json({ error: "No assembly needs retrying." }, 409);
-      const chapters = (film.chapters ?? []).map(a => ({ ...a }));
+      const chapters = (film.stitch_sections ?? film.chapters ?? []).map(a => ({ ...a }));
       const target = chapters.find(a => ["failed", "save_failed"].includes(a.state) || (a.state === "checking" && !a.job_id));
       if (!target) return json({ error: "No assembly needs retrying." }, 409);
       if (target.state === "save_failed") target.state = "pending";
       else { target.state = "pending"; delete target.job_id; delete target.output_url; }
-      const { error } = await admin.from("character_films").update({ chapters, state: "assembling", error: null, updated_at: new Date().toISOString() }).eq("id", film.id).eq("owner_id", owner);
+      const { error } = await admin.from("character_films").update({ ...(film.stitch_sections ? {stitch_sections:chapters}:{chapters}), state: "assembling", error: null, updated_at: new Date().toISOString() }).eq("id", film.id).eq("owner_id", owner);
       if (error) throw error;
       kick(film.id);
       return json(await present(film.id));

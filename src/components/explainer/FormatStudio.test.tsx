@@ -68,8 +68,8 @@ it("offers only voice only and illustrated host as presenter modes", async () =>
 it("persists narrator and highlighted caption settings on the export", async () => {
   db.range.mockResolvedValue({data:[],count:0});db.insert.mockResolvedValue({error:null});db.invoke.mockResolvedValue({data:{voices:[]}});
   render(<MemoryRouter initialEntries={["/?format=data"]}><FormatStudio/></MemoryRouter>);
-  fireEvent.change(screen.getByLabelText("Voice engine"),{target:{value:"kokoro"}});
-  fireEvent.change(screen.getByLabelText("Narrator voice"),{target:{value:"bm_george"}});
+  expect(screen.queryByText("Kokoro")).toBeNull();
+  fireEvent.change(screen.getByLabelText("Narrator voice"),{target:{value:"stock_dorit_en_us"}});
   fireEvent.click(screen.getByLabelText("Enable captions"));
   fireEvent.click(screen.getByLabelText("Burn captions into video"));
   fireEvent.click(screen.getByLabelText("Highlight spoken word"));
@@ -77,15 +77,16 @@ it("persists narrator and highlighted caption settings on the export", async () 
   fireEvent.change(screen.getByLabelText("Prompt"),{target:{value:"Explain with concrete examples"}});
   fireEvent.click(screen.getByRole("button",{name:"Generate video"}));
   await waitFor(()=>expect(db.insert).toHaveBeenCalledWith(expect.objectContaining({
-    voice:"bm_george",caption_config:expect.objectContaining({enabled:true,burnIn:true,highlight:true})
+    voice:"stock_dorit_en_us",caption_config:expect.objectContaining({enabled:true,burnIn:true,highlight:true})
   })));
 });
 it("switches the whiteboard hand artwork when a male narrator is selected", async () => {
-  db.range.mockResolvedValue({data:[],count:0});db.invoke.mockResolvedValue({data:{voices:[]}});
+  db.range.mockResolvedValue({data:[],count:0});db.invoke.mockResolvedValue({data:{voices:[{id:"stock_test_en_us",name:"Test",gender:"male",accent:"US"}]}});
   render(<MemoryRouter initialEntries={["/?format=whiteboard"]}><FormatStudio/></MemoryRouter>);
   expect(screen.getByText("Female hand follows the selected narrator voice.")).toBeInTheDocument();
-  fireEvent.change(screen.getByLabelText("Voice engine"),{target:{value:"kokoro"}});
-  fireEvent.change(screen.getByLabelText("Narrator voice"),{target:{value:"am_adam"}});
+  expect(screen.queryByText("Kokoro")).toBeNull();
+  await screen.findByText("Test · US male");
+  fireEvent.change(screen.getByLabelText("Narrator voice"),{target:{value:"stock_test_en_us"}});
   expect(screen.getByText("Male hand follows the selected narrator voice.")).toBeInTheDocument();
 });
 it("offers three ideas for a title before submitting",async()=>{

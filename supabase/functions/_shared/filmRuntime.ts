@@ -6,6 +6,7 @@ import { imageError, LTX_ENDPOINT } from "./prunaContract.ts";
 import { STITCH_ENDPOINT, stitchEnvelope } from "./stitchContract.ts";
 import type { Film, Shot, FilmServices } from "./filmEngine.ts";
 import type { Assembly } from "./filmWorkflow.ts";
+import { sectionWav } from "./filmSections.ts";
 import { narrationCue } from "./narratedCuts.ts";
 import { musicForAssembly } from "./filmEditing.ts";
 import { filmAnimationRequest } from "./filmAnimationRequest.ts";
@@ -139,6 +140,21 @@ export function filmServices(id:string,owner:string,token?:string):FilmServices 
       const sha256 = Array.from(new Uint8Array(hash), byte => byte.toString(16).padStart(2, "0")).join("");
       return {path:target,sha256};
     },
+    async sectionAudio(key,shots) {
+      const bucket=admin.storage.from("film-media");
+      const recordings=await Promise.all(shots.map(async shot=>{
+        const path=shot.direction!.scene_audio!.path;
+        if (!path.startsWith(`${owner}/narration-${id}-`)) throw Error("Invalid section recording path.");
+        const {data,error}=await bucket.download(path);
+        if (error || !data) throw Error("Unable to read a saved section recording.");
+        return data.arrayBuffer();
+      }));
+      const {bytes,frames}=sectionWav(recordings);
+      const path=`${owner}/narration-${id}-${key}.wav`;
+      const {error}=await bucket.upload(path,bytes,{contentType:"audio/wav",upsert:true});
+      if (error) throw error;
+      return {url:await this.audio(path),frames};
+    },
     async stitch(a:Assembly,inputs,narration){
       const context = await loadFilm(id);
       const talking = a.key !== "final" && context.film.preparation?.style === "talking";
@@ -147,12 +163,12 @@ export function filmServices(id:string,owner:string,token?:string):FilmServices 
         if (context.film.cap_cents) await reserveCost(id,owner,"stitch");
         try {
           const narrated = a.key !== "final" && !!context.film.preparation?.narrated &&
-            (!context.film.preparation.scene_narration || a.key.startsWith("scene-"));
+            (!context.film.preparation.scene_narration || a.key.startsWith("section-") || a.key.startsWith("scene-"));
           const clips = narrated && !talking ? inputs.map((input, i) => {
             const shot = context.shots.find(s => s.index === a.indices[i]);
             if (!shot) throw new Error("Chapter shot is missing.");
             return { ...input, ...narrationCue(shot.line),
-              ...(shot.direction?.narration_frames ? {narration_frames:shot.direction.narration_frames} : {}),
+              ...(!input.narration_frames && shot.direction?.narration_frames ? {narration_frames:shot.direction.narration_frames} : {}),
               ...(shot.direction?.still_motion ? {still_motion:shot.direction.still_motion} : {}) };
           }) : inputs;
           const musicPath = musicForAssembly(context.film, a.key);

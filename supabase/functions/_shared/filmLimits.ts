@@ -1,6 +1,6 @@
 import type { Shot } from "./filmEngine.ts";
 
-export const defaultParallelShots = 5;
+export const defaultParallelShots = 8;
 export function workerLimit(raw: string | undefined, fallback: number) {
   const value = Number(raw);
   return Number.isSafeInteger(value) && value > 0 ? value : fallback;
@@ -12,7 +12,8 @@ export function filmLimits(get: (name: string) => string | undefined, requested?
     clips: Math.min(requested ?? ceiling, ceiling),
     boards: workerLimit(get("FILM_BOARD_WORKERS"), ceiling),
     voices: workerLimit(get("FILM_VOICE_WORKERS"), ceiling),
-    chapters: workerLimit(get("FILM_PLAN_WORKERS"), 2),
+    chapters: workerLimit(get("FILM_PLAN_WORKERS"), Math.ceil(ceiling / 3)),
+    sections: workerLimit(get("FILM_STITCH_SECTIONS"), 6),
     stitch: workerLimit(get("FILM_STITCH_WORKERS"), 1),
   };
 }

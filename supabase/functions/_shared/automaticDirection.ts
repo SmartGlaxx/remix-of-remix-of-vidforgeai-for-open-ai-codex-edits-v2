@@ -37,6 +37,7 @@ export type FrameEditReceipt = { source: string; target: string; model: string; 
 export type Preparation = {
   schedule?: "speed" | "quality";
   maxParallelShots?: number;
+  sectionCount?: number;
   activeTasks?: string[];
   boardsStartedAt?: number;
   assemblyStartedAt?: number;
