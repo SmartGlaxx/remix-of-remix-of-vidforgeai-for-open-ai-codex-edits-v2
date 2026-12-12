@@ -59,11 +59,19 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Build and push ltx2 image
+        id: publish
         uses: docker/build-push-action@v6
         with:
           context: runpod-deploy/ltx2
           file: runpod-deploy/ltx2/Dockerfile
           push: true
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
           tags: |
             ghcr.io/smartglaxx/ltx2:${{ github.sha }}
             ghcr.io/smartglaxx/ltx2:latest
+
+      - name: Explain GHCR package access
+        if: failure() && steps.publish.outcome == 'failure'
+        run: |
+          echo 'If GHCR reports write_package, grant this repository Write access in the ltx2 package settings under Manage Actions access.' >> "$GITHUB_STEP_SUMMARY"
