@@ -6,7 +6,9 @@ import { assemblies, draftDirections } from "../../supabase/functions/_shared/fi
 import { filmAnimationRequest } from "../../supabase/functions/_shared/filmAnimationRequest";
 import { assertPreparedShot, type DirectedChapter, type SceneRecord } from "../../supabase/functions/_shared/automaticDirection";
 
-it.each([false, true])("assembles unrelated Mixed scenes in order with scene narration mode %s", async sceneNarration => {
+it.each(["chapter", "segmented", "directed"] as const)("assembles unrelated Mixed scenes in order with %s narration", async mode => {
+  const sceneNarration = mode !== "chapter";
+  const expressive = mode === "directed";
   const subjects = ["car on a road", "house beside a lake", "tree in a forest", "boat on a river", "clock in a classroom", "wheel in a workshop"];
   const lines = subjects.map(subject => `Now observe the ${subject}.`);
   const scenes: SceneRecord[] = subjects.map((subject, index) => ({
@@ -17,12 +19,12 @@ it.each([false, true])("assembles unrelated Mixed scenes in order with scene nar
     duration:5, line:lines[index], purpose:"Show the narrated subject", visual:subject, action:"Subject moves once",
     transition:"cut", direction:{scene_id:scenes[index].id, camera:"Wide", start_pose:"Opening " + subject,
       end_pose:"Ending " + subject, start_state:subject, end_state:subject, continuity:"independent",
-      movements:["Move once"], motion_prompt:"Move once", animation_priority:index === 0 || index === 3 ? 3 : 0, still_motion:"push"},
+      emotion:index === 0 ? "happy" : "neutral", movements:["Move once"], motion_prompt:"Move once", animation_priority:index === 0 || index === 3 ? 3 : 0, still_motion:"push"},
   })) };
   const film: Film = {id:"film", owner_id:"owner", state:"preparing", seconds:30, audio_mode:"native",
     script:lines.join(" "), image_path:"owner/style.png", scenes:[], chapters:assemblies(30, true),
-    narration:[{chapter:0, path:"owner/voice.wav", seconds:30}],
-    preparation:{style:"mixed", scene_narration:sceneNarration, phase:"direction", chapter:0, authorized:false, narrated:true,
+    narration:expressive ? [] : [{chapter:0, path:"owner/voice.wav", seconds:30}],
+    preparation:{style:"mixed", scene_narration:sceneNarration, expressive_narration:expressive, narrator_voice:expressive ? "stock_aria_en" : undefined, phase:"direction", chapter:0, authorized:false, narrated:true,
       animation_density:20, image_policy:"economy", budget:mixedBudget(30)},
   };
   let shots: Shot[] = draftDirections(film.script!, 30, film.image_path, true).map(s => ({...s, id:"shot-" + s.index, request_id:"request-" + s.index, state:"pending"}));
@@ -35,10 +37,15 @@ it.each([false, true])("assembles unrelated Mixed scenes in order with scene nar
   const updateFilm = async (values:Partial<Film>) => { Object.assign(film, values); };
   const updateShot = async (id:string, values:Partial<Shot>) => { Object.assign(shots.find(s => s.id === id)!, values); };
   const segment = vi.fn(async (_source:string, _target:string, start:number, end:number) => end - start);
+  const narrate = vi.fn<NonNullable<PreparationServices["narrate"]>>(async (_text, _path, recovering) => {
+    expect(recovering).toBe(false);
+    expect(film.preparation?.task).toMatch(/^recording narration for scene /);
+    return 5;
+  });
   const preparation: PreparationServices = {
     load:async () => ({film, shots}), film:updateFilm, shot:updateShot, plan:planner,
     script:forbidden, observe:forbidden, draw:forbidden, review:forbidden, replan:forbidden, locate:forbidden, frameDigest:forbidden,
-    exists:async path => saved.has(path), illustrate, narrationSegment:segment, narrate:forbidden,
+    exists:async path => saved.has(path), illustrate, narrationSegment:segment, narrate:expressive ? narrate : forbidden,
     install:async (_chapter, selected) => {
       film.scenes = selected.scenes;
       shots = selected.shots.map((shot,index) => ({...shot, id:"shot-" + index, index, chapter:0, request_id:"request-" + index, state:"pending", image_path:""}));
@@ -81,8 +88,16 @@ it.each([false, true])("assembles unrelated Mixed scenes in order with scene nar
   expect(chapter.key).toBe("chapter-0");
   expect(inputs.map(input => input.shot_index)).toEqual([0,1,2,3,4,5]);
   if (sceneNarration) {
-    expect(segment).toHaveBeenCalledTimes(6);
-    expect(segment.mock.calls.map(call => call.slice(2))).toEqual([[0,5],[5,10],[10,15],[15,20],[20,25],[25,30]]);
+    if (expressive) {
+      expect(segment).not.toHaveBeenCalled();
+      expect(narrate).toHaveBeenCalledTimes(6);
+      expect(narrate.mock.calls.map(([line, , , emotion, , voice]) => [line, emotion, voice]))
+        .toEqual(lines.map((line,index) => [line, index === 0 ? "happy" : "neutral", "stock_aria_en"]));
+      expect(film.narration).toEqual([]);
+    } else {
+      expect(segment).toHaveBeenCalledTimes(6);
+      expect(segment.mock.calls.map(call => call.slice(2))).toEqual([[0,5],[5,10],[10,15],[15,20],[20,25],[25,30]]);
+    }
     expect(stitch.mock.calls.slice(0,6).map(call => call[2])).toEqual(shots.map(shot => `https://saved.test/${shot.direction?.scene_audio?.path}`));
     expect(inputs.map(input => input.url)).toEqual(shots.map(shot => `https://saved.test/${shot.direction?.scene_render?.video_path}`));
     expect(narration).toBeUndefined();

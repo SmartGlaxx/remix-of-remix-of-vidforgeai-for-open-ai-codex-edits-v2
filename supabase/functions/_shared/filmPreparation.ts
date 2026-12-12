@@ -1,3 +1,4 @@
+import { normalizeNarrationEmotion, type NarrationEmotion } from "./narrationEmotion.ts";
 import { filmImagePrompt, mixedChapter, mixedScenePrompt } from "./characterCreative.ts";
 import { chainedFramePrompt, frameChainChapter, type CameraMode } from "./characterFrameChain.ts";
 import { NARRATION_FPS, spokenBeats } from "./narratedCuts.ts";
@@ -11,12 +12,12 @@ export interface PreparationServices {
   film(values: Partial<Film>): Promise<void>;
   shot(id: string, values: Partial<Shot>): Promise<void>;
   script(topic: string, seconds: number): Promise<string>;
-  narrate?(text: string, path: string, recoverOnly: boolean): Promise<number>;
+  narrate?(text: string, path: string, recoverOnly: boolean, emotion?: NarrationEmotion, silentSeconds?: number, voice?: string): Promise<number>;
   narrationSegment?(source: string, target: string, start: number, end: number): Promise<number>;
   generateReference?(path: string, prompt: string): Promise<void>;
   illustrate?(source: string, target: string, prompt: string, quality: "low" | "medium"): Promise<void>;
   observe(path: string, script: string): Promise<SceneRecord>;
-  plan(lines: string[], seconds: number, scenes: SceneRecord[], previous?: Shot, maxShots?: number, adaptiveAction?:boolean, cameraMode?:CameraMode, parallelShots?:boolean, mixed?:boolean): Promise<DirectedChapter>;
+  plan(lines: string[], seconds: number, scenes: SceneRecord[], previous?: Shot, maxShots?: number, adaptiveAction?:boolean, cameraMode?:CameraMode, parallelShots?:boolean, mixed?:boolean, defaultEmotion?:NarrationEmotion): Promise<DirectedChapter>;
   replan(shots: Shot[], scene: SceneRecord, check: FrameCheck): Promise<DirectedChapter>;
   install(chapter: number, plan: DirectedChapter): Promise<void>;
   draw(source: string, target: string, prompt: string, region?: FrameCheck["edit_region"]): Promise<void | FrameEditReceipt>;
@@ -47,7 +48,9 @@ export async function prepareFilm(s: PreparationServices) {
   }
   const voiceTask = "recording narration for chapter " + (p.chapter + 1);
   const recoverVoice = p.narrated && p.phase === "direction" && p.task === voiceTask;
-  if (p.task && !recoverVoice) {
+  const sceneVoiceTask = (shot: Shot) => "recording narration for scene " + shot.id;
+  const recoverSceneVoice = p.expressive_narration && p.phase === "frames" && shots.some(shot => p.task === sceneVoiceTask(shot));
+  if (p.task && !recoverVoice && !recoverSceneVoice) {
     if (p.phase === "frames" && p.task.startsWith("ending frame ")) {
       const shot = shots.find(shot => p.task === "ending frame " + shot.id);
       if (shot?.board_start_path && await s.exists(await endingFrameTarget(film, shot, p))) {
@@ -116,11 +119,12 @@ export async function prepareFilm(s: PreparationServices) {
     const line = p.narrated ? spokenBeats(script, film.chapters.length)[p.chapter] :
       words.slice(Math.floor(p.chapter * words.length / film.chapters.length),
         Math.floor((p.chapter + 1) * words.length / film.chapters.length)).join(" ");
-    if (p.narrated && !film.narration.some(track => track.chapter === p.chapter)) {
+    if (p.narrated && !p.expressive_narration && !film.narration.some(track => track.chapter === p.chapter)) {
       if (!s.narrate) throw new Error("Chapter narration is unavailable.");
       const path = `${film.owner_id}/narration-${film.id}-${p.chapter}.wav`;
       await persist({ ...p, task: voiceTask });
-      const seconds = await s.narrate(line, path, !!recoverVoice);
+      const seconds = p.voice_emotion || p.narrator_voice ? await s.narrate(line, path, !!recoverVoice, p.voice_emotion, undefined, p.narrator_voice)
+        : await s.narrate(line, path, !!recoverVoice);
       await s.film({ narration: [...film.narration, { chapter: p.chapter, path, seconds }],
         preparation: { ...p, task: null } });
       return;
@@ -136,9 +140,10 @@ export async function prepareFilm(s: PreparationServices) {
     const maxShots = p.camera_mode ? Math.ceil(chapterSeconds / 3) : Math.ceil(chapterSeconds / (independentMixed ? 5 : economy ? 10 : 5));
     const recording = film.narration?.find(track => track.chapter === p.chapter);
     const directionTarget = (p.camera_mode || independentMixed) && recording ? Math.max(2, Math.min(120, Math.round(recording.seconds))) : chapterSeconds;
-    const directed = await s.plan(lines, directionTarget, film.scenes ?? [], previous, economy || p.camera_mode || independentMixed ? maxShots : undefined, p.shot_style==="adaptive", p.camera_mode, p.parallel_shots, p.style === "mixed");
-    const selected = p.style === "mixed" ? mixedChapter(directed, recording?.seconds ?? directionTarget, p.animation_density ?? 20, independentMixed) : directed;
-    const plan = independentMixed ? selected : p.camera_mode ? frameChainChapter(selected, previous?.direction, film.scenes![0], p.camera_mode, p.parallel_shots) : p.shot_style==="adaptive" ? performanceChapter(directed,previous) : p.shot_style === "cuts" ? cutDirectedChapter(directed) : anchorDirectedChapter(directed, previous);
+    const directed = await s.plan(lines, directionTarget, film.scenes ?? [], previous, economy || p.camera_mode || independentMixed ? maxShots : undefined, p.shot_style==="adaptive", p.camera_mode, p.parallel_shots, p.style === "mixed", p.voice_emotion);
+    const selected = p.style === "mixed" && !p.expressive_narration
+      ? mixedChapter(directed, recording?.seconds ?? directionTarget, p.animation_density ?? 20, independentMixed) : directed;
+    const plan = independentMixed ? (p.expressive_narration ? cutDirectedChapter(selected) : selected) : p.camera_mode ? frameChainChapter(selected, previous?.direction, film.scenes![0], p.camera_mode, p.parallel_shots) : p.shot_style==="adaptive" ? performanceChapter(directed,previous) : p.shot_style === "cuts" ? cutDirectedChapter(directed) : anchorDirectedChapter(directed, previous);
     validateDirectedChapter(plan, chapterSeconds, maxShots, previous, film.scenes);
     if (plan.shots.map(shot => shot.line).join(" ").replace(/\s+/g, " ").trim() !== line.replace(/\s+/g, " ").trim()) throw new Error("The director changed the narration. Saved script retained; no video submitted.");
     await s.install(p.chapter, plan);
@@ -149,6 +154,36 @@ export async function prepareFilm(s: PreparationServices) {
     if (p.style === "talking") {
       await s.film({ state:"draft", preparation:{ ...p, phase:"ready" },error:undefined });
       return;
+    }
+    if (p.expressive_narration) {
+      const pending = recoverSceneVoice ? shots.find(shot => p.task === sceneVoiceTask(shot))
+        : shots.find(shot => !shot.direction?.scene_audio);
+      if (pending) {
+        if (!s.narrate || !pending.direction) throw new Error("Scene narration is unavailable.");
+        if (!pending.direction.scene_audio) {
+          const path = `${film.owner_id}/narration-${film.id}-scene-${pending.id}.wav`;
+          const emotion = normalizeNarrationEmotion(pending.direction.emotion ?? p.voice_emotion);
+          if (!recoverSceneVoice) await persist({ ...p, task: sceneVoiceTask(pending) });
+          const seconds = await s.narrate(pending.line, path, !!recoverSceneVoice, emotion, pending.duration, p.narrator_voice);
+          await s.shot(pending.id, { direction: { ...pending.direction, emotion, scene_audio: { path, seconds } } });
+        }
+        await persist({ ...p, task: null });
+        return;
+      }
+      // Commit measured timing before drawing or submitting any shot. Mixed-mode
+      // cuts use this timeline for both animation selection and final assembly.
+      for (const chapter of film.chapters) {
+        const group = chapter.indices.map(index => shots.find(shot => shot.index === index)!);
+        if (group.every(shot => shot.direction?.narration_frames)) continue;
+        const frames = group.map(shot => Math.max(1, Math.round(shot.direction!.scene_audio!.seconds * NARRATION_FPS)));
+        const measured = group.map(shot => ({ ...shot, direction: { ...shot.direction!, narration_frames: undefined } }));
+        const directed = p.style === "mixed" ? mixedChapter({ scenes: [], shots: measured }, 0, p.animation_density ?? 20, true, frames).shots : measured;
+        // Recomputing this from saved WAV durations is safe after interruption.
+        for (let i = 0; i < group.length; i++) {
+          await s.shot(group[i].id, { direction: { ...directed[i].direction, narration_frames: frames[i] } });
+        }
+        return;
+      }
     }
     if (independentMixed) {
       if (!s.illustrate) throw new Error("Scene artwork generation is unavailable.");

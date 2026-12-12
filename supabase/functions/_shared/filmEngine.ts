@@ -59,6 +59,7 @@ export async function advanceFilm(s:FilmServices) {
     let shot=shots.find(x=>x.index===candidate.index);
     if(!shot)continue;
     if(film.state==="preparing" && (!shot.direction || !hasPreparedFrames(shot)))continue;
+    if (sceneNarration && !shot.direction?.scene_audio) continue;
     const previousIndex=shot.index-1;
     const previous=shots.find(x=>x.index===previousIndex);
     if (shot.direction) assertPreparedShot(shot);
@@ -95,6 +96,7 @@ export async function advanceFilm(s:FilmServices) {
   }
   ({film,shots}=await s.load());
   if (sceneNarration) {
+    if (film.state === "preparing" && shots.some(shot => !shot.direction?.scene_audio || !shot.direction.narration_frames)) return;
     if (!(await completeFilmScenes(s, shots))) return;
     ({film,shots}=await s.load());
   }

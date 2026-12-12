@@ -1,3 +1,4 @@
+import { defaultDeliveryBrief, emotionDirection, narrationEmotions, normalizeNarrationEmotion } from "../_shared/narrationEmotion.ts";
 import { frameChainChapter, type CameraMode } from "../_shared/characterFrameChain.ts";
 import type { EventDirection } from "../_shared/automaticDirection.ts";
 import { pacingBrief } from "../_shared/explainerPacing.ts";
@@ -49,7 +50,7 @@ const shortText = z.string().trim().min(1).max(350);
 const bible = z.object({genre:shortText,audience:shortText,language:shortText,style:shortText,arc:z.string().min(1).max(1400),world:z.string().min(1).max(1800)});
 const point=z.tuple([z.number().min(0).max(1),z.number().min(0).max(1)]);
 const direction=z.object({purpose:shortText,subject:shortText,location:shortText,before:shortText,after:shortText,treatment:shortText,
-  boundary:z.enum(["same_shot","camera_cut","new_scene","time_passage"]).optional(),focus:point,destination:point,seconds:z.number().min(1).max(60),sound:z.enum(["speech","silence"]),speaker:shortText.optional(),voice:z.enum(["stock_ava_en_us","stock_dorit_en_us","af_heart","af_bella","am_adam","bf_emma","bm_george"]).optional(),reprise:shortText.optional()});
+  boundary:z.enum(["same_shot","camera_cut","new_scene","time_passage"]).optional(),focus:point,destination:point,seconds:z.number().min(1).max(60),sound:z.enum(["speech","silence"]),emotion:z.enum(narrationEmotions).optional(),speaker:shortText.optional(),voice:z.enum(["stock_ava_en_us","stock_dorit_en_us","af_heart","af_bella","am_adam","bf_emma","bm_george"]).optional(),reprise:shortText.optional()});
 
 const explainerPlan = (count: number) => z.object({
   music_brief:z.string().max(1200).optional(),
@@ -93,7 +94,7 @@ Deno.serve(async (req) => {
     const LOVABLE_API_KEY = Deno.env.get("OPENAI_API_KEY");
     if (!LOVABLE_API_KEY) return json({ error: "AI not configured" }, 500);
 
-    const { title, tone, duration, hook, language, explainerBrief, sceneCount, format, shotLines, previousBeat, automatic, sceneRecords, chapterSeconds, maxShots, productionContext, characterScript, pacing, adaptiveAction, cameraMode, parallelShots, mixed } = await req.json().catch(() => ({}));
+    const { title, tone, duration, hook, language, explainerBrief, sceneCount, format, shotLines, previousBeat, automatic, sceneRecords, chapterSeconds, maxShots, productionContext, characterScript, pacing, adaptiveAction, cameraMode, parallelShots, mixed, defaultEmotion } = await req.json().catch(() => ({}));
     const chainMode: CameraMode | undefined = cameraMode === "static" || cameraMode === "moving" || cameraMode === "automatic" ? cameraMode : undefined;
     const independentMixed = automatic === true && mixed === true && !chainMode;
     const directing=Array.isArray(shotLines);
@@ -174,7 +175,8 @@ Write a full script. Reply with ONLY this JSON:
 }
 Each section text should be a punchy paragraph. Respect the requested total spoken word count and duration, even for a 30-second script. Adjust section timestamps to match the requested duration.`);
 
-    const messages = [{ role: "system", content: independentMixed ? "Plan independent scenes for a narrated film mixing animated video and illustrated stills. Return strictly typed JSON. Each scene serves its own sentence and may change subject or location. Keep the returning cast and illustration style recognizable." : chainMode ? "Direct an animated explainer with two distinct keyframes per shot. Return strictly typed JSON in the requested schema. Carry observable world state across every boundary, preserve the camera on continuations, and stage every physical change." : automatic ? "Direct a physically coherent animated scene using the provided observed reference. Return strictly typed JSON. All fields named in the user schema are required INSIDE each object. Use the supplied performance direction. Every field is a string except scenes/shots/cast/props/landmarks/movements arrays and integer duration. start_pose and end_pose describe the CHARACTER'S BODY, HANDS, SEATING AND PROPS, never camera coordinates; camera is a separate string. For the first shot, start_pose and start_state must match the observed opening image exactly. Keep existing cast appearance and room facts unchanged. Use one opening per clip, steady camera and motivated actions. Carry every visible person, prop owner and body position across same-location cuts. Show a handoff, exit or sit-down before depicting its result, or use an explicit insert to motivate elapsed time. Keep numerical typography out of the picture and motion prompts. Honor the requested cut or continuation policy." : shortFilm ? `Plan the requested genre in its selected medium. Return strict JSON with title and exactly ${count} scenes. Include production and direction in the required schema. endPrompt and transitionText must be inside each scene, never at the root.` : characterScript===true ? characterScriptFormat+" "+performanceBrief : SYSTEM }, { role: "user", content: userPrompt }];
+    const deliveryBrief = automatic || shortFilm ? ` ${automatic ? emotionDirection + " " : ""}${defaultDeliveryBrief(defaultEmotion)}` : "";
+    const messages = [{ role: "system", content: independentMixed ? "Plan independent scenes for a narrated film mixing animated video and illustrated stills. Return strictly typed JSON. Each scene serves its own sentence and may change subject or location. Keep the returning cast and illustration style recognizable." : chainMode ? "Direct an animated explainer with two distinct keyframes per shot. Return strictly typed JSON in the requested schema. Carry observable world state across every boundary, preserve the camera on continuations, and stage every physical change." : automatic ? "Direct a physically coherent animated scene using the provided observed reference. Return strictly typed JSON. All fields named in the user schema are required INSIDE each object. Use the supplied performance direction. Every field is a string except scenes/shots/cast/props/landmarks/movements arrays and integer duration. start_pose and end_pose describe the CHARACTER'S BODY, HANDS, SEATING AND PROPS, never camera coordinates; camera is a separate string. For the first shot, start_pose and start_state must match the observed opening image exactly. Keep existing cast appearance and room facts unchanged. Use one opening per clip, steady camera and motivated actions. Carry every visible person, prop owner and body position across same-location cuts. Show a handoff, exit or sit-down before depicting its result, or use an explicit insert to motivate elapsed time. Keep numerical typography out of the picture and motion prompts. Honor the requested cut or continuation policy." : shortFilm ? `Plan the requested genre in its selected medium. Return strict JSON with title and exactly ${count} scenes. Include production and direction in the required schema. endPrompt and transitionText must be inside each scene, never at the root.` : characterScript===true ? characterScriptFormat+" "+performanceBrief : SYSTEM }, { role: "user", content: userPrompt + deliveryBrief }];
     // Require complete direction records at the provider, not only after JSON generation.
     const wireObject = (properties: Record<string, unknown>) => ({
       type: "object", properties, required: Object.keys(properties), additionalProperties: false,
@@ -192,6 +194,7 @@ Each section text should be a punchy paragraph. Respect the requested total spok
         purpose: wireText, subject: wireText, location: wireText, before: wireText, after: wireText,
         treatment: wireText, focus: pair, destination: pair, seconds: { type: "number" },
         sound: { type: "string", enum: ["speech", "silence"] },
+        emotion: { type: "string", enum: narrationEmotions },
         boundary: nullable({ type: "string", enum: ["same_shot", "camera_cut", "new_scene", "time_passage"] }),
         speaker: nullable(wireText), reprise: nullable(wireText),
         voice: nullable({ type: "string", enum: ["stock_ava_en_us", "stock_dorit_en_us", "af_heart", "af_bella", "am_adam", "bf_emma", "bm_george"] }),
@@ -246,6 +249,7 @@ Each section text should be a punchy paragraph. Respect the requested total spok
     });
     const wireDirection: Record<string, unknown> = {
       scene_id: wireText, camera: wireText, start_pose: wireText, end_pose: wireText,
+      emotion: { type: "string", enum: narrationEmotions },
       movements: { ...wireArray(wireText), minItems: 1, maxItems: 5 }, motion_prompt: wireText, start_state: wireText, end_state: wireText,
       continuity: { type: "string", enum: ["shared", "extracted", "independent"] },
     };
@@ -341,7 +345,7 @@ Each section text should be a punchy paragraph. Respect the requested total spok
         const chapter = chainMode && !("scenes" in value) ? { ...value, scenes: [] } : value;
         const shots = value.shots.map(shot => {
           if (!shot?.direction || typeof shot.direction !== "object" || Array.isArray(shot.direction)) return shot;
-          const direction = { ...shot.direction };
+          const direction = { ...shot.direction, emotion: normalizeNarrationEmotion(shot.direction.emotion) };
           const action = typeof shot.action === "string" ? shot.action.trim() : "";
           const movements = Array.isArray(direction.movements)
             ? direction.movements.flatMap((entry: unknown) => typeof entry === "string" && entry.trim() ? [entry.trim()] : []).slice(0, 5)

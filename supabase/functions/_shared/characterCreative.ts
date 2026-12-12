@@ -9,8 +9,8 @@ export type FilmStyle = "animated" | "mixed" | "talking";
 export type StillMotion = "push" | "pan" | "hold";
 export type FilmImage = { path: string; url?: string };
 
-export function mixedChapter(plan: DirectedChapter, seconds: number, density: number, independent = false): DirectedChapter {
-  const timeline = narrationFramePlan(plan.shots.map(shot => shot.line), seconds);
+export function mixedChapter(plan: DirectedChapter, seconds: number, density: number, independent = false, measuredFrames?: number[]): DirectedChapter {
+  const timeline = measuredFrames ?? narrationFramePlan(plan.shots.map(shot => shot.line), seconds);
   let remaining = Math.floor(timeline.reduce((sum, frames) => sum + frames, 0) * density / 60);
   const animated = new Set<number>();
   const ranked = plan.shots.map((shot, index) => ({ shot, index })).sort((a, b) =>

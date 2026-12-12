@@ -35,11 +35,11 @@ export async function prepareSceneAssets({ scenes, lockArtwork = false, data = f
       },
     };
   }
-  function speechTask(scene, number) {
+  function speechTask(scene, number, parent) {
     return {
       scene, billable: !scene.job_id, label: "Voice " + number,
       async request() {
-        const result = await speech(scene);
+        const result = parent ? await speech(scene, parent) : await speech(scene);
         if (result.audio_url) return { audio: result.audio_url };
         if (!result.job_id) throw new Error("Missing narration for scene " + number);
         return { job_id: result.job_id, endpoint_id: result.endpoint_id ?? scene.endpoint_id };
@@ -60,7 +60,7 @@ export async function prepareSceneAssets({ scenes, lockArtwork = false, data = f
     }
     if (!scene.voiceParts) return [speechTask(scene, number)];
     return scene.voiceParts.flatMap((part,i) =>
-      part.audio ? [] : [speechTask(part, number + "." + (i+1))]);
+      part.audio ? [] : [speechTask(part, number + "." + (i+1), scene)]);
   }
   const first = scenes[0];
   if (lockArtwork && first && !first.saved && !first.image && !first.image_url) {

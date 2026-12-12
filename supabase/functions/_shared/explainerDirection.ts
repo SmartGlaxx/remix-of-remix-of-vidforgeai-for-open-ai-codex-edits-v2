@@ -1,3 +1,5 @@
+import { emotionDirection, normalizeNarrationEmotion, type NarrationEmotion } from "./narrationEmotion.ts";
+
 // Available operations map to real render paths. Keep future formats out until a renderer exists.
 export const treatments = {
   illustrated: ["establish", "inspect", "reveal"],
@@ -25,6 +27,7 @@ export interface BeatDirection {
   destination: [number, number];
   seconds: number;
   sound: "speech" | "silence";
+  emotion?: NarrationEmotion;
   reprise?: string;
   speaker?: string;
   voice?: "stock_ava_en_us" | "stock_dorit_en_us" | "af_heart" | "af_bella" | "am_adam" | "bf_emma" | "bm_george";
@@ -67,6 +70,7 @@ export function reconcileSceneDirection(plan: unknown): void {
   for (const scene of plan.scenes) {
     if (!record(scene) || !record(scene.direction)) continue;
     const beat = scene.direction;
+    beat.emotion = typeof scene.line === "string" && !scene.line.trim() ? "neutral" : normalizeNarrationEmotion(beat.emotion);
     for (const field of ["before", "after"] as const) {
       const value = beat[field];
       // Unexpected objects/numbers must still fail strict schema validation.
@@ -97,7 +101,7 @@ export function reconcileSceneDirection(plan: unknown): void {
 
 export function directingBrief(format: WorkerFormat) {
   return `Plan the entire production before its scenes. Separate genre, audience, language, artistic style and narrative arc from the visual format. Use the user's requested genre and language. A mystery withholds evidence, a sitcom sets up a misunderstanding then holds for a reaction, a romance changes distance and trust, a tutorial reveals cause and verification, a documentary distinguishes evidence from interpretation. Select a structure appropriate to this particular brief. Respect supplied facts; omit unsupported factual claims. Preserve the existing production bible across batches.
-Return production {genre,audience,language,style,arc,world}; world records recurring cast appearances, prop ownership, geography and lighting. Return scenes in sequence, each with direction {purpose,subject,location,before,after,treatment,focus,destination,seconds,sound,reprise?}. before and after are required nonempty plain strings, each under 300 characters. Even scene 0 needs before: describe its opening physical composition, not an absent previous scene. after describes the resulting visible state. Use stable subject and location IDs. Explain what visibly changes and why this changes the next beat. focus and destination are [x,y] normalized 0 to 1 in the artwork. seconds is a paced duration from 1 to 60. For speech write roughly two to two-and-a-half words per planned second, allowing pauses. Across batches finish only when start + requested scene count reaches total. Outline the beginning, turning points, unresolved threads and eventual payoff in arc, including at least one choice or discovery that affects a later scene. sound is "speech" or "silence"; a silent beat has line:"". For dialogue use one speaker per beat and only the spoken words. Assign a stable speaker ID and voice (af_heart, af_bella, am_adam, bf_emma, bm_george). For ordinary narration omit voice and speaker so the creator’s voice selection applies; for silent stories let the action carry the meaning. Respect user-supplied words. Use different shot durations when appropriate and fit the batch time. Keep established objects and their changed state across cuts. Reprise needs a specific dramatic or educational reason. ${briefs[format]} Allowed treatment values: ${treatments[format].join(", ")}.`;
+Return production {genre,audience,language,style,arc,world}; world records recurring cast appearances, prop ownership, geography and lighting. Return scenes in sequence, each with direction {purpose,subject,location,before,after,treatment,focus,destination,seconds,sound,emotion,reprise?}. before and after are required nonempty plain strings, each under 300 characters. Even scene 0 needs before: describe its opening physical composition, not an absent previous scene. after describes the resulting visible state. Use stable subject and location IDs. Explain what visibly changes and why this changes the next beat. focus and destination are [x,y] normalized 0 to 1 in the artwork. seconds is a paced duration from 1 to 60. For speech write roughly two to two-and-a-half words per planned second, allowing pauses. Across batches finish only when start + requested scene count reaches total. Outline the beginning, turning points, unresolved threads and eventual payoff in arc, including at least one choice or discovery that affects a later scene. sound is "speech" or "silence"; a silent beat has line:"". For dialogue use one speaker per beat and only the spoken words. Assign a stable speaker ID and voice (af_heart, af_bella, am_adam, bf_emma, bm_george). For ordinary narration omit voice and speaker so the creator’s voice selection applies; for silent stories let the action carry the meaning. Respect user-supplied words. Use different shot durations when appropriate and fit the batch time. Keep established objects and their changed state across cuts. Reprise needs a specific dramatic or educational reason. ${briefs[format]} ${emotionDirection} Allowed treatment values: ${treatments[format].join(", ")}.`;
 }
 
 export function resolveTreatment(format:WorkerFormat, beat:BeatDirection, recent:BeatDirection[]) {

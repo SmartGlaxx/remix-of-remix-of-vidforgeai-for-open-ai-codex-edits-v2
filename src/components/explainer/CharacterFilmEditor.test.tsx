@@ -68,3 +68,17 @@ it("keeps the current clip visible and blocks duplicate submissions while a cand
   expect(screen.getByRole("status")).toHaveTextContent("Creating the replacement (generating). The original remains in the film.");
   expect(screen.queryByRole("button", { name: /Regenerate this scene/ })).not.toBeInTheDocument();
 });
+
+it("submits a narration-only retake in the chosen emotion after confirmation", async () => {
+  render(<CharacterFilmEditor owner={owner} film={{...film,preparation:{...film.preparation,scene_narration:true}}}
+    shots={[{...shot,direction:{emotion:"happy",scene_audio:{path:"owner/saved.wav",seconds:5}}}]} takes={[]} onChanged={vi.fn()}/>);
+  const delivery = screen.getByLabelText("Emotion");
+  expect(delivery).toHaveValue("happy");
+  fireEvent.change(delivery, {target:{value:"surprised"}});
+  fireEvent.click(screen.getByRole("button", {name:"Regenerate narration"}));
+  expect(mocks.invoke).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", {name:"Confirm narration retake"}));
+  await waitFor(() => expect(mocks.invoke).toHaveBeenCalledWith("character-film", {body:expect.objectContaining({
+    action:"start_retake", shot_id:"shot-1", direction:"", emotion:"surprised", confirm_paid:true,
+  })}));
+});

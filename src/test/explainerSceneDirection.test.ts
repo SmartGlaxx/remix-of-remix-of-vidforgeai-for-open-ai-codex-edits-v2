@@ -1,3 +1,4 @@
+import { narrationEmotions, normalizeNarrationEmotion, emotionDirection, defaultDeliveryBrief } from "../../supabase/functions/_shared/narrationEmotion";
 import { readFileSync } from "node:fs";
 import ts from "typescript";
 import { z } from "zod";
@@ -11,15 +12,15 @@ function fixture() {
   return {
     production: { genre: "Tutorial", audience: "Adults", language: "English", style: "Colored ink", arc: "Explain a lever", world: "One lever on a desk" },
     scenes: [{ line: "A lever lifts the load.", prompt: "Lever rests beside a block on a desk", endPrompt: "Lever raised with the block lifted", label: "Lever", transitionText: "Lever lifts the block",
-      direction: { purpose: "Explain leverage", subject: "lever", location: "desk", before: "Lever resting", after: "Block lifted", treatment: "trace_across", focus: [0.2, 0.5], destination: [0.8, 0.5], seconds: 10, sound: "speech" } }],
+      direction: { purpose: "Explain leverage", subject: "lever", location: "desk", before: "Lever resting", after: "Block lifted", treatment: "trace_across", focus: [0.2, 0.5], destination: [0.8, 0.5], seconds: 10, sound: "speech", emotion:"neutral" } }],
   };
 }
 async function runPlanner(plans: unknown[], sceneCount = 1, format = "illustrated") {
   let handler: ((request: Request) => Promise<Response>) | undefined;
   const fetchMock = vi.fn();
   for (const plan of plans) fetchMock.mockResolvedValueOnce(new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify(plan) } }] })));
-  new Function("Deno", "z", "corsHeaders", "directingBrief", "performanceBrief", "paceBeats", "treatments", "resolveTreatment", "reconcileSceneDirection", "pacingBrief", "fetch", plannerCode)(
-    { env: { get: () => "test-only-not-a-key" }, serve: (fn: typeof handler) => { handler = fn; } },
+  new Function("narrationEmotions", "normalizeNarrationEmotion", "emotionDirection", "defaultDeliveryBrief", "Deno", "z", "corsHeaders", "directingBrief", "performanceBrief", "paceBeats", "treatments", "resolveTreatment", "reconcileSceneDirection", "pacingBrief", "fetch", plannerCode)(
+    narrationEmotions, normalizeNarrationEmotion, emotionDirection, defaultDeliveryBrief, { env: { get: () => "test-only-not-a-key" }, serve: (fn: typeof handler) => { handler = fn; } },
     z, {}, directingBrief, performanceBrief, paceBeats, treatments, resolveTreatment, reconcileSceneDirection, pacingBrief, fetchMock,
   );
   if (!handler) throw new Error("Planner handler not installed");
@@ -38,6 +39,20 @@ describe("Explainer direction reconciliation through the actual planner", () => 
     expect(request.response_format.type).toBe("json_schema");
     expect(request.response_format.json_schema.strict).toBe(true);
     expect(request.response_format.json_schema.schema.properties.scenes).toMatchObject({ minItems: count, maxItems: count });
+    expect(fetchMock).toHaveBeenCalledOnce();
+  });
+  it("uses the six delivery values in the schema and normalizes invalid and silent directions", async () => {
+    const plan = batch(4);
+    plan.scenes[0].direction = { ...plan.scenes[0].direction, emotion:"happy" };
+    plan.scenes[1].direction = { ...plan.scenes[1].direction, emotion:"ecstatic" };
+    plan.scenes[2].direction = { ...plan.scenes[2].direction, emotion:"surprised" };
+    plan.scenes[2].line = "";
+    plan.scenes[3].direction = { ...plan.scenes[3].direction, emotion:"fearful" };
+    const { response, body, fetchMock } = await runPlanner([plan], 4);
+    const wire = JSON.parse(String(fetchMock.mock.calls[0][1]?.body)).response_format.json_schema.schema;
+    expect(wire.properties.scenes.items.properties.direction.properties.emotion.enum).toEqual(narrationEmotions);
+    expect(response.status).toBe(200);
+    expect(body.scenes.map((scene: {direction:{emotion:string}}) => scene.direction.emotion)).toEqual(["happy","neutral","neutral","fearful"]);
     expect(fetchMock).toHaveBeenCalledOnce();
   });
   it.each([5, 7])("repairs a %i-scene response to six complete scenes without local padding or trimming", async count => {

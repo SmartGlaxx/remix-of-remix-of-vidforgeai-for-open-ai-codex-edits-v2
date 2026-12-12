@@ -1,3 +1,4 @@
+import type { NarrationEmotion } from "../../../supabase/functions/_shared/narrationEmotion";
 import { HandSelect } from "./HandSelect";
 import type { HandTone } from "./drawingHand";
 import { VoiceSettings, defaultVoice } from "./VoiceSettings";
@@ -88,6 +89,7 @@ function ExportForm({owner,format}:{owner:string;format:Exclude<Format,"characte
   const [captions,setCaptions]=useState(defaultCaptions);
   const [hand,setHand]=useState<HandTone>("white");
   const [voice,setVoice]=useState(defaultVoice);
+  const [emotion,setEmotion]=useState<NarrationEmotion>("neutral");
   const [sending,setSending]=useState(false);
   const [file,setFile]=useState("");
   const pending=useRef({signature:"",id:""});
@@ -95,7 +97,7 @@ function ExportForm({owner,format}:{owner:string;format:Exclude<Format,"characte
   useEffect(()=>{
     let active=true;
     async function refresh(){
-      const response=await supabase.from("explainer_exports").select("id,topic,seconds,state,progress,output_path,error,operation,created_at,caption_config,scenes,edit_request,music_path,output_history",{count:"exact"}).eq("owner_id",owner).eq("format",format).order("created_at",{ascending:false}).range(page*pageSize,(page+1)*pageSize-1);
+      const response=await supabase.from("explainer_exports").select("id,topic,seconds,state,progress,output_path,error,operation,created_at,voice,caption_config,scenes,edit_request,music_path,output_history",{count:"exact"}).eq("owner_id",owner).eq("format",format).order("created_at",{ascending:false}).range(page*pageSize,(page+1)*pageSize-1);
       if(active)setLoading(false);
       if(active && response.data)setJobs(response.data as Job[]);
       if(active && response.count!==null && response.count!==undefined){
@@ -128,7 +130,7 @@ function ExportForm({owner,format}:{owner:string;format:Exclude<Format,"characte
         title=data.title;setTopic(title);
       }
       const chosen=host==="auto" ? format==="whiteboard"?"none":/money|financ|budget|interest|debt/i.test(topic)?"finance":"studio" :host;
-      const input={...(pacing!=="adaptive"?{pacing}:{}),...(format==="whiteboard"?{drawing_hand:hand}:{}),voice,format,topic:title,prompt:prompt.trim(),music_config:{enabled:music},seconds,host:mode==="illustrated_host"?chosen:"none",
+      const input={...(pacing!=="adaptive"?{pacing}:{}),...(format==="whiteboard"?{drawing_hand:hand}:{}),voice,...(voice.startsWith("stock_") && emotion !== "neutral" ? {voice_emotion:emotion} : {}),format,topic:title,prompt:prompt.trim(),music_config:{enabled:music},seconds,host:mode==="illustrated_host"?chosen:"none",
         presenter_mode:mode};
       const signature=JSON.stringify(input);
       const captionOptions=captions.enabled?{caption_config:{...captions}}:{};
@@ -162,7 +164,7 @@ function ExportForm({owner,format}:{owner:string;format:Exclude<Format,"characte
     }catch(e){setError((e as Error).message);}finally{setManaging(false);}
   }
   return <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]"><div className="explainer-panel space-y-5">
-    <VoiceSettings value={voice} onChange={setVoice} onCatalog={setVoiceCatalog}/>
+    <VoiceSettings value={voice} onChange={setVoice} onCatalog={setVoiceCatalog} emotion={emotion} onEmotionChange={setEmotion}/>
     <CaptionSettings value={captions} onChange={setCaptions}/>
     {format==="whiteboard" && <HandSelect value={hand} onChange={setHand} voice={voice} gender={voiceCatalog.find(item=>item.id===voice)?.gender}/>}
     <label className="block">Title<Input value={topic} maxLength={300} onChange={e=>setTopic(e.target.value)} placeholder="Give your video a title (optional)"/></label>

@@ -1,5 +1,5 @@
 import { generateAndStore } from "./openai-image.ts";
-import { recordedSeconds, sliceNarrationWav } from "./narratedCuts.ts";
+import { recordedSeconds, silentWav, sliceNarrationWav } from "./narratedCuts.ts";
 import { assembleScript } from "./spokenScript.ts";
 import { movementRegion } from "./frameMask.ts";
 import { Output, streamText } from "npm:ai@6";
@@ -101,7 +101,7 @@ export function preparationServices(id: string, owner: string, signal?: AbortSig
       if (!text || text.length > 20000) throw new Error("The writer returned an invalid script.");
       return text;
     },
-    async narrate(text, path, recoverOnly) {
+    async narrate(text, path, recoverOnly, emotion, silentSeconds, voice = "stock_ava_en_us") {
       const bucket = admin.storage.from("film-media");
       if ((await bucket.info(path)).data) {
         const cached = await bucket.download(path);
@@ -109,15 +109,20 @@ export function preparationServices(id: string, owner: string, signal?: AbortSig
         return recordedSeconds(await cached.data.arrayBuffer());
       }
       if (recoverOnly) throw new Error("Narration was interrupted before a saved recording could be confirmed. Reconcile the voice attempt before retrying.");
-      const response = await fetch(backend + "/functions/v1/generate-speech", {
-        method: "POST", headers: { Authorization: "Bearer " + serviceKey, "Content-Type": "application/json" },
-        body: JSON.stringify({ text, voice: "stock_ava_en_us", response_format: "wav", private_chapter:true }), signal,
-      });
-      if (!response.ok || !response.headers.get("Content-Type")?.includes("audio/wav")) {
-        const result = await response.json().catch(() => ({}));
-        throw new Error(result.error || "Chapter narration could not be recorded.");
+      let bytes: ArrayBuffer;
+      if (!text.trim() && silentSeconds !== undefined) {
+        bytes = silentWav(silentSeconds);
+      } else {
+        const response = await fetch(backend + "/functions/v1/generate-speech", {
+          method: "POST", headers: { Authorization: "Bearer " + serviceKey, "Content-Type": "application/json" },
+          body: JSON.stringify({ text, voice, emotion, response_format: "wav", private_chapter:true }), signal,
+        });
+        if (!response.ok || !response.headers.get("Content-Type")?.includes("audio/wav")) {
+          const result = await response.json().catch(() => ({}));
+          throw new Error(result.error || "Narration could not be recorded.");
+        }
+        bytes = await response.arrayBuffer();
       }
-      const bytes = await response.arrayBuffer();
       const seconds = recordedSeconds(bytes);
       const { error } = await bucket.upload(path, bytes, { contentType: "audio/wav" });
       if (error) throw error;
@@ -162,8 +167,8 @@ export function preparationServices(id: string, owner: string, signal?: AbortSig
       const result = await generateAndStore(prompt, "16:9", "character-inputs", owner, quality, reference.data, target);
       if (!result.ok) throw new Error(result.error);
     },
-    async plan(lines, seconds, scenes, previous, maxShots, adaptiveAction, cameraMode, parallelShots, mixed) {
-      return directedChapterSchema.parse(await planner({ automatic: true, adaptiveAction, cameraMode, parallelShots, mixed, shotLines: lines, chapterSeconds: seconds, sceneRecords: scenes, previousBeat: previous?.direction ?? null, ...(maxShots ? { maxShots } : {}) }));
+    async plan(lines, seconds, scenes, previous, maxShots, adaptiveAction, cameraMode, parallelShots, mixed, defaultEmotion) {
+      return directedChapterSchema.parse(await planner({ automatic: true, adaptiveAction, cameraMode, parallelShots, mixed, defaultEmotion, shotLines: lines, chapterSeconds: seconds, sceneRecords: scenes, previousBeat: previous?.direction ?? null, ...(maxShots ? { maxShots } : {}) }));
     },
     async replan(shots, scene, check) {
       const first = shots[0];

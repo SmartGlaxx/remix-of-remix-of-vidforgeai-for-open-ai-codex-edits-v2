@@ -1,9 +1,12 @@
 import { corsHeaders } from "npm:@supabase/supabase-js@2/cors";
 import { createClient } from "npm:@supabase/supabase-js@2";
 
+import { narrationEmotions } from "../_shared/narrationEmotion.ts";
+import { requestPyaiSpeech } from "./pyai.ts";
+
 const RUNPOD_BASE = "https://api.runpod.ai/v2";
 const KOKORO_ENDPOINT_ID = Deno.env.get("KOKORO_ENDPOINT_ID") || "erpnk7ibq46vsv";
-type CatalogVoice = { id: string; name: string; gender: "male" | "female"; accent: string };
+type CatalogVoice = { id: string; name: string; gender: "male" | "female"; accent: string; emotions?: string[] };
 let voiceCatalog: { expires: number; voices: CatalogVoice[] } | null = null;
 
 Deno.serve(async (req) => {
@@ -14,11 +17,12 @@ Deno.serve(async (req) => {
     if (body?.action === "list_voices") return await listPyaiVoices();
     // PyAI is the default engine; Kokoro voices (af_/am_/bf_/bm_) stay available as the alternative.
     const requestedVoice: string = typeof body?.voice === "string" && body.voice ? body.voice : "stock_ava_en_us";
-    if (!body?.job_id && (body?.provider === "pyai" || (body?.provider !== "kokoro" && requestedVoice.startsWith("stock_")))) {
+    const kokoroVoice = /^(?:af|am|bf|bm)_/.test(requestedVoice);
+    if (!body?.job_id && !kokoroVoice && (body?.provider === "pyai" || (body?.provider !== "kokoro" && requestedVoice.startsWith("stock_")))) {
       const serviceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
       const privateChapter = body.private_chapter === true && !!serviceKey &&
         req.headers.get("Authorization") === `Bearer ${serviceKey}`;
-      return await pyaiSpeech(body?.text, requestedVoice, body?.response_format === "wav" ? "wav" : "mp3", privateChapter);
+      return await pyaiSpeech(body?.text, requestedVoice, body?.response_format === "wav" ? "wav" : "mp3", privateChapter, body?.emotion);
     }
     const RUNPOD_API_KEY = Deno.env.get("RUNPOD_API_KEY");
     if (!RUNPOD_API_KEY) {
@@ -175,26 +179,25 @@ async function listPyaiVoices() {
       id:item.voice_id, name:String(item.name || item.voice_id).slice(0,80),
       gender:/^m/i.test(item.gender) ? "male" : "female",
       accent:String(item.accent || item.region || "English").slice(0,60),
+      emotions: Array.isArray(item.speak_emotions) ? narrationEmotions.filter(emotion => item.speak_emotions.includes(emotion)) : undefined,
     }));
   const women=voices.filter((voice:CatalogVoice)=>voice.gender==="female");
   const men=voices.filter((voice:CatalogVoice)=>voice.gender==="male");
-  const preferred=(list:CatalogVoice[],id:string)=>list.sort((a,b)=>Number(b.id===id)-Number(a.id===id));
-  const selected=[...preferred(women,"stock_ava_en_us").slice(0,5),...men.slice(0,5)];
+  const priority = (voice: CatalogVoice) => Number(voice.id === "stock_ava_en_us") * 10
+    + (voice.emotions?.filter(emotion => emotion !== "neutral").length ?? 0);
+  const preferred = (voices: CatalogVoice[]) => voices.sort((a,b) => priority(b) - priority(a)).slice(0,5);
+  const selected=[...preferred(women),...preferred(men)];
   if (selected.length < 10) return errJson("PyAI returned fewer than ten English voices. Please try again later.");
   voiceCatalog={expires:Date.now()+30*60_000,voices:selected};
   return json({voices:selected});
 }
 
-async function pyaiSpeech(text: unknown, voice: string, format: "mp3" | "wav", privateChapter: boolean) {
+async function pyaiSpeech(text: unknown, voice: string, format: "mp3" | "wav", privateChapter: boolean, emotion: unknown) {
   const key = Deno.env.get("PYAI_API_KEY");
   if (!key) return errJson("PyAI voice isn't set up yet. Add PYAI_API_KEY in Project Settings → Secrets, or pick Kokoro.");
   if (typeof text !== "string" || !text.trim()) return errJson("Please enter some text to turn into a voiceover.");
   if (text.length > 10000) return errJson("That script is too long. Please keep it under 10,000 characters.");
-  const resp = await fetch("https://api.pyai.com/v1/audio/speech", {
-    method: "POST",
-    headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
-    body: JSON.stringify({ model: "pyai-speak", input: text, voice, response_format: format, stream: false }),
-  });
+  const resp = await requestPyaiSpeech(key, text, voice, format, emotion);
   if (!resp.ok) {
     console.error("PyAI error:", resp.status, (await resp.text()).slice(0, 500));
     return errJson(resp.status === 401 || resp.status === 403 ? "PyAI rejected the API key. Check PYAI_API_KEY in Project Settings → Secrets." : "PyAI voice generation failed. Please try again or pick Kokoro.");

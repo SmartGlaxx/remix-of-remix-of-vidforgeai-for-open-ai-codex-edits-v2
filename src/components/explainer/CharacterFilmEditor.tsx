@@ -1,3 +1,5 @@
+import { EmotionSelect } from "./VoiceSettings";
+import { normalizeNarrationEmotion, type NarrationEmotion } from "../../../supabase/functions/_shared/narrationEmotion";
 import { useMemo, useRef, useState } from "react";
 import { Download, Music2, RefreshCw, RotateCcw } from "lucide-react";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
@@ -19,17 +21,17 @@ export type EditableFilmShot = {
   video_url?: string | null;
   image_url?: string | null;
   board_start_path?: string | null;
-  direction?: { still_motion?: string } | null;
+  direction?: { still_motion?: string; emotion?: NarrationEmotion; scene_audio?: { path: string; seconds: number }; scene_render?: {video_path?:string} } | null;
 };
 export type EditableFilm = {
   id: string;
   state: string;
   music_path?: string | null;
-  preparation?: { style?: string; camera_mode?: string | null } | null;
+  preparation?: { style?: string; camera_mode?: string | null; scene_narration?: boolean } | null;
 };
-export type EditableTake = FilmTake & { video_url?: string | null };
+export type EditableTake = FilmTake & { video_url?: string | null; audio_url?: string | null };
 
-type RetakeRequest = { shotId: string; direction: string; requestId: string };
+type RetakeRequest = { shotId: string; direction: string; requestId: string; emotion?: NarrationEmotion };
 const activeStates: string[] = [...ACTIVE_TAKE_STATES];
 
 export default function CharacterFilmEditor({ owner, film, shots, takes, onChanged }: {
@@ -45,6 +47,7 @@ export default function CharacterFilmEditor({ owner, film, shots, takes, onChang
   const editableShots = useMemo(() => shots.filter(item => isStill(item) ? view !== "videos" && !!item.board_start_path : view !== "images" && !!item.video_path), [shots, view]);
   const [selected, setSelected] = useState(0);
   const [instruction, setInstruction] = useState("");
+  const [delivery,setDelivery] = useState<{ shotId:string; emotion:NarrationEmotion }>();
   const [music, setMusic] = useState<File | null>(null);
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
@@ -58,6 +61,8 @@ export default function CharacterFilmEditor({ owner, film, shots, takes, onChang
   const accepted = shotTakes.filter(take => ["current", "archived"].includes(take.state) && take.video_url);
   const ready = film.state === "ready";
   const still = !!shot && isStill(shot);
+  const emotion = delivery?.shotId === shot?.id ? delivery?.emotion ?? "neutral" : normalizeNarrationEmotion(shot?.direction?.emotion);
+  const canRetakeNarration = film.preparation?.scene_narration && !!shot?.direction?.scene_audio && !!shot.line.trim();
   const canRetake = !still && ready && !active && !candidate && !failed && !film.preparation?.camera_mode && film.preparation?.style !== "talking";
 
   async function action(body: Record<string, unknown>, message: string) {
@@ -79,7 +84,7 @@ export default function CharacterFilmEditor({ owner, film, shots, takes, onChang
     if (!retake) return;
     const ok = await action({
       action: "start_retake", shot_id: retake.shotId, request_id: retake.requestId,
-      direction: retake.direction, confirm_paid: true,
+      direction: retake.direction, ...(retake.emotion && {emotion:retake.emotion}), confirm_paid: true,
     }, "Starting replacement");
     if (ok) { setRetake(undefined); setInstruction(""); }
   }
@@ -133,14 +138,19 @@ export default function CharacterFilmEditor({ owner, film, shots, takes, onChang
         <p className="text-sm text-muted-foreground">Chapter {shot.chapter + 1} · “{shot.line}”</p>
         <div className={candidate ? "grid gap-3 sm:grid-cols-2" : ""}>
           <div><p className="mb-1 text-xs font-medium uppercase tracking-wide text-muted-foreground">In the film</p>{still ? (shot.image_url ? <img src={shot.image_url} alt={`Image scene ${shot.index + 1}`} className="aspect-video w-full rounded-lg bg-muted object-contain" /> : <p className="text-sm">The saved image is unavailable.</p>) : shot.video_url ? <video key={shot.video_url} src={shot.video_url} controls playsInline className="aspect-video w-full rounded-lg bg-muted" aria-label={`Current scene ${shot.index + 1}`} /> : <p className="text-sm">The saved clip is unavailable.</p>}</div>
-          {candidate && <div><p className="mb-1 text-xs font-medium uppercase tracking-wide text-primary">Replacement to review</p><video key={candidate.video_url!} src={candidate.video_url!} controls playsInline className="aspect-video w-full rounded-lg bg-muted" aria-label={`Replacement scene ${shot.index + 1}`} /></div>}
+          {candidate && <div><p className="mb-1 text-xs font-medium uppercase tracking-wide text-primary">Replacement to review</p><video key={candidate.video_url!} src={candidate.video_url!} controls playsInline className="aspect-video w-full rounded-lg bg-muted" aria-label={`Replacement scene ${shot.index + 1}`} />{candidate.narration?.tone_only && candidate.audio_url && <audio src={candidate.audio_url} controls aria-label="Replacement narration" className="mt-2 w-full" />}</div>}
         </div>
         {active && <p role="status" className="text-sm">Creating the replacement ({active.state}). The original remains in the film.</p>}
         {failed && <div className="space-y-2"><p role="alert" className="text-sm text-destructive">{failed.error ?? "The replacement did not finish. The original is unchanged."}</p><div className="flex flex-wrap gap-2">{failed.state === "save_failed" && <Button disabled={!!busy || !ready} onClick={() => void action({ action: "retry_take", take_id: failed.id }, "Retrying saved replacement")}>Retry saving replacement · no new render</Button>}<Button variant="outline" disabled={!!busy || !ready} onClick={() => void action({ action: "discard_take", take_id: failed.id }, "Discarding failed replacement")}>Discard failed replacement</Button></div></div>}
-        {still ? <p className="text-xs text-muted-foreground">Image scenes keep their saved illustration; only video scenes can be retaken.</p> : candidate ? <div className="flex flex-wrap gap-2"><Button disabled={!!busy || !ready} onClick={() => void action({ action: "accept_take", take_id: candidate.id }, "Accepting replacement")}>Use replacement in film</Button><Button variant="outline" disabled={!!busy || !ready} onClick={() => void action({ action: "discard_take", take_id: candidate.id }, "Discarding replacement")}>Discard replacement</Button></div> : !active && !failed && <div className="space-y-2">
+        {candidate ? <div className="flex flex-wrap gap-2"><Button disabled={!!busy || !ready} onClick={() => void action({ action: "accept_take", take_id: candidate.id }, "Accepting replacement")}>Use replacement in film</Button><Button variant="outline" disabled={!!busy || !ready} onClick={() => void action({ action: "discard_take", take_id: candidate.id }, "Discarding replacement")}>Discard replacement</Button></div> : !still && !active && !failed && <div className="space-y-2">
           <label className="block text-sm font-medium">Direction for the replacement<Input value={instruction} maxLength={600} disabled={!!busy} onChange={event => setInstruction(event.target.value)} placeholder="Change the action, framing, or visual treatment…" /></label>
           <Button variant="outline" disabled={!canRetake || !!busy} onClick={() => setRetake({ shotId: shot.id, direction: instruction.trim(), requestId: crypto.randomUUID() })}><RefreshCw className="mr-2 h-4 w-4" />Regenerate this scene · about US${ESTIMATED_COST.toFixed(2)}</Button>
           <p className="text-xs text-muted-foreground">A new video render is charged separately. Narration, scene order, timing, and the current take stay saved.</p>
+        </div>}
+        {canRetakeNarration && !active && !candidate && !failed && <div className="space-y-2 border-t pt-3">
+          <EmotionSelect value={emotion} onChange={emotion=>setDelivery({shotId:shot.id,emotion})} disabled={!ready || !!busy} />
+          <Button variant="outline" disabled={!ready || !!busy}
+            onClick={() => setRetake({shotId:shot.id,direction:"",requestId:crypto.randomUUID(),emotion})}>Regenerate narration</Button>
         </div>}
         {accepted.length > 0 && <details className="rounded-lg border p-3"><summary className="cursor-pointer text-sm">Saved takes ({accepted.length})</summary><div className="mt-3 space-y-3">{accepted.map(take => <div key={take.id} className="space-y-2 rounded-lg bg-muted/20 p-2"><div className="flex flex-wrap items-center justify-between gap-2 text-xs"><span>{take.state === "current" ? "Current take" : "Earlier take"} · {new Date(take.created_at).toLocaleString()}</span><div className="flex flex-wrap gap-2"><Button size="sm" variant="ghost" disabled={!!busy} onClick={() => void download(take)}><Download className="mr-1 h-3 w-3" />Download</Button>{take.state === "archived" && <Button size="sm" variant="outline" disabled={!!busy || !ready || !!active || !!candidate} onClick={() => void action({ action: "restore_take", take_id: take.id }, "Restoring earlier take")}><RotateCcw className="mr-1 h-3 w-3" />Restore without rendering</Button>}</div></div><video src={take.video_url!} controls playsInline preload="none" className="aspect-video w-full rounded bg-muted" aria-label={`Saved take from ${new Date(take.created_at).toLocaleString()}`} /></div>)}</div></details>}
       </div>}
@@ -152,7 +162,21 @@ export default function CharacterFilmEditor({ owner, film, shots, takes, onChang
     </div>
     {busy && <p role="status" className="text-sm text-muted-foreground">{busy}…</p>}{error && <p role="alert" className="text-sm text-destructive">{error}</p>}
     <AlertDialog open={!!retake} onOpenChange={open => { if (!open && !busy) setRetake(undefined); }}>
-      <AlertDialogContent><AlertDialogHeader><AlertDialogTitle>Render a paid replacement?</AlertDialogTitle><AlertDialogDescription>This submits one new LTX video render, estimated at US${ESTIMATED_COST.toFixed(2)}. The current scene and finished film stay saved. You will review the replacement before it is used.</AlertDialogDescription></AlertDialogHeader><AlertDialogFooter><AlertDialogCancel disabled={!!busy}>Keep current scene</AlertDialogCancel><AlertDialogAction disabled={!!busy} onClick={event => { event.preventDefault(); void confirmRetake(); }}>Confirm paid retake · US${ESTIMATED_COST.toFixed(2)}</AlertDialogAction></AlertDialogFooter></AlertDialogContent>
+      <AlertDialogContent>
+        <AlertDialogHeader>
+          <AlertDialogTitle>{retake?.emotion ? "Record replacement narration?" : "Render a paid replacement?"}</AlertDialogTitle>
+          <AlertDialogDescription>
+            {retake?.emotion ? "Uses narration credits to record the same words with the selected delivery. You can listen before replacing the scene narration."
+              : `This submits one new LTX video render, estimated at US$${ESTIMATED_COST.toFixed(2)}. Your current scene and finished film stay saved while you review the replacement.`}
+          </AlertDialogDescription>
+        </AlertDialogHeader>
+        <AlertDialogFooter>
+          <AlertDialogCancel disabled={!!busy}>Keep current scene</AlertDialogCancel>
+          <AlertDialogAction disabled={!!busy} onClick={event => { event.preventDefault(); void confirmRetake(); }}>
+            {retake?.emotion ? "Confirm narration retake" : `Confirm paid retake · US$${ESTIMATED_COST.toFixed(2)}`}
+          </AlertDialogAction>
+        </AlertDialogFooter>
+      </AlertDialogContent>
     </AlertDialog>
   </section>;
 }

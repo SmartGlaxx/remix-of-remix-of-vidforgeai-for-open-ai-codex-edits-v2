@@ -1,3 +1,5 @@
+import { narrationEmotions } from "../_shared/narrationEmotion.ts";
+import { NARRATION_FPS } from "../_shared/narratedCuts.ts";
 import { animationDensities, filmImagePrompt, mixedBudget } from "../_shared/characterCreative.ts";
 import { generateAndStore } from "../_shared/openai-image.ts";
 /// <reference types="jsr:@supabase/functions-js/edge-runtime.d.ts" />
@@ -17,7 +19,7 @@ import { openingTag, tightRegion } from "../_shared/frameMask.ts";
 import { locateMovement } from "../_shared/filmPreparationRuntime.ts";
 import { drawFrame } from "../_shared/shotBoard.ts";
 import { sharesBoundary, assertPreparedShot, automaticBudget, retiredReviewPhase } from "../_shared/automaticDirection.ts";
-import { ACTIVE_TAKE_STATES, replacementDirection, restartFilmAssembly, validFilmMusicPath } from "../_shared/filmEditing.ts";
+import { ACTIVE_TAKE_STATES, canRetakeFilmNarration, existingTakeNarration, replacementDirection, restartFilmAssembly, validFilmMusicPath } from "../_shared/filmEditing.ts";
 
 const json = (data: unknown, status = 200) => new Response(JSON.stringify(data), { status, headers: { ...corsHeaders, "Content-Type": "application/json" } });
 
@@ -56,7 +58,7 @@ const schema = z.discriminatedUnion("action", [
   z.object({ action: z.literal("add_image"), id:z.string().uuid(), path:z.string().max(250) }),
   z.object({ action: z.literal("status"), id: z.string().uuid() }),
   z.object({ action: z.literal("plan"), request_id: z.string().uuid(), script: z.string().trim().min(1).max(20000), seconds: z.number().int().min(30).max(1800), image_path: z.string().max(250), audio_mode: z.enum(["native", "uploaded"]) }),
-  z.object({ action: z.literal("create"), request_id: z.string().uuid(), script: z.string().trim().max(20000), topic: z.string().trim().max(300), prompt: z.string().trim().max(4500).optional(), seconds: z.number().int().min(30).max(1800), image_path: z.string().max(250), asset_paths:z.array(z.string().max(250)).max(24).optional(), image_prompt:z.string().trim().max(4500).optional(), style:z.enum(["animated","mixed","talking"]).optional(), animation_density:z.number().refine(value => animationDensities.some(v => v === value)).optional(), audio_mode: z.enum(["native", "uploaded"]), prepare_only: z.boolean().optional(), camera_mode: z.enum(["automatic", "static", "moving"]).optional() }),
+  z.object({ action: z.literal("create"), request_id: z.string().uuid(), script: z.string().trim().max(20000), topic: z.string().trim().max(300), prompt: z.string().trim().max(4500).optional(), seconds: z.number().int().min(30).max(1800), image_path: z.string().max(250), asset_paths:z.array(z.string().max(250)).max(24).optional(), image_prompt:z.string().trim().max(4500).optional(), style:z.enum(["animated","mixed","talking"]).optional(), animation_density:z.number().refine(value => animationDensities.some(v => v === value)).optional(), audio_mode: z.enum(["native", "uploaded"]), prepare_only: z.boolean().optional(), voice_emotion:z.enum(narrationEmotions).optional(), narrator_voice:z.string().regex(/^stock_[a-z0-9_]{1,80}$/).optional(), camera_mode: z.enum(["automatic", "static", "moving"]).optional() }),
   z.object({ action:z.literal("board_frame"), id:z.string().uuid(), side:z.enum(["start","end"]) }),
   z.object({ action: z.literal("update_shot"), id: z.string().uuid(), line: z.string().trim().max(600).optional(), purpose: z.string().trim().max(300).optional(), visual: z.string().trim().max(2200).optional(), direction: z.string().trim().max(600).optional(), transition: z.enum(["cut", "continue"]).optional() }),
   z.object({ action: z.literal("generate"), id: z.string().uuid() }),
@@ -66,7 +68,7 @@ const schema = z.discriminatedUnion("action", [
   z.object({ action: z.literal("resume"), id: z.string().uuid() }),
   z.object({ action: z.literal("retry_stitch"), id: z.string().uuid() }),
   z.object({ action: z.literal("retake"), shot_id: z.string().uuid() }),
-  z.object({ action: z.literal("start_retake"), shot_id: z.string().uuid(), request_id: z.string().uuid(), direction: z.string().trim().max(600), confirm_paid: z.literal(true) }),
+  z.object({ action: z.literal("start_retake"), shot_id: z.string().uuid(), request_id: z.string().uuid(), direction: z.string().trim().max(600), emotion:z.enum(narrationEmotions).optional(), confirm_paid: z.literal(true) }),
   z.object({ action: z.literal("accept_take"), take_id: z.string().uuid() }),
   z.object({ action: z.literal("discard_take"), take_id: z.string().uuid() }),
   z.object({ action: z.literal("retry_take"), take_id: z.string().uuid() }),
@@ -128,9 +130,13 @@ async function present(id: string) {
   const asset_paths = assets.map(path => ({path}));
   const { data: takeRows, error: takeError } = await admin.from("character_film_takes").select("*").eq("film_id", id).eq("owner_id", film.owner_id).order("created_at");
   if (takeError) throw takeError;
-  const takes = await Promise.all((takeRows ?? []).map(async take => ({ ...take, video_url: await playback(take.video_path) })));
+  const takes = await Promise.all((takeRows ?? []).map(async take => ({
+    ...take, video_url: await playback(take.video_path),
+    audio_url: take.narration?.path ? await signed("film-media", take.narration.path).catch(() => null) : null,
+  })));
   return {
-    film: { ...film, asset_paths, planned_seconds: film.preparation?.narrated && film.narration.length && film.preparation.phase==="ready" ? Math.round(film.narration.reduce((total, track) => total + track.seconds, 0)) : shots.reduce((total, shot) => total + shot.duration, 0), estimated_usd: Number(film.estimated_usd), final_video_url, mismatch: narrationMismatch(film.script ?? "", film.seconds), spoken_seconds: Math.round(narrationSeconds(film.script ?? "")) },
+    film: { ...film, asset_paths, planned_seconds: film.preparation?.expressive_narration && shots.every(shot => shot.direction?.narration_frames)
+      ? Math.round(shots.reduce((total, shot) => total + shot.direction!.narration_frames!, 0) / NARRATION_FPS) : film.preparation?.narrated && film.narration.length && film.preparation.phase==="ready" ? Math.round(film.narration.reduce((total, track) => total + track.seconds, 0)) : shots.reduce((total, shot) => total + shot.duration, 0), estimated_usd: Number(film.estimated_usd), final_video_url, mismatch: narrationMismatch(film.script ?? "", film.seconds), spoken_seconds: Math.round(narrationSeconds(film.script ?? "")) },
     shots: await Promise.all(shots.map(async shot=>({...shot,video_url:await playback(shot.video_path),image_url:shot.board_start_path ? await signed("character-inputs", shot.board_start_path).catch(() => null) : null,fallback:shot.animation_id ? reasons.get(shot.animation_id) : undefined}))),
     takes,
     progress: { saved, total: talking ? real.length : shots.length, chapter: current && current.key !== "final" ? real.findIndex(a => a.key === current.key) + 1 : real.length, chapters: real.length, phase },
@@ -209,7 +215,7 @@ Deno.serve(async request => {
           : style === "mixed" ? mixedBudget(body.seconds) : camera ? frameChainBudget(body.seconds,true) : automaticBudget(body.seconds,"economy");
         budget.max_image_calls += Number(automaticReference);
         const warmupStartedAt = Date.now();
-        const {error}=await admin.from("character_films").update({state:"preparing",preparation:{style,scene_narration:style === "mixed" ? true : undefined,animation_density:style==="mixed" ? body.animation_density ?? 20 : undefined,auto_reference:automaticReference,image_prompt:automaticReference ? body.image_prompt : undefined,asset_paths:body.asset_paths,camera_mode:camera,parallel_shots:camera ? true : undefined,narrated:true,warmup_started_at:style==="talking" || automaticReference ? undefined : warmupStartedAt,phase:body.script?"scene":"script",chapter:0,authorized:style==="animated" && !camera && !body.prepare_only,shot_style:"cuts",image_policy:"economy",topic:body.topic,prompt:body.prompt,budget},estimated_usd:budget.max_video_clips*0.08}).eq("id",id).eq("owner_id",owner);
+        const {error}=await admin.from("character_films").update({state:"preparing",preparation:{style,scene_narration:style !== "talking" ? true : undefined,expressive_narration:style !== "talking" ? true : undefined,voice_emotion:body.voice_emotion,narrator_voice:body.narrator_voice,animation_density:style==="mixed" ? body.animation_density ?? 20 : undefined,auto_reference:automaticReference,image_prompt:automaticReference ? body.image_prompt : undefined,asset_paths:body.asset_paths,camera_mode:camera,parallel_shots:camera ? true : undefined,narrated:true,warmup_started_at:style==="talking" || automaticReference ? undefined : warmupStartedAt,phase:body.script?"scene":"script",chapter:0,authorized:style==="animated" && !camera && !body.prepare_only,shot_style:"cuts",image_policy:"economy",topic:body.topic,prompt:body.prompt,budget},estimated_usd:budget.max_video_clips*0.08}).eq("id",id).eq("owner_id",owner);
         if(error)throw error;
         if (style!=="talking" && !automaticReference) startFilmWarmup(id,imagePath,warmupStartedAt);
         kick(id);
@@ -393,7 +399,9 @@ Deno.serve(async request => {
       if (film.preparation?.camera_mode || film.preparation?.style === "talking") return json({ error: "This film does not support per-scene retakes. Its saved film is unchanged." }, 409);
       const { data: shot } = await admin.from("character_film_shots").select().eq("id", body.shot_id).eq("film_id", film.id).eq("owner_id", owner).maybeSingle();
       if (!shot) return json({ error: "Shot not found." }, 404);
-      if (shot.state !== "ready" || !shot.video_path || shot.direction?.still_motion) return json({ error: "Only saved animated shots can be retaken." }, 409);
+      if (body.emotion ? !canRetakeFilmNarration(film, shot) : shot.state !== "ready" || !shot.video_path || shot.direction?.still_motion) {
+        return json({ error: body.emotion ? "This scene has no separate saved narration to retake." : "Only saved animated shots can be retaken." }, 409);
+      }
       const { data: duplicate } = await admin.from("character_film_takes").select("id,film_id,shot_id").eq("request_id", body.request_id).eq("owner_id", owner).maybeSingle();
       if (duplicate) {
         if (duplicate.film_id !== film.id || duplicate.shot_id !== shot.id) return json({ error: "Use a new request ID for this replacement." }, 409);
@@ -402,18 +410,25 @@ Deno.serve(async request => {
       const { data: existing } = await admin.from("character_film_takes").select("id").eq("shot_id", shot.id).in("state", [...ACTIVE_TAKE_STATES, "candidate", "failed", "save_failed"]).limit(1);
       if (existing?.length) return json({ error: "Review or discard this shot's existing replacement before starting another." }, 409);
       const { data: current } = await admin.from("character_film_takes").select("id").eq("shot_id", shot.id).eq("state", "current").maybeSingle();
+      const narration = existingTakeNarration(shot);
       if (!current) {
         const original = await admin.from("character_film_takes").insert({
           film_id: film.id, shot_id: shot.id, owner_id: owner, request_id: shot.request_id,
-          animation_id: shot.animation_id, state: "current", video_path: shot.video_path,
-          action: shot.action, motion_prompt: shot.direction?.motion_prompt,
+          animation_id: shot.animation_id, state: "current", video_path: shot.video_path ?? shot.direction?.scene_render?.video_path,
+          action: shot.action, motion_prompt: shot.direction?.motion_prompt, ...(narration && {narration}),
         });
         if (original.error) throw original.error;
       }
-      const replacement = replacementDirection(shot, body.direction);
+      if (narration) {
+        const saved = await admin.from("character_film_takes").update({ narration }).eq("shot_id", shot.id).eq("owner_id", owner)
+          .in("state", ["current", "archived"]).is("narration", null);
+        if (saved.error) throw saved.error;
+      }
+      const replacement = body.emotion ? { action:shot.action, motion_prompt:shot.direction?.motion_prompt } : replacementDirection(shot, body.direction);
       const inserted = await admin.from("character_film_takes").insert({
         film_id: film.id, shot_id: shot.id, owner_id: owner, request_id: body.request_id,
         state: "pending", action: replacement.action, motion_prompt: replacement.motion_prompt,
+        ...(body.emotion ? { narration:{ emotion:body.emotion } } : narration ? { narration } : {}),
       });
       if (inserted.error) return json({ error: "A replacement is already underway for this shot. Refresh before trying again." }, 409);
       kick(film.id);
@@ -443,7 +458,7 @@ Deno.serve(async request => {
       const expected = body.action === "accept_take" ? "candidate" : "archived";
       if (take.state !== expected) return json({ error: body.action === "accept_take" ? "Only a completed replacement can be accepted." : "Only an earlier take can be restored." }, 409);
       const { data: shot } = await admin.from("character_film_shots").select().eq("id", take.shot_id).eq("film_id", film.id).eq("owner_id", owner).maybeSingle();
-      if (!shot || shot.state !== "ready") return json({ error: "The current shot is unavailable." }, 409);
+      if (!shot || shot.state !== "ready" && !canRetakeFilmNarration(film, shot)) return json({ error: "The current shot is unavailable." }, 409);
       const { data: active } = await admin.from("character_film_takes").select("id").eq("shot_id", shot.id).in("state", [...ACTIVE_TAKE_STATES]).limit(1);
       if (active?.length) return json({ error: "Wait for the active replacement to finish." }, 409);
       const archive = await admin.from("character_film_takes").update({ state: "archived", updated_at: new Date().toISOString() }).eq("shot_id", shot.id).eq("state", "current");
@@ -451,11 +466,17 @@ Deno.serve(async request => {
       const selected = await admin.from("character_film_takes").update({ state: "current", error: null, updated_at: new Date().toISOString() }).eq("id", take.id).eq("state", expected).select("id").maybeSingle();
       if (selected.error) throw selected.error;
       if (!selected.data) return json({ error: "This take changed. Refresh and try again." }, 409);
-      const direction = shot.direction ? { ...shot.direction, motion_prompt: take.motion_prompt ?? shot.direction.motion_prompt, scene_render: undefined } : null;
+      const recording = take.narration?.path && take.narration?.seconds ? take.narration : undefined;
+      const direction = shot.direction ? { ...shot.direction, motion_prompt: take.motion_prompt ?? shot.direction.motion_prompt, scene_render: undefined,
+        ...(recording && {
+          emotion:recording.emotion, scene_audio:{ path:recording.path, seconds:recording.seconds },
+          narration_frames:Math.max(1,Math.round(recording.seconds * NARRATION_FPS)),
+        }),
+      } : null;
       const updatedShot = await admin.from("character_film_shots").update({
-        request_id: take.request_id, animation_id: take.animation_id, video_path: take.video_path,
-        action: take.action, direction, state: "ready", error: null,
-      }).eq("id", shot.id).eq("state", "ready");
+        request_id: take.request_id, animation_id: take.animation_id, video_path: shot.direction?.still_motion ? shot.video_path : take.video_path,
+        action: take.action, direction, state: shot.state, error: null,
+      }).eq("id", shot.id).eq("state", shot.state);
       if (updatedShot.error) throw updatedShot.error;
       const restarted = restartFilmAssembly(film, shot.chapter);
       const updatedFilm = await admin.from("character_films").update({ ...restarted, final_video_path: film.final_video_path, updated_at: new Date().toISOString() }).eq("id", film.id).eq("owner_id", owner).eq("state", "ready");

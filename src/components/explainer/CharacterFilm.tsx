@@ -1,3 +1,5 @@
+import { VoiceSettings, defaultVoice } from "./VoiceSettings";
+import type { NarrationEmotion } from "../../../supabase/functions/_shared/narrationEmotion";
 import { animationDensities, mixedBudget, type FilmImage, type FilmStyle } from "../../../supabase/functions/_shared/characterCreative";
 import { frameChainBudget, type CameraMode } from "../../../supabase/functions/_shared/characterFrameChain";
 import { assembleScript } from "../../../supabase/functions/_shared/spokenScript";
@@ -63,6 +65,8 @@ function Builder({ owner,simple }: { owner: string; simple:boolean }) {
   const [prompt, setPrompt] = useState("");
   const [cameraMode, setCameraMode] = useState<CameraMode>("automatic");
   const [seconds, setSeconds] = useState(30);
+  const [narrator,setNarrator] = useState(defaultVoice);
+  const [emotion,setEmotion] = useState<NarrationEmotion>("neutral");
   const [audioMode, setAudioMode] = useState<"native" | "uploaded">("native");
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
@@ -105,7 +109,7 @@ function Builder({ owner,simple }: { owner: string; simple:boolean }) {
         if (simple && !filmId && !pending) return;
         const first = await call(filmId ? { action: "status", id: filmId } : pending ? JSON.parse(pending) : { action: "prepare" });
         if(pending&&!filmId)localStorage.removeItem(`film-create-${owner}`);
-        setView(first); setScript(first.film.preparation?.topic || first.film.preparation?.prompt ? "" : first.film.script); setTopic(first.film.preparation?.topic ?? ""); setPrompt(first.film.preparation?.prompt ?? ""); setSeconds(first.film.seconds); setCameraMode(first.film.preparation?.camera_mode ?? "automatic"); setAudioMode(first.film.audio_mode as "native" | "uploaded");
+        setView(first); setScript(first.film.preparation?.topic || first.film.preparation?.prompt ? "" : first.film.script); setTopic(first.film.preparation?.topic ?? ""); setPrompt(first.film.preparation?.prompt ?? ""); setSeconds(first.film.seconds); setEmotion(first.film.preparation?.voice_emotion ?? "neutral"); setNarrator(first.film.preparation?.narrator_voice ?? defaultVoice); setCameraMode(first.film.preparation?.camera_mode ?? "automatic"); setAudioMode(first.film.audio_mode as "native" | "uploaded");
         setStyle(first.film.preparation?.style ?? "animated");
         setDensity(first.film.preparation?.animation_density ?? 20);
         setImagePrompt(first.film.preparation?.image_prompt ?? "");
@@ -266,20 +270,22 @@ function Builder({ owner,simple }: { owner: string; simple:boolean }) {
   const matchesCamera = !simple || style !== "animated" || (view?.film.preparation?.camera_mode ?? "automatic") === cameraMode;
   const matchesStyle = !simple || ((view?.film.preparation?.style ?? "animated") === style &&
     (style !== "mixed" || view?.film.preparation?.animation_density === density));
+  const matchesDelivery = !simple || ((view?.film.preparation?.voice_emotion ?? "neutral") === emotion &&
+    (view?.film.preparation?.narrator_voice ?? defaultVoice) === narrator);
   const matchesImage = Boolean(view && (view.film.preparation?.auto_reference ? !path && (view.film.preparation.image_prompt ?? "") === imagePrompt.trim() : view.film.image_path === path));
 
   async function createVideo(prepareOnly = false) {
     const sameContent = matchesBrief;
-    if (prepareOnly && view?.film.state === "stopped" && view.film.preparation?.authorized === false && view.film.preparation.phase !== "ready" && !view.film.preparation.task && sameContent && matchesCamera && matchesStyle && matchesImage && view.film.seconds === seconds && view.film.audio_mode === audioMode) {
+    if (prepareOnly && view?.film.state === "stopped" && view.film.preparation?.authorized === false && view.film.preparation.phase !== "ready" && !view.film.preparation.task && sameContent && matchesCamera && matchesStyle && matchesDelivery && matchesImage && view.film.seconds === seconds && view.film.audio_mode === audioMode) {
       await act({ action: "resume", id: view.film.id });
       return;
     }
-    if(view?.film.state==="draft" && view.film.preparation?.phase==="ready" && sameContent && matchesCamera && matchesStyle && matchesImage && view.film.seconds===seconds && view.film.audio_mode===audioMode){if(!prepareOnly)await generate();return;}
+    if(view?.film.state==="draft" && view.film.preparation?.phase==="ready" && sameContent && matchesCamera && matchesStyle && matchesDelivery && matchesImage && view.film.seconds===seconds && view.film.audio_mode===audioMode){if(!prepareOnly)await generate();return;}
     setBusy(prepareOnly?"Preparing draft":"Creating video");setError("");
     const key=`film-create-${owner}`;
     try {
       const input={action:"create",script:script.trim(),topic:topic.trim(),prompt:prompt.trim(),seconds,image_path:simple ? path : await referencePath(),audio_mode:audioMode,prepare_only:prepareOnly,...(simple ? {
-        style, image_prompt:imagePrompt.trim(), animation_density:style==="mixed" ? density : undefined, asset_paths:assets.map(a=>a.path),
+        style, ...(emotion !== "neutral" && {voice_emotion:emotion}), ...(narrator !== defaultVoice && {narrator_voice:narrator}), image_prompt:imagePrompt.trim(), animation_density:style==="mixed" ? density : undefined, asset_paths:assets.map(a=>a.path),
       } : {})};
       const pending=localStorage.getItem(key);
       const previous=pending?JSON.parse(pending):null;
@@ -352,7 +358,7 @@ function Builder({ owner,simple }: { owner: string; simple:boolean }) {
   const displaySeconds=(value:number)=>Number(value.toFixed(1));
   const imageAssets=[...new Map([...(view?.film.asset_paths ?? []),...assets].map(asset=>[asset.path,asset])).values()];
   const sameContent=matchesBrief;
-  const prepared=view?.film.state==="draft" && view.film.preparation?.phase==="ready" && sameContent && matchesCamera && matchesStyle && matchesImage && view.film.seconds===seconds && view.film.audio_mode===audioMode;
+  const prepared=view?.film.state==="draft" && view.film.preparation?.phase==="ready" && sameContent && matchesCamera && matchesStyle && matchesDelivery && matchesImage && view.film.seconds===seconds && view.film.audio_mode===audioMode;
   const createEstimate=prepared&&view?animatedShots.length*ESTIMATED_COST:allowance.max_video_clips*ESTIMATED_COST;
   const editor = view && editing && (view.film.final_video_url || view.film.state === "ready") ? <CharacterFilmEditor key={view.film.id} owner={owner} film={view.film} shots={view.shots} takes={view.takes ?? []} onChanged={() => { void load(view.film.id).catch(cause => setError(cause instanceof Error ? cause.message : "Could not refresh the edited film.")); }} /> : null;
   const editToggle = view && (view.film.final_video_url || view.film.state === "ready") ? <Button variant="outline" disabled={!!busy} onClick={() => setEditing(value => !value)}>{editing ? "Close scene editor" : "Edit scenes & music"}</Button> : null;
@@ -370,6 +376,7 @@ function Builder({ owner,simple }: { owner: string; simple:boolean }) {
     {false && <label className="block">Scene movement<select className="block w-full rounded border bg-background p-2" value={cameraMode} disabled={running || !!busy} onChange={e=>setCameraMode(e.target.value as CameraMode)}>
       <option value="automatic">Automatic</option><option value="static">Static camera</option><option value="moving">Moving camera</option>
     </select></label>}
+    <VoiceSettings pyaiOnly value={narrator} onChange={setNarrator} emotion={emotion} onEmotionChange={setEmotion} disabled={running||!!busy} />
     <details><summary>Use your own script</summary><Label htmlFor="simple-film-script">Script</Label><Textarea id="simple-film-script" value={script} disabled={running||!!busy} maxLength={20000} onChange={e=>{setScript(e.target.value);setTopic("");setPrompt("");}} /></details>
     <div className="space-y-2"><Label htmlFor="film-image-prompt">Image prompt</Label>
       {style==="talking" && <div className="flex flex-wrap gap-2">

@@ -1,3 +1,4 @@
+import { narrationEmotions, normalizeNarrationEmotion, emotionDirection, defaultDeliveryBrief } from "../../supabase/functions/_shared/narrationEmotion";
 import { readFileSync } from "node:fs";
 import ts from "typescript";
 import { z } from "zod";
@@ -8,7 +9,7 @@ import type { DirectedChapter } from "../../supabase/functions/_shared/automatic
 const schemaSource = readFileSync("supabase/functions/_shared/automaticDirectionSchema.ts", "utf8")
   .replace(/^import .*;\n/gm, "").replace(/export const /g, "const ");
 const schemaCode = ts.transpile(schemaSource, { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.None });
-const schemas = new Function("z", schemaCode + "\nreturn { directedChapterSchema, sceneSchema };")(z) as {
+const schemas = new Function("z", "narrationEmotions", schemaCode + "\nreturn { directedChapterSchema, sceneSchema };")(z, narrationEmotions) as {
   directedChapterSchema: z.ZodType<DirectedChapter>;
   sceneSchema: z.ZodTypeAny;
 };
@@ -20,9 +21,9 @@ const plannerCode = ts.transpile(
 function installPlanner(provider: ReturnType<typeof vi.fn>) {
   let handler: ((request: Request) => Promise<Response>) | undefined;
   new Function(
-    "Deno", "z", "corsHeaders", "directedChapterSchema", "sceneSchema", "performanceBrief", "treatments", "fetch", "frameChainChapter", plannerCode,
+    "narrationEmotions", "normalizeNarrationEmotion", "emotionDirection", "defaultDeliveryBrief", "Deno", "z", "corsHeaders", "directedChapterSchema", "sceneSchema", "performanceBrief", "treatments", "fetch", "frameChainChapter", plannerCode,
   )(
-    { env: { get: () => "test-only" }, serve: (fn: typeof handler) => { handler = fn; } },
+    narrationEmotions, normalizeNarrationEmotion, emotionDirection, defaultDeliveryBrief, { env: { get: () => "test-only" }, serve: (fn: typeof handler) => { handler = fn; } },
     z, {}, schemas.directedChapterSchema, schemas.sceneSchema, "Performance", {}, provider, frameChainChapter,
   );
   if (!handler) throw new Error("Planner handler not installed");
