@@ -31,7 +31,7 @@ class IllustratedStitchTest(unittest.TestCase):
             tree = ast.parse(Path(__file__).with_name("handler.py").read_text())
             selected = ast.Module(body=[node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name in names], type_ignores=[])
             namespace = {"os": os, "tempfile": tempfile, "uuid": uuid, "requests": SimpleNamespace(get=get),
-                         "upload_file_to_filebase": lambda path, _prefix: shutil.copyfile(path, final)}
+                         "upload_file_to_storage": lambda path, _prefix: shutil.copyfile(path, final)}
             exec(compile(selected, "handler.py", "exec"), namespace)
             result = namespace["capscify_stitch_final"]({
                 "video_clips": [
@@ -71,7 +71,7 @@ class IllustratedStitchTest(unittest.TestCase):
             tree = ast.parse(Path(__file__).with_name("handler.py").read_text())
             selected = ast.Module(body=[node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name in names], type_ignores=[])
             namespace = {"os": os, "tempfile": tempfile, "uuid": uuid, "requests": SimpleNamespace(get=get),
-                         "upload_file_to_filebase": lambda path, _prefix: shutil.copyfile(path, final)}
+                         "upload_file_to_storage": lambda path, _prefix: shutil.copyfile(path, final)}
             exec(compile(selected, "handler.py", "exec"), namespace)
             timeline = [216, 216, 72, 72, 72, 72]
             clips = [{"url": "https://saved.test/shot.mp4", "shot_index": 0,
@@ -134,7 +134,7 @@ class IllustratedStitchTest(unittest.TestCase):
             tree = ast.parse(Path(__file__).with_name("handler.py").read_text())
             selected = ast.Module(body=[node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name in names], type_ignores=[])
             namespace = {"os": os, "tempfile": tempfile, "uuid": uuid, "requests": SimpleNamespace(get=get),
-                         "upload_file_to_filebase": lambda path, _prefix: shutil.copyfile(path, final)}
+                         "upload_file_to_storage": lambda path, _prefix: shutil.copyfile(path, final)}
             exec(compile(selected, "handler.py", "exec"), namespace)
             self.assertEqual(namespace["_decoded_narration_duration"](str(audio)), 30.0)
             timeline = [216, 216, 72, 72, 72, 71]
@@ -218,7 +218,7 @@ class IllustratedStitchTest(unittest.TestCase):
                 return url
             namespace = {"os":os, "tempfile":tempfile, "uuid":uuid,
                          "requests":SimpleNamespace(get=lambda url, **_: SimpleNamespace(content=sources[url], raise_for_status=lambda:None)),
-                         "upload_file_to_filebase":upload}
+                         "upload_file_to_storage":upload}
             names = {"_ffprobe_duration", "_decoded_narration_duration", "narrated_frame_counts", "illustrated_filter", "_clip_has_audio", "capscify_stitch_final"}
             tree = ast.parse(Path(__file__).with_name("handler.py").read_text())
             selected = ast.Module(body=[node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name in names], type_ignores=[])
