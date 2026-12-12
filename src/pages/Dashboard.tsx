@@ -5,7 +5,7 @@ import { ThemeProvider, useTheme } from "next-themes";
 import { WorkspaceAppearanceProvider, useWorkspaceAppearance, WorkspaceThemeDots } from "@/contexts/WorkspaceAppearance";
 import { useEffect, useRef, useState } from "react";
 import { NavLink, Navigate, useLocation, useNavigate } from "react-router-dom";
-import { FolderKanban, BookOpen, GitBranch, Images, Clapperboard, Check, Beaker, Film, Download, Boxes, Activity, Settings, MoreHorizontal, X, ArrowRight, Sun, Moon } from "lucide-react";
+import { FolderKanban, BookOpen, GitBranch, Images, Clapperboard, Check, Beaker, Film, Download, Boxes, Activity, Settings, MoreHorizontal, X, ArrowRight, Sun, Moon, Music2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import Sidebar from "@/components/dashboard/Sidebar";
 import ScriptStep from "@/components/dashboard/steps/ScriptStep";
@@ -13,7 +13,7 @@ import VisualsStep from "@/components/dashboard/steps/VisualsStep";
 import StudioClipPanel from "@/components/dashboard/StudioClipPanel";
 import StudioSequencePanel from "@/components/dashboard/StudioSequencePanel";
 import { ProjectProvider, useProject } from "@/contexts/ProjectContext";
-import { ProjectsPage, StoryCanvasPage, ShotLabPage, AssetsPage, ProductionPage, SettingsPage } from "@/components/dashboard/WorkflowPages";
+import { ProjectsPage, MusicStudioPage, StoryCanvasPage, ShotLabPage, AssetsPage, ProductionPage, SettingsPage } from "@/components/dashboard/WorkflowPages";
 
 export const workspacePages = [
   { id: "projects", label: "Projects", icon: FolderKanban, group: "01 · STORY" },
@@ -22,6 +22,7 @@ export const workspacePages = [
   { id: "storyboard", label: "Storyboard", icon: Images, group: "01 · STORY" },
   { id: "director", label: "Director", icon: Clapperboard, group: "02 · SHOOT" },
   { id: "shot-lab", label: "Shot Lab", icon: Beaker, group: "02 · SHOOT" },
+  { id: "music", label: "Music", icon: Music2, group: "03 · FINISH" },
   { id: "final-cut", label: "Final cut", icon: Film, group: "03 · FINISH" },
   { id: "export", label: "Export", icon: Download, group: "03 · FINISH" },
 ];
@@ -86,6 +87,7 @@ function DashboardInner() {
             </div>}
             {visited.includes("director") && <div className="director-page" hidden={page.id !== "director"}><StudioClipPanel visible={page.id === "director"} includeSequence={false} requestedShotId={new URLSearchParams(search).get("shot")} /></div>}
             {page.id === "shot-lab" && <ShotLabPage />}
+            {visited.includes("music") && <div hidden={page.id !== "music"}><MusicStudioPage /></div>}
             {visited.includes("final-cut") && <div hidden={page.id !== "final-cut"}>
               <StudioSequencePanel />
             </div>}

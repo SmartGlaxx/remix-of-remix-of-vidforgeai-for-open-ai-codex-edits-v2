@@ -1,9 +1,12 @@
-import { useEffect, useMemo, useState } from "react";
-import { Music, Sparkles, Loader2, AlertCircle, Plus, Trash2, Library, RefreshCw } from "lucide-react";
+import { useEffect, useId, useMemo, useState } from "react";
+import { Music, Sparkles, Loader2, Plus, Trash2, Library, RefreshCw } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { Textarea } from "@/components/ui/textarea";
+import { Input } from "@/components/ui/input";
+import ProjectAudioCard, { audioFormat } from "../ProjectAudioCard";
 import { supabase } from "@/integrations/supabase/client";
 import { toast } from "@/hooks/use-toast";
-import { useProject, useDraftField } from "@/contexts/ProjectContext";
+import { useProject, useDraftField, type SoundtrackTrack } from "@/contexts/ProjectContext";
 
 const genres = [
   { label: "Cinematic", emoji: "🎬", directive: "cinematic orchestral score, sweeping strings, epic brass swells, film-trailer style" },
@@ -36,15 +39,16 @@ async function pollJob(endpointId: string, jobId: string, timeoutMs = 600_000) {
     });
     if (error) throw new Error(error.message);
     if (data?.status === "COMPLETED") return data;
-    if (data?.status === "FAILED") throw new Error(data?.error || "Soundtrack job failed");
+    if (["FAILED", "CANCELLED", "TIMED_OUT"].includes(data?.status)) throw new Error(data?.error || "Soundtrack job failed");
     await new Promise((r) => setTimeout(r, 3500));
   }
   throw new Error("Soundtrack generation timed out");
 }
 
+const audioOutput = (payload: any) => payload?.output?.output ?? payload?.output ?? payload;
+
 const extractAudioUrl = (payload: any): string | undefined => {
-  const o = payload?.output ?? payload;
-  const n = o?.output ?? o;
+  const n = audioOutput(payload);
   return n?.url || n?.audio_url || n?.ipfs_url;
 };
 
@@ -65,17 +69,22 @@ async function rehostAudio(sourceUrl: string, segmentLabel: string) {
   }
 }
 
-const SoundtrackStep = () => {
-  const { selectedTitle, scriptSections, soundtrackTracks, setSoundtrackTracks, musicDraft, setMusicDraft } = useProject();
+const SoundtrackStep = ({ studio = false }: { studio?: boolean }) => {
+  const {
+    selectedTitle, scriptSections, soundtrackTracks: tracks, setSoundtrackTracks: setTracks,
+    musicDraft, setMusicDraft, soundtrackRun, studioSequence, sequenceSoundtrack, setSequenceSoundtrack,
+  } = useProject();
   const [genreIdx, setGenreIdx] = useDraftField(musicDraft, setMusicDraft, "genreIdx");
   const [bpmIdx, setBpmIdx] = useDraftField(musicDraft, setMusicDraft, "bpmIdx");
   const [mixIdx, setMixIdx] = useDraftField(musicDraft, setMusicDraft, "mixIdx");
   const [segments, setSegments] = useDraftField(musicDraft, setMusicDraft, "segments");
-  const [isGenerating, setIsGenerating] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const tracks = soundtrackTracks;
-  const setTracks = setSoundtrackTracks;
+  const [prompt, setPrompt] = useDraftField(musicDraft, setMusicDraft, "prompt");
+  const [promptDuration, setPromptDuration] = useDraftField(musicDraft, setMusicDraft, "promptDuration");
   const [library, setLibrary] = useState<{ name: string; url: string }[]>([]);
+  const promptId = useId();
+  const durationId = useId();
+  const isGenerating = tracks.some((track) => track.status === "generating");
+  const useCustomPrompt = studio && !!prompt.trim();
 
   const loadLibrary = async () => {
     const { data, error } = await supabase.storage.from("soundtracks").list("", {
@@ -91,7 +100,7 @@ const SoundtrackStep = () => {
     setLibrary(items);
   };
 
-  useEffect(() => { loadLibrary(); }, []);
+  useEffect(() => { if (!studio) void loadLibrary(); }, [studio]);
 
   const scriptSummary = useMemo(() => {
     const joined = scriptSections.map((s) => `${s.section}: ${s.text}`).join(" ");
@@ -118,85 +127,122 @@ const SoundtrackStep = () => {
     setSegments((prev) => prev.map((s, idx) => (idx === i ? { ...s, ...patch } : s)));
   };
 
-  const generateOne = async (seg: Segment, idx: number, list: typeof tracks) => {
-    list[idx] = { id: `t-${Date.now()}-${idx}`, segment: seg.label, status: "generating" };
-    setTracks([...list]);
-    const prompt = buildPrompt(seg);
-    const { data, error: invokeError } = await supabase.functions.invoke("generate-soundtrack", {
-      body: { prompt, duration: Math.min(47, Math.max(5, seg.duration)) },
-    });
-    if (invokeError) throw new Error(invokeError.message);
-    if (data?.error) throw new Error(data.error);
-    let url = data?.url;
-    if (!url && data?.job_id && data?.endpoint_id) {
-      const completed = await pollJob(data.endpoint_id, data.job_id);
-      url = extractAudioUrl(completed);
-    }
-    if (!url) throw new Error("No audio URL returned");
-    const rehost = await rehostAudio(url, seg.label);
-    list[idx] = {
-      ...list[idx],
-      status: "done",
-      url: rehost.url,
-      source_url: rehost.source_url ?? url,
-      storage_path: rehost.storage_path,
-      rehosted: rehost.rehosted,
-      created_at: Date.now(),
-    };
-    setTracks([...list]);
-  };
-
   const generateAll = async () => {
-    if (segments.length === 0) {
+    if (soundtrackRun.current) return;
+    const inputs: { label: string; duration: number; prompt: string }[] = useCustomPrompt
+      ? [{ label: "Custom soundtrack", duration: promptDuration, prompt: prompt.trim() }]
+      : segments.map((segment) => ({ ...segment, prompt: buildPrompt(segment) }));
+    if (!inputs.length) {
       toast({ title: "Add at least one segment", variant: "destructive" });
       return;
     }
-    setError(null);
-    setIsGenerating(true);
-    const list: import("@/contexts/ProjectContext").SoundtrackTrack[] =
-      segments.map((s, i) => ({ id: `pending-${i}`, segment: s.label, status: "generating" }));
-    setTracks(list);
+
+    const run = Symbol();
+    soundtrackRun.current = run;
+    const pending = inputs.map<SoundtrackTrack>((input) => ({
+      id: crypto.randomUUID(),
+      segment: input.label,
+      status: "generating",
+      prompt: input.prompt.slice(0, 2000),
+      duration: Math.min(47, Math.max(5, input.duration)),
+      created_at: Date.now(),
+    }));
+    const updateTrack = (id: string, patch: Partial<SoundtrackTrack>) =>
+      setTracks((previous) => previous.map((track) => track.id === id ? { ...track, ...patch } : track));
+    setTracks((previous) => [...pending, ...previous]);
+
     let failures = 0;
-    for (let i = 0; i < segments.length; i++) {
-      try {
-        await generateOne(segments[i], i, list);
-      } catch (e) {
-        failures++;
-        list[i] = { ...list[i], status: "error", error: (e as Error).message };
-        setTracks([...list]);
+    try {
+      for (const track of pending) {
+        if (soundtrackRun.current !== run) return;
+        try {
+          const { data, error } = await supabase.functions.invoke("generate-soundtrack", {
+            body: { prompt: track.prompt, duration: track.duration },
+          });
+          if (error || data?.error) throw new Error(error?.message || data.error);
+          if (soundtrackRun.current !== run) return;
+          const output = !extractAudioUrl(data) && data?.job_id && data?.endpoint_id
+            ? await pollJob(data.endpoint_id, data.job_id)
+            : data;
+          if (soundtrackRun.current !== run) return;
+          const url = extractAudioUrl(output);
+          if (!url) throw new Error("No audio URL returned");
+          const rehost = await rehostAudio(url, track.segment);
+          if (soundtrackRun.current !== run) return;
+          const { duration, format } = audioOutput(output) ?? {};
+          const storedAudio = { ...track, ...rehost, source_url: rehost.source_url ?? url };
+          updateTrack(track.id, {
+            ...storedAudio,
+            status: "done",
+            duration: typeof duration === "number" && Number.isFinite(duration) && duration > 0 ? duration : track.duration,
+            format: typeof format === "string" && format ? format : audioFormat(storedAudio) || "wav",
+          });
+        } catch (error) {
+          if (soundtrackRun.current !== run) return;
+          failures++;
+          updateTrack(track.id, { status: "error", error: error instanceof Error ? error.message : "Soundtrack generation failed." });
+        }
       }
+      if (failures) {
+        toast({
+          title: "Finished with errors",
+          description: `${failures} of ${pending.length} tracks failed.`,
+          variant: "destructive",
+        });
+      } else {
+        toast({ title: "Soundtrack ready" });
+      }
+      if (!studio) void loadLibrary();
+    } finally {
+      if (soundtrackRun.current === run) soundtrackRun.current = null;
     }
-    setIsGenerating(false);
-    if (failures) {
-      const msg = `${failures} of ${segments.length} segment${segments.length === 1 ? "" : "s"} failed.`;
-      setError(msg);
-      toast({ title: "Finished with errors", description: msg, variant: "destructive" });
-    } else {
-      toast({ title: "Soundtrack ready", description: `${segments.length} segment${segments.length === 1 ? "" : "s"} generated.` });
-    }
-    loadLibrary();
   };
 
   const removeTrack = (id: string) => {
-    setTracks(tracks.filter((t) => t.id !== id));
+    setTracks((previous) => previous.filter((track) => track.id !== id));
+    if (sequenceSoundtrack === id) setSequenceSoundtrack("");
   };
 
   return (
-    <div className="space-y-6">
-      <div className="border-t border-border pt-6">
-        <div className="flex items-center gap-3 mb-5">
-          <div className="w-10 h-10 rounded-xl bg-primary/15 flex items-center justify-center border border-primary/20">
-            <Music className="w-5 h-5 text-primary" />
+    <div className={studio ? "grid min-w-0 gap-5 2xl:grid-cols-[minmax(0,5fr)_minmax(0,4fr)]" : "space-y-6"}>
+      <section className={studio ? "workspace-card min-w-0 self-start" : "border-t border-border pt-6"}>
+        <div className="mb-5 flex items-center gap-3">
+          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-primary/20 bg-primary/15">
+            <Music className="h-5 w-5 text-primary" />
           </div>
-          <h3 className="font-display font-semibold text-foreground">Music Composer</h3>
+          <h3 className="font-display font-semibold">Music Composer</h3>
         </div>
 
+        {studio && (
+          <div className="mb-6 space-y-3">
+            <label htmlFor={promptId} className="text-sm font-medium">Music prompt</label>
+            <Textarea
+              id={promptId}
+              value={prompt}
+              maxLength={2000}
+              rows={3}
+              onChange={(event) => setPrompt(event.target.value)}
+              placeholder="Warm piano, soft strings, a slow build, and room for narration"
+            />
+            {useCustomPrompt ? (
+              <div className="flex flex-wrap items-center gap-3">
+                <label htmlFor={durationId} className="text-xs font-medium">Duration (seconds)</label>
+                <Input id={durationId} type="number" min={5} max={47} className="w-24" value={promptDuration}
+                  onChange={(event) => setPromptDuration(Number(event.target.value))} />
+                <span className="text-xs text-muted-foreground">5–47s</span>
+              </div>
+            ) : <p className="text-xs text-muted-foreground">Write a prompt for one track, or use the mood and tempo presets below.</p>}
+          </div>
+        )}
+
+        {!useCustomPrompt && <>
         <label className="text-xs text-muted-foreground mb-2 block font-medium">Genre</label>
         <div className="flex gap-2 mb-5 overflow-x-auto pb-2">
           {genres.map((g, i) => (
             <button
               key={g.label}
               onClick={() => setGenreIdx(i)}
+              aria-pressed={genreIdx === i}
               className={`flex items-center gap-2 px-4 py-2.5 rounded-xl border whitespace-nowrap transition-all ${
                 genreIdx === i ? "border-primary/40 bg-primary/8" : "border-border hover:border-primary/20"
               }`}
@@ -211,6 +257,7 @@ const SoundtrackStep = () => {
           <div>
             <label className="text-[10px] text-muted-foreground mb-1 block font-medium">BPM Range</label>
             <select
+              aria-label="BPM range"
               value={bpmIdx}
               onChange={(e) => setBpmIdx(Number(e.target.value))}
               className="w-full bg-background/80 border border-border rounded-xl px-3 py-2.5 text-sm text-foreground"
@@ -221,6 +268,7 @@ const SoundtrackStep = () => {
           <div>
             <label className="text-[10px] text-muted-foreground mb-1 block font-medium">Mix Level</label>
             <select
+              aria-label="Mix level"
               value={mixIdx}
               onChange={(e) => setMixIdx(Number(e.target.value))}
               className="w-full bg-background/80 border border-border rounded-xl px-3 py-2.5 text-sm text-foreground"
@@ -244,6 +292,7 @@ const SoundtrackStep = () => {
             <div key={i} className="bg-secondary/30 rounded-xl p-3.5 border border-border/50 space-y-2">
               <div className="flex items-center gap-2">
                 <input
+                  aria-label={`Segment ${i + 1} name`}
                   value={seg.label}
                   onChange={(e) => updateSegment(i, { label: e.target.value })}
                   className="flex-1 bg-background/60 border border-border rounded-lg px-2 py-1.5 text-xs font-medium text-foreground"
@@ -252,6 +301,7 @@ const SoundtrackStep = () => {
                   type="number"
                   min={5}
                   max={47}
+                  aria-label={`Segment ${i + 1} duration`}
                   value={seg.duration}
                   onChange={(e) => updateSegment(i, { duration: Number(e.target.value) })}
                   className="w-20 bg-background/60 border border-border rounded-lg px-2 py-1.5 text-xs text-foreground text-center"
@@ -267,6 +317,7 @@ const SoundtrackStep = () => {
                 </button>
               </div>
               <input
+                aria-label={`Segment ${i + 1} mood`}
                 value={seg.mood}
                 onChange={(e) => updateSegment(i, { mood: e.target.value })}
                 className="w-full bg-background/60 border border-border rounded-lg px-2 py-1.5 text-[11px] text-foreground"
@@ -277,6 +328,7 @@ const SoundtrackStep = () => {
                   type="range"
                   min={0}
                   max={100}
+                  aria-label={`Segment ${i + 1} intensity`}
                   value={seg.intensity}
                   onChange={(e) => updateSegment(i, { intensity: Number(e.target.value) })}
                   className="flex-1"
@@ -287,58 +339,30 @@ const SoundtrackStep = () => {
           ))}
         </div>
 
-        <Button onClick={generateAll} disabled={isGenerating} className="w-full glow-sm h-11">
+        </>}
+        <Button onClick={() => void generateAll()} disabled={isGenerating || (!useCustomPrompt && !segments.length)} className="w-full glow-sm h-11">
           {isGenerating ? <Loader2 className="w-4 h-4 mr-2 animate-spin" /> : <Sparkles className="w-4 h-4 mr-2" />}
-          {isGenerating ? "Generating soundtrack…" : "Generate Soundtrack"}
+          {isGenerating ? "Generating soundtrack…" : studio ? (useCustomPrompt || segments.length === 1 ? "Generate track" : `Generate ${segments.length} tracks`) : "Generate Soundtrack"}
         </Button>
+      </section>
 
-        {error && (
-          <div className="flex items-start gap-2 text-xs text-destructive bg-destructive/10 border border-destructive/20 rounded-lg p-3 mt-3">
-            <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
-            <span>{error}</span>
-          </div>
-        )}
-      </div>
-
-      {tracks.length > 0 && (
-        <div className="border-t border-border pt-6">
-          <h3 className="font-display font-semibold text-foreground mb-4">Generated Tracks</h3>
-          <div className="space-y-3">
-            {tracks.map((t) => (
-              <div key={t.id} className="bg-secondary/30 rounded-xl p-3.5 border border-border/50">
-                <div className="flex items-center justify-between mb-2">
-                  <div className="flex items-center gap-2">
-                    <span className="text-xs font-medium text-foreground">{t.segment}</span>
-                    {t.rehosted && (
-                      <span className="text-[9px] uppercase tracking-wide text-primary/80 bg-primary/10 border border-primary/20 rounded px-1.5 py-0.5">Saved</span>
-                    )}
-                  </div>
-                  <div className="flex items-center gap-2">
-                    {t.status === "generating" && <Loader2 className="w-4 h-4 animate-spin text-primary" />}
-                    {t.status === "error" && (
-                      <span className="text-[10px] text-destructive line-clamp-1">{t.error}</span>
-                    )}
-                    {t.status === "done" && (
-                      <button
-                        onClick={() => removeTrack(t.id)}
-                        className="text-muted-foreground hover:text-destructive"
-                        aria-label="Remove track"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
-                    )}
-                  </div>
-                </div>
-                {t.status === "done" && t.url && (
-                  <audio controls src={t.url} className="w-full h-10" />
-                )}
-              </div>
-            ))}
-          </div>
-        </div>
+      {(studio || tracks.length > 0) && (
+        <section className={studio ? "workspace-card min-w-0 self-start" : "border-t border-border pt-6"}>
+          <h3 className="mb-4 font-display font-semibold">Project soundtracks</h3>
+          {tracks.length ? (
+            <div className="space-y-3">
+              {tracks.map((track) => (
+                <ProjectAudioCard key={track.id} track={track} kind="Soundtrack"
+                  selected={sequenceSoundtrack === track.id} exported={studioSequence?.soundtrack?.id === track.id}
+                  onToggle={() => setSequenceSoundtrack(sequenceSoundtrack === track.id ? "" : track.id)}
+                  onRemove={() => removeTrack(track.id)} />
+              ))}
+            </div>
+          ) : <p className="rounded-xl border border-dashed border-border p-4 text-sm text-muted-foreground">Generated tracks for this project will appear here.</p>}
+        </section>
       )}
 
-      {library.length > 0 && (
+      {!studio && library.length > 0 && (
         <div className="border-t border-border pt-6">
           <div className="flex items-center justify-between mb-4">
             <div className="flex items-center gap-2">

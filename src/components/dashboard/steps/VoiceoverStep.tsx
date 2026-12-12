@@ -329,7 +329,7 @@ const VoiceoverStep = () => {
       });
       if (!data.audio_url) throw new Error("No voiceover audio returned");
       setAudioUrl(data.audio_url);
-      setVoiceoverTracks(previous => [...previous, { id: crypto.randomUUID(), segment: text.trim().slice(0, 80), status: "done", url: data.audio_url, created_at: Date.now() }]);
+      setVoiceoverTracks(previous => [...previous, { id: crypto.randomUUID(), segment: text.trim().slice(0, 80), status: "done", url: data.audio_url, prompt: text.trim(), format: "mp3", created_at: Date.now() }]);
       toast.success(`Generated ${data.characters} characters of speech`);
     } catch (err: any) {
       console.error("TTS error:", err);

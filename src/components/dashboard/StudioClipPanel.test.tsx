@@ -202,7 +202,9 @@ describe("Stitching", () => {
       { url: "https://example.com/saved-two.mp4", shot_index: 1 },
     ], soundtrack_url: "https://example.com/music.mp3", voiceover_url: "https://example.com/voice.mp3" } }]);
     expect(screen.getByText("Stitch job · stitch")).toBeInTheDocument();
-    expect(JSON.parse(localStorage.getItem("vidforge_project_state_v1") || "{}").studioSequence.jobId).toBe("stitch");
+    expect(JSON.parse(localStorage.getItem("vidforge_project_state_v1") || "{}").studioSequence).toMatchObject({
+      jobId: "stitch", soundtrack: { id: "music" }, voiceover: { id: "voice" },
+    });
     expect(screen.getByLabelText("Finished video")).toHaveAttribute("src", saved ? "https://example.com/saved-final.mp4" : "https://example.com/final.mp4");
   });
   it.each(["fallback", "error", "throw"])("retains a completed take when storage returns %s", async (failure) => {

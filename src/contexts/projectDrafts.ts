@@ -5,7 +5,7 @@ export const DEFAULT_STUDIO_DRAFT = {
 export const DEFAULT_SCRIPT_DRAFT = { selectedTone: 0, duration: "8-10 min", hook: "Shocking Fact", language: "English" };
 export type MusicSegment = { label: string; mood: string; intensity: number; duration: number };
 export const DEFAULT_MUSIC_DRAFT = {
-  genreIdx: 0, bpmIdx: 0, mixIdx: 0,
+  genreIdx: 0, bpmIdx: 0, mixIdx: 0, prompt: "", promptDuration: 30,
   segments: [
     { label: "Intro Hook", mood: "Mysterious, building tension", intensity: 30, duration: 15 },
     { label: "Rising Action", mood: "Energetic, driving rhythm", intensity: 60, duration: 20 },

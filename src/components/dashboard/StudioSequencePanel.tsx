@@ -57,13 +57,13 @@ export default function StudioSequencePanel() {
     cancel.current = false;
     setStitching(true); setStitchError(null); setStitchPhase("Sending approved shots in order…");
     try {
-      const selectedVoiceover = voiceTracks.find(track => track.id === sequenceVoiceover)?.url;
-      const selectedMusic = musicTracks.find((track) => track.id === soundtrack)?.url;
+      const selectedVoiceover = voiceTracks.find(track => track.id === sequenceVoiceover);
+      const selectedMusic = musicTracks.find((track) => track.id === soundtrack);
       const { data, error } = await supabase.functions.invoke("studio-stitch", { body: {
         action: "submit",
         video_clips: cut.map(({ take }, index) => ({ url: take.videoUrl ?? "", shot_index: index })),
-        ...(selectedMusic ? { soundtrack_url: selectedMusic } : {}),
-        ...(selectedVoiceover ? { voiceover_url: selectedVoiceover } : {}),
+        ...(selectedMusic?.url ? { soundtrack_url: selectedMusic.url } : {}),
+        ...(selectedVoiceover?.url ? { voiceover_url: selectedVoiceover.url } : {}),
       } });
       if (error || !data?.job_id) throw new Error(error?.message || data?.error || "Could not start stitching");
       const start = Date.now();
@@ -91,7 +91,12 @@ export default function StudioSequencePanel() {
             }
           } catch { /* Retain the completed video when storage is unavailable. */ }
           if (cancel.current) return;
-          setStudioSequence({ videoUrl, saved, jobId: data.job_id });
+          setStudioSequence({
+            videoUrl, saved, jobId: data.job_id,
+            durationSeconds: cut.reduce((total, { shot }) => total + shot.durationSeconds, 0),
+            soundtrack: selectedMusic,
+            voiceover: selectedVoiceover,
+          });
           toast({ title: "Final cut ready" });
           return;
         }

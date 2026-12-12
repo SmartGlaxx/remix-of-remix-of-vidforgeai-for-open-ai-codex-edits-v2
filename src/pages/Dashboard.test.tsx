@@ -1,7 +1,8 @@
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { MemoryRouter } from "react-router-dom";
 import Dashboard from "./Dashboard";
+import { supabase } from "@/integrations/supabase/client";
 
 const authUser = vi.hoisted(() => ({ email: "director@example.com", app_metadata: { provider: "email", providers: ["email"] } }));
 vi.mock("@/contexts/AuthContext", () => ({ useAuth: () => ({ user: authUser, signOut: vi.fn() }) }));
@@ -14,6 +15,7 @@ vi.mock("@/integrations/supabase/client", () => ({ supabase: {
 } }));
 beforeEach(() => {
   localStorage.clear();
+  vi.mocked(supabase.functions.invoke).mockReset();
   Element.prototype.scrollTo = vi.fn();
 });
 afterEach(cleanup);
@@ -52,7 +54,7 @@ it("opens Script without the retired Title step and persists script edits", asyn
 it.each([
   ["projects", "Projects"], ["script", "Script"], ["story-canvas", "Story Canvas"],
   ["storyboard", "Storyboard"], ["shot-lab", "Shot Lab"], ["final-cut", "Final cut"],
-  ["export", "Export"], ["assets", "Assets"], ["production", "Production"], ["settings", "Settings"],
+  ["music", "Music"], ["export", "Export"], ["assets", "Assets"], ["production", "Production"], ["settings", "Settings"],
 ])("renders the %s page without duplicate top navigation", async (path, title) => {
   render(<MemoryRouter initialEntries={[`/dashboard/${path}`]}><Dashboard /></MemoryRouter>);
   expect(await screen.findByRole("heading", { name: title })).toBeInTheDocument();
@@ -71,4 +73,101 @@ it("applies the selected accent across pages and retains it on reload", async ()
   first.unmount();
   render(<MemoryRouter initialEntries={["/dashboard/director"]}><Dashboard /></MemoryRouter>);
   expect(document.querySelector(".director-shell")).toHaveAttribute("data-accent", "cyan");
+});
+
+it("generates one custom soundtrack and shares the selection with Final cut", async () => {
+  const previous = { id: "prior", segment: "Quiet piano", status: "done", url: "https://example.com/prior.wav" };
+  localStorage.setItem("vidforge_project_state_v1", JSON.stringify({ soundtrackTracks: [previous] }));
+  const invoke = vi.mocked(supabase.functions.invoke);
+  invoke.mockResolvedValueOnce({ data: { job_id: "music-job", endpoint_id: "music-endpoint" }, error: null })
+    .mockResolvedValueOnce({ data: { status: "COMPLETED", output: { output: {
+      url: "https://example.com/score.wav", format: "wav", duration: 17.8,
+    } } }, error: null })
+    .mockResolvedValueOnce({ data: { url: "https://example.com/saved.wav", rehosted: true, storage_path: "saved.wav" }, error: null });
+
+  const page = render(<MemoryRouter initialEntries={["/dashboard/projects"]}><Dashboard /></MemoryRouter>);
+  fireEvent.click(within(screen.getByRole("navigation", { name: "Director sidebar" })).getByRole("link", { name: "Music" }));
+  fireEvent.change(await screen.findByLabelText("Music prompt"), { target: { value: "Soft strings and brushed cymbals" } });
+  fireEvent.change(screen.getByLabelText("Duration (seconds)"), { target: { value: "18" } });
+  fireEvent.click(screen.getByRole("button", { name: "Generate track" }));
+  expect(await screen.findByLabelText("Play Custom soundtrack")).toHaveAttribute("src", "https://example.com/saved.wav");
+  expect(screen.getByText("17.8s · WAV")).toBeInTheDocument();
+  expect(screen.getByLabelText("Play Quiet piano")).toBeInTheDocument();
+  expect(invoke).toHaveBeenCalledTimes(3);
+  expect(invoke).toHaveBeenNthCalledWith(1, "generate-soundtrack", {
+    body: { prompt: "Soft strings and brushed cymbals", duration: 18 },
+  });
+  expect(invoke).toHaveBeenNthCalledWith(2, "runpod-gateway", {
+    body: { action: "status", job_id: "music-job", endpoint_id: "music-endpoint" },
+  });
+  expect(screen.getByRole("button", { name: "Download Custom soundtrack" })).toBeEnabled();
+  const customCard = screen.getByRole("heading", { name: "Custom soundtrack" }).closest("article")!;
+  fireEvent.click(within(customCard).getByRole("button", { name: "Add to Final cut" }));
+  fireEvent.click(within(screen.getByRole("navigation", { name: "Director sidebar" })).getByRole("link", { name: "Final cut" }));
+  const selected = await screen.findByLabelText("Sequence soundtrack");
+  const project = JSON.parse(localStorage.getItem("vidforge_project_state_v1")!);
+  expect(selected).toHaveValue(project.soundtrackTracks[0].id);
+  expect(project.soundtrackTracks[0]).toMatchObject({ segment: "Custom soundtrack", format: "wav", duration: 17.8 });
+  expect(project.soundtrackTracks[1]).toEqual(previous);
+  page.unmount();
+
+  render(<MemoryRouter initialEntries={["/dashboard/music"]}><Dashboard /></MemoryRouter>);
+  fireEvent.click(await screen.findByRole("button", { name: "Remove from Final cut" }));
+  expect(JSON.parse(localStorage.getItem("vidforge_project_state_v1")!).sequenceSoundtrack).toBe("");
+});
+
+it("filters saved project components, previews frames, and opens the shot in Shot Lab", async () => {
+  const frame = "https://example.com/initial.png";
+  const soundtrack = { id: "score", segment: "Gentle score", status: "done", url: "https://example.com/score.wav" };
+  localStorage.setItem("vidforge_project_state_v1", JSON.stringify({
+    topic: "Crossing Mars",
+    poolRate: 3.6,
+    visualScenes: [{ id: "board", section: "First storyboard", imageUrl: frame, imagePrompt: "Rust-colored dunes at sunrise" }],
+    studioClips: [{
+      id: "arrival", prompt: "Astronaut steps down", dialogue: "We made it.", firstFrame: frame, lastFrame: "https://example.com/end.png",
+      durationSeconds: 8, resolution: "720p", aspectRatio: "16:9", activeTakeIndex: 1,
+      takes: [
+        { status: "failed", generationSeconds: 5 },
+        { tier: "primary", status: "passed", videoUrl: "https://example.com/arrival.mp4", saved: true, generationSeconds: 10 },
+      ],
+    }],
+    studioSequence: { videoUrl: "https://example.com/final.mp4", saved: true, soundtrack, durationSeconds: 8 },
+    voiceoverTracks: [{ id: "voice", segment: "Narration", status: "done", url: "https://example.com/voice.mp3" }],
+  }));
+  render(<MemoryRouter initialEntries={["/dashboard/projects"]}><Dashboard /></MemoryRouter>);
+
+  const inspector = within(screen.getByRole("region", { name: "Project Components Breakdown" }));
+  expect(inspector.getByText("Export ready")).toBeInTheDocument();
+  expect(inspector.getByText("$0.0150")).toBeInTheDocument();
+  expect(inspector.getByText("Take 2/2 · LTX-2.5")).toBeInTheDocument();
+  expect(inspector.getByText("We made it.")).toBeInTheDocument();
+  expect(inspector.getByLabelText("Shot 1 take 2")).toHaveAttribute("controls");
+  expect(inspector.getByLabelText("Shot 1 take 2")).toHaveAttribute("src", "https://example.com/arrival.mp4");
+  expect(inspector.getByLabelText("Play Gentle score")).toHaveAttribute("controls");
+  expect(inspector.getByText("In last export")).toBeInTheDocument();
+
+  const selectTab = (name: string) => fireEvent.mouseDown(inspector.getByRole("tab", { name }), { button: 0, ctrlKey: false });
+  selectTab("Images & Storyboard");
+  expect(inspector.queryByLabelText("Shot 1 take 2")).not.toBeInTheDocument();
+  expect(inspector.queryByLabelText("Play Narration")).not.toBeInTheDocument();
+  fireEvent.click(inspector.getByRole("button", { name: /First storyboard/ }));
+  const preview = screen.getByRole("dialog", { name: "First storyboard" });
+  expect(within(preview).getByRole("img")).toHaveAttribute("src", frame);
+  expect(within(preview).getByText("Rust-colored dunes at sunrise")).toBeInTheDocument();
+  fireEvent.click(within(preview).getByRole("button", { name: "Close" }));
+
+  selectTab("Soundtracks");
+  expect(inspector.getByLabelText("Play Narration")).toHaveAttribute("src", "https://example.com/voice.mp3");
+  expect(inspector.queryByRole("button", { name: /First storyboard/ })).not.toBeInTheDocument();
+  selectTab("Video Clips");
+  expect(inspector.queryByLabelText("Play Narration")).not.toBeInTheDocument();
+  fireEvent.click(inspector.getByRole("link", { name: "Open in Shot Lab" }));
+  expect(await screen.findByRole("heading", { name: "Shot Lab" })).toBeInTheDocument();
+  expect(screen.getByLabelText("Approved take")).toHaveAttribute("src", "https://example.com/arrival.mp4");
+});
+
+it("offers next steps when the project has no media", () => {
+  render(<MemoryRouter initialEntries={["/dashboard/projects"]}><Dashboard /></MemoryRouter>);
+  expect(screen.getByRole("link", { name: "Generate music for this project" })).toHaveAttribute("href", "/dashboard/music");
+  expect(screen.getByRole("link", { name: "Generate shots in Director" })).toHaveAttribute("href", "/dashboard/director");
 });
