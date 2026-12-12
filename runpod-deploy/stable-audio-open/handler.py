@@ -3,6 +3,7 @@ import os
 import tempfile
 import traceback
 import uuid
+from urllib.parse import quote
 
 import runpod
 import soundfile as sf
@@ -11,6 +12,7 @@ import torch
 pipe = None
 
 MODEL_ID = "stabilityai/stable-audio-open-1.0"
+BUCKET_PUBLIC_BASE_URL = os.environ.get("BUCKET_PUBLIC_BASE_URL", "").strip().rstrip("/")
 
 
 def load_model():
@@ -29,6 +31,27 @@ def load_model():
     pipe = pipe.to("cuda")
     pipe.enable_vae_slicing()
     print("Pipeline loaded successfully.")
+
+
+def upload_file_to_storage(local_path, key):
+    import boto3
+    from botocore.config import Config
+
+    s3 = boto3.client(
+        "s3",
+        endpoint_url=os.environ.get("BUCKET_ENDPOINT_URL"),
+        aws_access_key_id=os.environ.get("BUCKET_ACCESS_KEY_ID"),
+        aws_secret_access_key=os.environ.get("BUCKET_SECRET_ACCESS_KEY"),
+        config=Config(signature_version="s3v4"),
+        region_name="us-east-1",
+    )
+    bucket = os.environ.get("BUCKET_NAME")
+    s3.upload_file(local_path, bucket, key)
+    if BUCKET_PUBLIC_BASE_URL:
+        return f"{BUCKET_PUBLIC_BASE_URL}/{quote(key, safe='/')}"
+    head = s3.head_object(Bucket=bucket, Key=key)
+    cid = head.get("Metadata", {}).get("Cid", "") or head.get("Metadata", {}).get("cid", "")
+    return f"https://ipfs.filebase.io/ipfs/{cid}" if cid else f"https://{bucket}.s3.filebase.com/{key}"
 
 
 def handler(event):
@@ -77,24 +100,7 @@ def handler(event):
         output_path = os.path.join(tempfile.gettempdir(), output_filename)
         sf.write(output_path, audio_np, sample_rate, format=output_format.upper())
 
-        # upload to filebase
-        import boto3
-        from botocore.config import Config
-
-        s3 = boto3.client(
-            "s3",
-            endpoint_url=os.environ.get("BUCKET_ENDPOINT_URL"),
-            aws_access_key_id=os.environ.get("BUCKET_ACCESS_KEY_ID"),
-            aws_secret_access_key=os.environ.get("BUCKET_SECRET_ACCESS_KEY"),
-            config=Config(signature_version="s3v4"),
-            region_name="us-east-1",
-        )
-        bucket = os.environ.get("BUCKET_NAME")
-        key = f"stable-audio/{output_filename}"
-        s3.upload_file(output_path, bucket, key)
-        head = s3.head_object(Bucket=bucket, Key=key)
-        cid = head.get("Metadata", {}).get("Cid", "") or head.get("Metadata", {}).get("cid", "")
-        audio_url = f"https://ipfs.filebase.io/ipfs/{cid}" if cid else f"https://{bucket}.s3.filebase.com/{key}"
+        audio_url = upload_file_to_storage(output_path, f"stable-audio/{output_filename}")
 
         if os.path.exists(output_path):
             os.remove(output_path)

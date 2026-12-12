@@ -8,6 +8,7 @@ import tempfile
 import time
 import traceback
 import uuid
+from urllib.parse import quote, urlparse
 
 import boto3
 import requests
@@ -25,11 +26,12 @@ ENDPOINTS = {
 RUNPOD_API_KEY = os.environ.get("RUNPOD_API_KEY", "")
 RUNPOD_BASE = "https://api.runpod.ai/v2"
 
-# filebase s3 config
+# S3-compatible object storage
 S3_ENDPOINT = os.environ.get("BUCKET_ENDPOINT_URL")
 S3_ACCESS_KEY = os.environ.get("BUCKET_ACCESS_KEY_ID")
 S3_SECRET_KEY = os.environ.get("BUCKET_SECRET_ACCESS_KEY")
 S3_BUCKET = os.environ.get("BUCKET_NAME")
+BUCKET_PUBLIC_BASE_URL = os.environ.get("BUCKET_PUBLIC_BASE_URL", "").strip().rstrip("/")
 
 
 def get_s3_client():
@@ -43,7 +45,7 @@ def get_s3_client():
     )
 
 
-def upload_base64_to_filebase(b64_data, prefix, ext):
+def upload_base64_to_storage(b64_data, prefix, ext):
     raw = base64.b64decode(b64_data)
 
     key = f"{prefix}/{uuid.uuid4().hex}.{ext}"
@@ -58,6 +60,15 @@ def upload_base64_to_filebase(b64_data, prefix, ext):
             os.remove(tmp)
 
 
+def _public_storage_url(s3, key, legacy_fallback=""):
+    if BUCKET_PUBLIC_BASE_URL:
+        return f"{BUCKET_PUBLIC_BASE_URL}/{quote(key, safe='/')}"
+    head = s3.head_object(Bucket=S3_BUCKET, Key=key)
+    metadata = head.get("Metadata", {})
+    cid = metadata.get("Cid") or metadata.get("cid")
+    return f"https://ipfs.filebase.io/ipfs/{cid}" if cid else legacy_fallback
+
+
 def _upload_with_retry(local_path, key):
     """Upload with retries on transient storage failures; returns public url."""
     last_error = None
@@ -67,11 +78,7 @@ def _upload_with_retry(local_path, key):
         try:
             s3 = get_s3_client()
             s3.upload_file(local_path, S3_BUCKET, key)
-            head = s3.head_object(Bucket=S3_BUCKET, Key=key)
-            cid = head.get("Metadata", {}).get("Cid", "") or head.get("Metadata", {}).get("cid", "")
-            if cid:
-                return f"https://ipfs.filebase.io/ipfs/{cid}"
-            return f"https://{S3_BUCKET}.s3.filebase.com/{key}"
+            return _public_storage_url(s3, key, f"https://{S3_BUCKET}.s3.filebase.com/{key}")
         except Exception as exc:  # noqa: BLE001 - retry any storage failure
             last_error = exc
             print(f"upload attempt {attempt + 1}/4 failed for {key}: {exc}", flush=True)
@@ -290,9 +297,7 @@ def storage_list(params):
     files = []
     for obj in resp.get("Contents", []):
         try:
-            head = s3.head_object(Bucket=S3_BUCKET, Key=obj["Key"])
-            cid = head.get("Metadata", {}).get("Cid", "") or head.get("Metadata", {}).get("cid", "")
-            url = f"https://ipfs.filebase.io/ipfs/{cid}" if cid else ""
+            url = _public_storage_url(s3, obj["Key"])
         except Exception:
             url = ""
 
@@ -398,7 +403,7 @@ def workflow_stitch(params):
             if result.returncode != 0:
                 return {"error": f"ffmpeg failed: {result.stderr[-500:]}"}
 
-        # upload to filebase (with retries on transient storage failures)
+        # Upload the finished MP4 with the shared storage retry policy.
         key = f"stitched/{uuid.uuid4().hex}.mp4"
         final_url = _upload_with_retry(output_path, key)
 
@@ -433,31 +438,11 @@ def job_status(params):
 # Capscify Phase 1: single-shot image-to-video bridge
 # ---------------------------------------------------------------------------
 
-def upload_file_to_filebase(local_path, prefix):
-    """Upload a local file to Filebase S3 and return its public https url.
-
-    Retries transient storage failures (e.g. Filebase AccountProblem on one
-    worker pod, 2026-12-11) so finished work is not discarded. Same key on
-    every attempt: re-upload overwrites, never duplicates.
-    """
+def upload_file_to_storage(local_path, prefix):
+    """Upload a local file, keeping the same object key on each retry."""
     ext = os.path.splitext(local_path)[1].lstrip(".") or "bin"
     key = f"{prefix}/{uuid.uuid4().hex}.{ext}"
-    last_error = None
-    for attempt, delay in enumerate((0, 2, 5, 12)):
-        if delay:
-            time.sleep(delay)
-        try:
-            s3 = get_s3_client()
-            s3.upload_file(local_path, S3_BUCKET, key)
-            head = s3.head_object(Bucket=S3_BUCKET, Key=key)
-            cid = head.get("Metadata", {}).get("Cid", "") or head.get("Metadata", {}).get("cid", "")
-            if cid:
-                return f"https://ipfs.filebase.io/ipfs/{cid}"
-            return f"https://{S3_BUCKET}.s3.filebase.com/{key}"
-        except Exception as exc:  # noqa: BLE001 - retry any storage failure
-            last_error = exc
-            print(f"upload attempt {attempt + 1}/4 failed for {key}: {exc}", flush=True)
-    raise last_error
+    return _upload_with_retry(local_path, key)
 
 
 def extract_last_frame(video_url, work_dir, output_format="jpg"):
@@ -489,20 +474,20 @@ def extract_last_frame(video_url, work_dir, output_format="jpg"):
 
 def capscify_extract_frame(params):
     """Non-generation utility: return the saved video's actual final decoded frame."""
-    from urllib.parse import urlparse
-
     video_url = params.get("video_url", "")
     parsed = urlparse(video_url)
     host = parsed.hostname or ""
+    public_host = urlparse(BUCKET_PUBLIC_BASE_URL).hostname if BUCKET_PUBLIC_BASE_URL else None
     allowed = (host.endswith(".supabase.co") or host == "replicate.delivery"
                or host.endswith(".replicate.delivery") or host == "ipfs.filebase.io"
-               or host.endswith(".s3.filebase.com"))
+               or host.endswith(".s3.filebase.com") or host.endswith(".r2.dev")
+               or (public_host is not None and host == public_host))
     if parsed.scheme != "https" or not allowed or parsed.username or parsed.password:
         raise ValueError("Expected a saved HTTPS video URL")
     with tempfile.TemporaryDirectory() as work_dir:
         frame_path = (extract_last_frame(video_url, work_dir, "png")
                       if params.get("output_format") == "png" else extract_last_frame(video_url, work_dir))
-        return {"last_frame_url": upload_file_to_filebase(frame_path, "capscify/frames")}
+        return {"last_frame_url": upload_file_to_storage(frame_path, "capscify/frames")}
 
 
 def capscify_generate_video(params):
@@ -569,7 +554,7 @@ def capscify_generate_video(params):
     os.makedirs(work_dir, exist_ok=True)
     try:
         frame_path = extract_last_frame(video_url, work_dir)
-        last_frame_url = upload_file_to_filebase(frame_path, "capscify/frames")
+        last_frame_url = upload_file_to_storage(frame_path, "capscify/frames")
     finally:
         import shutil
         shutil.rmtree(work_dir, ignore_errors=True)
@@ -977,7 +962,7 @@ def capscify_stitch_final(params):
                 return {"error": f"subtitle mux failed: {proc.stderr[-400:]}"}
             final_path = subbed_path
 
-        final_url = upload_file_to_filebase(final_path, "capscify/final")
+        final_url = upload_file_to_storage(final_path, "capscify/final")
         return {
             "status": "success",
             "output": {

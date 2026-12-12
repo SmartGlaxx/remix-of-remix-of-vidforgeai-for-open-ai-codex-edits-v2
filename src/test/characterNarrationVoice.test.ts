@@ -86,3 +86,22 @@ it("adds narrator audio to each scene and preserves that finished audio at chapt
   expect(requests[1]).not.toHaveProperty("voiceover_url");
   expect(requests[1]).not.toHaveProperty("narrated_cuts");
 });
+
+it("accepts Filebase and R2 outputs and matches custom storage hosts exactly", () => {
+  const source = readFileSync("supabase/functions/_shared/filmRuntime.ts", "utf8")
+    .replace(/^import .*;\n/gm, "").replace(/export /g, "");
+  const code = ts.transpile(source, { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.None });
+  const loadHostCheck = new Function("Deno", "createClient", code + "\nreturn isOutputHost;");
+  const check = (configured?: string) => loadHostCheck({
+    env: { get: (name: string) => ({ SUPABASE_URL: "https://backend.test", STORAGE_PUBLIC_HOST: configured })[name] },
+  }, () => ({}));
+  const defaults = check();
+  for (const host of ["ipfs.filebase.io", "old.s3.filebase.com", "pub-example.r2.dev", "replicate.delivery", "backend.test"]) {
+    expect(defaults(host)).toBe(true);
+  }
+  expect(defaults("media.example.test")).toBe(false);
+  const custom = check(" Media.Example.Test ");
+  expect(custom("media.example.test")).toBe(true);
+  expect(custom("media.example.test.other.test")).toBe(false);
+  expect(custom("pub-example.r2.dev.other.test")).toBe(false);
+});

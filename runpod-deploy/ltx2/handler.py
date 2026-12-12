@@ -47,6 +47,7 @@ import subprocess
 import tempfile
 import time
 import uuid
+from urllib.parse import quote
 
 import boto3
 import requests
@@ -74,11 +75,12 @@ DEFAULT_RESOLUTION = os.environ.get("DEFAULT_RESOLUTION", "1080p")
 # accepted but ignored for generation (recorded in generation_metadata.warnings).
 IMAGE_ARG = os.environ.get("IMAGE_ARG", "")
 
-# Filebase (S3-compatible) config — same env names as the api-gateway.
+# S3-compatible object storage config — same env names as the api-gateway.
 S3_ENDPOINT = os.environ.get("BUCKET_ENDPOINT_URL")
 S3_ACCESS_KEY = os.environ.get("BUCKET_ACCESS_KEY_ID")
 S3_SECRET_KEY = os.environ.get("BUCKET_SECRET_ACCESS_KEY")
 S3_BUCKET = os.environ.get("BUCKET_NAME")
+BUCKET_PUBLIC_BASE_URL = os.environ.get("BUCKET_PUBLIC_BASE_URL", "").strip().rstrip("/")
 
 FPS = 24
 
@@ -154,8 +156,8 @@ def get_s3_client():
     )
 
 
-def upload_file_to_filebase(local_path, prefix):
-    """Upload a local file to Filebase S3 and return its public https url.
+def upload_file_to_storage(local_path, prefix):
+    """Upload a local file to object storage and return its public HTTPS URL.
 
     Retries transient storage failures (e.g. Filebase AccountProblem on one
     worker pod, 2026-12-11) so a finished GPU render is not discarded.
@@ -170,6 +172,8 @@ def upload_file_to_filebase(local_path, prefix):
         try:
             s3 = get_s3_client()
             s3.upload_file(local_path, S3_BUCKET, key)
+            if BUCKET_PUBLIC_BASE_URL:
+                return f"{BUCKET_PUBLIC_BASE_URL}/{quote(key, safe='/')}"
             head = s3.head_object(Bucket=S3_BUCKET, Key=key)
             cid = head.get("Metadata", {}).get("Cid", "") or head.get("Metadata", {}).get("cid", "")
             if cid:
@@ -461,8 +465,8 @@ def handler(job):
             run_cmd(["ffmpeg", "-y", "-sseof", "-0.4", "-i", final_path,
                      "-vframes", "1", "-q:v", "3", frame_path], timeout=120)
 
-            video_url = upload_file_to_filebase(final_path, "capscify/videos")
-            last_frame_url = upload_file_to_filebase(frame_path, "capscify/frames")
+            video_url = upload_file_to_storage(final_path, "capscify/videos")
+            last_frame_url = upload_file_to_storage(frame_path, "capscify/frames")
         finally:
             shutil.rmtree(work_dir, ignore_errors=True)
 

@@ -205,4 +205,10 @@ export function filmServices(id:string,owner:string,token?:string):FilmServices 
     async audio(path){if(!path.startsWith(`${owner}/narration-`))throw new Error("Foreign narration");return signed("film-media",path);},
   };
 }
-function isOutputHost(host:string){return host==="ipfs.filebase.io"||host.endsWith(".s3.filebase.com")||host==="replicate.delivery"||host.endsWith(".replicate.delivery")||host===new URL(backend).hostname;}
+function isOutputHost(host: string) {
+  const storageHost = Deno.env.get("STORAGE_PUBLIC_HOST")?.trim().toLowerCase();
+  return host === "ipfs.filebase.io" || host.endsWith(".s3.filebase.com")
+    || host === "replicate.delivery" || host.endsWith(".replicate.delivery")
+    || host.endsWith(".r2.dev") || (Boolean(storageHost) && host === storageHost)
+    || host === new URL(backend).hostname;
+}
