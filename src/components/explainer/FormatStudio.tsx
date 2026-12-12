@@ -1,4 +1,5 @@
 import type { NarrationEmotion } from "../../../supabase/functions/_shared/narrationEmotion";
+import type { TablesInsert } from "@/integrations/supabase/types";
 import { HandSelect } from "./HandSelect";
 import type { HandTone } from "./drawingHand";
 import { VoiceSettings, defaultVoice } from "./VoiceSettings";
@@ -139,7 +140,7 @@ function ExportForm({owner,format}:{owner:string;format:Exclude<Format,"characte
       const id=pending.current.id;
       // Keep application-owned narration fields compatible with generated types
       // that may not yet include the latest input-column migration.
-      const submission={...input,...captionOptions,id};
+      const submission:TablesInsert<"explainer_exports">={...input,...captionOptions,id};
       const {error}=await table.insert(submission);
       if(error && error.code!=="23505")throw error;
       pending.current={signature:"",id:""};setTopic("");setPrompt("");setIdeas([]);
