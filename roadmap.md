@@ -1,3 +1,9 @@
+# PR #92 storage function deployment
+
+- [x] Confirm current main is a9f2af0 and both requested functions import the updated filmRuntime.ts; source accepts R2 and legacy Filebase hosts without a new secret.
+- [x] Deploy character-film and character-film-worker; record source commit and deployment bundle fingerprints in docs/pr92-deployment-verification.md. All five targeted voice/storage host tests pass; no paid generation or infrastructure settings changed.
+- [ ] Independent remote source/version readback remains unavailable through the exposed deployment tools; deployment success and submitted source fingerprints are recorded, not represented as remote source readback.
+
 # Muse upload-retry resilience
 
 - [x] Apply Muse’s patch to the LTX and gateway upload paths without regenerating clips or changing saved films.
