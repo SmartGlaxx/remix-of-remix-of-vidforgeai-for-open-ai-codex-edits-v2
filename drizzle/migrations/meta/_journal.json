@@ -183,6 +183,13 @@
       "when": 1796876581184,
       "tag": "0024_character_film_scene_editing",
       "breakpoints": true
+    },
+    {
+      "idx": 25,
+      "version": "7",
+      "when": 1797037361419,
+      "tag": "0025_allow_character_film_music_uploads",
+      "breakpoints": true
     }
   ]
 }

@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { expect, it } from "vitest";
 import { musicForAssembly, replacementDirection, restartFilmAssembly, shotForTake, validFilmMusicPath } from "../../supabase/functions/_shared/filmEditing";
 import type { Film, Shot } from "../../supabase/functions/_shared/filmEngine";
@@ -72,4 +73,13 @@ it("accepts only this owner's film-scoped MP3, WAV, or M4A music path", () => {
   expect(validFilmMusicPath("owner", id, `owner/${id}/music-6f5f2c42-1cf4-45f5-a991-f76b83f1431b.mp3`)).toBe(true);
   expect(validFilmMusicPath("owner", id, `other/${id}/music-6f5f2c42-1cf4-45f5-a991-f76b83f1431b.mp3`)).toBe(false);
   expect(validFilmMusicPath("owner", id, `owner/${id}/music-6f5f2c42-1cf4-45f5-a991-f76b83f1431b.exe`)).toBe(false);
+});
+
+it("allows authenticated owners to upload music only to their own character films", () => {
+  const policy = readFileSync("drizzle/migrations/0025_allow_character_film_music_uploads.sql", "utf8");
+  expect(policy).toContain("ON storage.objects\nFOR INSERT\nTO authenticated");
+  expect(policy).toContain("bucket_id = 'film-media'");
+  expect(policy).toContain("FROM public.character_films f");
+  expect(policy).toContain("f.owner_id = (select auth.uid())");
+  expect(policy).toContain("music-[0-9a-f-]{36}\\.(mp3|wav|m4a)$");
 });
