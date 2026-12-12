@@ -1,0 +1,1 @@
+ALTER TABLE public.character_films DROP CONSTRAINT character_films_seconds_check, ADD CONSTRAINT character_films_seconds_check CHECK (seconds BETWEEN 20 AND 1800);

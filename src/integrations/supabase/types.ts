@@ -168,6 +168,7 @@ export type Database = {
           film_id: string
           id: string
           motion_prompt: string | null
+          narration: Json | null
           owner_id: string
           request_id: string
           shot_id: string
@@ -184,6 +185,7 @@ export type Database = {
           film_id: string
           id?: string
           motion_prompt?: string | null
+          narration?: Json | null
           owner_id: string
           request_id: string
           shot_id: string
@@ -199,6 +201,7 @@ export type Database = {
           film_id?: string
           id?: string
           motion_prompt?: string | null
+          narration?: Json | null
           owner_id?: string
           request_id?: string
           shot_id?: string
@@ -332,6 +335,7 @@ export type Database = {
           state: string
           topic: string
           voice: string
+          voice_emotion: string | null
         }
         ComputedFields: never
         Insert: {
@@ -366,6 +370,7 @@ export type Database = {
           state?: string
           topic: string
           voice?: string
+          voice_emotion?: string | null
         }
         Update: {
           caption_config?: Json | null
@@ -399,6 +404,7 @@ export type Database = {
           state?: string
           topic?: string
           voice?: string
+          voice_emotion?: string | null
         }
         Relationships: []
       }
@@ -445,6 +451,7 @@ export type Database = {
           state: string
           topic: string
           voice: string
+          voice_emotion: string | null
         }[]
         SetofOptions: {
           from: "*"

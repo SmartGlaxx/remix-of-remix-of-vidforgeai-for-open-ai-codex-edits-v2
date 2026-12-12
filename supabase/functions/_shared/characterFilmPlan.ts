@@ -1,13 +1,15 @@
 // Shared by the film setup screen and durable worker. All times are whole seconds.
 import { ESTIMATED_COST, PRESET } from "./prunaContract.ts";
 
-export const filmPresets = [30, 60, 180, 300, 600, 900, 1800] as const;
+export const MIN_FILM_SECONDS = 20;
+export const MAX_FILM_SECONDS = 1800;
+export const filmPresets = [20, 30, 60, 180, 300, 600, 900, 1800] as const;
 const chainedChapterLimit = 30;
 const standardChapterLimit = 120;
 
 export function planCharacterFilm(seconds: number, chained = false) {
-  if (!Number.isInteger(seconds) || seconds < 30 || seconds > 1800) {
-    throw new RangeError("Choose a duration from 30 to 1,800 whole seconds.");
+  if (!Number.isInteger(seconds) || seconds < MIN_FILM_SECONDS || seconds > MAX_FILM_SECONDS) {
+    throw new RangeError("Choose a duration from 20 to 1,800 whole seconds.");
   }
   const count = Math.ceil(seconds / PRESET.duration);
   const chapterCount = Math.ceil(seconds / (chained ? chainedChapterLimit : standardChapterLimit));

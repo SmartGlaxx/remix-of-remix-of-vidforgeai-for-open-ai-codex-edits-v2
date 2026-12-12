@@ -1,3 +1,8 @@
+# 20-second Character Animation films
+
+- [x] Add the 20-second preset, lower API/planning/writing minimums, and retain the 30-minute maximum without changing Explainer formats.
+- [x] Applied the 20–1800 second database constraint; deployed character-film, character-film-worker and generate-script. All 421 tests pass (8 opt-in skipped); signed-in Preview selects 20 seconds in Fully animated mode with no page errors. No paid generation.
+
 # Permanent explainer scene-count fix
 
 - [x] Enforce the requested batch count in the provider schema for every explainer format, preserving exact-count worker compatibility and strict scene-direction validation.

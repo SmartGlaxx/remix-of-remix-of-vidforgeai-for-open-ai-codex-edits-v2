@@ -304,3 +304,14 @@ it("reports the exact path for an invalid duration without changing that duratio
   expect((await response.json()).error).toMatch(/^Chapter validation failed: shots\.0\.duration .+\. No video was submitted\.$/);
   expect(provider).toHaveBeenCalledOnce();
 });
+
+it("plans 20-second narration with a 44-word ceiling", async () => {
+  const provider = providerOutputs([script(44)]);
+  const response = await installPlanner(provider)(requestBody({
+    characterScript: true, title: "Pay yourself first", duration: "20 seconds", language: "English",
+  }));
+  expect(response.status).toBe(200);
+  expect((await response.json()).sections[0].text).toBe(words(44));
+  expect(JSON.parse(provider.mock.calls[0][1].body).messages[1].content).toContain("hard maximum of 44 spoken words");
+  expect(provider).toHaveBeenCalledTimes(1);
+});

@@ -16,7 +16,7 @@ const spokenWords = (text: string) => text.match(/[\p{L}\p{N}]+(?:['’-][\p{L}\
 function characterRuntimeSeconds(value: unknown) {
   if (typeof value !== "string") return undefined;
   const seconds = Number(value.match(/^\s*(\d+)\s*seconds?\b/i)?.[1]);
-  return Number.isInteger(seconds) && seconds >= 30 && seconds <= 1800 ? seconds : undefined;
+  return Number.isInteger(seconds) && seconds >= 20 && seconds <= 1800 ? seconds : undefined;
 }
 const characterScriptPlan = (maxWords: number) => z.object({
   sections: z.array(z.object({

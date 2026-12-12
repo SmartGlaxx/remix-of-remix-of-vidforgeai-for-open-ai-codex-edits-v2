@@ -10,7 +10,7 @@ import type { Film } from "../_shared/filmEngine.ts";
 // Client API for the long-film workflow. Planning is free; only "generate" authorizes the displayed budget.
 import { corsHeaders } from "npm:@supabase/supabase-js@2/cors";
 import { z } from "npm:zod@3";
-import { planCharacterFilm } from "../_shared/characterFilmPlan.ts";
+import { MIN_FILM_SECONDS, MAX_FILM_SECONDS, planCharacterFilm } from "../_shared/characterFilmPlan.ts";
 import { assemblies, draftDirections, narrationMismatch, narrationSeconds, SAMPLE_SCRIPT } from "../_shared/filmWorkflow.ts";
 import { ownsImage } from "../_shared/prunaContract.ts";
 import { admin, kick, loadFilm, serviceKey, signed } from "../_shared/filmRuntime.ts";
@@ -57,8 +57,8 @@ const schema = z.discriminatedUnion("action", [
   z.object({ action: z.literal("list") }),
   z.object({ action: z.literal("add_image"), id:z.string().uuid(), path:z.string().max(250) }),
   z.object({ action: z.literal("status"), id: z.string().uuid() }),
-  z.object({ action: z.literal("plan"), request_id: z.string().uuid(), script: z.string().trim().min(1).max(20000), seconds: z.number().int().min(30).max(1800), image_path: z.string().max(250), audio_mode: z.enum(["native", "uploaded"]) }),
-  z.object({ action: z.literal("create"), request_id: z.string().uuid(), script: z.string().trim().max(20000), topic: z.string().trim().max(300), prompt: z.string().trim().max(4500).optional(), seconds: z.number().int().min(30).max(1800), image_path: z.string().max(250), asset_paths:z.array(z.string().max(250)).max(24).optional(), image_prompt:z.string().trim().max(4500).optional(), style:z.enum(["animated","mixed","talking"]).optional(), animation_density:z.number().refine(value => animationDensities.some(v => v === value)).optional(), audio_mode: z.enum(["native", "uploaded"]), prepare_only: z.boolean().optional(), voice_emotion:z.enum(narrationEmotions).optional(), narrator_voice:z.string().regex(/^stock_[a-z0-9_]{1,80}$/).optional(), camera_mode: z.enum(["automatic", "static", "moving"]).optional() }),
+  z.object({ action: z.literal("plan"), request_id: z.string().uuid(), script: z.string().trim().min(1).max(20000), seconds: z.number().int().min(MIN_FILM_SECONDS).max(MAX_FILM_SECONDS), image_path: z.string().max(250), audio_mode: z.enum(["native", "uploaded"]) }),
+  z.object({ action: z.literal("create"), request_id: z.string().uuid(), script: z.string().trim().max(20000), topic: z.string().trim().max(300), prompt: z.string().trim().max(4500).optional(), seconds: z.number().int().min(MIN_FILM_SECONDS).max(MAX_FILM_SECONDS), image_path: z.string().max(250), asset_paths:z.array(z.string().max(250)).max(24).optional(), image_prompt:z.string().trim().max(4500).optional(), style:z.enum(["animated","mixed","talking"]).optional(), animation_density:z.number().refine(value => animationDensities.some(v => v === value)).optional(), audio_mode: z.enum(["native", "uploaded"]), prepare_only: z.boolean().optional(), voice_emotion:z.enum(narrationEmotions).optional(), narrator_voice:z.string().regex(/^stock_[a-z0-9_]{1,80}$/).optional(), camera_mode: z.enum(["automatic", "static", "moving"]).optional() }),
   z.object({ action:z.literal("board_frame"), id:z.string().uuid(), side:z.enum(["start","end"]) }),
   z.object({ action: z.literal("update_shot"), id: z.string().uuid(), line: z.string().trim().max(600).optional(), purpose: z.string().trim().max(300).optional(), visual: z.string().trim().max(2200).optional(), direction: z.string().trim().max(600).optional(), transition: z.enum(["cut", "continue"]).optional() }),
   z.object({ action: z.literal("generate"), id: z.string().uuid() }),

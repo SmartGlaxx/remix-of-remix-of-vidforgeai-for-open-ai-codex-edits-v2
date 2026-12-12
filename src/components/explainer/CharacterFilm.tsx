@@ -17,7 +17,7 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/contexts/AuthContext";
-import { planCharacterFilm } from "../../../supabase/functions/_shared/characterFilmPlan";
+import { filmPresets, planCharacterFilm } from "../../../supabase/functions/_shared/characterFilmPlan";
 import { ESTIMATED_COST, imageError } from "../../../supabase/functions/character-animation/contract";
 import { automaticBudget, openingImageEstimate, singleOpening, type Preparation, type SceneRecord, type EventDirection, type FrameCheck } from "../../../supabase/functions/_shared/automaticDirection";
 
@@ -31,7 +31,7 @@ const hosts = [
   { id: "ledger", name: "Finance storyteller", image: "/explainer/scene-0.webp" },
 ] as const;
 
-const presets = [["30 seconds", 30], ["1 minute", 60], ["3 minutes", 180], ["5 minutes", 300], ["10 minutes", 600], ["15 minutes", 900], ["30 minutes", 1800]] as const;
+const presets = filmPresets.map(seconds => [seconds < 60 ? `${seconds} seconds` : `${seconds / 60} ${seconds === 60 ? "minute" : "minutes"}`, seconds] as const);
 const shotLabels: Record<string, string> = { pending: "Waiting", submitting: "Submitting", checking: "Checking", queued: "Queued", generating: "Generating", saving: "Saving", ready: "Saved", failed: "Failed", save_failed: "Save failed" };
 
 async function call(body: object) {
@@ -415,7 +415,7 @@ function Builder({ owner,simple }: { owner: string; simple:boolean }) {
   return <section aria-label="Create a film" className="space-y-5">
     <div className="flex flex-wrap items-center justify-between gap-2">
       <h3 className="text-xl font-semibold">Create a film</h3>
-      <span className="text-xs text-muted-foreground">30 seconds to 30 minutes · one finished MP4</span>
+      <span className="text-xs text-muted-foreground">20 seconds to 30 minutes · one finished MP4</span>
     </div>
 
     <div className="grid items-start gap-4 lg:grid-cols-[minmax(17rem,.8fr)_minmax(0,1.65fr)]">
