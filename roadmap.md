@@ -1,3 +1,9 @@
+# Muse upload-retry resilience
+
+- [x] Apply Muse’s patch to the LTX and gateway upload paths without regenerating clips or changing saved films.
+- [x] All 14 offline gateway tests pass, including bounded retries in both handlers, same-key uploads, fresh clients, temporary-file cleanup and existing frame/stitch workflows; no paid jobs submitted.
+- [ ] Muse to deploy rebuilt LTX and gateway images and verify on RunPod; external infrastructure deployment is not performed here.
+
 # PR #89 parallel Character Animation deployment
 
 - [x] Confirmed PR #89 already merged at 96b45d1, including 0167c28; applied 0028_character_parallel.sql byte-for-byte through a forward migration (0029), including stitch_sections, and verified all eight new columns and worker-only reservation access.

@@ -155,16 +155,30 @@ def get_s3_client():
 
 
 def upload_file_to_filebase(local_path, prefix):
-    """Upload a local file to Filebase S3 and return its public https url."""
-    s3 = get_s3_client()
+    """Upload a local file to Filebase S3 and return its public https url.
+
+    Retries transient storage failures (e.g. Filebase AccountProblem on one
+    worker pod, 2026-12-11) so a finished GPU render is not discarded.
+    Same key on every attempt: re-upload overwrites, never duplicates.
+    """
     ext = os.path.splitext(local_path)[1].lstrip(".") or "bin"
     key = f"{prefix}/{uuid.uuid4().hex}.{ext}"
-    s3.upload_file(local_path, S3_BUCKET, key)
-    head = s3.head_object(Bucket=S3_BUCKET, Key=key)
-    cid = head.get("Metadata", {}).get("Cid", "") or head.get("Metadata", {}).get("cid", "")
-    if cid:
-        return f"https://ipfs.filebase.io/ipfs/{cid}"
-    return f"https://{S3_BUCKET}.s3.filebase.com/{key}"
+    last_error = None
+    for attempt, delay in enumerate((0, 2, 5, 12)):
+        if delay:
+            time.sleep(delay)
+        try:
+            s3 = get_s3_client()
+            s3.upload_file(local_path, S3_BUCKET, key)
+            head = s3.head_object(Bucket=S3_BUCKET, Key=key)
+            cid = head.get("Metadata", {}).get("Cid", "") or head.get("Metadata", {}).get("cid", "")
+            if cid:
+                return f"https://ipfs.filebase.io/ipfs/{cid}"
+            return f"https://{S3_BUCKET}.s3.filebase.com/{key}"
+        except Exception as exc:  # noqa: BLE001 - retry any storage failure
+            last_error = exc
+            print(f"upload attempt {attempt + 1}/4 failed for {key}: {exc}", flush=True)
+    raise last_error
 
 
 def run_cmd(cmd, timeout):
