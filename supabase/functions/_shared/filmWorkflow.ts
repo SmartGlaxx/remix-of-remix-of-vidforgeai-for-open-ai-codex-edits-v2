@@ -1,3 +1,4 @@
+import { defaultParallelShots } from "./filmLimits.ts";
 import { planCharacterFilm, stitchInputs } from "./characterFilmPlan.ts";
 import { hasPreparedFrames, requiresExtraction, sharesBoundary } from "./automaticDirection.ts";
 import type { Shot } from "./filmEngine.ts";
@@ -13,7 +14,7 @@ export function draftDirections(script:string, seconds:number, image_path="", ch
     return {...s,chapter:c.chapterIndex,line,purpose:s.index===0?"Introduce the idea":s.index===plan.shotCount-1?"Resolve the story":"Develop the next idea",visual:`Same character, face, hairstyle, clothing and palette in the reference scene. Shot ${s.index+1}: ${line}`,action:s.index===0?"Look toward the viewer, then gesture to the main subject":s.index===plan.shotCount-1?"Complete the demonstration and return attention to the viewer":`Demonstrate this idea with a distinct physical gesture: ${line}`,transition:s.index===0?"cut" as const:"continue" as const,image_path};
   }));
 }
-export const FILM_VIDEO_CONCURRENCY = 5;
+export const FILM_VIDEO_CONCURRENCY = defaultParallelShots;
 export function pendingExtraction(shots: Shot[], parallel = false) {
   const needed = parallel ? new Set(shots.filter(shot => shot.state === "pending" && requiresExtraction(shot))
     .map(shot => shot.index - 1)) : undefined;

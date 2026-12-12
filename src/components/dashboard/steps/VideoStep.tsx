@@ -1,3 +1,4 @@
+import { VoiceSettings } from "@/components/explainer/VoiceSettings";
 import { useState, useMemo, useEffect, useRef } from "react";
 import { Download, Wand2, Loader2, AlertCircle } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -271,13 +272,7 @@ const VideoStep = () => {
             />
           </div>
           <div>
-            <label className="text-xs text-muted-foreground mb-1.5 block font-medium">Voice</label>
-            <Input
-              value={voice}
-              onChange={(e) => setVoice(e.target.value)}
-              disabled={busy}
-              placeholder="af_heart"
-            />
+            <VoiceSettings value={voice} onChange={setVoice} disabled={busy}/>
           </div>
         </div>
 

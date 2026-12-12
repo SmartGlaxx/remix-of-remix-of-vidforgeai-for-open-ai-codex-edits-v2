@@ -1,3 +1,4 @@
+import { prepareSceneAssets, speechRequest } from "../../explainer-worker/sceneAssets.mjs";
 import { readFileSync } from "node:fs";
 import ts from "typescript";
 import { afterEach, expect, it, vi } from "vitest";
@@ -65,13 +66,33 @@ it("does not retry unrelated provider errors", async () => {
   expect(send).toHaveBeenCalledOnce();
 });
 
-it.each(["af_heart","am_adam","bf_emma","bm_george"])("ignores emotion for Kokoro voice %s", async voice => {
-  const send = vi.fn<typeof fetch>()
-    .mockResolvedValueOnce(Response.json({ id:"kokoro" }))
-    .mockResolvedValueOnce(Response.json({ status:"COMPLETED", output:{ audio_base64:"UklGRg==" } }));
-  const response = await speechHandler(send)({ voice, text:"One spoken sentence.", emotion:"angry", speed:1.2 });
-  expect((await response.json()).status).toBe("completed");
-  expect(JSON.parse(String(send.mock.calls[0][1]?.body))).toEqual({
-    input:{voice,text:"One spoken sentence.",speed:1.2,response_format:"mp3"},
-  });
+it.each(["af_heart","am_adam","bf_emma","bm_george","unknown"])("maps legacy voice %s to PyAI only", async voice => {
+  const send = vi.fn<typeof fetch>().mockResolvedValueOnce(wav());
+  const response = await speechHandler(send)({ voice, text:"One spoken sentence.", emotion:"angry", speed:1.2,provider:"kokoro" });
+  expect(await response.json()).toMatchObject({status:"completed",voice:"stock_ava_en_us",provider:"pyai"});
+  expect(send).toHaveBeenCalledOnce();
+  expect(send.mock.calls[0][0]).toBe("https://api.pyai.com/v1/audio/speech");
+  expect(JSON.parse(String(send.mock.calls[0][1]?.body))).toMatchObject({voice:"stock_ava_en_us",emotion:"angry"});
+});
+it("never polls a retired speech queue or replaces an uncertain job",async()=>{
+  const send=vi.fn<typeof fetch>();
+  const result=await speechHandler(send)({job_id:"old",endpoint_id:"retired"});
+  expect((await result.json()).error).toMatch(/paused/);
+  expect(send).not.toHaveBeenCalled();
+});
+
+it("prepares an explainer scene through PyAI and reuses the saved narration", async()=>{
+  const send=vi.fn<typeof fetch>().mockResolvedValueOnce(wav());
+  const handler=speechHandler(send);
+  const scenes=[{line:"An example.",image:"saved",direction:{voice:"af_heart",emotion:"happy"}}];
+  const speech=async (part:typeof scenes[number])=>(await handler(speechRequest({voice:stock.voice},part))).json();
+  const prepare=()=>prepareSceneAssets({scenes,speech,save:vi.fn(),image:vi.fn(),wait:vi.fn(),comic:false,
+    operation:async (_label:string,run:()=>Promise<void>)=>run()});
+  await prepare();
+  await prepare();
+  expect(scenes[0]).toHaveProperty("audio","https://saved.test/narration.mp3");
+  expect(send).toHaveBeenCalledOnce();
+  expect(send.mock.calls[0][0]).toBe("https://api.pyai.com/v1/audio/speech");
+  expect(JSON.parse(String(send.mock.calls[0][1]?.body))).toMatchObject({voice:stock.voice,emotion:"happy"});
+  expect(()=>speechRequest({}, {job_id:"old"})).toThrow(/paused/);
 });

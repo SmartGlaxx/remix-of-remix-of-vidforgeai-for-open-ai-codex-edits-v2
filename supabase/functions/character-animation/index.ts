@@ -2,11 +2,12 @@
 import { createClient } from "npm:@supabase/supabase-js@2";
 import { corsHeaders } from "npm:@supabase/supabase-js@2/cors";
 import { z } from "npm:zod@3";
+import { reserveCost } from "../_shared/filmRuntime.ts";
 import { runpod, warmCharacterEngine } from "../_shared/characterLtx.ts";
-import { BACKUP_ENDPOINT, PRESET, ltxInput, LTX_ENDPOINT, isRunpodJob, runpodState, ownsImage, shouldSubmit, canSave, imageError } from "./contract.ts";
+import { PRESET, ltxInput, LTX_ENDPOINT, isRunpodJob, runpodState, ownsImage, shouldSubmit, canSave, imageError } from "./contract.ts";
 
 const schema = z.discriminatedUnion("action", [
-  z.object({action:z.literal("submit"),audio_enabled:z.boolean().default(true),request_id:z.string().uuid(),require_end_frame:z.boolean().optional(),duration:z.number().int().min(1).max(PRESET.duration).default(PRESET.duration),image_path:z.string().max(250),end_image_path:z.string().max(250).nullish().transform(path=>path??undefined),prompt:z.string().max(4000).refine(s=>s.trim().length>0),model:z.enum(["pruna","ltx"]).default("ltx"),owner_id:z.string().uuid().optional()}),
+  z.object({action:z.literal("submit"),film_id:z.string().uuid().optional(),audio_enabled:z.boolean().default(true),request_id:z.string().uuid(),require_end_frame:z.boolean().optional(),duration:z.number().int().min(1).max(PRESET.duration).default(PRESET.duration),image_path:z.string().max(250),end_image_path:z.string().max(250).nullish().transform(path=>path??undefined),prompt:z.string().max(4000).refine(s=>s.trim().length>0),model:z.enum(["pruna","ltx"]).default("ltx"),owner_id:z.string().uuid().optional()}),
   z.object({action:z.literal("list"),owner_id:z.string().uuid().optional()}),
   z.object({action:z.literal("status"),id:z.string().uuid(),owner_id:z.string().uuid().optional()}),
 ]);
@@ -18,12 +19,14 @@ const json = (data: unknown, status=200) => new Response(JSON.stringify(data), {
 async function applyRunpod(job: any, data: any): Promise<Awaited<ReturnType<typeof patch>>> {
   const out = data.output?.output ?? data.output;
   const failed = ["FAILED","CANCELLED","TIMED_OUT"].includes(data.status);
-  if ((failed || data.status==="COMPLETED" && !out?.video_url) && !job.settings?.failover) return backup(job,String(data.error??data.status).slice(0,180));
+  if ((failed || data.status==="COMPLETED" && !out?.video_url) && !job.settings?.failover) return primaryFailure(job,String(data.error??data.status).slice(0,180));
   if (data.status === "COMPLETED" && out?.video_url && job.settings?.require_end_frame &&
     out.generation_metadata?.end_frame_configured !== true) {
     return patch(job.id, {state:"failed", error:"LTX did not confirm ending-frame conditioning. Verify IMAGE_ARG and the endpoint workflow before retrying."}, job.prediction_id);
   }
-  const next = await patch(job.id,{state:runpodState(data.status),output_url:out?.video_url ?? job.output_url,error:failed ? (job.settings?.failover ? job.settings.failover.reason+"; " : "")+"LTX generation failed: "+String(data.error ?? data.status).slice(0,500) : null},job.prediction_id);
+  const timing = Number.isFinite(data.executionTime) && data.executionTime > 0
+    ? {settings:{...job.settings,execution_ms:Math.round(data.executionTime)}} : {};
+  const next = await patch(job.id,{...timing,state:runpodState(data.status),output_url:out?.video_url ?? job.output_url,error:failed ? (job.settings?.failover ? job.settings.failover.reason+"; " : "")+"LTX generation failed: "+String(data.error ?? data.status).slice(0,500) : null},job.prediction_id);
   if (data.status === "COMPLETED" && !out?.video_url) return patch(job.id,{state:"failed",error:"LTX finished but returned no video."});
   return data.status === "COMPLETED" ? save(next) : next;
 }
@@ -59,34 +62,31 @@ async function save(job: any) {
     return await patch(job.id,{state:"save_failed",error:"Generation completed, but saving failed. Retry saving this same video; no new generation charge."});
   }
 }
+class RejectedSubmission extends Error {}
 async function submitTo(endpoint:string,input:ReturnType<typeof ltxInput>) {
   const response=await runpod(endpoint,"/run",{method:"POST",body:JSON.stringify({input})});
+  if (response.status>=400 && response.status<500 && response.status!==408) {
+    throw new RejectedSubmission("LTX submission HTTP "+response.status);
+  }
   const result=await response.json();
   if (!result?.id) throw new Error("LTX submission HTTP "+response.status);
   return result;
 }
-async function backup(job:any,reason:string): Promise<Awaited<ReturnType<typeof patch>>> {
-  const settings={...job.settings,endpoint:BACKUP_ENDPOINT,failover:{from:"ltx-2.5",to:"ltx-2.3",reason}};
-  // Atomically claim the sole backup attempt across browser and film worker polls.
-  const {data:claimed,error}=await admin.from(table).update({settings,state:"submitting",prediction_id:null})
-    .eq("id",job.id).is("settings->failover",null).neq("state","ready").select().maybeSingle();
-  if(error)throw error;
-  if(!claimed)return (await admin.from(table).select().eq("id",job.id).single()).data;
-  let result;
-  try {
-    result=await submitTo(BACKUP_ENDPOINT,ltxInput(settings.duration,job.signed_input_url,job.prompt,settings.end_url,"ltx-2.3",settings.audio_enabled ?? true));
-  } catch(e) {
-    return patch(job.id,{state:"failed",error:"Primary LTX failed: "+reason+". Backup LTX submission failed: "+String(e)});
-  }
-  return applyRunpod(await patch(job.id,{prediction_id:"runpod:"+result.id}),{...result,status:result.status??"IN_QUEUE"});
+async function primaryFailure(job:any,reason:string): Promise<Awaited<ReturnType<typeof patch>>> {
+  return patch(job.id,{state:"failed",error:"Primary LTX failed. Backup paused. "+reason},job.prediction_id);
 }
 async function refresh(job:any) {
   if(job.state==="ready"||job.state==="failed")return job;
   if(canSave(job))return save(job);
-  if(!job.prediction_id)return job;
+  if(!job.prediction_id){
+    if (Date.now()-Date.parse(job.updated_at ?? job.created_at)>90000)
+      return patch(job.id,{state:"failed",error:"Submission uncertain. Reconcile with the provider before confirming a paid retry."});
+    return job;
+  }
   if(!isRunpodJob(job.prediction_id))return patch(job.id,{state:"failed",error:"This previous engine has been retired. Start a new LTX take."});
   const response=await runpod(job.settings?.endpoint??LTX_ENDPOINT,"/status/"+encodeURIComponent(job.prediction_id.slice(7)));
-  return response.ok?applyRunpod(job,await response.json()):job;
+  if (!response.ok) throw new Error("LTX status HTTP "+response.status);
+  return applyRunpod(job,await response.json());
 }
 async function view(job: any) {
   const {signed_input_url,output_url,...safe} = job;
@@ -144,7 +144,7 @@ Deno.serve(async req => {
       endUrl=(await bucket.createSignedUrl(body.end_image_path,86400)).data?.signedUrl;
       if(!endUrl)return json({error:"Could not prepare the ending frame"},503);
     }
-    const settings = {...PRESET,audio_enabled:body.audio_enabled,duration:body.duration,model:"ltx",endpoint:LTX_ENDPOINT,end_url:endUrl,end_image_path:body.end_image_path,...(body.require_end_frame ? {require_end_frame:true} : {})};
+    const settings = {...PRESET,...(bearer===serviceKey && body.film_id && {film_id:body.film_id}),audio_enabled:body.audio_enabled,duration:body.duration,model:"ltx",endpoint:LTX_ENDPOINT,end_url:endUrl,end_image_path:body.end_image_path,...(body.require_end_frame ? {require_end_frame:true} : {})};
     const {data:job,error} = await admin.from(table).insert({owner_id:owner,request_id:body.request_id,image_path:body.image_path,prompt:body.prompt,settings,signed_input_url:signed.data.signedUrl}).select().single();
     if (error) {
       if (error.code === "23505") {
@@ -156,9 +156,14 @@ Deno.serve(async req => {
     if (bearer!==serviceKey) EdgeRuntime.waitUntil(warmCharacterEngine(signed.data.signedUrl).catch(console.warn));
     let result;
     try {
+      if (settings.film_id) {
+        try { await reserveCost(settings.film_id,owner,"clip"); }
+        catch (error) { return json({job:await view(await patch(job.id,{state:"failed",error:String(error)}))}); }
+      }
       result=await submitTo(LTX_ENDPOINT,ltxInput(body.duration,signed.data.signedUrl,body.prompt,endUrl,"ltx-2.5",body.audio_enabled));
     } catch(e) {
-      return json({job:await view(await backup(job,String(e).slice(0,180)))});
+      if (e instanceof RejectedSubmission) return json({job:await view(await primaryFailure(job,e.message))});
+      return json({job:await view(await patch(job.id,{state:"failed",error:"Primary submission uncertain. Check RunPod before confirming another paid attempt."}))});
     }
     const started=await patch(job.id,{prediction_id:"runpod:"+result.id});
     return json({job:await view(await applyRunpod(started,{...result,status:result.status??"IN_QUEUE"}))});

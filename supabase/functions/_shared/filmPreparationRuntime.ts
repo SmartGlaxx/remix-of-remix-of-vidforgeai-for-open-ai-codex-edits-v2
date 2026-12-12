@@ -4,7 +4,7 @@ import { assembleScript } from "./spokenScript.ts";
 import { movementRegion } from "./frameMask.ts";
 import { Output, streamText } from "npm:ai@6";
 import { createOpenAI } from "npm:@ai-sdk/openai@3";
-import { admin, backend, serviceKey, signed, loadFilm, filmServices } from "./filmRuntime.ts";
+import { reserveCost, admin, backend, serviceKey, signed, loadFilm, filmServices } from "./filmRuntime.ts";
 import { drawFrame, storyboardDigest } from "./shotBoard.ts";
 import { directedChapterSchema, movementLocationSchema, frameCheckSchema, sceneObservationSchema, normalizeObservedScene } from "./automaticDirectionSchema.ts";
 import { createLovableAiGatewayRunIdFetch } from "./run-id.ts";
@@ -16,10 +16,11 @@ import type { SceneRecord } from "./automaticDirection.ts";
 
 const plannerConnectionError = /error reading a body from connection|fetch failed|econnreset|socket hang up|connection reset|error sending request|connection closed|unexpected eof/i;
 
-async function planner(body: object) {
+async function planner(body: object, beforeRetry?:()=>Promise<void>) {
   const url = `${backend}/functions/v1/generate-script`;
   const request = { method: "POST", headers: { Authorization: `Bearer ${serviceKey}`, "Content-Type": "application/json" }, body: JSON.stringify(body) };
   for (let attempt = 1; attempt <= 2; attempt++) {
+    if (attempt > 1) await beforeRetry?.();
     let response: Response | undefined;
     let data;
     try {
@@ -91,19 +92,29 @@ export async function reviewFrames(shot: Shot, scene: SceneRecord, signal?: Abor
   catch (error) { throw new Error(error instanceof Error ? error.message.slice(0, 300) : "Continuity review returned no valid result."); }
 }
 
-export function preparationServices(id: string, owner: string, signal?: AbortSignal): PreparationServices {
-  const persisted = filmServices(id, owner);
+export function preparationServices(id: string, owner: string, signal?: AbortSignal, token?:string): PreparationServices {
+  const persisted = filmServices(id, owner, token);
+  // Never treat storage timeouts or access failures as proof an asset is missing.
+  async function stored(bucket: string, path: string) {
+    const {data,error} = await admin.storage.from(bucket).info(path);
+    if (data) return true;
+    if (error && !/404|not found|does not exist|NoSuchKey/i.test(JSON.stringify(error)+" "+error.message))
+      throw new Error("Could not check saved media. Preparation paused before generating a replacement.");
+    return false;
+  }
+  const reserve = (kind: Parameters<typeof reserveCost>[2]) => token ? reserveCost(id,owner,kind) : Promise.resolve();
   return {
     load: () => loadFilm(id), film: persisted.film, shot: persisted.shot,
     async script(topic, seconds) {
-      const data = await planner({ characterScript:true, title: topic, duration: `${seconds} seconds`, tone: "Warm and clear", hook: "Plain opening", language: "English" });
+      await reserve("plan");
+      const data = await planner({ characterScript:true, title: topic, duration: `${seconds} seconds`, tone: "Warm and clear", hook: "Plain opening", language: "English" },()=>reserve("plan"));
       const text = assembleScript(data.sections);
       if (!text || text.length > 20000) throw new Error("The writer returned an invalid script.");
       return text;
     },
     async narrate(text, path, recoverOnly, emotion, silentSeconds, voice = "stock_ava_en_us") {
       const bucket = admin.storage.from("film-media");
-      if ((await bucket.info(path)).data) {
+      if (await stored("film-media",path)) {
         const cached = await bucket.download(path);
         if (cached.error) throw cached.error;
         return recordedSeconds(await cached.data.arrayBuffer());
@@ -113,6 +124,7 @@ export function preparationServices(id: string, owner: string, signal?: AbortSig
       if (!text.trim() && silentSeconds !== undefined) {
         bytes = silentWav(silentSeconds);
       } else {
+        await reserve("voice");
         const response = await fetch(backend + "/functions/v1/generate-speech", {
           method: "POST", headers: { Authorization: "Bearer " + serviceKey, "Content-Type": "application/json" },
           body: JSON.stringify({ text, voice, emotion, response_format: "wav", private_chapter:true }), signal,
@@ -129,6 +141,7 @@ export function preparationServices(id: string, owner: string, signal?: AbortSig
       return seconds;
     },
     async observe(path, script) {
+      await reserve("check");
       const key = Deno.env.get("LOVABLE_API_KEY");
       if (!key) throw new Error("Scene inspection is not configured.");
       const gateway = createLovableAiGatewayRunIdFetch();
@@ -155,6 +168,7 @@ export function preparationServices(id: string, owner: string, signal?: AbortSig
       return recordedSeconds(segment.buffer);
     },
     async generateReference(path, prompt) {
+      await reserve("image");
       const result = await generateAndStore(prompt,"16:9","character-inputs",owner,"medium",undefined,path);
       if (!result.ok) throw new Error(result.error);
     },
@@ -164,11 +178,13 @@ export function preparationServices(id: string, owner: string, signal?: AbortSig
       if ((await bucket.info(target)).data) return;
       const reference = await bucket.download(source);
       if (reference.error || !reference.data) throw new Error("The scene art reference is unavailable.");
+      await reserve("image");
       const result = await generateAndStore(prompt, "16:9", "character-inputs", owner, quality, reference.data, target);
       if (!result.ok) throw new Error(result.error);
     },
     async plan(lines, seconds, scenes, previous, maxShots, adaptiveAction, cameraMode, parallelShots, mixed, defaultEmotion) {
-      return directedChapterSchema.parse(await planner({ automatic: true, adaptiveAction, cameraMode, parallelShots, mixed, defaultEmotion, shotLines: lines, chapterSeconds: seconds, sceneRecords: scenes, previousBeat: previous?.direction ?? null, ...(maxShots ? { maxShots } : {}) }));
+      await reserve("plan");
+      return directedChapterSchema.parse(await planner({ automatic: true, adaptiveAction, cameraMode, parallelShots, mixed, defaultEmotion, shotLines: lines, chapterSeconds: seconds, sceneRecords: scenes, previousBeat: previous?.direction ?? null, ...(maxShots ? { maxShots } : {}) },()=>reserve("plan")));
     },
     async replan(shots, scene, check) {
       const first = shots[0];
@@ -194,10 +210,10 @@ export function preparationServices(id: string, owner: string, signal?: AbortSig
       const { error } = await admin.rpc("install_character_film_chapter", { p_id: id, p_owner: owner, p_chapter: chapter, p_scenes: scenes, p_shots: plan.shots });
       if (error) throw error;
     },
-    locate: (opening, shot) => locateMovement(opening, shot, signal),
-    draw: (source, target, prompt, region) => drawFrame(owner, source, target, prompt, region),
+    async locate(opening, shot) { await reserve("check"); return locateMovement(opening, shot, signal); },
+    async draw(source, target, prompt, region) { await reserve("image"); return drawFrame(owner, source, target, prompt, region); },
     frameDigest: storyboardDigest,
-    exists: async path => Boolean((await admin.storage.from("character-inputs").info(path)).data),
+    exists: path => stored("character-inputs",path),
     review: (shot, scene) => reviewFrames(shot, scene, signal),
   };
 }

@@ -3,7 +3,7 @@ import { ESTIMATED_COST, PRESET } from "./prunaContract.ts";
 
 export const MIN_FILM_SECONDS = 20;
 export const MAX_FILM_SECONDS = 1800;
-export const filmPresets = [20, 30, 60, 180, 300, 600, 900, 1800] as const;
+export const filmPresets = [20, 30, 60, 180, 300, 600, 900, 1200, 1800] as const;
 const chainedChapterLimit = 30;
 const standardChapterLimit = 120;
 

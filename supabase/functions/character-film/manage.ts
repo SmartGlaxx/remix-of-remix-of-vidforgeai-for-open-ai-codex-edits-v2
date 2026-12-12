@@ -25,19 +25,19 @@ export async function unlockFilm(id: string, owner: string, token: string) {
   if (error) throw error;
 }
 
-export async function retryFilm(id: string, owner: string, token: string, confirmed: boolean) {
+export async function retryFilm(id: string, owner: string, token: string, confirmed: boolean, capCents?:number) {
   const { film, shots } = await loadFilm(id);
   const preparation = film.preparation;
   const interrupted = preparation?.task && !retiredReviewPhase(preparation);
   const failedShots = shots.filter(shot => shot.state === "failed");
-  const chapters = (film.chapters ?? []).map(chapter => ({ ...chapter }));
+  const chapters = (film.stitch_sections ?? film.chapters ?? []).map(chapter => ({ ...chapter }));
   const assembly = chapters.find(chapter =>
     ["failed", "save_failed"].includes(chapter.state) || chapter.state === "checking" && !chapter.job_id);
   const sceneAssemblies = shots.filter(shot => {
     const render = shot.direction?.scene_render;
     return render && (["failed", "save_failed"].includes(render.state) || render.state === "checking" && !render.job_id);
   });
-  if (!confirmed && (interrupted || failedShots.length || assembly && !assembly.output_url ||
+  if (!confirmed && (film.error?.includes("cost cap") || interrupted || failedShots.length || assembly && !assembly.output_url ||
       sceneAssemblies.some(shot => !shot.direction?.scene_render?.output_url))) {
     return false;
   }
@@ -47,7 +47,7 @@ export async function retryFilm(id: string, owner: string, token: string, confir
   for (const shot of shots) {
     if (shot.state !== "failed" && shot.state !== "save_failed") continue;
     const patch = shot.state === "save_failed" ? { state: "saving", error: null } : {
-      state: "pending", request_id: crypto.randomUUID(), animation_id: null, video_path: null, error: null,
+      state: "pending", started_ms:null, render_ms:null, poll_after:null, poll_failures:0, request_id: crypto.randomUUID(), animation_id: null, video_path: null, error: null,
     };
     const { error } = await admin.from("character_film_shots").update(patch)
       .eq("id", shot.id).eq("film_id", id).eq("owner_id", owner).eq("state", shot.state);
@@ -68,9 +68,19 @@ export async function retryFilm(id: string, owner: string, token: string, confir
     }).eq("id", shot.id).eq("film_id", id).eq("owner_id", owner);
     if (error) throw error;
   }
+  // A confirmed retry can replace failed board attempts. Keep spent units
+  // counted, and leave the independent monetary reservation cap in force.
+  if (confirmed && interrupted && preparation?.schedule && preparation.budget) {
+    const tasks = preparation.activeTasks ?? [preparation.task ?? ""];
+    const budget = { ...preparation.budget };
+    budget.max_image_calls += tasks.filter(name => /^(start |end |opening frame |ending frame |generating reference)/.test(name)).length;
+    budget.max_check_calls += tasks.filter(name => /^(reference scene inspection|localizing movement)/.test(name)).length;
+    preparation.budget = budget;
+    delete preparation.activeTasks;
+  }
   const state = preparation && preparation.phase !== "ready" ? "preparing" : assembly ? "assembling" : "running";
   const { error } = await admin.from("character_films").update({
-    state, chapters, error: null, updated_at: new Date().toISOString(),
+    state, ...(film.stitch_sections ? {stitch_sections:chapters}:{chapters}), ...(confirmed && capCents && film.cap_cents && capCents>film.cap_cents ? {cap_cents:capCents} : {}), error: null, updated_at: new Date().toISOString(),
     ...(interrupted ? { preparation: { ...preparation, task: null } } : {}),
   }).eq("id", id).eq("owner_id", owner).eq("lease_token", token);
   if (error) throw error;
@@ -94,9 +104,9 @@ export async function deleteFilm(film: Film, shots: Shot[], token: string) {
   const finalPaths = [film.final_video_path, ...(film.output_history ?? []), ...shots.flatMap(shot => [
     shot.direction?.scene_render?.video_path,
     shot.direction?.scene_render && prefix + shot.direction.scene_render.key + ".mp4",
-  ]), ...(film.chapters ?? []).flatMap(chapter => [
+  ]), ...[...(film.chapters ?? []),...(film.stitch_sections ?? [])].flatMap(chapter => [
     chapter.video_path,
-    /^(chapter-\d+|final)$/.test(chapter.key) ? prefix + chapter.key + ".mp4" : undefined,
+    /^(chapter-\d+|section-\d+|final)$/.test(chapter.key) ? prefix + chapter.key + ".mp4" : undefined,
   ])].filter(path => path?.startsWith(prefix) && path.endsWith(".mp4"));
 
   const boardPrefixes = [`${owner}/boards/scene-${id}-`, ...shots.map(shot => `${owner}/boards/${shot.id}-`)];
@@ -106,7 +116,7 @@ export async function deleteFilm(film: Film, shots: Shot[], token: string) {
     film.preparation?.located_ending?.target,
     ...shots.flatMap(shot => [shot.board_start_path, shot.board_end_path]),
   ].filter(path => path !== film.image_path && boardPrefixes.some(prefix => path?.startsWith(prefix)));
-  const ownedNarration = [...(film.narration ?? []).map(track => track.path),
+  const ownedNarration = [...(film.stitch_sections ?? []).filter(a=>a.key.startsWith("section-")).map(a=>`${owner}/narration-${id}-${a.key}.wav`),...(film.narration ?? []).map(track => track.path),
     ...shots.flatMap(shot => shot.direction?.scene_audio ? [shot.direction.scene_audio.path] : [])]
     .filter(path => path.startsWith(`${owner}/narration-${id}-`));
   const ownedMusic = film.music_path?.startsWith(`${owner}/${id}/music-`) ? [film.music_path] : [];

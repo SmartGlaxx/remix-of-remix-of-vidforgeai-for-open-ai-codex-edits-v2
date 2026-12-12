@@ -10,7 +10,7 @@ it("offers five female and five male voices returned by PyAI, with their actual 
   invoke.mockResolvedValueOnce({data:{voices}});
   const onChange=vi.fn(),onCatalog=vi.fn();
   render(<VoiceSettings value={voices[0].id} onChange={onChange} onCatalog={onCatalog}/>);
-  await waitFor(()=>expect(screen.getAllByRole("option")).toHaveLength(12));
+  await waitFor(()=>expect(screen.getAllByRole("option")).toHaveLength(10));
   expect(invoke).toHaveBeenCalledWith("generate-speech",{body:{action:"list_voices"}});
   expect(onCatalog).toHaveBeenCalledWith(voices);
   fireEvent.change(screen.getByLabelText("Narrator voice"),{target:{value:voices[7].id}});

@@ -4,7 +4,7 @@ import { renderValidatedClip } from "./renderRetry.mjs";
 import { inspectExport, narrationAlignmentArgs, sceneTimingArgs, whiteboardTimeline, whiteboardVoiceFilter } from "./exportQuality.mjs";
 import { planContext } from "./planContext.mjs";
 import { choosePresentation } from "../src/components/explainer/dataPresentation.mjs";
-import { prepareSceneAssets } from "./sceneAssets.mjs";
+import { prepareSceneAssets, speechRequest, sceneVoice } from "./sceneAssets.mjs";
 import { formatArt, sceneArtPrompt, referenceOptions, usesArtReference } from "../src/components/explainer/formatArt.mjs";
 import { whiteboardArt } from "../src/components/explainer/whiteboardArt.mjs";
 import { chromium } from "playwright";
@@ -59,8 +59,8 @@ async function renderClip(browser,scene,job,local,dir,length,savedVoice){
         ([seconds])=>{narrationSeconds=seconds;});
       const bytes=await new Promise(resolve=>{const reader=new FileReader();reader.onload=()=>resolve(String(reader.result).slice(String(reader.result).indexOf(";base64,")+8));reader.readAsDataURL(blob);});
       return {bytes,narrationSeconds};
-    },{scene:{...renderScene,drawingHand:job.drawing_hand,drawingVoice:scene.direction?.voice || job.voice,
-      drawingGender:job.voice_gender_map?.[scene.direction?.voice || job.voice]},format:job.format,captions:job.caption_config,length});
+    },{scene:{...renderScene,drawingHand:job.drawing_hand,drawingVoice:sceneVoice(job,scene),
+      drawingGender:job.voice_gender_map?.[sceneVoice(job,scene)]},format:job.format,captions:job.caption_config,length});
     const recording=join(dir,"recording");await writeFile(recording,Buffer.from(bytes,"base64"));
     const presenterArgs=[];
     if(scene.presenter_url){
@@ -128,13 +128,7 @@ async function assembleClips(dir,job,bucket,output){
 
 async function work(job,token){
   const invoke=(name,body)=>bridge({action:"invoke",id:job.id,token,name,body});
-  const sceneSpeech = (part, scene = part) => {
-    const voice = scene.direction?.voice || job.voice || "af_heart";
-    return invoke("generate-speech", {
-      text:part.line, voice, job_id:part.job_id, endpoint_id:part.endpoint_id,
-      ...(voice.startsWith("stock_") && { emotion:scene.direction?.emotion ?? job.voice_emotion ?? undefined }),
-    });
-  };
+  const sceneSpeech = (part, scene = part) => invoke("generate-speech", speechRequest(job,part,scene));
   if(job.format==="whiteboard"){
     try{
       const catalog=await invoke("generate-speech",{action:"list_voices"});
