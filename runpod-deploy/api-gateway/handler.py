@@ -16,7 +16,6 @@ from botocore.config import Config
 
 # endpoint ids
 ENDPOINTS = {
-    "kokoro": os.environ.get("KOKORO_ENDPOINT_ID", "erpnk7ibq46vsv"),
     "zimage": os.environ.get("ZIMAGE_ENDPOINT_ID", "a6cjdpnprs4r1c"),
     "ltxv": os.environ.get("LTXV_ENDPOINT_ID", "pplcnagwfpyjgo"),
     "stable_audio": os.environ.get("STABLE_AUDIO_ENDPOINT_ID", "0kfc7l9nht1yr8"),
@@ -149,31 +148,8 @@ def voxai_generate_audio(params):
     return {"status": "success", "output": output}
 
 
-def voxai_generate_tts(params):
-    text = params.get("text")
-    if not text:
-        return {"error": "text is required"}
-
-    job_id = call_endpoint_async("kokoro", params)
-    result = poll_job("kokoro", job_id, timeout=300)
-
-    # kokoro returns base64, upload to filebase for public url
-    audio_b64 = result.get("audio_base64", "")
-    if not audio_b64:
-        return {"error": "No audio returned from Kokoro"}
-
-    fmt = result.get("format", "mp3")
-    audio_url = upload_base64_to_filebase(audio_b64, "kokoro", fmt)
-
-    return {
-        "status": "success",
-        "output": {
-            "url": audio_url,
-            "format": fmt,
-            "voice": params.get("voice", "af_heart"),
-            "text": text,
-        },
-    }
+def voxai_generate_tts(_params):
+    return {"error": "Speech routes are retired. Generate narration with PyAI. The Kokoro endpoint is paused."}
 
 
 def voxai_lip_sync(params):
