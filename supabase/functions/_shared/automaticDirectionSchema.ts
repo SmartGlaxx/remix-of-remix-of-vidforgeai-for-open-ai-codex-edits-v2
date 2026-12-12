@@ -1,4 +1,5 @@
 import { z } from "npm:zod@3.25.76";
+import { narrationEmotions } from "./narrationEmotion.ts";
 const joinDescriptions = (value: unknown) => Array.isArray(value) && value.every(item => typeof item === "string") ? value.join("; ") : value;
 const text = z.preprocess(joinDescriptions, z.string().trim().min(1).max(1800));
 // Some planners describe the body and hands separately. Keep their labels when
@@ -41,7 +42,7 @@ export const directedChapterSchema = z.object({
   shots: z.array(z.object({
     line: z.string().max(600), purpose: z.string().min(1).max(300), visual: z.string().min(1).max(2200),
     action: z.string().min(1).max(600), transition: z.enum(["cut", "continue"]), duration: z.number().int().min(2).max(10),
-    direction: z.object({ animation_priority: z.number().int().min(0).max(3).optional(), still_motion: z.enum(["push","pan","hold"]).optional(), chain: frameChainPlan.optional(), edit_region: regionSchema.nullish(), scene_id: z.string().min(1).max(80), camera: text, start_pose: pose, end_pose: pose,
+    direction: z.object({ emotion: z.enum(narrationEmotions).optional(), animation_priority: z.number().int().min(0).max(3).optional(), still_motion: z.enum(["push","pan","hold"]).optional(), chain: frameChainPlan.optional(), edit_region: regionSchema.nullish(), scene_id: z.string().min(1).max(80), camera: text, start_pose: pose, end_pose: pose,
       movements: z.array(text).min(1).max(5), motion_prompt: z.string().min(1).max(2200),
       start_state: text, end_state: text, continuity: z.enum(["shared", "extracted", "independent"]) }),
   })).min(1).max(48),

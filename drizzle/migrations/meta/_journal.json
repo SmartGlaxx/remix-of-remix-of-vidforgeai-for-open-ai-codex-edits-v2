@@ -190,6 +190,13 @@
       "when": 1797037361419,
       "tag": "0025_allow_character_film_music_uploads",
       "breakpoints": true
+    },
+    {
+      "idx": 26,
+      "version": "7",
+      "when": 1797040800000,
+      "tag": "0026_scene_narration_emotion",
+      "breakpoints": true
     }
   ]
 }

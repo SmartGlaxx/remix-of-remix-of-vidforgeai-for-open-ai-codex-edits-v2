@@ -1,10 +1,12 @@
 import { useEffect, useState } from "react";
+import { narrationEmotions, normalizeNarrationEmotion, type NarrationEmotion } from "../../../supabase/functions/_shared/narrationEmotion";
 import { supabase } from "@/integrations/supabase/client";
 
-export type PyaiVoice = {id:string;name:string;gender:"male"|"female";accent:string};
+export type PyaiVoice = {id:string;name:string;gender:"male"|"female";accent:string;emotions?:NarrationEmotion[]};
 export const pyaiVoices = [
   { id: "stock_ava_en_us", label: "Ava · American female", gender:"female" },
   { id: "stock_dorit_en_us", label: "Dorit · American female", gender:"female" },
+  { id: "stock_aria_en", label: "Aria · English female · expressive", gender:"female" },
 ] as const;
 export const kokoroVoices = [
   { id: "af_heart", label: "Heart · warm American female" },
@@ -19,8 +21,21 @@ export type VoiceProvider = "pyai" | "kokoro";
 export const voiceProvider = (voice: string): VoiceProvider => voice.startsWith("stock_") ? "pyai" : "kokoro";
 
 const field = "mt-2 h-11 w-full rounded-xl border border-border bg-background px-3 text-foreground focus:ring-2 focus:ring-primary";
-export function VoiceSettings({value,onChange,disabled=false,onCatalog}:{value:string;onChange:(voice:string)=>void;disabled?:boolean;onCatalog?:(voices:PyaiVoice[])=>void}){
-  const [provider,setProvider]=useState<VoiceProvider>(voiceProvider(value));
+export function EmotionSelect({ value, onChange, label = "Emotion", disabled = false }: {
+  value: NarrationEmotion; onChange: (emotion: NarrationEmotion) => void; label?: string; disabled?: boolean;
+}) {
+  return <label className="block text-sm font-medium">{label}
+    <select className={field} value={value} disabled={disabled} onChange={e => onChange(normalizeNarrationEmotion(e.target.value))}>
+      {narrationEmotions.map(emotion => <option key={emotion} value={emotion}>{emotion[0].toUpperCase() + emotion.slice(1)}</option>)}
+    </select>
+  </label>;
+}
+
+export function VoiceSettings({value,onChange,disabled=false,onCatalog,emotion,onEmotionChange,pyaiOnly=false}:{
+  value:string;onChange:(voice:string)=>void;disabled?:boolean;onCatalog?:(voices:PyaiVoice[])=>void;
+  emotion?:NarrationEmotion;onEmotionChange?:(emotion:NarrationEmotion)=>void;pyaiOnly?:boolean;
+}){
+  const provider=voiceProvider(value);
   const [catalog,setCatalog]=useState<PyaiVoice[]>([]);
   const [catalogError,setCatalogError]=useState("");
   useEffect(()=>{
@@ -32,19 +47,31 @@ export function VoiceSettings({value,onChange,disabled=false,onCatalog}:{value:s
     }).catch(()=>{if(active)setCatalogError("More PyAI voices are temporarily unavailable.");});
     return ()=>{active=false;};
   },[]);
-  const list = provider==="pyai" ? catalog.length ? catalog.map(v=>({id:v.id,label:`${v.name} · ${v.accent} ${v.gender}`})) : pyaiVoices : kokoroVoices;
+  const catalogList = catalog.map(voice => ({
+    id: voice.id, label: `${voice.name} · ${voice.accent} ${voice.gender}${voice.emotions?.some(item => item !== "neutral") ? " · expressive" : ""}`,
+  }));
+  const list = provider === "pyai"
+    ? catalogList.length ? catalogList : pyaiVoices
+    : kokoroVoices;
   return <div className="space-y-4">
-    <label className="block space-y-2 text-sm font-medium">Voice engine
-      <select className={field} value={provider} disabled={disabled} onChange={e=>{const next=e.target.value as VoiceProvider;setProvider(next);onChange((next==="pyai"?pyaiVoices:kokoroVoices)[0].id);}}>
+    {!pyaiOnly && <label className="block space-y-2 text-sm font-medium">Voice engine
+      <select className={field} value={provider} disabled={disabled} onChange={e=>{const next=e.target.value as VoiceProvider;onChange((next==="pyai"?pyaiVoices:kokoroVoices)[0].id);}}>
         <option value="pyai">PyAI (default)</option>
         <option value="kokoro">Kokoro</option>
       </select>
-    </label>
+    </label>}
     <label className="block space-y-2 text-sm font-medium">Narrator voice
       <select className={field} value={value} disabled={disabled} onChange={e=>onChange(e.target.value)}>
+        {!list.some(voice => voice.id === value) && <option value={value}>{pyaiVoices.find(voice => voice.id === value)?.label ?? value}</option>}
         {list.map(voice=><option key={voice.id} value={voice.id}>{voice.label}</option>)}
       </select>
     </label>
+    {emotion && onEmotionChange && <div className="space-y-1">
+      <EmotionSelect label="Default vocal delivery" value={emotion} onChange={onEmotionChange} disabled={disabled || provider !== "pyai"} />
+      {provider === "kokoro" ? <p className="text-xs text-muted-foreground">Vocal delivery is available with PyAI voices.</p>
+        : catalog.find(voice => voice.id === value)?.emotions?.includes(emotion) === false && emotion !== "neutral"
+          ? <p className="text-xs text-muted-foreground">This voice may use its neutral delivery for the selected emotion.</p> : null}
+    </div>}
     {provider==="pyai" && catalogError && <p role="status" className="text-xs text-muted-foreground">{catalogError}</p>}
   </div>;
 }

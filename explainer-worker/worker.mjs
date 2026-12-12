@@ -32,10 +32,10 @@ function mediaSeconds(path) {
 
 async function downloadNarration(scene, path) {
   const response = await fetch(scene.audio, {signal:AbortSignal.timeout(30_000)});
-  if (!response.ok) throw new Error("Could not download saved Whiteboard narration.");
+  if (!response.ok) throw new Error("Could not download saved narration.");
   await writeFile(path, Buffer.from(await response.arrayBuffer()));
   const duration = mediaSeconds(path);
-  if (!Number.isFinite(duration) || duration <= 0) throw new Error("Whiteboard narration has an unreadable duration.");
+  if (!Number.isFinite(duration) || duration <= 0) throw new Error("The saved narration has an unreadable duration.");
   return { path, duration };
 }
 
@@ -128,6 +128,13 @@ async function assembleClips(dir,job,bucket,output){
 
 async function work(job,token){
   const invoke=(name,body)=>bridge({action:"invoke",id:job.id,token,name,body});
+  const sceneSpeech = (part, scene = part) => {
+    const voice = scene.direction?.voice || job.voice || "af_heart";
+    return invoke("generate-speech", {
+      text:part.line, voice, job_id:part.job_id, endpoint_id:part.endpoint_id,
+      ...(voice.startsWith("stock_") && { emotion:scene.direction?.emotion ?? job.voice_emotion ?? undefined }),
+    });
+  };
   if(job.format==="whiteboard"){
     try{
       const catalog=await invoke("generate-speech",{action:"list_voices"});
@@ -215,6 +222,32 @@ async function work(job,token){
       const i=edit.index;
       if(!Number.isInteger(i)||!scenes[i])throw new Error("Scene to regenerate is missing.");
       const original=scenes[i];
+      if (edit.emotion) {
+        // Keep the existing picture, captions and scene length. Only the
+        // narration is synthesized, using the same selected voice.
+        if (!edit.audio) {
+          const result = await operation("Recording replacement narration", () => sceneSpeech(original, {
+            ...original, direction: { ...original.direction, emotion:edit.emotion },
+          }));
+          if (!result.audio_url) throw new Error("Replacement narration was not returned.");
+          edit.audio = result.audio_url;
+          await save({edit_request:edit,operation:null});
+        }
+        const source = join(dir,i+".mp4");
+        const voice = await downloadNarration({ audio:edit.audio }, join(dir,"retake-voice"));
+        const duration = mediaSeconds(source);
+        if (!Number.isFinite(duration) || duration <= 0) throw new Error("The original scene duration is unavailable.");
+        const local = join(dir,"retake.mp4");
+        execFileSync("ffmpeg", ["-loglevel","error","-y","-i",source,"-i",voice.path,
+          "-map","0:v:0","-map","1:a:0","-c:v","copy","-c:a","aac","-ar","48000",
+          "-af",whiteboardVoiceFilter(voice.duration,duration)+",apad","-t",String(duration),"-movflags","+faststart",local]);
+        decodeClip(local);
+        const path = `${job.owner_id}/${job.id}/scene-${i}-take-${edit.request_id}.mp4`;
+        const uploaded = await bucket.upload(path,await readFile(local),{contentType:"video/mp4",upsert:true});
+        if(uploaded.error)throw uploaded.error;
+        await save({edit_request:{...edit,stage:"ready",candidate_path:path},state:"done",progress:`Narration for scene ${i+1} ready for review`,operation:null});
+        return;
+      }
       const candidate={...original,previousPlate:previousPlate(scenes,i),prompt:(original.prompt+" "+edit.prompt).slice(0,2200)};
       if(original.technical){candidate.direction={...original.direction,treatment:["assemble","cutaway","flow"].find(t=>t!==original.direction?.treatment)};}
       else if(original.depth){candidate.direction={...original.direction,treatment:["push_depth","lateral_depth","reveal_depth"].find(t=>t!==original.direction?.treatment)};}
@@ -267,7 +300,7 @@ async function work(job,token){
       const sceneCount=Math.min(6,count-scenes.length);
       const context=planContext(scenes,count,job.seconds);
       const plan=await operation("Planning scenes",()=>invoke("generate-script",{
-        explainerBrief:[job.topic,job.prompt].filter(Boolean).join("\n"),format:job.format,pacing:job.pacing,sceneCount,productionContext:context,
+        explainerBrief:[job.topic,job.prompt].filter(Boolean).join("\n"),format:job.format,pacing:job.pacing,sceneCount,productionContext:context,defaultEmotion:job.voice_emotion,
       }));
       if(!Array.isArray(plan.scenes)||plan.scenes.length!==sceneCount||plan.scenes.some(s=>(!s.line && s.direction?.sound!=="silence")||!s.prompt||!s.label))throw new Error("Incomplete scene plan");
       if(!context.production && plan.production)plan.scenes[0].production=plan.production;
@@ -286,9 +319,7 @@ async function work(job,token){
         ...referenceOptions(job.format,scenes), image_quality: "low", use_prompt_as_is: true,
         prompt: artPrompt(secondPanel ? scene.endPrompt || scene.prompt : job.format==="whiteboard" ? boardDescription(scenes,scenes.indexOf(scene)) : scene.prompt),
       }),
-      speech: scene => invoke("generate-speech", {
-        text: scene.line, voice: scene.direction?.voice || job.voice || "af_heart", job_id: scene.job_id, endpoint_id: scene.endpoint_id,
-      }),
+      speech: sceneSpeech,
     });
     browser=await chromium.launch({args:["--autoplay-policy=no-user-gesture-required","--disable-dev-shm-usage","--no-sandbox"]});
     const whiteboardVoice = new Map();

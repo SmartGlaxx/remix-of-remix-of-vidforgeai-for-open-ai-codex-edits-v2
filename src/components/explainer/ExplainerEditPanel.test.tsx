@@ -47,3 +47,13 @@ it("uploads owner music before asking for a new assembly",async()=>{
   await waitFor(()=>expect(mocks.upload).toHaveBeenCalledWith(expect.stringMatching(new RegExp(`^${owner}/${id}/music-[0-9a-f-]+\\.mp3$`)),expect.any(File),{contentType:"audio/mpeg"}));
   expect(mocks.invoke).toHaveBeenCalledWith("explainer-edit",{body:expect.objectContaining({action:"music",export_id:id,path:expect.stringContaining(`${owner}/${id}/music-`)})});
 });
+
+it("retakes narration with the selected emotion and keeps the current clip visible",async()=>{
+  render(<ExplainerEditPanel job={{...base,voice:"stock_aria_en"}} onChanged={vi.fn()}/>);
+  fireEvent.change(screen.getByLabelText("Emotion"),{target:{value:"happy"}});
+  fireEvent.click(screen.getByRole("button",{name:"Regenerate narration"}));
+  await waitFor(()=>expect(mocks.invoke).toHaveBeenCalledWith("explainer-edit",{body:expect.objectContaining({
+    action:"retake",export_id:id,index:0,emotion:"happy",
+  })}));
+  expect(screen.getByText("In the film")).toBeInTheDocument();
+});

@@ -1,3 +1,4 @@
+import { normalizeNarrationEmotion, type NarrationEmotion } from "./narrationEmotion.ts";
 import type { Film, Shot } from "./filmEngine.ts";
 import type { Assembly } from "./filmWorkflow.ts";
 
@@ -15,7 +16,18 @@ export type FilmTake = {
   motion_prompt?: string | null;
   error?: string | null;
   created_at: string;
+  narration?: { emotion: NarrationEmotion; tone_only?: boolean; started?: boolean; path?: string; seconds?: number } | null;
 };
+
+export function existingTakeNarration(shot: Shot) {
+  const audio = shot.direction?.scene_audio;
+  return audio && { ...audio, emotion: normalizeNarrationEmotion(shot.direction?.emotion) };
+}
+
+export function canRetakeFilmNarration(film: Film, shot: Shot) {
+  return film.preparation?.scene_narration === true && !!shot.line.trim() && !!shot.direction?.scene_audio &&
+    (shot.direction.still_motion ? !!shot.direction.scene_render?.video_path : shot.state === "ready" && !!shot.video_path);
+}
 
 export function replacementDirection(shot: Shot, instruction: string) {
   const action = instruction.trim() || "Create a distinct visual take of this shot while preserving its story beat and timing.";

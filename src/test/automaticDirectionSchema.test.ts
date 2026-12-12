@@ -1,3 +1,4 @@
+import { narrationEmotions, normalizeNarrationEmotion, emotionDirection, defaultDeliveryBrief } from "../../supabase/functions/_shared/narrationEmotion";
 import { readFileSync } from "node:fs";
 import ts from "typescript";
 import { z } from "zod";
@@ -12,9 +13,9 @@ import { frameChainChapter } from "../../supabase/functions/_shared/characterFra
 const source = readFileSync("supabase/functions/_shared/automaticDirectionSchema.ts", "utf8")
   .replace(/^import .*;\n/gm, "").replace(/^export /gm, "");
 const code = ts.transpile(source, { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.None });
-const schema = new Function("z", code + "\nreturn directedChapterSchema;")(z) as z.ZodType<DirectedChapter>;
+const schema = new Function("z", "narrationEmotions", code + "\nreturn directedChapterSchema;")(z, narrationEmotions) as z.ZodType<DirectedChapter>;
 const scene = { id: "desk", layout: "Desk by window", materials: "Wood", lighting: "Daylight", cast: [{ id: "host", appearance: "Cartoon host", position: "Chair", facing: "Desk" }], props: [], landmarks: [{ id: "window", position: "Left wall" }] };
-const observeScene = new Function("z", code + "\nreturn normalizeObservedScene;")(z) as (
+const observeScene = new Function("z", "narrationEmotions", code + "\nreturn normalizeObservedScene;")(z, narrationEmotions) as (
   input: { scene: Omit<typeof scene, "props"> & { props: unknown[] } },
 ) => { props: { id:string; position:string; owner:string; hand:string }[] };
 
@@ -60,8 +61,8 @@ it("accepts 88 seconds for a 90-second target through the actual planner with co
   const plannerCode = ts.transpile(plannerSource, { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.None });
   let handler: ((request: Request) => Promise<Response>) | undefined;
   const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify(plan) } }] })));
-  new Function("Deno", "z", "corsHeaders", "directedChapterSchema", "sceneSchema", "performanceBrief", "treatments", "fetch", plannerCode)(
-    { env: { get: () => "test-only-not-a-key" }, serve: (fn: typeof handler) => { handler = fn; } }, z, {}, schema, z.object({ id: z.string() }).passthrough(), "Performance", {}, fetchMock,
+  new Function("narrationEmotions", "normalizeNarrationEmotion", "emotionDirection", "defaultDeliveryBrief", "Deno", "z", "corsHeaders", "directedChapterSchema", "sceneSchema", "performanceBrief", "treatments", "fetch", plannerCode)(
+    narrationEmotions, normalizeNarrationEmotion, emotionDirection, defaultDeliveryBrief, { env: { get: () => "test-only-not-a-key" }, serve: (fn: typeof handler) => { handler = fn; } }, z, {}, schema, z.object({ id: z.string() }).passthrough(), "Performance", {}, fetchMock,
   );
   if (!handler) throw new Error("Planner handler not installed");
   const response = await handler(new Request("https://test.invalid", { method: "POST", body: JSON.stringify({ automatic: true, shotLines: lines, chapterSeconds: 90, sceneRecords: [scene], maxShots: 9 }) }));
@@ -102,8 +103,8 @@ it("sanitizes movements and poses in one planner completion while preserving tim
   const plannerSource = readFileSync("supabase/functions/generate-script/index.ts", "utf8").replace(/^import .*;\n/gm, "");
   const plannerCode = ts.transpile(plannerSource, { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.None });
   let handler: ((request: Request) => Promise<Response>) | undefined;
-  new Function("Deno", "z", "corsHeaders", "directedChapterSchema", "sceneSchema", "performanceBrief", "treatments", "fetch", plannerCode)(
-    { env: { get: () => "test-only" }, serve: (fn: typeof handler) => { handler = fn; } }, z, {}, schema,
+  new Function("narrationEmotions", "normalizeNarrationEmotion", "emotionDirection", "defaultDeliveryBrief", "Deno", "z", "corsHeaders", "directedChapterSchema", "sceneSchema", "performanceBrief", "treatments", "fetch", plannerCode)(
+    narrationEmotions, normalizeNarrationEmotion, emotionDirection, defaultDeliveryBrief, { env: { get: () => "test-only" }, serve: (fn: typeof handler) => { handler = fn; } }, z, {}, schema,
     z.object({ id: z.string() }).passthrough(), "Performance", {}, provider,
   );
   if (!handler) throw new Error("Planner handler not installed");
@@ -148,8 +149,8 @@ it("requires both poses on chained plans and removes only null no-change entries
   const plannerSource = readFileSync("supabase/functions/generate-script/index.ts", "utf8").replace(/^import .*;\n/gm, "");
   const plannerCode = ts.transpile(plannerSource, { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.None });
   let handler: ((request: Request) => Promise<Response>) | undefined;
-  new Function("Deno", "z", "corsHeaders", "directedChapterSchema", "sceneSchema", "performanceBrief", "treatments", "fetch", "frameChainChapter", plannerCode)(
-    { env: { get: () => "test-only" }, serve: (fn: typeof handler) => { handler = fn; } }, z, {}, schema,
+  new Function("narrationEmotions", "normalizeNarrationEmotion", "emotionDirection", "defaultDeliveryBrief", "Deno", "z", "corsHeaders", "directedChapterSchema", "sceneSchema", "performanceBrief", "treatments", "fetch", "frameChainChapter", plannerCode)(
+    narrationEmotions, normalizeNarrationEmotion, emotionDirection, defaultDeliveryBrief, { env: { get: () => "test-only" }, serve: (fn: typeof handler) => { handler = fn; } }, z, {}, schema,
     z.object({ id: z.string() }).passthrough(), "Performance", {}, provider, frameChainChapter,
   );
   if (!handler) throw new Error("Planner handler not installed");

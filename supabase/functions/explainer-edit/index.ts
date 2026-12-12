@@ -1,6 +1,7 @@
 // Owner-authorized edits. The browser cannot write worker-owned export columns.
 import { createClient } from "npm:@supabase/supabase-js@2";
 import { z } from "npm:zod@3";
+import { narrationEmotions } from "../_shared/narrationEmotion.ts";
 
 const admin = createClient(Deno.env.get("SUPABASE_URL") ?? "", Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "", {
   auth: { persistSession: false },
@@ -9,7 +10,7 @@ const cors = { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Headers
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { ...cors, "Content-Type": "application/json" } });
 const uuid = z.string().uuid();
 const input = z.discriminatedUnion("action", [
-  z.object({ action: z.literal("retake"), export_id: uuid, request_id: uuid, index: z.number().int().min(0).max(179), prompt: z.string().trim().min(4).max(600) }),
+  z.object({ action: z.literal("retake"), export_id: uuid, request_id: uuid, index: z.number().int().min(0).max(179), prompt: z.string().trim().min(4).max(600), emotion: z.enum(narrationEmotions).optional() }),
   z.object({ action: z.literal("accept"), export_id: uuid, request_id: uuid }),
   z.object({ action: z.literal("discard"), export_id: uuid }),
   z.object({ action: z.literal("restore_previous"), export_id: uuid, request_id: uuid, index: z.number().int().min(0).max(179), path: z.string() }),
@@ -28,7 +29,7 @@ Deno.serve(async request => {
   if (!parsed.success) return json({ error: "Invalid edit request." }, 400);
   const b = parsed.data;
   const { data: job, error } = await admin.from("explainer_exports")
-    .select("id,owner_id,state,scenes,output_path,edit_request,music_path")
+    .select("id,owner_id,state,scenes,output_path,edit_request,music_path,voice")
     .eq("id", b.export_id).eq("owner_id", user.id).maybeSingle();
   if (error) return json({ error: error.message }, 500);
   if (!job || !job.output_path) return json({ error: "Finished video not found." }, 404);
@@ -55,6 +56,21 @@ Deno.serve(async request => {
     const previous = typeof scene.clip_path === "string" ? scene.clip_path : `${user.id}/${job.id}/scene-${index}.mp4`;
     scene.previous_clips = [...(Array.isArray(scene.previous_clips) ? scene.previous_clips : []), previous];
     scene.clip_path = current.candidate_path;
+    const emotionRetake = typeof current.emotion === "string" && typeof current.audio === "string";
+    if (emotionRetake || scene.narration_takes) {
+      const direction = scene.direction as Record<string, unknown> | undefined;
+      const narration = (scene.narration_takes ?? {}) as Record<string, unknown>;
+      const original = { emotion: direction?.emotion ?? null, audio: scene.audio ?? null, voiceParts: scene.voiceParts ?? null };
+      for (const path of scene.previous_clips as string[]) narration[path] ??= original;
+      narration[current.candidate_path] = emotionRetake
+        ? { emotion: current.emotion, audio: current.audio, voiceParts: null } : original;
+      scene.narration_takes = narration;
+      if (emotionRetake) {
+        scene.direction = { ...direction, emotion: current.emotion };
+        scene.audio = current.audio;
+        delete scene.voiceParts;
+      }
+    }
     const { data: updated, error: updateError } = await admin.from("explainer_exports")
       .update({ scenes, edit_request: { kind: "assemble", request_id: b.request_id }, state: "queued", progress: "Inserting approved scene", error: null, lease: null, lease_until: null })
       .eq("id", job.id).eq("owner_id", user.id).eq("state", "done").eq("edit_request->>request_id",current.request_id).select("id").maybeSingle();
@@ -72,6 +88,15 @@ Deno.serve(async request => {
     if(b.action==="restore_previous"){
       if(typeof scene.clip_path==="string")retained.push(scene.clip_path);
       scene.clip_path=b.path;
+      const direction = scene.direction as Record<string, unknown> | undefined;
+      const saved = (scene.narration_takes as Record<string, { emotion?: string; audio?: string; voiceParts?: unknown[] }> | undefined)?.[b.path];
+      if (saved) {
+        scene.direction = { ...direction, emotion: saved.emotion ?? "neutral" };
+        if (saved.audio) scene.audio = saved.audio; else delete scene.audio;
+        if (saved.voiceParts) scene.voiceParts = saved.voiceParts; else delete scene.voiceParts;
+      }
+    } else if (scene.narration_takes) {
+      delete (scene.narration_takes as Record<string, unknown>)[b.path];
     }
     const {data:updated,error:updateError}=await admin.from("explainer_exports")
       .update({scenes,...(b.action==="restore_previous"?{edit_request:{kind:"assemble",request_id:b.request_id},state:"queued",progress:"Restoring previous scene",lease:null,lease_until:null}:{})})
@@ -85,7 +110,13 @@ Deno.serve(async request => {
   let patch: Record<string, unknown>;
   if (b.action === "retake") {
     if (!Array.isArray(job.scenes) || b.index >= job.scenes.length) return json({ error: "Scene not found." }, 404);
-    patch = { edit_request: { kind: "retake", stage: "queued", index: b.index, prompt: b.prompt, request_id: b.request_id }, progress: `Preparing replacement for scene ${b.index + 1}` };
+    if (b.emotion) {
+      const scene = job.scenes[b.index];
+      if (!scene?.line?.trim() || scene.direction?.sound === "silence" || !(scene.direction?.voice || job.voice || "").startsWith("stock_")) {
+        return json({ error: "Choose a narrated scene that uses a PyAI voice." }, 400);
+      }
+    }
+    patch = { edit_request: { kind: "retake", stage: "queued", index: b.index, prompt: b.prompt, emotion: b.emotion, request_id: b.request_id }, progress: `Preparing replacement for scene ${b.index + 1}` };
   } else if (b.action === "music") {
     if (b.path !== null) {
       const prefix = `${user.id}/${job.id}/`;

@@ -1,11 +1,13 @@
+import { EmotionSelect } from "./VoiceSettings";
+import { normalizeNarrationEmotion, type NarrationEmotion } from "../../../supabase/functions/_shared/narrationEmotion";
 import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { supabase } from "@/integrations/supabase/client";
 
-type Scene = { label?:string; line?:string; clip_path?:string; previous_clips?:string[] };
+type Scene = { label?:string; line?:string; clip_path?:string; previous_clips?:string[]; direction?:{emotion?:NarrationEmotion;voice?:string;sound?:string} };
 export type EditableExport = {
-  id:string; seconds:number; state:string; output_path:string|null; scenes?:Scene[];
+  id:string; seconds:number; state:string; voice?:string; output_path:string|null; scenes?:Scene[];
   edit_request?:{kind:string;stage?:string;index?:number;candidate_path?:string}|null;
   music_path?:string|null; output_history?:string[];
 };
@@ -13,12 +15,15 @@ export type EditableExport = {
 export default function ExplainerEditPanel({job,onChanged}:{job:EditableExport;onChanged:()=>void}){
   const [selected,setSelected]=useState(0);
   const [instruction,setInstruction]=useState("");
+  const [delivery,setDelivery]=useState<{index:number;emotion:NarrationEmotion}>();
   const [music,setMusic]=useState<File|null>(null);
   const [urls,setUrls]=useState<{active?:string;candidate?:string}>({});
   const [busy,setBusy]=useState(false);
   const [error,setError]=useState("");
   const scenes=job.scenes??[];
   const scene=scenes[selected];
+  const emotion=delivery?.index===selected ? delivery.emotion : normalizeNarrationEmotion(scene?.direction?.emotion);
+  const canRetakeNarration=!!scene?.line?.trim() && scene.direction?.sound!=="silence" && (scene.direction?.voice || job.voice || "").startsWith("stock_");
   const edit=job.edit_request;
   const candidate=edit?.kind==="retake"&&edit.index===selected&&edit.stage==="ready"?edit.candidate_path:undefined;
   const current=scene?.clip_path??`${job.output_path?.split("/").slice(0,2).join("/")}/scene-${selected}.mp4`;
@@ -76,7 +81,13 @@ export default function ExplainerEditPanel({job,onChanged}:{job:EditableExport;o
     {edit?.kind==="retake"&&job.state==="attention"?<Button onClick={()=>action("discard")}>Discard failed replacement</Button>:edit?.kind==="retake"&&edit.stage!=="ready"?<p role="status" className="text-sm">Creating the replacement. The original remains in the film.</p>:candidate?<div className="flex flex-wrap gap-2"><Button disabled={busy} onClick={()=>action("accept",{request_id:crypto.randomUUID()})}>Use replacement in film</Button><Button variant="outline" disabled={busy} onClick={()=>action("discard")}>Discard replacement</Button></div>:<div className="space-y-2">
       <label className="block text-sm font-medium">Direction for the replacement<Input value={instruction} maxLength={600} onChange={e=>setInstruction(e.target.value)} placeholder="Change the scene's visual treatment…"/></label>
       <Button variant="outline" disabled={!ready||busy||!!edit} onClick={()=>action("retake",{index:selected,request_id:crypto.randomUUID(),prompt:instruction.trim()||"Create a distinct visual take of this scene"})}>Regenerate this scene</Button>
-      <p className="text-xs text-muted-foreground">Narration and scene order stay the same. Artwork retakes may use image credits.</p>
+      <p className="text-xs text-muted-foreground">Artwork retakes keep the saved narration and may use image credits.</p>
+      {canRetakeNarration && <div className="space-y-2 border-t pt-3">
+        <EmotionSelect value={emotion} onChange={emotion=>setDelivery({index:selected,emotion})} disabled={!ready||busy||!!edit} />
+        <Button variant="outline" disabled={!ready||busy||!!edit}
+          onClick={()=>action("retake",{index:selected,request_id:crypto.randomUUID(),prompt:"Keep the scene and replace its narration",emotion})}>Regenerate narration</Button>
+        <p className="text-xs text-muted-foreground">Keeps the same words, voice, and video. Uses narration credits.</p>
+      </div>}
     </div>}
     {!!scene?.previous_clips?.length&&<details className="rounded-lg border p-3"><summary className="cursor-pointer text-sm">Previous takes ({scene.previous_clips.length})</summary><div className="mt-2 space-y-2">{scene.previous_clips.map(path=><div key={path} className="flex flex-wrap gap-2"><Button size="sm" variant="outline" onClick={()=>open(path)}>Download previous</Button><Button size="sm" variant="outline" disabled={!ready||busy||!!edit} onClick={()=>action("restore_previous",{index:selected,path,request_id:crypto.randomUUID()})}>Restore</Button><Button size="sm" variant="ghost" disabled={!ready||busy||!!edit} onClick={()=>action("discard_previous",{index:selected,path})}>Discard permanently</Button></div>)}</div></details>}
     <div className="space-y-2 rounded-xl border bg-muted/20 p-3"><h4 className="font-medium">Background music</h4><p className="text-xs text-muted-foreground">Upload your own MP3, WAV, or M4A. Music plays softly beneath narration across the finished film.</p>

@@ -108,3 +108,24 @@ export function sliceNarrationWav(bytes: ArrayBuffer, startSeconds: number, endS
   }
   throw new Error("The saved narration has no readable audio samples.");
 }
+
+// A silent visual beat still needs an audio clock when assembling a narrated scene.
+export function silentWav(seconds: number) {
+  const sampleRate = 24_000;
+  const dataSize = Math.round(Math.max(1, Math.min(seconds, 10)) * sampleRate) * 2;
+  const bytes = new ArrayBuffer(44 + dataSize);
+  const view = new DataView(bytes);
+  for (const [offset, tag] of [[0, "RIFF"], [8, "WAVE"], [12, "fmt "], [36, "data"]] as const) {
+    new Uint8Array(bytes, offset, 4).set(Array.from(tag, char => char.charCodeAt(0)));
+  }
+  view.setUint32(4, 36 + dataSize, true);
+  view.setUint32(16, 16, true);
+  view.setUint16(20, 1, true);
+  view.setUint16(22, 1, true);
+  view.setUint32(24, sampleRate, true);
+  view.setUint32(28, sampleRate * 2, true);
+  view.setUint16(32, 2, true);
+  view.setUint16(34, 16, true);
+  view.setUint32(40, dataSize, true);
+  return bytes;
+}

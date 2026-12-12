@@ -1,5 +1,6 @@
+import { preparationServices } from "./filmPreparationRuntime.ts";
 import { admin, filmServices, loadFilm } from "./filmRuntime.ts";
-import { ACTIVE_TAKE_STATES, shotForTake, type FilmTake } from "./filmEditing.ts";
+import { ACTIVE_TAKE_STATES, canRetakeFilmNarration, shotForTake, type FilmTake } from "./filmEditing.ts";
 import type { Shot } from "./filmEngine.ts";
 
 async function saveTake(take: FilmTake, values: Record<string, unknown>) {
@@ -23,6 +24,26 @@ export async function advanceFilmTakes(id: string, owner: string) {
   for (const row of data ?? []) {
     const take = row as FilmTake;
     const original = shots.find(shot => shot.id === take.shot_id);
+    if (take.narration && !take.narration.path) {
+      if (!original || !canRetakeFilmNarration(film, original)) {
+        await saveTake(take, { state: "failed", error:"This scene has no replacement-ready narration." });
+        continue;
+      }
+      const path = `${owner}/narration-${id}-take-${take.id}.wav`;
+      const narration = take.narration;
+      if (!narration.started) await saveTake(take, { state:"submitting", narration:{ ...narration, started:true } });
+      let seconds: number;
+      try {
+        seconds = await preparationServices(id, owner).narrate!(original.line, path, narration.started === true, narration.emotion, undefined, film.preparation?.narrator_voice);
+      } catch (error) {
+        await saveTake(take, { state:"failed", error:error instanceof Error ? error.message.slice(0,350) : "Narration replacement failed." });
+        continue;
+      }
+      await saveTake(take, { state:"candidate", animation_id:original.animation_id,
+        video_path:original.video_path ?? original.direction?.scene_render?.video_path,
+        narration:{ emotion:narration.emotion, tone_only:true, path, seconds }, error:null });
+      continue;
+    }
     if (!original || original.state !== "ready" || !original.video_path || original.direction?.still_motion || film.preparation?.camera_mode || film.preparation?.style === "talking") {
       await saveTake(take, { state: "failed", error: "This shot cannot be retaken. Its current film is unchanged." });
       continue;

@@ -1,3 +1,4 @@
+import { normalizeNarrationEmotion, type NarrationEmotion } from "../../supabase/functions/_shared/narrationEmotion";
 import { createContext, useContext, useEffect, useMemo, useRef, useState, ReactNode, MutableRefObject, Dispatch, SetStateAction } from "react";
 
 import { DEFAULT_STUDIO_DRAFT, DEFAULT_SCRIPT_DRAFT, DEFAULT_MUSIC_DRAFT } from "./projectDrafts";
@@ -159,6 +160,8 @@ type ProjectState = {
   setMusicPrompt: (s: string) => void;
   voice: string;
   setVoice: (s: string) => void;
+  voiceEmotion: NarrationEmotion;
+  setVoiceEmotion: (emotion: NarrationEmotion) => void;
   videoUrl: string | null;
   setVideoUrl: (s: string | null) => void;
   voiceoverTracks: SoundtrackTrack[];
@@ -217,6 +220,7 @@ export const ProjectProvider = ({ children }: { children: ReactNode }) => {
   const [imagePrompt, setImagePrompt] = useState(saved.imagePrompt ?? "Cinematic close-up portrait of a narrator, soft lighting, 4k");
   const [musicPrompt, setMusicPrompt] = useState(saved.musicPrompt ?? "Cinematic ambient background music, soft and atmospheric");
   const [voice, setVoice] = useState(saved.voice ?? "af_heart");
+  const [voiceEmotion, setVoiceEmotion] = useState(normalizeNarrationEmotion(saved.voiceEmotion));
   const [videoUrl, setVideoUrl] = useState<string | null>(saved.videoUrl ?? null);
   // Older single-clip records have no takes; drop them rather than crash.
   const [studioClips, setStudioClips] = useState<StudioShot[]>(
@@ -255,6 +259,7 @@ export const ProjectProvider = ({ children }: { children: ReactNode }) => {
     setImagePrompt("Cinematic close-up portrait of a narrator, soft lighting, 4k");
     setMusicPrompt("Cinematic ambient background music, soft and atmospheric");
     setVoice("af_heart");
+    setVoiceEmotion("neutral");
     setVideoUrl(null);
     setStudioClips([]);
     setStudioSequence(null);
@@ -270,10 +275,10 @@ export const ProjectProvider = ({ children }: { children: ReactNode }) => {
       topic, customTitle, titles, seo, selectedTitle, scriptSections, scriptMeta,
       visualScenes, visualBible, visualCount, visualStyle, visualAspectRatio, visualQuality, visualMotion,
       visualAmbiance, visualCamera, visualEngine, visualPalette,
-      imagePrompt, musicPrompt, voice, videoUrl, soundtrackTracks,
+      imagePrompt, musicPrompt, voice, voiceEmotion, videoUrl, soundtrackTracks,
       audioDuration, studioClips, studioSequence,
     }));
-  }, [studioDraft, scriptDraft, musicDraft, poolRate, sequenceSoundtrack, sequenceVoiceover, voiceoverTracks, topic, customTitle, titles, seo, selectedTitle, scriptSections, scriptMeta, visualScenes, visualBible, visualCount, visualStyle, visualAspectRatio, visualQuality, visualMotion, visualAmbiance, visualCamera, visualEngine, visualPalette, imagePrompt, musicPrompt, voice, videoUrl, soundtrackTracks, audioDuration, studioClips, studioSequence]);
+  }, [studioDraft, scriptDraft, musicDraft, poolRate, sequenceSoundtrack, sequenceVoiceover, voiceoverTracks, topic, customTitle, titles, seo, selectedTitle, scriptSections, scriptMeta, visualScenes, visualBible, visualCount, visualStyle, visualAspectRatio, visualQuality, visualMotion, visualAmbiance, visualCamera, visualEngine, visualPalette, imagePrompt, musicPrompt, voice, voiceEmotion, videoUrl, soundtrackTracks, audioDuration, studioClips, studioSequence]);
 
   return (
     <Ctx.Provider value={{
@@ -287,7 +292,7 @@ export const ProjectProvider = ({ children }: { children: ReactNode }) => {
       visualCount, setVisualCount, visualStyle, setVisualStyle,
       visualAspectRatio, setVisualAspectRatio, visualQuality, setVisualQuality, visualMotion, setVisualMotion,
       visualAmbiance, setVisualAmbiance, visualCamera, setVisualCamera, visualEngine, setVisualEngine, visualPalette, setVisualPalette,
-      imagePrompt, setImagePrompt, musicPrompt, setMusicPrompt, voice, setVoice,
+      imagePrompt, setImagePrompt, musicPrompt, setMusicPrompt, voice, setVoice, voiceEmotion, setVoiceEmotion,
       videoUrl, setVideoUrl,
       soundtrackTracks, setSoundtrackTracks, soundtrackRun, voiceoverTracks, setVoiceoverTracks, sequenceVoiceover, setSequenceVoiceover,
       audioDuration, setAudioDuration,

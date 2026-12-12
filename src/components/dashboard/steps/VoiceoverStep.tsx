@@ -7,6 +7,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { Slider } from "@/components/ui/slider";
 import { supabase } from "@/integrations/supabase/client";
 import { toast } from "sonner";
+import { EmotionSelect, voiceProvider } from "@/components/explainer/VoiceSettings";
 import { useProject } from "@/contexts/ProjectContext";
 
 // Invoke generate-speech; if the backend returns { status: "processing", job_id, endpoint_id },
@@ -96,6 +97,9 @@ const sampleTexts: Record<string, string> = {
 };
 
 const allVoices = [
+  { id: "stock_aria_en", name: "Aria", style: "PyAI · expressive English", lang: "en-us", gender: "female", accent: "English" },
+  { id: "stock_ava_en_us", name: "Ava", style: "PyAI · American English", lang: "en-us", gender: "female", accent: "American" },
+  { id: "stock_dorit_en_us", name: "Dorit", style: "PyAI · American English", lang: "en-us", gender: "female", accent: "American" },
   { id: "af_alloy", name: "Alloy", style: "Neutral & Versatile", lang: "en-us", gender: "female", accent: "American" },
   { id: "af_aoede", name: "Aoede", style: "Bright & Melodic", lang: "en-us", gender: "female", accent: "American" },
   { id: "af_bella", name: "Bella", style: "Clear & Expressive", lang: "en-us", gender: "female", accent: "American" },
@@ -169,7 +173,7 @@ const languages = [
 ];
 
 const VoiceoverStep = () => {
-  const { scriptSections, voice: ctxVoice, setVoice: setCtxVoice, setAudioDuration, voiceoverTracks, setVoiceoverTracks } = useProject();
+  const { scriptSections, voice: ctxVoice, setVoice: setCtxVoice, voiceEmotion, setVoiceEmotion, setAudioDuration, voiceoverTracks, setVoiceoverTracks } = useProject();
   const scriptText = scriptSections.map((s) => s.text).join("\n\n").trim();
   const [selectedVoice, setSelectedVoice] = useState(ctxVoice || "af_bella");
   const [text, setText] = useState(scriptText);
@@ -208,6 +212,7 @@ const VoiceoverStep = () => {
   });
 
   const selectedVoiceData = allVoices.find((v) => v.id === selectedVoice);
+  const isPyai = voiceProvider(selectedVoice) === "pyai";
 
   // Main audio event listeners
   useEffect(() => {
@@ -260,9 +265,10 @@ const VoiceoverStep = () => {
       // Stop any currently playing sample
       stopSampleAudio();
 
-      // If cached, play immediately
-      if (sampleCache[voiceId]) {
-        const audio = new Audio(sampleCache[voiceId]);
+      const pyai = voiceProvider(voiceId) === "pyai";
+      const cacheKey = pyai ? `${voiceId}:${voiceEmotion}` : voiceId;
+      if (sampleCache[cacheKey]) {
+        const audio = new Audio(sampleCache[cacheKey]);
         sampleAudioRef.current = audio;
         setPlayingVoiceId(voiceId);
         audio.onended = () => setPlayingVoiceId(null);
@@ -280,12 +286,12 @@ const VoiceoverStep = () => {
         const data = await invokeSpeechWithPolling({
           text: sampleText,
           voice: voiceId,
-          speed: 1.0,
+          ...(pyai ? {emotion:voiceEmotion} : {speed:1.0}),
           response_format: "mp3",
           language: voice.lang,
         });
         const url = data.audio_url;
-        setSampleCache((prev) => ({ ...prev, [voiceId]: url }));
+        setSampleCache((prev) => ({ ...prev, [cacheKey]: url }));
 
         const audio = new Audio(url);
         sampleAudioRef.current = audio;
@@ -299,7 +305,7 @@ const VoiceoverStep = () => {
         setLoadingSample(null);
       }
     },
-    [playingVoiceId, sampleCache, stopSampleAudio]
+    [playingVoiceId, sampleCache, stopSampleAudio, voiceEmotion]
   );
 
   const handleVoiceSelect = (voiceId: string) => {
@@ -323,7 +329,7 @@ const VoiceoverStep = () => {
       const data = await invokeSpeechWithPolling({
         text: text.trim(),
         voice: selectedVoice,
-        speed,
+        ...(isPyai ? {emotion:voiceEmotion} : {speed}),
         response_format: "mp3",
         language: voice?.lang || "en-us",
       });
@@ -494,8 +500,10 @@ const VoiceoverStep = () => {
           )}
         </div>
 
-        {/* Speed control */}
-        <div className="bg-secondary/30 rounded-xl p-4 mb-5 border border-border/50">
+        {isPyai ? <div className="mb-5">
+          <EmotionSelect label="Default vocal delivery" value={voiceEmotion} onChange={value => {stopSampleAudio();setVoiceEmotion(value);}} disabled={isGenerating} />
+          {voiceEmotion !== "neutral" && <p className="mt-1 text-xs text-muted-foreground">PyAI uses neutral delivery when this voice cannot perform the selected emotion.</p>}
+        </div> : <div className="bg-secondary/30 rounded-xl p-4 mb-5 border border-border/50">
           <div className="flex items-center gap-2 mb-3">
             <Sliders className="w-4 h-4 text-muted-foreground" />
             <span className="text-xs font-medium text-foreground">Speed</span>
@@ -513,7 +521,7 @@ const VoiceoverStep = () => {
             <span>0.5x</span>
             <span>2.0x</span>
           </div>
-        </div>
+        </div>}
 
         <Button
           onClick={handleGenerate}
@@ -584,7 +592,7 @@ const VoiceoverStep = () => {
               <Volume2 className="w-3 h-3" />
               <span>Voice: {selectedVoiceData?.name}</span>
               <span>•</span>
-              <span>Speed: {speed}x</span>
+              <span>{isPyai ? `Delivery: ${voiceEmotion}` : `Speed: ${speed}x`}</span>
               <span>•</span>
               <span>Format: MP3</span>
             </div>
