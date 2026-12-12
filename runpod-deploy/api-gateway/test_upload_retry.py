@@ -46,7 +46,8 @@ class UploadRetryTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             local = Path(directory) / "final.mp4"
             local.write_bytes(b"saved-render")
-            with contextlib.redirect_stdout(io.StringIO()):
+            log = io.StringIO()
+            with contextlib.redirect_stdout(log):
                 if failures == 4:
                     with self.assertRaises(RuntimeError) as raised:
                         namespace["upload_file_to_filebase"](str(local), "capscify/videos")
@@ -58,6 +59,7 @@ class UploadRetryTests(unittest.TestCase):
         attempts = min(failures + 1, 4)
         self.assertEqual(namespace["get_s3_client"].call_count, attempts)
         self.assertEqual(sleeps, [2, 5, 12][:attempts - 1])
+        self.assertEqual(log.getvalue().count("upload attempt "), failures)
         calls = [client.upload_file.call_args.args for client in clients[:attempts]]
         self.assertTrue(all(call == calls[0] for call in calls))
         self.assertEqual(calls[0][1], "test-bucket")
