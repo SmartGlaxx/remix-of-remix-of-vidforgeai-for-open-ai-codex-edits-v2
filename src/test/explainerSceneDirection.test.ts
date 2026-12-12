@@ -14,7 +14,7 @@ function fixture() {
       direction: { purpose: "Explain leverage", subject: "lever", location: "desk", before: "Lever resting", after: "Block lifted", treatment: "trace_across", focus: [0.2, 0.5], destination: [0.8, 0.5], seconds: 10, sound: "speech" } }],
   };
 }
-async function runPlanner(plans: unknown[]) {
+async function runPlanner(plans: unknown[], sceneCount = 1, format = "illustrated") {
   let handler: ((request: Request) => Promise<Response>) | undefined;
   const fetchMock = vi.fn();
   for (const plan of plans) fetchMock.mockResolvedValueOnce(new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify(plan) } }] })));
@@ -23,11 +23,48 @@ async function runPlanner(plans: unknown[]) {
     z, {}, directingBrief, performanceBrief, paceBeats, treatments, resolveTreatment, reconcileSceneDirection, pacingBrief, fetchMock,
   );
   if (!handler) throw new Error("Planner handler not installed");
-  const response = await handler(new Request("https://test.invalid", { method: "POST", body: JSON.stringify({ explainerBrief: "Explain a lever", sceneCount: 1, format: "illustrated" }) }));
+  const response = await handler(new Request("https://test.invalid", { method: "POST", body: JSON.stringify({ explainerBrief: "Explain a lever", sceneCount, format }) }));
   return { response, body: await response.json(), fetchMock };
 }
 
 describe("Explainer direction reconciliation through the actual planner", () => {
+  const batch = (count: number) => ({ ...fixture(), scenes: Array.from({ length: count }, (_, i) => ({
+    ...fixture().scenes[0], line: `Narration for beat ${i + 1}.`, prompt: `Distinct lever composition ${i + 1}`,
+  })) });
+  it.each([1, 4, 6])("enforces exactly %i scenes in the provider schema", async count => {
+    const { response, fetchMock } = await runPlanner([batch(count)], count, "silhouette");
+    expect(response.status).toBe(200);
+    const request = JSON.parse(String(fetchMock.mock.calls[0][1]?.body));
+    expect(request.response_format.type).toBe("json_schema");
+    expect(request.response_format.json_schema.strict).toBe(true);
+    expect(request.response_format.json_schema.schema.properties.scenes).toMatchObject({ minItems: count, maxItems: count });
+    expect(fetchMock).toHaveBeenCalledOnce();
+  });
+  it.each([5, 7])("repairs a %i-scene response to six complete scenes without local padding or trimming", async count => {
+    const repaired = batch(6);
+    const { response, body, fetchMock } = await runPlanner([batch(count), repaired], 6, "silhouette");
+    expect(response.status).toBe(200);
+    expect(body.scenes.map((scene: { line: string }) => scene.line)).toEqual(repaired.scenes.map(scene => scene.line));
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    const request = JSON.parse(String(fetchMock.mock.calls[1][1]?.body));
+    expect(request.response_format.json_schema.schema.properties.scenes).toMatchObject({ minItems: 6, maxItems: 6 });
+  });
+  it("still refuses incomplete batches after the single bounded repair", async () => {
+    const { response, fetchMock } = await runPlanner([batch(5), batch(5)], 6, "silhouette");
+    expect(response.status).toBe(502);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+  it("accepts provider nulls for optional fields without inventing speakers", async () => {
+    const plan = fixture();
+    Object.assign(plan, { music_brief: null });
+    Object.assign(plan.scenes[0], { diagram: null });
+    Object.assign(plan.scenes[0].direction, { speaker: null, voice: null, reprise: null, boundary: null });
+    const { response, body, fetchMock } = await runPlanner([plan]);
+    expect(response.status).toBe(200);
+    expect(body.scenes[0].direction.speaker).toBeUndefined();
+    expect(body.scenes[0].line).toBe(plan.scenes[0].line);
+    expect(fetchMock).toHaveBeenCalledOnce();
+  });
   it.each([undefined, null, "", "   "])("recovers scene zero opening from its existing prompt for %j", async before => {
     const plan = fixture();
     Object.assign(plan.scenes[0].direction, { before });

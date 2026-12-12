@@ -181,6 +181,63 @@ Each section text should be a punchy paragraph. Respect the requested total spok
     });
     const wireText = { type: "string" };
     const wireArray = (items: unknown) => ({ type: "array", items });
+    // Constrain explainer batches at generation time, not just after the model
+    // has written them. Keep the worker's exact-count contract: never discard
+    // extra scenes or duplicate scenes to pad an incomplete story.
+    const nullable = (schema: unknown) => ({ anyOf: [schema, { type: "null" }] });
+    const pair = { type: "array", items: { type: "number" }, minItems: 2, maxItems: 2 };
+    const explainerScene: Record<string, unknown> = {
+      line: wireText, prompt: wireText, endPrompt: wireText, transitionText: wireText, label: wireText,
+      direction: wireObject({
+        purpose: wireText, subject: wireText, location: wireText, before: wireText, after: wireText,
+        treatment: wireText, focus: pair, destination: pair, seconds: { type: "number" },
+        sound: { type: "string", enum: ["speech", "silence"] },
+        boundary: nullable({ type: "string", enum: ["same_shot", "camera_cut", "new_scene", "time_passage"] }),
+        speaker: nullable(wireText), reprise: nullable(wireText),
+        voice: nullable({ type: "string", enum: ["stock_ava_en_us", "stock_dorit_en_us", "af_heart", "af_bella", "am_adam", "bf_emma", "bm_george"] }),
+      }),
+      diagram: nullable(wireObject({ kind: { type: "string", enum: ["flow", "comparison", "sequence"] },
+        labels: { ...wireArray(wireText), minItems: 3, maxItems: 3 } })),
+    };
+    if (workerFormat === "kinetic") explainerScene.typography = wireObject({ text: wireText });
+    if (workerFormat === "maps") explainerScene.map = wireObject({
+      kind: { type: "string", enum: ["route", "timeline"] },
+      points: { ...wireArray(wireObject({ label: wireText, x: { type: "number" }, y: { type: "number" } })), minItems: 2, maxItems: 8 },
+    });
+    if (workerFormat === "scientific") explainerScene.technical = wireObject({
+      title: wireText,
+      parts: { ...wireArray(wireObject({ id: wireText, label: wireText, x: { type: "number" }, y: { type: "number" },
+        shape: { type: "string", enum: ["circle", "box", "blade", "gear", "pipe", "vessel"] } })), minItems: 2, maxItems: 8 },
+      links: { ...wireArray(wireObject({ from: wireText, to: wireText })), maxItems: 12 },
+    });
+    if (workerFormat === "parallax") explainerScene.depth = wireObject({
+      planes: { ...wireArray(wireObject({ kind: { type: "string", enum: ["ridge", "architecture", "foliage"] },
+        color: wireText, height: { type: "number" }, offset: { type: "number" } })), minItems: 2, maxItems: 2 },
+    });
+    if (workerFormat === "data") {
+      const number = { type: "number" };
+      const datum = wireObject({ label: wireText, value: number });
+      explainerScene.visual_mode = { type: "string", enum: ["illustration", "chart"] };
+      explainerScene.reprise_reason = nullable(wireText);
+      explainerScene.chart = wireObject({ type: { type: "string", enum: ["bar", "line", "metric_counter", "comparison"] },
+        title: wireText, unit: nullable(wireText), highlight_metric: nullable(wireText), cue_phrase: wireText,
+        series: { ...wireArray(datum), minItems: 1, maxItems: 8 } });
+      explainerScene.dataBeat = nullable(wireObject({ purpose: wireText, before: wireText, during: wireText, after: wireText,
+        carry_forward: { type: "boolean" }, cue_phrase: wireText, pause_seconds: number,
+        operations: { ...wireArray({ anyOf: [
+          wireObject({ kind: { type: "string", enum: ["comparison"] }, left: datum, right: datum, delta_highlight: nullable(wireText) }),
+          wireObject({ kind: { type: "string", enum: ["anchor_block"] }, id: wireText, label: wireText, value: number, color: nullable(wireText) }),
+          wireObject({ kind: { type: "string", enum: ["attach_block"] }, id: wireText, label: wireText, value: number, to_id: wireText, total_label: wireText }),
+          wireObject({ kind: { type: "string", enum: ["split_growth"] }, parent_id: wireText, primary_growth: datum,
+            secondary_growth: wireObject({ label: wireText, value: number, spotlight: { type: "boolean" } }) }),
+          wireObject({ kind: { type: "string", enum: ["resolution"] }, total: number, highlighted_callout: wireText }),
+        ] }), minItems: 1 },
+      }));
+    }
+    const explainerOutput = wireObject({ music_brief: nullable(wireText),
+      production: wireObject({ genre: wireText, audience: wireText, language: wireText, style: wireText, arc: wireText, world: wireText }),
+      scenes: { ...wireArray(wireObject(explainerScene)), minItems: count, maxItems: count },
+    });
     const wireScene = wireObject({
       id: wireText, layout: wireText, materials: wireText, lighting: wireText,
       cast: { ...wireArray(wireObject({ id: wireText, appearance: wireText, position: wireText, facing: wireText })), maxItems: 8 },
@@ -234,6 +291,8 @@ Each section text should be a punchy paragraph. Respect the requested total spok
         messages,
         response_format: automatic ? { type: "json_schema", json_schema: {
           name: "character_shot_plan", strict: true, schema: plannerOutput,
+        } } : shortFilm && !directing ? { type: "json_schema", json_schema: {
+          name: "explainer_scene_plan", strict: true, schema: explainerOutput,
         } } : { type: "json_object" },
       }),
     }); } catch (e) {
@@ -371,18 +430,29 @@ Each section text should be a punchy paragraph. Respect the requested total spok
           if(format==="data" && (!scene.chart || (d?.sound!=="silence" && !scene.line.includes(scene.chart.cue_phrase))))ctx.addIssue({code:"custom",path:["scenes",i,"chart"],message:"Provide chart and exact spoken cue"});
         }
       });
-      reconcileSceneDirection(parsed);
-      if(format==="maps")reconcileMaps(parsed);
-      let result=schema.safeParse(parsed);
+      // Strict provider schemas represent omitted optional fields as null;
+      // strip only those optional values before the existing semantic checks.
+      const normalizeOptional = (value: unknown): unknown => {
+        if (Array.isArray(value)) return value.map(normalizeOptional);
+        if (!value || typeof value !== "object") return value;
+        const optional = new Set(["music_brief", "diagram", "boundary", "speaker", "voice", "reprise", "reprise_reason", "unit", "highlight_metric", "dataBeat", "delta_highlight", "color"]);
+        return Object.fromEntries(Object.entries(value).filter(([key, item]) => item !== null || !optional.has(key))
+          .map(([key, item]) => [key, normalizeOptional(item)]));
+      };
+      const normalized = normalizeOptional(parsed);
+      reconcileSceneDirection(normalized);
+      if(format==="maps")reconcileMaps(normalized);
+      let result=schema.safeParse(normalized);
       if(!result.success){
         // One planning repair only. No generated media or provider job is replayed.
         messages.push({role:"assistant",content:JSON.stringify(parsed).slice(0,32000)},
-          {role:"user",content:"Repair the following fields and return the entire JSON plan: "+JSON.stringify(result.error.issues.slice(0,12))});
+          {role:"user",content:`Return the entire corrected plan with exactly ${count} scenes, indexed 1 through ${count}. Preserve the story, facts and narration; re-plan the beats rather than dropping content or duplicating scenes. Repair these fields: `+JSON.stringify(result.error.issues.slice(0,12))});
         response=await completion();
         if(response instanceof Response)return response;
-        reconcileSceneDirection(response.parsed);
-        if(format==="maps")reconcileMaps(response.parsed);
-        result=schema.safeParse(response.parsed);
+        const repaired = normalizeOptional(response.parsed);
+        reconcileSceneDirection(repaired);
+        if(format==="maps")reconcileMaps(repaired);
+        result=schema.safeParse(repaired);
         if(!result.success)return json({error:"The planner could not repair the scene direction: "+result.error.issues.slice(0,3).map(issue=>issue.path.join(".")+" "+issue.message).join("; ")+". No video was submitted."},502);
       }
       paceBeats(result.data.scenes.flatMap(s=>s.direction ? [s.direction] : []),plannedSeconds);

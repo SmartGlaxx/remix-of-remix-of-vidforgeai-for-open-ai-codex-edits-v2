@@ -1,3 +1,8 @@
+# Permanent explainer scene-count fix
+
+- [x] Enforce the requested batch count in the provider schema for every explainer format, preserving exact-count worker compatibility and strict scene-direction validation.
+- [x] Five/seven-to-six repairs, optional null fields and bounded failures pass actual-handler tests; all 396 regressions pass (8 opt-in checks skipped), preview build OK, generate-script deployed. No paid generation or customer-export retry was started.
+
 # Character Animation scene editing and music
 
 - [x] Added owner-scoped durable take history, explicitly confirmed paid retakes, candidate review, restore, save-only recovery, and non-destructive chapter/final assembly invalidation.
