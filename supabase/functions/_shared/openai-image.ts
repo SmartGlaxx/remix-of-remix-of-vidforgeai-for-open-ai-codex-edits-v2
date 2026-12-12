@@ -1,3 +1,5 @@
+import { Buffer } from "node:buffer";
+import { singleFramePrompt, verifyVideoFrame } from "./videoFrameComposition.ts";
 import { requirePng } from "./pngSignature.ts";
 import { createClient } from "npm:@supabase/supabase-js@2";
 
@@ -16,11 +18,13 @@ export async function generateAndStore(prompt: string, aspectRatio: string, buck
   const key = Deno.env.get("OPENAI_API_KEY");
   if (!key) return { ok: false, status: 500, error: "Image generation is not configured" };
 
+  const videoArt = bucket === "visuals" || bucket === "character-inputs";
+  const imagePrompt = videoArt ? singleFramePrompt(prompt) : prompt.slice(0, 32000);
   let res: Response | null = null;
   let body: any = {};
   let model = IMAGE_MODELS[0];
   for (let attempt = 0; attempt < 6; attempt++) {
-    const fields = { model, prompt: prompt.slice(0, 32000), size: openaiSize(aspectRatio), quality };
+    const fields = { model, prompt: imagePrompt, size: openaiSize(aspectRatio), quality };
     const headers = new Headers({ Authorization: `Bearer ${key}` });
     let payload: FormData | string;
     if (reference) {
@@ -30,7 +34,7 @@ export async function generateAndStore(prompt: string, aspectRatio: string, buck
       payload = form;
     } else {
       headers.set("Content-Type", "application/json");
-      payload = JSON.stringify({ ...fields, n: 1, ...(privatePath ? {output_format:"png"} : {}) });
+      payload = JSON.stringify({ ...fields, n: 1, ...(videoArt || privatePath ? {output_format:"png"} : {}) });
     }
     res = await fetch("https://api.openai.com/v1/images/" + (reference ? "edits" : "generations"), {
       method: "POST", headers, body: payload,
@@ -58,6 +62,12 @@ export async function generateAndStore(prompt: string, aspectRatio: string, buck
   if (b64) bytes = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
   else if (remote) bytes = new Uint8Array(await (await fetch(remote)).arrayBuffer());
   else return { ok: false, status: 502, error: "No image returned" };
+
+  if (videoArt) {
+    const imageDataUrl = "data:image/png;base64," + (b64 ?? Buffer.from(bytes).toString("base64"));
+    const error = await verifyVideoFrame(key, imageDataUrl);
+    if (error) return { ok: false, status: 422, error };
+  }
 
   const admin = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!);
   const path = privatePath ?? `${prefix}/${Date.now()}-${crypto.randomUUID()}.png`;
