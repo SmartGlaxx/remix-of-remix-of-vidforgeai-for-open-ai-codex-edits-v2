@@ -89,8 +89,12 @@ export type Database = {
           index: number
           line: string
           owner_id: string
+          poll_after: number | null
+          poll_failures: number
           purpose: string
+          render_ms: number | null
           request_id: string
+          started_ms: number | null
           state: string
           transition: string
           video_path: string | null
@@ -116,8 +120,12 @@ export type Database = {
           index: number
           line: string
           owner_id: string
+          poll_after?: number | null
+          poll_failures?: number
           purpose: string
+          render_ms?: number | null
           request_id?: string
+          started_ms?: number | null
           state?: string
           transition: string
           video_path?: string | null
@@ -142,8 +150,12 @@ export type Database = {
           index?: number
           line?: string
           owner_id?: string
+          poll_after?: number | null
+          poll_failures?: number
           purpose?: string
+          render_ms?: number | null
           request_id?: string
+          started_ms?: number | null
           state?: string
           transition?: string
           video_path?: string | null
@@ -229,6 +241,7 @@ export type Database = {
       character_films: {
         Row: {
           audio_mode: string
+          cap_cents: number | null
           chapters: NonNullable<Json>
           created_at: string
           error: string | null
@@ -244,16 +257,20 @@ export type Database = {
           owner_id: string
           preparation: Json | null
           request_id: string
+          reserved_cents: number
           scenes: NonNullable<Json>
           script: string
           seconds: number
           state: string
+          stitch_sections: Json | null
           title: string
           updated_at: string
+          warmup_id: string | null
         }
         ComputedFields: never
         Insert: {
           audio_mode: string
+          cap_cents?: number | null
           chapters?: NonNullable<Json>
           created_at?: string
           error?: string | null
@@ -269,15 +286,19 @@ export type Database = {
           owner_id: string
           preparation?: Json | null
           request_id: string
+          reserved_cents?: number
           scenes?: NonNullable<Json>
           script: string
           seconds: number
           state?: string
+          stitch_sections?: Json | null
           title: string
           updated_at?: string
+          warmup_id?: string | null
         }
         Update: {
           audio_mode?: string
+          cap_cents?: number | null
           chapters?: NonNullable<Json>
           created_at?: string
           error?: string | null
@@ -293,12 +314,15 @@ export type Database = {
           owner_id?: string
           preparation?: Json | null
           request_id?: string
+          reserved_cents?: number
           scenes?: NonNullable<Json>
           script?: string
           seconds?: number
           state?: string
+          stitch_sections?: Json | null
           title?: string
           updated_at?: string
+          warmup_id?: string | null
         }
         Relationships: []
       }
@@ -469,6 +493,10 @@ export type Database = {
           p_shots: Json
         }
         Returns: undefined
+      }
+      reserve_character_cost: {
+        Args: { p_cents: number; p_id: string; p_owner: string }
+        Returns: boolean
       }
     }
     Enums: {

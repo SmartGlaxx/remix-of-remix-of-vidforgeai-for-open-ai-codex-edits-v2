@@ -1,3 +1,10 @@
+# PR #89 parallel Character Animation deployment
+
+- [x] Confirmed PR #89 already merged at 96b45d1, including 0167c28; applied 0028_character_parallel.sql byte-for-byte through a forward migration (0029), including stitch_sections, and verified all eight new columns and worker-only reservation access.
+- [x] Deployed generate-speech, runpod-gateway, generate-script, character-animation, character-film and character-film-worker. All 433 tests pass (8 opt-in skipped), including eight-slot defaults, PyAI-only legacy voice mapping, early section stitching and restart/charge safeguards.
+- [x] Signed-in saved draft opens and refreshes with zero page errors and status/catalog calls only; eight recent films retain identical script/preparation hashes, states and output paths. No paid generation or worker warm-up started.
+- [ ] Publish the frontend after saving this deployment record. Actual eight-GPU throughput and live section stitching are deliberately untested without paid generation; external worker images are outside this deployment request.
+
 # 20-second Character Animation films
 
 - [x] Add the 20-second preset, lower API/planning/writing minimums, and retain the 30-minute maximum without changing Explainer formats.
