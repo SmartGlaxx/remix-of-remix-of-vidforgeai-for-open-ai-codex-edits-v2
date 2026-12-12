@@ -137,7 +137,10 @@ function ExportForm({owner,format}:{owner:string;format:Exclude<Format,"characte
       const requestSignature=JSON.stringify([signature,captionOptions]);
       if(requestSignature!==pending.current.signature)pending.current={signature:requestSignature,id:crypto.randomUUID()};
       const id=pending.current.id;
-      const {error}=await table.insert({...input,...captionOptions,id});
+      // Keep application-owned narration fields compatible with generated types
+      // that may not yet include the latest input-column migration.
+      const submission={...input,...captionOptions,id};
+      const {error}=await table.insert(submission);
       if(error && error.code!=="23505")throw error;
       pending.current={signature:"",id:""};setTopic("");setPrompt("");setIdeas([]);
       setPage(0);setRefreshKey(v=>v+1);
