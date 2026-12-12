@@ -17,14 +17,15 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/contexts/AuthContext";
+import { defaultParallelShots } from "../../../supabase/functions/_shared/filmLimits";
 import { filmPresets, planCharacterFilm } from "../../../supabase/functions/_shared/characterFilmPlan";
 import { ESTIMATED_COST, imageError } from "../../../supabase/functions/character-animation/contract";
 import { automaticBudget, openingImageEstimate, singleOpening, type Preparation, type SceneRecord, type EventDirection, type FrameCheck } from "../../../supabase/functions/_shared/automaticDirection";
 
 type Shot = { fallback?:string; direction?:EventDirection;frame_check?:FrameCheck;board_start_path?:string;board_end_path?:string; id: string; index: number; chapter: number; duration: number; line: string; purpose: string; visual: string; action: string; transition: "cut" | "continue"; state: string; error: string | null; video_path: string | null; video_url?: string | null };
 type Chapter = { key: string; indices: number[]; state: string; error?: string };
-type Film = { asset_paths?:FilmImage[]; planned_seconds?:number; preparation?:Preparation;scenes?:SceneRecord[]; id: string; state: string; seconds: number; script: string; audio_mode: string; image_path: string; estimated_usd: number; final_video_url: string | null; music_path?: string | null; error: string | null; mismatch: boolean; spoken_seconds: number; narration: { chapter: number; path: string; seconds: number }[]; chapters: Chapter[] };
-type View = { film: Film; shots: Shot[]; takes?: EditableTake[]; progress: { saved: number; total: number; chapter: number; chapters: number; phase: string } };
+type Film = { cap_cents?:number; reserved_cents?:number; asset_paths?:FilmImage[]; planned_seconds?:number; preparation?:Preparation;scenes?:SceneRecord[]; id: string; state: string; seconds: number; script: string; audio_mode: string; image_path: string; estimated_usd: number; final_video_url: string | null; music_path?: string | null; error: string | null; mismatch: boolean; spoken_seconds: number; narration: { chapter: number; path: string; seconds: number }[]; chapters: Chapter[] };
+type View = { film: Film; shots: Shot[]; takes?: EditableTake[]; progress: { running?:number; queued?:number; completed?:number; clips?:number; eta?:number|null; ceiling?:number; saved: number; total: number; chapter: number; chapters: number; phase: string } };
 
 const hosts = [
   { id: "studio", name: "Studio presenter", image: "/explainer/studio-host.webp" },
@@ -63,6 +64,9 @@ function Builder({ owner,simple }: { owner: string; simple:boolean }) {
   const [script, setScript] = useState("");
   const [topic, setTopic] = useState("");
   const [prompt, setPrompt] = useState("");
+  const [schedule,setSchedule] = useState<"speed"|"quality">("speed");
+  const [parallel,setParallel] = useState("");
+  const [cap,setCap] = useState("");
   const [cameraMode, setCameraMode] = useState<CameraMode>("automatic");
   const [seconds, setSeconds] = useState(30);
   const [narrator,setNarrator] = useState(defaultVoice);
@@ -110,6 +114,9 @@ function Builder({ owner,simple }: { owner: string; simple:boolean }) {
         const first = await call(filmId ? { action: "status", id: filmId } : pending ? JSON.parse(pending) : { action: "prepare" });
         if(pending&&!filmId)localStorage.removeItem(`film-create-${owner}`);
         setView(first); setScript(first.film.preparation?.topic || first.film.preparation?.prompt ? "" : first.film.script); setTopic(first.film.preparation?.topic ?? ""); setPrompt(first.film.preparation?.prompt ?? ""); setSeconds(first.film.seconds); setEmotion(first.film.preparation?.voice_emotion ?? "neutral"); setNarrator(first.film.preparation?.narrator_voice ?? defaultVoice); setCameraMode(first.film.preparation?.camera_mode ?? "automatic"); setAudioMode(first.film.audio_mode as "native" | "uploaded");
+        setSchedule(first.film.preparation?.camera_mode ? "quality" : "speed");
+        setParallel(first.film.preparation?.maxParallelShots?.toString() ?? "");
+        setCap(first.film.cap_cents ? (first.film.cap_cents/100).toFixed(2) : "");
         setStyle(first.film.preparation?.style ?? "animated");
         setDensity(first.film.preparation?.animation_density ?? 20);
         setImagePrompt(first.film.preparation?.image_prompt ?? "");
@@ -267,7 +274,8 @@ function Builder({ owner,simple }: { owner: string; simple:boolean }) {
   const matchesBrief = Boolean(topic.trim() || prompt.trim())
     ? (view?.film.preparation?.topic ?? "") === topic.trim() && (view?.film.preparation?.prompt ?? "") === prompt.trim() && !script.trim()
     : view?.film.script === script.trim();
-  const matchesCamera = !simple || style !== "animated" || (view?.film.preparation?.camera_mode ?? "automatic") === cameraMode;
+  const matchesCamera = !simple || style !== "animated" || (schedule==="quality"
+    ? view?.film.preparation?.camera_mode === cameraMode : !view?.film.preparation?.camera_mode);
   const matchesStyle = !simple || ((view?.film.preparation?.style ?? "animated") === style &&
     (style !== "mixed" || view?.film.preparation?.animation_density === density));
   const matchesDelivery = !simple || ((view?.film.preparation?.voice_emotion ?? "neutral") === emotion &&
@@ -285,7 +293,11 @@ function Builder({ owner,simple }: { owner: string; simple:boolean }) {
     const key=`film-create-${owner}`;
     try {
       const input={action:"create",script:script.trim(),topic:topic.trim(),prompt:prompt.trim(),seconds,image_path:simple ? path : await referencePath(),audio_mode:audioMode,prepare_only:prepareOnly,...(simple ? {
-        style, ...(emotion !== "neutral" && {voice_emotion:emotion}), ...(narrator !== defaultVoice && {narrator_voice:narrator}), image_prompt:imagePrompt.trim(), animation_density:style==="mixed" ? density : undefined, asset_paths:assets.map(a=>a.path),
+        style, ...(style !== "talking" && {
+          schedule:style==="mixed" ? "speed" : schedule,
+          camera_mode:style==="animated" && schedule==="quality" ? cameraMode : undefined,
+          maxParallelShots:parallel ? Number(parallel) : undefined, cap_cents:capCents,
+        }), ...(emotion !== "neutral" && {voice_emotion:emotion}), ...(narrator !== defaultVoice && {narrator_voice:narrator}), image_prompt:imagePrompt.trim(), animation_density:style==="mixed" ? density : undefined, asset_paths:assets.map(a=>a.path),
       } : {})};
       const pending=localStorage.getItem(key);
       const previous=pending?JSON.parse(pending):null;
@@ -348,7 +360,11 @@ function Builder({ owner,simple }: { owner: string; simple:boolean }) {
   const running = view ? ["preparing", "running", "assembling"].includes(view.film.state) : false;
   const draft = view?.film.state === "draft";
   const estimate = plan_ ? plan_.shotCount * ESTIMATED_COST : 0;
-  const allowance=simple ? style === "mixed" ? mixedBudget(seconds) : frameChainBudget(seconds, true) : automaticBudget(seconds,"paired");
+  const allowance=simple ? style === "mixed" ? mixedBudget(seconds) : schedule==="quality" ? frameChainBudget(seconds,true) : automaticBudget(seconds,"paired") : automaticBudget(seconds,"paired");
+  const suggestedCap = 50 + allowance.max_video_clips * 40;
+  const capCents = cap ? Math.round(Number(cap)*100) : suggestedCap;
+  const invalidLimits = style!=="talking" && (capCents<4 || capCents>1000000 ||
+    Boolean(parallel && (!Number.isSafeInteger(Number(parallel)) || Number(parallel)<1)));
   const imageCount = simple ? (style==="talking" ? 0 : allowance.max_image_calls) + Number(!path) : allowance.max_image_calls;
   const imageEstimate=imageCount*0.05;
   const animatedShots=view?.shots.filter(item=>!item.direction?.still_motion) ?? [];
@@ -366,14 +382,31 @@ function Builder({ owner,simple }: { owner: string; simple:boolean }) {
   if(simple) return <section className="grid items-start gap-5 lg:grid-cols-2"><div className="explainer-panel space-y-4">
     <label className="block">Topic<Input value={topic} maxLength={300} disabled={running} onChange={e=>{setTopic(e.target.value);setScript("");}} placeholder="What should the video explain?"/></label>
     <label className="block">Prompt<Textarea value={prompt} rows={5} maxLength={4500} disabled={running} onChange={e=>{setPrompt(e.target.value);setScript("");}} placeholder="Describe the story, visual style, host actions and what viewers should learn…"/></label>
-    <label className="block">Target length<select className="block w-full rounded border bg-background p-2" value={seconds} disabled={running} onChange={e=>setSeconds(Number(e.target.value))}>{presets.map(([label,n])=><option key={n} value={n}>{label}</option>)}</select></label>
-    <label className="block">Video style<select className="block w-full rounded border bg-background p-2" value={style} disabled={running||!!busy} onChange={e=>setStyle(e.target.value as FilmStyle)}>
+    <label className="block">Target length<select className="block w-full rounded border bg-background p-2" value={seconds} disabled={running} onChange={e=>{setCap("");setSeconds(Number(e.target.value));}}>{presets.map(([label,n])=><option key={n} value={n}>{label}</option>)}</select></label>
+    <label className="block">Video style<select className="block w-full rounded border bg-background p-2" value={style} disabled={running||!!busy} onChange={e=>{setCap("");setStyle(e.target.value as FilmStyle);}}>
       <option value="animated">Fully animated</option><option value="mixed">Mixed animation and stills</option><option value="talking">Talking person</option>
     </select></label>
     {style==="mixed" && <label className="block">Animation per minute<select className="block w-full rounded border bg-background p-2" value={density} disabled={running||!!busy} onChange={e=>setDensity(Number(e.target.value))}>
       {animationDensities.map(n=><option key={n} value={n}>{n} seconds</option>)}
     </select></label>}
-    {false && <label className="block">Scene movement<select className="block w-full rounded border bg-background p-2" value={cameraMode} disabled={running || !!busy} onChange={e=>setCameraMode(e.target.value as CameraMode)}>
+    {style==="animated" && <label className="block">Generation mode
+      <select className="block w-full rounded border bg-background p-2" value={schedule} disabled={running||!!busy}
+        onChange={e=>{setCap("");setSchedule(e.target.value as "speed"|"quality");}}>
+        <option value="speed">Speed · Independent shots</option>
+        <option value="quality">Quality · Chained shots</option>
+      </select>
+    </label>}
+    {style!=="talking" && <fieldset disabled={running||!!busy} className="space-y-2">
+      <div className="grid grid-cols-2 gap-3">
+        <label>Parallel clips<Input type="number" min="1" step="1" placeholder={`Auto (${view?.progress.ceiling ?? defaultParallelShots})`}
+          value={parallel} onChange={e=>setParallel(e.target.value)}/></label>
+        <label>Film budget (US$)<Input type="number" min="0.04" max="10000" step="0.01" placeholder={(suggestedCap/100).toFixed(2)}
+          value={cap} onChange={e=>setCap(e.target.value)}/></label>
+      </div>
+      <p className="text-xs text-muted-foreground">New films stop starting work when estimated charges reach this limit. Provider bills vary with usage. Parallel clips are capped by available workers.</p>
+      {invalidLimits && <p role="alert">Enter a positive whole number of clips and a budget between $0.04 and $10,000.</p>}
+    </fieldset>}
+    {style==="animated" && schedule==="quality" && <label className="block">Scene movement<select className="block w-full rounded border bg-background p-2" value={cameraMode} disabled={running || !!busy} onChange={e=>setCameraMode(e.target.value as CameraMode)}>
       <option value="automatic">Automatic</option><option value="static">Static camera</option><option value="moving">Moving camera</option>
     </select></label>}
     <VoiceSettings pyaiOnly value={narrator} onChange={setNarrator} emotion={emotion} onEmotionChange={setEmotion} disabled={running||!!busy} />
@@ -397,12 +430,19 @@ function Builder({ owner,simple }: { owner: string; simple:boolean }) {
       {image && view?.film.final_video_url && <img alt="Selected film image" src={image} className="aspect-video w-full rounded-xl bg-muted object-contain"/>}
       {!!imageAssets.length && <FilmImages assets={imageAssets} selected={path||savedReference} onSelect={selectImage} disabled={running||!!busy}/>}
     </div>
-    <div className="flex flex-wrap gap-2"><Button disabled={!prepared||running||!!busy} onClick={()=>generate()}>{style==="talking" ? "Render talking person" : `Generate video · up to US${createEstimate.toFixed(2)}`}</Button>
-    <Button variant="outline" disabled={(!topic.trim()&&!prompt.trim()&&!script.trim())||running||!!busy} onClick={()=>createVideo(true)}><Wand2 className="mr-2 h-4 w-4"/>Prepare storyboard</Button>
+    <div className="flex flex-wrap gap-2"><Button disabled={!prepared||running||!!busy} onClick={()=>generate()}>{style==="talking" ? "Render talking person" : `Generate video · estimated US${createEstimate.toFixed(2)}`}</Button>
+    {style!=="talking" && !prepared && <Button disabled={invalidLimits||running||!!busy||(!topic.trim()&&!prompt.trim()&&!script.trim())}
+      onClick={()=>createVideo(false)}>Prepare and render · US${(capCents/100).toFixed(2)} budget</Button>}
+    <Button variant="outline" disabled={invalidLimits||(!topic.trim()&&!prompt.trim()&&!script.trim())||running||!!busy} onClick={()=>createVideo(true)}><Wand2 className="mr-2 h-4 w-4"/>Prepare storyboard</Button>
     </div>
-    {!prepared && <p className="text-xs text-muted-foreground">Prepare and review the storyboard before generating video.</p>}
+    {!prepared && <p className="text-xs text-muted-foreground">Prepare storyboard pauses for review. {style!=="talking" && "Prepare and render starts paid clips as soon as they’re ready."}</p>}
     <p className="text-xs text-muted-foreground">Storyboard image allowance: approximately US${imageEstimate.toFixed(2)} for up to {imageCount} storyboard images, plus reference-image input charges. OpenAI image generation and narration use credits. {style==="talking" ? "Talking-person rendering is billed separately." : "Video rendering is billed separately."}</p>
     </div><div className="min-w-0 space-y-5"><div className="explainer-panel space-y-4"><h3 className="font-semibold">Film preview</h3>{!view?.film.final_video_url && image && <img alt="Selected film image" src={image} className="aspect-video w-full rounded-xl bg-muted object-contain"/>}<FallbackNotice reason={view?.shots.find(s=>s.fallback)?.fallback} ready={view?.film.state==="ready"}/>
+    {view && style!=="talking" && view.progress.clips !== undefined && <div className="space-y-1 text-sm">
+      <p>{view.progress.completed} of {view.progress.clips} clips saved · {view.progress.running} rendering · {view.progress.queued} queued</p>
+      {running && (view.progress.completed ?? 0) < view.progress.clips && <p>{view.progress.eta ? `Estimated clip time left · ${Math.ceil(view.progress.eta/60)} min` : "Waiting for measured clip times"}</p>}
+      {!!view.film.cap_cents && <p>Reserved US${((view.film.reserved_cents ?? 0)/100).toFixed(2)} of US${(view.film.cap_cents/100).toFixed(2)}</p>}
+    </div>}
     <p role="status">{busy||view?.film.error||view?.progress.phase}</p>{view?.film.preparation?.phase==="ready" && <p className="text-sm text-muted-foreground">Planned runtime · {view.film.planned_seconds ?? view.shots.reduce((total, shot) => total + shot.duration, 0)} seconds</p>}{error&&<p role="alert">{error}</p>}
     {view?.film.final_video_url&&<><video controls src={view.film.final_video_url} className="w-full"/><div className="flex flex-wrap gap-2"><Button onClick={download}>Download MP4</Button>{editToggle}</div></>}
     {!view?.film.final_video_url && editToggle}{editor}
@@ -483,7 +523,7 @@ function Builder({ owner,simple }: { owner: string; simple:boolean }) {
           <p className="font-medium">Estimated US${estimate.toFixed(2)}</p>
           <p className="text-muted-foreground">{plan_ ? `${plan_.seconds}s runtime · ${plan_.shotCount} clips · ${plan_.chapters.length} chapter${plan_.chapters.length === 1 ? "" : "s"}` : "Choose a length from 30 to 1,800 seconds."}</p>
           <p className="text-xs text-muted-foreground">Automatic video allowance: up to {allowance.max_video_clips} clips · estimated US${(allowance.max_video_clips*ESTIMATED_COST).toFixed(2)}. Estimates are not a billing cap.</p>
-          {!prepared && <p className="text-xs text-muted-foreground">Prepare and review the storyboard before generating video.</p>}
+          {!prepared && <p className="text-xs text-muted-foreground">Prepare storyboard pauses for review. {style!=="talking" && "Prepare and render starts paid clips as soon as they’re ready."}</p>}
     <p className="text-xs text-muted-foreground">New draft images: approximately US${imageEstimate.toFixed(2)} for up to {allowance.max_image_calls} storyboard images, plus reference-image input charges. No automatic image corrections or separate scene-reference images.</p>
           <p className="text-xs text-muted-foreground">Separate charges: chapter narration for new automatic drafts, video, script planning and Lovable AI scene checks (up to {allowance.max_check_calls}). Estimates are not a dollar cap; existing drafts keep their saved allowance. Saved ready drafts are reused.</p>
         </div>

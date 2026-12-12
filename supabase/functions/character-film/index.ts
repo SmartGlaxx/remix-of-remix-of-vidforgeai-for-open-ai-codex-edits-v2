@@ -4,16 +4,17 @@ import { animationDensities, filmImagePrompt, mixedBudget } from "../_shared/cha
 import { generateAndStore } from "../_shared/openai-image.ts";
 /// <reference types="jsr:@supabase/functions-js/edge-runtime.d.ts" />
 import { frameChainBudget } from "../_shared/characterFrameChain.ts";
-import { warmCharacterEngine } from "../_shared/characterLtx.ts";
+import { startFilmWarmup } from "../_shared/filmWarmup.ts";
 import { deleteFilm, lockFilm, retryFilm, retryableFilmStates, unlockFilm } from "./manage.ts";
 import type { Film } from "../_shared/filmEngine.ts";
-// Client API for the long-film workflow. Planning is free; only "generate" authorizes the displayed budget.
+// Client API for the long-film workflow. Video requires explicit authorization.
 import { corsHeaders } from "npm:@supabase/supabase-js@2/cors";
 import { z } from "npm:zod@3";
 import { MIN_FILM_SECONDS, MAX_FILM_SECONDS, planCharacterFilm } from "../_shared/characterFilmPlan.ts";
 import { assemblies, draftDirections, narrationMismatch, narrationSeconds, SAMPLE_SCRIPT } from "../_shared/filmWorkflow.ts";
 import { ownsImage } from "../_shared/prunaContract.ts";
-import { admin, kick, loadFilm, serviceKey, signed } from "../_shared/filmRuntime.ts";
+import { clipProgress } from "../_shared/filmLimits.ts";
+import { currentLimits, admin, kick, loadFilm, serviceKey, signed } from "../_shared/filmRuntime.ts";
 
 import { openingTag, tightRegion } from "../_shared/frameMask.ts";
 import { locateMovement } from "../_shared/filmPreparationRuntime.ts";
@@ -23,34 +24,6 @@ import { ACTIVE_TAKE_STATES, canRetakeFilmNarration, existingTakeNarration, repl
 
 const json = (data: unknown, status = 200) => new Response(JSON.stringify(data), { status, headers: { ...corsHeaders, "Content-Type": "application/json" } });
 
-const WARMUP_WINDOW_MS = 180_000;
-
-function startFilmWarmup(id: string, imagePath: string, startedAt: number) {
-  EdgeRuntime.waitUntil((async () => {
-    // Match the primary RunPod endpoint's configured idle timeout. Usually one
-    // request covers the whole window. Shorter timeouts get a refresh 5s early.
-    const idleSeconds = Number(Deno.env.get("LTX_IDLE_TIMEOUT_SECONDS") ?? 240);
-    const refreshMs = (Number.isFinite(idleSeconds) ? Math.max(30, idleSeconds) - 5 : 235) * 1000;
-    const deadline = startedAt + WARMUP_WINDOW_MS;
-    const image = await signed("character-inputs", imagePath);
-    for (let next = startedAt; next + 5_000 < deadline; next += refreshMs) {
-      if (next > Date.now()) await new Promise(resolve => setTimeout(resolve, next - Date.now()));
-      if (Date.now() >= deadline || Date.now() >= next + refreshMs) break;
-      const { data, error } = await admin.from("character_films").select("state,preparation,final_video_path").eq("id", id).single();
-      if (error) throw error;
-      if (data?.preparation?.warmup_started_at !== startedAt || data.final_video_path) break;
-      if (next !== startedAt) {
-        if (!["preparing", "draft"].includes(data.state)) break;
-        const { data: started, error: shotError } = await admin.from("character_film_shots")
-          .select("id").eq("film_id", id).neq("state", "pending").limit(1);
-        if (shotError) throw shotError;
-        if (started?.length) break;
-      } else if (!["preparing", "running", "draft"].includes(data.state)) break;
-      await warmCharacterEngine(image);
-    }
-  })().catch(error => console.warn("Character film warm-up:", String(error))));
-}
-
 const schema = z.discriminatedUnion("action", [
   z.object({ action: z.literal("generate_image"), request_id: z.string().uuid(), prompt: z.string().trim().min(3).max(4500), talking: z.boolean().optional() }),
   z.object({ action: z.literal("prepare") }),
@@ -58,11 +31,11 @@ const schema = z.discriminatedUnion("action", [
   z.object({ action: z.literal("add_image"), id:z.string().uuid(), path:z.string().max(250) }),
   z.object({ action: z.literal("status"), id: z.string().uuid() }),
   z.object({ action: z.literal("plan"), request_id: z.string().uuid(), script: z.string().trim().min(1).max(20000), seconds: z.number().int().min(MIN_FILM_SECONDS).max(MAX_FILM_SECONDS), image_path: z.string().max(250), audio_mode: z.enum(["native", "uploaded"]) }),
-  z.object({ action: z.literal("create"), request_id: z.string().uuid(), script: z.string().trim().max(20000), topic: z.string().trim().max(300), prompt: z.string().trim().max(4500).optional(), seconds: z.number().int().min(MIN_FILM_SECONDS).max(MAX_FILM_SECONDS), image_path: z.string().max(250), asset_paths:z.array(z.string().max(250)).max(24).optional(), image_prompt:z.string().trim().max(4500).optional(), style:z.enum(["animated","mixed","talking"]).optional(), animation_density:z.number().refine(value => animationDensities.some(v => v === value)).optional(), audio_mode: z.enum(["native", "uploaded"]), prepare_only: z.boolean().optional(), voice_emotion:z.enum(narrationEmotions).optional(), narrator_voice:z.string().regex(/^stock_[a-z0-9_]{1,80}$/).optional(), camera_mode: z.enum(["automatic", "static", "moving"]).optional() }),
+  z.object({ action: z.literal("create"), schedule:z.enum(["speed","quality"]).optional(), maxParallelShots:z.number().int().positive().optional(), cap_cents:z.number().int().min(4).max(1000000).optional(), request_id: z.string().uuid(), script: z.string().trim().max(20000), topic: z.string().trim().max(300), prompt: z.string().trim().max(4500).optional(), seconds: z.number().int().min(MIN_FILM_SECONDS).max(MAX_FILM_SECONDS), image_path: z.string().max(250), asset_paths:z.array(z.string().max(250)).max(24).optional(), image_prompt:z.string().trim().max(4500).optional(), style:z.enum(["animated","mixed","talking"]).optional(), animation_density:z.number().refine(value => animationDensities.some(v => v === value)).optional(), audio_mode: z.enum(["native", "uploaded"]), prepare_only: z.boolean().optional(), voice_emotion:z.enum(narrationEmotions).optional(), narrator_voice:z.string().regex(/^stock_[a-z0-9_]{1,80}$/).optional(), camera_mode: z.enum(["automatic", "static", "moving"]).optional() }),
   z.object({ action:z.literal("board_frame"), id:z.string().uuid(), side:z.enum(["start","end"]) }),
   z.object({ action: z.literal("update_shot"), id: z.string().uuid(), line: z.string().trim().max(600).optional(), purpose: z.string().trim().max(300).optional(), visual: z.string().trim().max(2200).optional(), direction: z.string().trim().max(600).optional(), transition: z.enum(["cut", "continue"]).optional() }),
   z.object({ action: z.literal("generate"), id: z.string().uuid() }),
-  z.object({ action: z.literal("retry"), id: z.string().uuid(), ack_uncertain: z.boolean().optional() }),
+  z.object({ action: z.literal("retry"), cap_cents:z.number().int().min(4).max(1000000).optional(), id: z.string().uuid(), ack_uncertain: z.boolean().optional() }),
   z.object({ action: z.literal("delete"), id: z.string().uuid() }),
   z.object({ action: z.literal("stop"), id: z.string().uuid() }),
   z.object({ action: z.literal("resume"), id: z.string().uuid() }),
@@ -139,7 +112,7 @@ async function present(id: string) {
       ? Math.round(shots.reduce((total, shot) => total + shot.direction!.narration_frames!, 0) / NARRATION_FPS) : film.preparation?.narrated && film.narration.length && film.preparation.phase==="ready" ? Math.round(film.narration.reduce((total, track) => total + track.seconds, 0)) : shots.reduce((total, shot) => total + shot.duration, 0), estimated_usd: Number(film.estimated_usd), final_video_url, mismatch: narrationMismatch(film.script ?? "", film.seconds), spoken_seconds: Math.round(narrationSeconds(film.script ?? "")) },
     shots: await Promise.all(shots.map(async shot=>({...shot,video_url:await playback(shot.video_path),image_url:shot.board_start_path ? await signed("character-inputs", shot.board_start_path).catch(() => null) : null,fallback:shot.animation_id ? reasons.get(shot.animation_id) : undefined}))),
     takes,
-    progress: { saved, total: talking ? real.length : shots.length, chapter: current && current.key !== "final" ? real.findIndex(a => a.key === current.key) + 1 : real.length, chapters: real.length, phase },
+    progress: { ...clipProgress(shots), ceiling:currentLimits().clips, saved, total: talking ? real.length : shots.length, chapter: current && current.key !== "final" ? real.findIndex(a => a.key === current.key) + 1 : real.length, chapters: real.length, phase },
   };
 }
 
@@ -152,8 +125,8 @@ Deno.serve(async request => {
       if (!/^[0-9a-f-]{36}$/i.test(callback)) return json({ error: "Unknown assembly callback." }, 404);
       const body = await request.json().catch(() => ({}));
       const job_id = typeof body?.id === "string" ? body.id : "";
-      const { film } = await loadFilm(callback).catch(() => ({ film: null as never }));
-      if (!film || !film.chapters.some(a => a.job_id && a.job_id === job_id)) return json({ ok: true });
+      const { film, shots } = await loadFilm(callback).catch(() => ({ film: null as never, shots:[] }));
+      if (!film || !job_id || (!film.chapters.some(a => a.job_id === job_id) && !shots.some(s=>s.direction?.scene_render?.job_id===job_id))) return json({ ok: true });
       kick(callback);
       return json({ ok: true });
     }
@@ -205,19 +178,24 @@ Deno.serve(async request => {
       if (duplicate) return json(await present(duplicate.id));
       if(body.action==="create" && !body.script && !body.topic && !body.prompt)return json({error:"Enter a topic or script."},400);
       if(body.action==="create" && body.audio_mode==="uploaded")return json({error:"Plan a draft and attach chapter narration before creating the video."},400);
-      // New drafts use independent single-opening cuts; frame chaining stays only on older saved drafts.
-      const camera = undefined as undefined | "automatic" | "static" | "moving";
-      const shortChapters = body.action === "create" && (Boolean(camera) || body.style === "mixed");
+      const schedule = body.action==="create" && body.style!=="talking"
+        ? (body.style==="mixed" ? "speed" : body.schedule) : undefined;
+      const camera = body.action==="create" && schedule==="quality" ? body.camera_mode ?? "automatic" : undefined;
+      const shortChapters = !!schedule;
       const id = await insertFilm(owner, { script: body.script || (body.action==="create"?(body.topic || body.prompt || ""):""), seconds: body.seconds, image_path: imagePath, audio_mode: body.audio_mode, request_id: body.request_id }, shortChapters);
       if(body.action==="create"){
         const style = body.style ?? "animated";
         const budget = style === "talking" ? { max_image_calls:0,image_calls:0,max_video_clips:0,max_check_calls:0,check_calls:0 }
-          : style === "mixed" ? mixedBudget(body.seconds) : camera ? frameChainBudget(body.seconds,true) : automaticBudget(body.seconds,"economy");
+          : style === "mixed" ? mixedBudget(body.seconds) : camera ? frameChainBudget(body.seconds,true) : automaticBudget(body.seconds,schedule==="speed" ? "paired":"economy");
         budget.max_image_calls += Number(automaticReference);
         const warmupStartedAt = Date.now();
-        const {error}=await admin.from("character_films").update({state:"preparing",preparation:{style,scene_narration:style !== "talking" ? true : undefined,expressive_narration:style !== "talking" ? true : undefined,voice_emotion:body.voice_emotion,narrator_voice:body.narrator_voice,animation_density:style==="mixed" ? body.animation_density ?? 20 : undefined,auto_reference:automaticReference,image_prompt:automaticReference ? body.image_prompt : undefined,asset_paths:body.asset_paths,camera_mode:camera,parallel_shots:camera ? true : undefined,narrated:true,warmup_started_at:style==="talking" || automaticReference ? undefined : warmupStartedAt,phase:body.script?"scene":"script",chapter:0,authorized:style==="animated" && !camera && !body.prepare_only,shot_style:"cuts",image_policy:"economy",topic:body.topic,prompt:body.prompt,budget},estimated_usd:budget.max_video_clips*0.08}).eq("id",id).eq("owner_id",owner);
+        const warm = style!=="talking" && !automaticReference;
+        const maxParallelShots = currentLimits(body.maxParallelShots).clips;
+        const cap_cents = style==="talking" ? null : body.cap_cents ?? (50+budget.max_video_clips*40);
+
+        const {error}=await admin.from("character_films").update({state:"preparing",cap_cents,warmup_id:warm ? "starting":null,preparation:{style,schedule,maxParallelShots,scene_narration:style !== "talking" ? true : undefined,expressive_narration:style !== "talking" ? true : undefined,voice_emotion:body.voice_emotion,narrator_voice:body.narrator_voice,animation_density:style==="mixed" ? body.animation_density ?? 20 : undefined,auto_reference:automaticReference,image_prompt:automaticReference ? body.image_prompt : undefined,asset_paths:body.asset_paths,camera_mode:camera,parallel_shots:schedule ? true : undefined,narrated:true,warmup_started_at:style==="talking" || automaticReference ? undefined : warmupStartedAt,phase:body.script?"scene":"script",chapter:0,authorized:style!=="talking" && body.prepare_only===false,shot_style:"cuts",image_policy:schedule==="speed" && style==="animated" ? "paired":"economy",topic:body.topic,prompt:body.prompt,budget},estimated_usd:budget.max_video_clips*0.08}).eq("id",id).eq("owner_id",owner);
         if(error)throw error;
-        if (style!=="talking" && !automaticReference) startFilmWarmup(id,imagePath,warmupStartedAt);
+        if (warm) startFilmWarmup(id,owner,imagePath);
         kick(id);
       }
       return json(await present(id));
@@ -263,10 +241,10 @@ Deno.serve(async request => {
         if (body.action === "delete") {
           const { film: current, shots } = await loadFilm(film.id);
           await deleteFilm(current, shots, token);
-        } else if (!await retryFilm(film.id, owner, token, body.ack_uncertain === true)) {
+        } else if (!await retryFilm(film.id, owner, token, body.ack_uncertain === true, body.cap_cents)) {
           return json({
             error: "Retrying this step may incur another charge. Saved clips will be reused.",
-            requires_confirmation: true,
+            requires_confirmation: true, cap_cents:film.cap_cents,
           }, 200);
         }
       } finally {

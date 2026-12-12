@@ -282,7 +282,7 @@ export async function prepareFilm(s: PreparationServices) {
         } } });
         return;
       }
-      await s.film({ state: "draft", preparation: { ...p, edits, phase: "ready" }, error: undefined });
+      await s.film({ state: p.authorized ? "running" : "draft", preparation: { ...p, edits, phase: "ready" }, error: undefined });
       return;
     }
     for (const scene of economy ? [] : film.scenes ?? []) {

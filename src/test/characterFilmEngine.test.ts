@@ -37,7 +37,8 @@ function harness(seconds: number, options: { clipDelay?: number; failStitchKey?:
     stitch: async (assembly, inputs) => {
       const count = (stitched.get(assembly.key) ?? 0) + 1;
       stitched.set(assembly.key, count);
-      stitchInputs[assembly.key] = inputs;
+      // Polling a saved job ID needs no fresh signed URLs. Inspect the actual submission.
+      if (!assembly.job_id) stitchInputs[assembly.key] = inputs;
       if (assembly.key === options.failStitchKey && count === 1) return { state: "failed", error: "Stitch failed. Retry assembly from saved clips." };
       if (!assembly.job_id) return { job_id: "job-" + assembly.key, state: "queued" };
       return { job_id: assembly.job_id, state: "saving", output_url: `https://replicate.delivery/${assembly.key}.mp4` };

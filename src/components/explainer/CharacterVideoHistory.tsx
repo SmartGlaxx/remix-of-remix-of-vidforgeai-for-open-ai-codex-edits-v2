@@ -27,6 +27,7 @@ export default function CharacterVideoHistory({ owner, currentFilm, onChanged, o
   const [media, setMedia] = useState<{ id: string; url: string; title: string }>();
   const [refresh, setRefresh] = useState(0);
   const [manageTarget, setManageTarget] = useState<{ action: "retry" | "delete"; film: SavedFilm }>();
+  const [retryCap,setRetryCap] = useState<string|null>(null);
   const [managing, setManaging] = useState(false);
   const [opening, setOpening] = useState(false);
 
@@ -77,11 +78,13 @@ export default function CharacterVideoHistory({ owner, currentFilm, onChanged, o
     setError("");
     try {
       const { data, error } = await supabase.functions.invoke("character-film", {
-        body: { action, id: film.id, ...(action === "retry" && confirmed ? { ack_uncertain: true } : {}) },
+        body: { action, id: film.id, ...(action === "retry" && confirmed ? { ack_uncertain: true, ...(retryCap && {cap_cents:Math.round(Number(retryCap)*100)}) } : {}) },
       });
       if (error || !data?.ok) {
         const detail = await error?.context?.json?.().catch(() => null);
         if (action === "retry" && (detail?.requires_confirmation || data?.requires_confirmation)) {
+          const currentCap = detail?.cap_cents ?? data?.cap_cents;
+          setRetryCap(currentCap ? (currentCap/100).toFixed(2) : null);
           setManageTarget({ action, film });
           return;
         }
@@ -146,6 +149,9 @@ export default function CharacterVideoHistory({ owner, currentFilm, onChanged, o
           <AlertDialogDescription>{manageTarget?.action === "delete"
             ? "This permanently removes the film and its saved video files. A step already running must finish before you can delete it."
             : "The previous provider call may already have been charged. Retrying may incur another charge. Saved scenes and clips will be reused."}</AlertDialogDescription>
+          {manageTarget?.action==="retry" && retryCap!==null && <label>Raise film budget if needed (US$)
+            <input className="ml-2 w-24 rounded border bg-background p-2" type="number" step="0.01" min="0.04" value={retryCap} onChange={e=>setRetryCap(e.target.value)}/>
+          </label>}
           {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
         </AlertDialogHeader>
         <AlertDialogFooter>

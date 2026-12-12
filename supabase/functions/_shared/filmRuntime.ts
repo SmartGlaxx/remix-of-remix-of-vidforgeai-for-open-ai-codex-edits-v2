@@ -1,7 +1,8 @@
 /// <reference types="jsr:@supabase/functions-js/edge-runtime.d.ts" />
 import { createClient } from "npm:@supabase/supabase-js@2";
+import { filmLimits, filmRates, workerLimit, type FilmOperation } from "./filmLimits.ts";
 import { requirePng } from "./pngSignature.ts";
-import { imageError } from "./prunaContract.ts";
+import { imageError, LTX_ENDPOINT } from "./prunaContract.ts";
 import { STITCH_ENDPOINT, stitchEnvelope } from "./stitchContract.ts";
 import type { Film, Shot, FilmServices } from "./filmEngine.ts";
 import type { Assembly } from "./filmWorkflow.ts";
@@ -36,18 +37,47 @@ export async function signed(bucket:string,path:string,expires=86400) {
   const {data,error}=await admin.storage.from(bucket).createSignedUrl(path,expires);
   if(error||!data)throw new Error("Could not prepare saved media");return data.signedUrl;
 }
-export function filmServices(id:string,owner:string):FilmServices {
+export function currentLimits(requested?:number) {
+  return filmLimits(name=>Deno.env.get(name),requested);
+}
+
+export async function reserveCost(id:string, owner:string, kind:FilmOperation) {
+  const cents = workerLimit(Deno.env.get("FILM_"+kind.toUpperCase()+"_CENTS"),filmRates[kind]);
+  const {data,error} = await admin.rpc("reserve_character_cost",{p_id:id,p_owner:owner,p_cents:cents});
+  if(error) throw error;
+  if(!data) throw new Error("Film cost cap reached or film paused. Saved work retained.");
+}
+
+export function filmServices(id:string,owner:string,token?:string):FilmServices {
   return {
+    limits:token ? currentLimits() : undefined,
+    async warming(){
+      const {film}=await loadFilm(id);
+      if (!film.warmup_id) return false;
+      if (film.warmup_id==="starting") return Date.now()-(film.preparation?.warmup_started_at ?? 0)<30000;
+      const status=await rpcVideo(LTX_ENDPOINT,"status/"+encodeURIComponent(film.warmup_id)).catch(()=>null);
+      if (!status) return Date.now()-(film.preparation?.warmup_started_at ?? 0)<180000;
+      if (["IN_QUEUE","IN_PROGRESS"].includes(status.status)) return true;
+      await admin.from("character_films").update({warmup_id:null}).eq("id",id).eq("warmup_id",film.warmup_id);
+      return false;
+    },
     load:()=>loadFilm(id),
-    async film(values){const {error}=await admin.from("character_films").update({...values,updated_at:new Date().toISOString()}).eq("id",id).eq("owner_id",owner);if(error)throw error;},
+    async film(values){
+      const query=admin.from("character_films").update({...values,updated_at:new Date().toISOString()}).eq("id",id).eq("owner_id",owner);
+      if(token) query.eq("lease_token",token).in("state",["preparing","running","assembling"]);
+      const {error}=await query.select("id").single();
+      if(error)throw error;
+    },
     async shot(shotId,values){const cleared=Object.fromEntries(Object.entries(values).map(([key,value])=>[key,value===undefined?null:value]));const {error}=await admin.from("character_film_shots").update(cleared).eq("id",shotId).eq("film_id",id).eq("owner_id",owner);if(error)throw error;},
     async animate(shot){
-      const {data:current}=await admin.from("character_animation_jobs").select().eq("request_id",shot.request_id).eq("owner_id",owner).maybeSingle();
+      const {data:current,error:lookupError}=await admin.from("character_animation_jobs").select().eq("request_id",shot.request_id).eq("owner_id",owner).maybeSingle();
+      if (lookupError) throw lookupError;
       const context=await loadFilm(id);
+      if (token && !current && !["running","preparing"].includes(context.film.state)) throw new Error("Film paused");
       const previous=context.shots.find(s=>s.index===shot.index-1);
       const body=current?{action:"status",id:current.id,owner_id:owner}:filmAnimationRequest(shot,owner,context.film.preparation?.narrated ? "uploaded" : context.film.audio_mode,previous);
-      const response=await fetch(`${backend}/functions/v1/character-animation`,{method:"POST",headers:{Authorization:`Bearer ${serviceKey}`,"Content-Type":"application/json"},body:JSON.stringify(body),signal:AbortSignal.timeout(100000)});
-      const result=await response.json();if(!result.job)throw new Error(result.error??"Could not check the clip attempt");return result.job;
+      const response=await fetch(`${backend}/functions/v1/character-animation`,{method:"POST",headers:{Authorization:`Bearer ${serviceKey}`,"Content-Type":"application/json"},body:JSON.stringify({...body,film_id:token ? id : undefined}),signal:AbortSignal.timeout(100000)});
+      const result=await response.json();if(!result.job)throw new Error(result.error??"Could not check the clip attempt");return {...result.job,execution_ms:result.job.settings?.execution_ms};
     },
     async frame(shot,previous){
       if(shot.frame_path)return {path:shot.frame_path};
@@ -114,6 +144,7 @@ export function filmServices(id:string,owner:string):FilmServices {
       const talking = a.key !== "final" && context.film.preparation?.style === "talking";
       const endpoint = talking ? Deno.env.get("HALLO2_ENDPOINT_ID") || "sbzo98l4kq8x5x" : STITCH_ENDPOINT;
       if(!a.job_id){
+        if (context.film.cap_cents) await reserveCost(id,owner,"stitch");
         try {
           const narrated = a.key !== "final" && !!context.film.preparation?.narrated &&
             (!context.film.preparation.scene_narration || a.key.startsWith("scene-"));
@@ -138,6 +169,7 @@ export function filmServices(id:string,owner:string):FilmServices {
       const result=await rpcVideo(endpoint,`status/${encodeURIComponent(a.job_id)}`);
       if(["FAILED","CANCELLED","TIMED_OUT"].includes(result.status))return {state:"failed",error:"Stitch failed. Retry assembly from saved clips."};
       if(result.status!=="COMPLETED")return {job_id:a.job_id,state:"queued"};
+      if (context.film.preparation?.schedule) console.info("Character stitch complete", id, a.key, {executionMs:result.executionTime,queueMs:result.delayTime});
       const out=result.output?.output??result.output;
       const video=out?.final_video_url??out?.video_url??out?.url;
       const error = typeof out?.error === "string" ? out.error.slice(0,350) : "The renderer returned no video.";

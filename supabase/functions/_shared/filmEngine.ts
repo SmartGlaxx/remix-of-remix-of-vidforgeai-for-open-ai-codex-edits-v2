@@ -1,15 +1,18 @@
+import { settleWork } from "./filmLimits.ts";
 import type { FilmImage, StillMotion } from "./characterCreative.ts";
 import { completeFilmScenes } from "./filmSceneAssembly.ts";
 import { FILM_VIDEO_CONCURRENCY, readyShots, orderedInputs, pendingExtraction, type Assembly, type FilmDirection } from "./filmWorkflow.ts";
 import { assertPreparedShot, hasPreparedFrames, requiresExtraction, type EventDirection, type FrameCheck, type Preparation, type SceneRecord } from "./automaticDirection.ts";
-export type Shot = FilmDirection & {id:string;request_id:string;state:string;animation_id?:string;video_path?:string;frame_path?:string;board_start_path?:string;board_end_path?:string|null;frame_job_id?:string;error?:string;direction?:EventDirection;frame_check?:FrameCheck|null;correction_attempts?:number};
-export type Film = {asset_paths?:FilmImage[];id:string;owner_id:string;state:string;seconds:number;estimated_usd?:number;script?:string;image_path?:string;scenes?:SceneRecord[];preparation?:Preparation|null;audio_mode:string;narration:{chapter:number;path:string;seconds:number}[];chapters:Assembly[];final_video_path?:string;music_path?:string|null;output_history?:string[];error?:string};
+export type Shot = FilmDirection & {started_ms?:number;render_ms?:number;poll_after?:number;poll_failures?:number;id:string;request_id:string;state:string;animation_id?:string;video_path?:string;frame_path?:string;board_start_path?:string;board_end_path?:string|null;frame_job_id?:string;error?:string;direction?:EventDirection;frame_check?:FrameCheck|null;correction_attempts?:number};
+export type Film = {cap_cents?:number;reserved_cents?:number;warmup_id?:string;asset_paths?:FilmImage[];id:string;owner_id:string;state:string;seconds:number;estimated_usd?:number;script?:string;image_path?:string;scenes?:SceneRecord[];preparation?:Preparation|null;audio_mode:string;narration:{chapter:number;path:string;seconds:number}[];chapters:Assembly[];final_video_path?:string;music_path?:string|null;output_history?:string[];error?:string};
 export type AssemblyClip = {url:string;shot_index:number;still_motion?:StillMotion;narration_frames?:number};
 export interface FilmServices {
+  limits?: { clips: number; stitch: number };
+  warming?(): Promise<boolean>;
   load():Promise<{film:Film;shots:Shot[]}>;
   film(values:Partial<Film>):Promise<void>;
   shot(id:string,values:Partial<Shot>):Promise<void>;
-  animate(shot:Shot):Promise<{id:string;state:string;video_path?:string;error?:string}>;
+  animate(shot:Shot):Promise<{id:string;state:string;execution_ms?:number;video_path?:string;error?:string}>;
   frame(shot:Shot,previous:Shot):Promise<{path?:string;job_id?:string;error?:string}>;
   lastFrame?(shot: Shot): Promise<{path?: string; sha256?: string; job_id?: string; error?: string}>;
   stitch(a:Assembly,inputs:AssemblyClip[],narration?:string):Promise<{job_id?:string;state:string;output_url?:string;error?:string}>;
@@ -19,24 +22,44 @@ export interface FilmServices {
   audio(path:string):Promise<string>;
 }
 // One bounded tick; authoritative state lives in the database, never in a browser loop.
-export async function advanceFilm(s:FilmServices) {
+export async function advanceFilm(s:FilmServices, dispatchOnly = false) {
   let {film,shots}=await s.load();
   const generating = (f:Film) => f.state==="running" || (f.state==="preparing" && f.preparation?.phase==="frames" && f.preparation.authorized);
   if(!generating(film) && film.state!=="assembling")return;
-  // The primary LTX pool can run five workers. Existing films retain their original limits.
   const parallel = film.preparation?.parallel_shots === true;
   const talking = film.preparation?.style === "talking";
   const sceneNarration = film.preparation?.scene_narration === true;
-  const limit = talking ? 0 : FILM_VIDEO_CONCURRENCY;
-  // Inspect existing attempts first, but never create a new request ID during recovery.
-  for(const shot of shots.filter(x=>["submitting","checking","queued","generating","saving"].includes(x.state)).slice(0,limit)) {
-    const job=await s.animate(shot);
-    await s.shot(shot.id,{animation_id:job.id,state:job.state,video_path:job.video_path,error:job.error});
-    if(["failed","save_failed"].includes(job.state)) {
-      await s.film({state:job.error?.toLowerCase().includes("billing")?"billing_paused":"attention",error:`Shot ${shot.index+1}: ${job.error??"Generation needs attention"}`});return;
+  const limit = talking ? 0 : Math.min(film.preparation?.maxParallelShots ?? Infinity, s.limits?.clips ?? FILM_VIDEO_CONCURRENCY);
+  async function reconcile(shot: Shot) {
+    let job;
+    try {
+      job = await s.animate(shot);
+    } catch (error) {
+      const failures = (shot.poll_failures ?? 0) + 1;
+      const message = error instanceof Error ? error.message : "Clip status unavailable";
+      if (failures >= 3 || /cap reached|uncertain/i.test(message)) {
+        await s.film({state:"attention",error:`Shot ${shot.index+1}: ${message}`});
+      } else {
+        await s.shot(shot.id,{poll_failures:failures,poll_after:Date.now()+4000*2**(failures-1)});
+      }
+      return;
+    }
+    const now = Date.now();
+    const started = shot.started_ms ?? (job.state === "generating" ? now : undefined);
+    await s.shot(shot.id,{animation_id:job.id,state:job.state,video_path:job.video_path,error:job.error,
+      poll_failures:0,poll_after:undefined,started_ms:started,
+      render_ms:job.state==="ready" ? job.execution_ms || (started ? now-started : undefined) : undefined});
+    if (film.preparation?.schedule && job.state==="ready") {
+      console.info("Character clip complete",film.id,shot.id,{executionMs:job.execution_ms,observedMs:started ? now-started : undefined});
+    }
+    if (["failed","save_failed"].includes(job.state)) {
+      await s.film({state:job.error?.toLowerCase().includes("billing")?"billing_paused":"attention",error:`Shot ${shot.index+1}: ${job.error??"Generation needs attention"}`});
     }
   }
+  const active = shots.filter(x=>["submitting","checking","queued","generating","saving"].includes(x.state) && (x.poll_after ?? 0)<=Date.now());
+  if (!dispatchOnly) await settleWork(active.slice(0,limit).map(reconcile));
   ({film,shots}=await s.load());
+  if (!generating(film) && film.state !== "assembling") return;
   if (film.preparation?.camera_mode) {
     const completed = pendingExtraction(shots, parallel);
     if (completed?.direction?.chain) {
@@ -54,27 +77,28 @@ export async function advanceFilm(s:FilmServices) {
       ({film,shots}=await s.load());
     }
   }
-  for(const candidate of readyShots(shots,limit,parallel)) {
-    if(!generating((await s.load()).film))return;
-    let shot=shots.find(x=>x.index===candidate.index);
-    if(!shot)continue;
-    if(film.state==="preparing" && (!shot.direction || !hasPreparedFrames(shot)))continue;
-    if (sceneNarration && !shot.direction?.scene_audio) continue;
+  const available = limit - Number(Boolean(film.warmup_id && await s.warming?.()));
+  const candidates = readyShots(shots, shots.length, parallel).filter(shot =>
+    (film.state !== "preparing" || shot.direction && hasPreparedFrames(shot)) &&
+    (!sceneNarration || (film.preparation?.schedule==="speed" && film.preparation.style==="animated") || shot.direction?.scene_audio && (!film.preparation?.expressive_narration || shot.direction.narration_frames)));
+  const slots = Math.max(0, available - shots.filter(x=>["submitting","checking","queued","generating","saving"].includes(x.state)).length);
+  await settleWork(candidates.slice(0,slots).map(async candidate => {
+    let shot = candidate;
     const previousIndex=shot.index-1;
     const previous=shots.find(x=>x.index===previousIndex);
     if (shot.direction) assertPreparedShot(shot);
     if (shot.direction?.chain) {
       const chain = shot.direction.chain;
       const incoming = requiresExtraction(shot) ? previous?.direction?.chain?.last_frame : undefined;
-      if (!chain.boards || (requiresExtraction(shot) && !incoming)) continue;
-      if (!shot.board_start_path) continue;
+      if (!chain.boards || (requiresExtraction(shot) && !incoming)) return;
+      if (!shot.board_start_path) return;
       const first_frame = incoming && previous ? { ...incoming, predecessor_id: previous.id } :
         { path: shot.board_start_path, sha256: chain.boards.start_sha256 };
       const direction = { ...shot.direction, chain: { ...chain, first_frame } };
       await s.shot(shot.id, { direction, ...(incoming ? { frame_path: incoming.path } : {}) });
       shot = { ...shot, direction, ...(incoming ? { frame_path: incoming.path } : {}) };
     } else if(requiresExtraction(shot)) {
-      if(!previous?.video_path)continue;
+      if(!previous?.video_path)return;
       const frame=await s.frame(shot,previous);
       await s.shot(shot.id,{frame_path:frame.path,frame_job_id:frame.job_id,error:frame.error});
       if(frame.error && !film.preparation?.narrated && shot.direction?.single_opening && shot.board_start_path){
@@ -84,32 +108,27 @@ export async function advanceFilm(s:FilmServices) {
         shot={...shot,transition:"cut",direction};
       }else{
         if(frame.error){await s.film({state:"attention",error:frame.error});return;}
-        if(!frame.path)continue;
+        if(!frame.path)return;
         shot={...shot,image_path:frame.path,frame_path:frame.path};
       }
     }
     await s.shot(shot.id,{state:"submitting"});
     if(!generating((await s.load()).film))return;
-    const job=await s.animate(shot);
-    await s.shot(shot.id,{animation_id:job.id,state:job.state,video_path:job.video_path,error:job.error});
-    if(["failed","save_failed"].includes(job.state)){await s.film({state:job.error?.toLowerCase().includes("billing")?"billing_paused":"attention",error:`Shot ${shot.index+1}: ${job.error??"Generation needs attention"}`});return;}
-  }
+    await reconcile(shot);
+  }));
+  if (dispatchOnly) return;
   ({film,shots}=await s.load());
   if (sceneNarration) {
-    if (film.state === "preparing" && shots.some(shot => !shot.direction?.scene_audio || !shot.direction.narration_frames)) return;
-    if (!(await completeFilmScenes(s, shots))) return;
+    if (!generating(film) && film.state !== "assembling") return;
+    if (!(await completeFilmScenes(s, shots, film.state==="preparing"))) return;
     ({film,shots}=await s.load());
   }
   if(!["running","assembling"].includes(film.state)||(!talking && !shots.every(x=>x.direction?.still_motion ? x.board_start_path : x.state==="ready"&&x.video_path)))return;
-  await s.film({state:"assembling"});
-  const saved=new Map<number,string>();
-  if (!talking) for (const shot of shots) {
-    if (sceneNarration && shot.direction?.scene_render?.video_path) saved.set(shot.index, await s.video(shot.direction.scene_render.video_path));
-    else if (shot.direction?.still_motion && shot.board_start_path && s.image) saved.set(shot.index,await s.image(shot.board_start_path));
-    else if (shot.video_path) saved.set(shot.index,await s.video(shot.video_path));
-  }
+  if (film.state !== "assembling") await s.film({state:"assembling", ...(film.preparation && {preparation:{...film.preparation,assemblyStartedAt:Date.now()}})});
   const chapters=film.chapters.map(a=>({...a}));
   if(chapters.every(a=>a.state==="ready")) {
+    const completed = chapters.find(a=>a.key==="final");
+    if (completed?.video_path) { await s.film({state:"ready",final_video_path:completed.video_path}); return; }
     if(chapters.length===1){await s.film({state:"ready",final_video_path:chapters[0].video_path,error:undefined});return;}
     const final=chapters.find(a=>a.key==="final");
     if(!final)chapters.push({key:"final",indices:chapters.map((_,i)=>i),state:"pending"});
@@ -118,7 +137,22 @@ export async function advanceFilm(s:FilmServices) {
   if(!assembly)return;
   if(assembly.state==="failed"||assembly.state==="checking"&&!assembly.job_id){await s.film({state:"attention",error:assembly.error??"Assembly submission needs reconciliation; no automatic resubmission."});return;}
   const isFinal=assembly.key==="final";
-  const sources=isFinal?new Map(await Promise.all(chapters.filter(a=>a.key!=="final").map(async(a,i)=>[i,await s.video(a.video_path??"")] as const))):saved;
+  // Sign only the inputs for the current submission. Status and save ticks
+  // already have a gateway job ID and never need fresh media URLs.
+  const sources=new Map<number,string>();
+  if (!assembly.job_id && !assembly.output_url && (!talking || isFinal)) {
+    await settleWork(assembly.indices.map(async index=>{
+      if (isFinal) {
+        sources.set(index, await s.video(chapters[index].video_path ?? ""));
+        return;
+      }
+      const shot=shots.find(item=>item.index===index);
+      if (!shot) throw new Error("Chapter shot is missing.");
+      if (sceneNarration && shot.direction?.scene_render?.video_path) sources.set(index, await s.video(shot.direction.scene_render.video_path));
+      else if (shot.direction?.still_motion && shot.board_start_path && s.image) sources.set(index,await s.image(shot.board_start_path));
+      else if (shot.video_path) sources.set(index,await s.video(shot.video_path));
+    }));
+  }
   const narration=!sceneNarration&&!isFinal&&(film.audio_mode==="uploaded" || film.preparation?.narrated)?film.narration.find(n=>`chapter-${n.chapter}`===assembly.key):undefined;
   if (!sceneNarration && !isFinal && film.preparation?.narrated && !narration) {
     await s.film({state:"attention",error:"The saved chapter narration is missing. Restore it before assembly."});
@@ -130,15 +164,21 @@ export async function advanceFilm(s:FilmServices) {
     } else {
       // Write intent before any paid POST. A crash without a job ID remains uncertain.
       if(assembly.state==="pending"){assembly.state="checking";await s.film({chapters});}
-      const inputs = talking && !isFinal ? [] : orderedInputs(assembly,sources);
-      const result=await s.stitch(assembly,inputs,narration?await s.audio(narration.path):undefined);
+      const inputs = assembly.job_id || talking && !isFinal ? [] : sceneNarration && !isFinal && assembly.indices.length===1
+        ? [{url:sources.get(assembly.indices[0])!,shot_index:0}] : orderedInputs(assembly,sources);
+      const result=await s.stitch(assembly,inputs,!assembly.job_id && narration?await s.audio(narration.path):undefined);
       Object.assign(assembly,result);
       if(result.state==="failed"){await s.film({chapters,state:"attention",error:result.error??"Stitch failed. Saved clips are retained."});return;}
       if(result.output_url){assembly.output_url=result.output_url;assembly.state="saving";}
     }
     await s.film({chapters});
     if(assembly.state==="ready"&&(isFinal||chapters.length===1))await s.film({state:"ready",final_video_path:assembly.video_path,error:undefined});
-  } catch {
+  } catch (error) {
+    if (error instanceof Error && error.message.includes("cost cap")) {
+      assembly.state="pending";
+      await s.film({chapters,state:"attention",error:error.message});
+      return;
+    }
     assembly.state=assembly.output_url?"save_failed":"checking";
     await s.film({chapters,state:"attention",error:assembly.output_url?"Retry saving the existing completed assembly.":"Stitch submission interrupted. Reconcile the existing job; do not regenerate clips."});
   }
