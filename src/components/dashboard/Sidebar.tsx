@@ -1,4 +1,4 @@
-import { Drama, Play, FolderKanban, BookOpen, GitBranch, Images, Clapperboard, Beaker, Film, Download, Boxes, Activity, Settings, LogOut, User } from "lucide-react";
+import { Drama, Play, FolderKanban, BookOpen, GitBranch, Images, Clapperboard, Beaker, Film, Download, Boxes, Activity, Settings, LogOut, User, Music2 } from "lucide-react";
 import { Link, NavLink, useNavigate } from "react-router-dom";
 import { Button } from "@/components/ui/button";
 import { useAuth } from "@/contexts/AuthContext";
@@ -11,6 +11,7 @@ const items = [
   { path: "/dashboard/director", label: "Director", icon: Clapperboard, section: "SHOOT · 03" },
   { path: "/dashboard/explainer", label: "Explainer Studio", icon: Drama, section: "SHOOT · 03" },
   { path: "/dashboard/shot-lab", label: "Shot Lab", icon: Beaker, section: "SHOOT · 03" },
+  { path: "/dashboard/music", label: "Music", icon: Music2, section: "FINISH · 04" },
   { path: "/dashboard/final-cut", label: "Final cut", icon: Film, section: "FINISH · 04" },
   { path: "/dashboard/export", label: "Export", icon: Download, section: "DELIVER · 05" },
   { path: "/dashboard/assets", label: "Assets", icon: Boxes, section: "WORKSPACE" },

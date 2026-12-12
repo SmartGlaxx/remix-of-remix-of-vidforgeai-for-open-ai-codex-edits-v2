@@ -420,7 +420,17 @@ const StudioClipPanel = ({ includeSequence = true, requestedShotId, visible = tr
       <details className="direction-disclosure"><summary>Dialogue <small>Optional</small></summary><Textarea aria-label="Dialogue" value={dialogue} onChange={(e) => setDialogue(e.target.value)} disabled={running}
         placeholder="Optional spoken line (the character will say this)" className="min-h-[60px]" /></details>
 
-      <details className="direction-disclosure" onToggle={event => setSoundOpen(event.currentTarget.open)}><summary>Sound</summary>{soundOpen && <div className="space-y-4 min-w-0"><details><summary>Music</summary><SoundtrackStep /></details><details><summary>Voiceover</summary><VoiceoverStep /></details></div>}</details>
+      <details className="direction-disclosure" onToggle={event => setSoundOpen(event.currentTarget.open)}>
+        <summary>Sound</summary>
+        {soundOpen && <div className="min-w-0 space-y-4">
+          <details>
+            <summary>Music</summary>
+            <WorkspaceLink href="/dashboard/music" className="text-xs font-medium text-primary hover:underline">Open Music studio →</WorkspaceLink>
+            <SoundtrackStep />
+          </details>
+          <details><summary>Voiceover</summary><VoiceoverStep /></details>
+        </div>}
+      </details>
       <details className="direction-disclosure"><summary>Production controls</summary>        <Button variant="outline" onClick={() => generate("backup")} disabled={!canGenerate}>
           {running && tier === "backup" ? <Loader2 className="w-4 h-4 animate-spin" /> : null} Use backup engine
         </Button>

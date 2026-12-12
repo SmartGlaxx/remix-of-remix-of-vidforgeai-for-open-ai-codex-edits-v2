@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useMemo, useState, ReactNode, Dispatch, SetStateAction } from "react";
+import { createContext, useContext, useEffect, useMemo, useRef, useState, ReactNode, MutableRefObject, Dispatch, SetStateAction } from "react";
 
 import { DEFAULT_STUDIO_DRAFT, DEFAULT_SCRIPT_DRAFT, DEFAULT_MUSIC_DRAFT } from "./projectDrafts";
 
@@ -71,6 +71,9 @@ export type SoundtrackTrack = {
   rehosted?: boolean;
   error?: string;
   created_at?: number;
+  prompt?: string;
+  duration?: number;
+  format?: string;
 };
 
 export type StudioFailover = { primaryJobId?: string; primaryError: string; backupJobId: string; at: number };
@@ -86,7 +89,14 @@ export type StudioShot = {
   durationSeconds: number; resolution: "720p" | "1080p"; aspectRatio: "16:9" | "9:16"; cameraMotion?: string;
   activeTakeIndex: number; takes: StudioTake[];
 };
-export type StudioSequence = { videoUrl: string; saved: boolean; jobId?: string };
+export type StudioSequence = {
+  videoUrl: string;
+  saved: boolean;
+  jobId?: string;
+  durationSeconds?: number;
+  soundtrack?: SoundtrackTrack;
+  voiceover?: SoundtrackTrack;
+};
 
 type ProjectState = {
   studioDraft: typeof DEFAULT_STUDIO_DRAFT;
@@ -155,7 +165,8 @@ type ProjectState = {
   setVoiceoverTracks: Dispatch<SetStateAction<SoundtrackTrack[]>>;
   sequenceVoiceover: string; setSequenceVoiceover: (id: string) => void;
   soundtrackTracks: SoundtrackTrack[];
-  setSoundtrackTracks: (t: SoundtrackTrack[]) => void;
+  setSoundtrackTracks: Dispatch<SetStateAction<SoundtrackTrack[]>>;
+  soundtrackRun: MutableRefObject<symbol | null>;
   audioDuration: number;
   setAudioDuration: (n: number) => void;
   resetProject: () => void;
@@ -211,11 +222,16 @@ export const ProjectProvider = ({ children }: { children: ReactNode }) => {
   const [studioClips, setStudioClips] = useState<StudioShot[]>(
     (saved.studioClips ?? []).filter((s: Partial<StudioShot>) => Array.isArray(s?.takes)));
   const [studioSequence, setStudioSequence] = useState<StudioSequence | null>(saved.studioSequence ?? null);
-  const [soundtrackTracks, setSoundtrackTracks] = useState<SoundtrackTrack[]>(saved.soundtrackTracks ?? []);
+  const [soundtrackTracks, setSoundtrackTracks] = useState<SoundtrackTrack[]>(() =>
+    (saved.soundtrackTracks ?? []).map((track) => track.status === "generating"
+      ? { ...track, status: "error", error: "Generation was interrupted. Check the saved library before generating again." }
+      : track));
+  const soundtrackRun = useRef<symbol | null>(null);
   const [audioDuration, setAudioDuration] = useState<number>(saved.audioDuration ?? 0);
   const [resetNonce, setResetNonce] = useState(0);
 
   const resetProject = () => {
+    soundtrackRun.current = null;
     setStudioDraft(DEFAULT_STUDIO_DRAFT); setScriptDraft(DEFAULT_SCRIPT_DRAFT); setMusicDraft(DEFAULT_MUSIC_DRAFT);
     setPoolRate(2.5); setSequenceSoundtrack("");
     setTopic("");
@@ -273,7 +289,7 @@ export const ProjectProvider = ({ children }: { children: ReactNode }) => {
       visualAmbiance, setVisualAmbiance, visualCamera, setVisualCamera, visualEngine, setVisualEngine, visualPalette, setVisualPalette,
       imagePrompt, setImagePrompt, musicPrompt, setMusicPrompt, voice, setVoice,
       videoUrl, setVideoUrl,
-      soundtrackTracks, setSoundtrackTracks, voiceoverTracks, setVoiceoverTracks, sequenceVoiceover, setSequenceVoiceover,
+      soundtrackTracks, setSoundtrackTracks, soundtrackRun, voiceoverTracks, setVoiceoverTracks, sequenceVoiceover, setSequenceVoiceover,
       audioDuration, setAudioDuration,
       resetProject,
       resetNonce,
