@@ -1,9 +1,10 @@
-// @vitest-environment node
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { countSpokenWords } from "../../supabase/functions/_shared/narrationPerformance";
 import { elevenLabsError, requestElevenLabsSpeech, wavFromPcm } from "../../supabase/functions/generate-speech/elevenlabs";
 
 describe("ElevenLabs performance narration", () => {
+  beforeEach(() => vi.stubGlobal("AbortSignal", { timeout: () => new AbortController().signal }));
+  afterEach(() => vi.unstubAllGlobals());
   const text = '[sighs] I didn’t know. <break time="0.8s" /> [deep breath] Now I do.';
 
   it("counts spoken words without directions or pause durations", () => {
