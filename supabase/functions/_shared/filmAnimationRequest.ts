@@ -18,7 +18,11 @@ export function filmAnimationRequest(shot: Shot, owner: string, audioMode: strin
     throw new Error("The planned opening does not match the preceding storyboard ending.");
   }
   const choreography = shot.direction?.spatial && chain
-    ? `One continuous physical action. ${chain.camera_mode} camera: ${shot.direction.camera} to ${chain.camera_end}. Preserve faces, wardrobe, lighting, contact and prop ownership. Coordinates are stage directions, never lettering.\n`
+    ? `One continuous physical action. Camera: ${shot.direction.camera}. ${chain.camera_mode === "static"
+      ? "Lock the camera, lens and background while the subjects perform the ordered movements."
+      : chain.camera_end === shot.direction.camera
+        ? "Track the directed subject movement smoothly with the established lens and framing. Stay on the same side of the action axis."
+        : `Move the camera smoothly to: ${chain.camera_end}. Stay on the same side of the action axis.`} Preserve faces, wardrobe, lighting, contact and prop ownership. Coordinates are stage directions, never lettering.\n`
     : chain ? [
     `Start camera: ${shot.direction!.camera.slice(0, 240)}. End camera: ${chain.camera_end.slice(0, 240)}.`,
     chain.camera_mode === "static" ? "Lock the camera." : "Carry out the directed subject or camera move smoothly.",
