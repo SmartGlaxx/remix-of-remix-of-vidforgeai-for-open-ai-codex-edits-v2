@@ -24,6 +24,10 @@ generate-speech final fingerprint: `30e0e14132792d108eb951265371bca3bdba42e4fcc4
 
 Final checks: 456 tests passed, 8 opt-in tests skipped, latest build OK. The final signed-in browser check confirmed the explicit Voices Read message and no page errors. The live constraint accepts ElevenLabs and legacy IDs.
 
-## Blocked
+## Live account verification and publishing
 
-The configured ELEVENLABS_API_KEY exists, but the live voice endpoint returns HTTP 401 with `missing_permissions`: `voices_read`. A verified default voice cannot be selected until the owner grants Voices Read permission to that key. No guessed Rachel ID was set. Publishing remains held as requested until the voice checks succeed. No paid generation ran; actual synthesis and public audio playback remain untested.
+The owner replaced ELEVENLABS_API_KEY through the secure secret form. The live catalog request now succeeds and returns 23 account-available voices; because the catalog is below 30, every voice is shown. The signed-in Whiteboard and Character Animation pickers each show the default plus all 23 voices, with no permission message or page errors. No generation action was clicked.
+
+ELEVENLABS_VOICE_ID is set to the account-verified Sarah voice (`EXAVITQu4vr4xnSDxMaL`, shown as “Sarah - Mature, Reassuring, Confident”). The secret listing confirms both ElevenLabs settings exist without exposing their values. Existing public `tts-audio` remains the narration-storage fallback; saved recordings are unchanged.
+
+Publishing was requested for https://framebound-story-forge.lovable.app after these checks, and the site subsequently returned HTTP 200 with the Capscify title. That confirms reachability, not independent deployed-version readback. No paid synthesis, planner request or video generation ran; actual synthesis and public audio playback remain untested.

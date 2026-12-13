@@ -3,7 +3,7 @@
 - [x] Limit account-available voices to 30 with male/female balance and preserve smaller catalogs; offline checks pass.
 - [x] Apply merged voice migration, deploy six requested functions, and verify existing public tts-audio storage and its mocked save fallback.
 - [x] Signed-in picker shows the account error without blank screens or generation. API key exists; ElevenLabs reports missing voices_read permission.
-- [ ] Choose an account-verified default voice and publish after the owner enables Voices Read on the ElevenLabs key. No guessed default ID, paid generation or saved recording changes.
+- [x] Owner securely replaced the key; live catalog returned 23 account voices and all are shown. Sarah (`EXAVITQu4vr4xnSDxMaL`) is saved as ELEVENLABS_VOICE_ID. Signed-in Whiteboard and Character Animation pickers pass with no page errors. Publishing requested and the site returns HTTP 200; no paid generation or saved recording changes.
 
 # Project preview blank screen
 
