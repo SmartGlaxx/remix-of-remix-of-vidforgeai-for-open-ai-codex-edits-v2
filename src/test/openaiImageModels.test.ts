@@ -44,6 +44,28 @@ describe("video artwork composition", () => {
   const encoded = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jM3sAAAAASUVORK5CYII=";
 
   it.each([
+    ["2×2 grid", "Generate a 2×2 grid of four moments", "GRID", false],
+    ["single full-frame scene", "Generate one continuous full-frame scene", "SINGLE", true],
+  ] as const)("handles a mocked %s before saving", async (_name, prompt, verdict, accepted) => {
+    vi.stubGlobal("Deno", { env: { get: () => "test-only-key" } });
+    const fetcher = vi.fn()
+      .mockResolvedValueOnce(Response.json({ data: [{ b64_json: encoded }] }))
+      .mockResolvedValueOnce(Response.json({ choices: [{ message: { content: verdict } }] }));
+    vi.stubGlobal("fetch", fetcher);
+    const upload = vi.fn().mockResolvedValue({ error: null });
+    const storage = { from: () => ({ upload, getPublicUrl: () => ({ data: { publicUrl: "https://saved.test/frame.png" } }) }) };
+    const { generateAndStore } = loadImageGenerator(vi.fn(() => ({ storage })));
+    const result = await generateAndStore(prompt, "16:9", "visuals", "test", "low");
+    if (accepted) {
+      expect(result.ok).toBe(true);
+      expect(upload).toHaveBeenCalledOnce();
+    } else {
+      expect(result).toMatchObject({ ok: false, status: 422, error: expect.stringMatching(/grid|split-screen/) });
+      expect(upload).not.toHaveBeenCalled();
+    }
+  });
+
+  it.each([
     ["visuals", false, "GRID", false],
     ["visuals", true, "UNCLEAR", false],
     ["character-inputs", false, "GRID", false],

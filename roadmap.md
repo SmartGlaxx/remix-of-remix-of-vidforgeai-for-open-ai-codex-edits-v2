@@ -1,3 +1,10 @@
+# PR #91 single-frame artwork deployment
+
+- [x] Confirmed clean main at 16b7008ec89ca44df1e160b3bd0fa97a0601a153; all deployed function source matched that commit.
+- [x] Added and ran explicit mocked 2×2-grid rejection before storage and single-full-frame acceptance checks. Twelve targeted tests pass with provider and storage mocks; no paid generation.
+- [x] Deployed generate-visual, character-film, character-film-worker, generate-script and plan-storyboard; source hashes and verification are recorded in docs/pr91-single-frame-deployment-verification.md. No saved images, jobs, migrations or infrastructure settings changed.
+- [ ] Independent remote source/version readback remains unavailable through the exposed deployment tools; deployment success and submitted source fingerprints are recorded, not represented as remote source readback.
+
 # PR #92 storage function deployment
 
 - [x] Confirm current main is a9f2af0 and both requested functions import the updated filmRuntime.ts; source accepts R2 and legacy Filebase hosts without a new secret.
