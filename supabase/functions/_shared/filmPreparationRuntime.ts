@@ -112,7 +112,7 @@ export function preparationServices(id: string, owner: string, signal?: AbortSig
       if (!text || text.length > 20000) throw new Error("The writer returned an invalid script.");
       return text;
     },
-    async narrate(text, path, recoverOnly, emotion, silentSeconds, voice = "stock_ava_en_us") {
+    async narrate(text, path, recoverOnly, emotion, silentSeconds, voice = "eleven_default") {
       const bucket = admin.storage.from("film-media");
       if (await stored("film-media",path)) {
         const cached = await bucket.download(path);

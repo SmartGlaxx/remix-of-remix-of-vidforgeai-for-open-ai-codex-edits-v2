@@ -37,7 +37,7 @@ it.each([
   fireEvent.change(screen.getByLabelText("Title"), { target: { value: "  " + topic + "  " } });
   fireEvent.change(screen.getByLabelText("Prompt"),{target:{value:"Explain with concrete examples"}});
   fireEvent.click(screen.getByRole("button", { name: "Generate video" }));
-  await waitFor(() => expect(db.insert).toHaveBeenCalledWith({ ...(format==="whiteboard"?{drawing_hand:"white"}:{}), id: expect.any(String), prompt:"Explain with concrete examples", music_config:{enabled:true}, topic, format, host, voice:"stock_ava_en_us", presenter_mode:format==="whiteboard"?"voice_only":"illustrated_host", seconds: 60 }));
+  await waitFor(() => expect(db.insert).toHaveBeenCalledWith({ ...(format==="whiteboard"?{drawing_hand:"white"}:{}), id: expect.any(String), prompt:"Explain with concrete examples", music_config:{enabled:true}, topic, format, host, voice:"eleven_default", presenter_mode:format==="whiteboard"?"voice_only":"illustrated_host", seconds: 60 }));
 });
 
 it("refreshes the selected format every five seconds and displays each job state", async () => {
@@ -66,10 +66,11 @@ it("offers only voice only and illustrated host as presenter modes", async () =>
 });
 
 it("persists narrator and highlighted caption settings on the export", async () => {
-  db.range.mockResolvedValue({data:[],count:0});db.insert.mockResolvedValue({error:null});db.invoke.mockResolvedValue({data:{voices:[]}});
+  db.range.mockResolvedValue({data:[],count:0});db.insert.mockResolvedValue({error:null});db.invoke.mockResolvedValue({data:{voices:[{id:"eleven_Alternate123",name:"Alternate",gender:"female",accent:"US"}]}});
   render(<MemoryRouter initialEntries={["/?format=data"]}><FormatStudio/></MemoryRouter>);
   expect(screen.queryByText("Kokoro")).toBeNull();
-  fireEvent.change(screen.getByLabelText("Narrator voice"),{target:{value:"stock_dorit_en_us"}});
+  await screen.findByRole("option",{name:"Alternate · US female"});
+  fireEvent.change(screen.getByLabelText("Narrator voice"),{target:{value:"eleven_Alternate123"}});
   fireEvent.click(screen.getByLabelText("Enable captions"));
   fireEvent.click(screen.getByLabelText("Burn captions into video"));
   fireEvent.click(screen.getByLabelText("Highlight spoken word"));
@@ -77,16 +78,16 @@ it("persists narrator and highlighted caption settings on the export", async () 
   fireEvent.change(screen.getByLabelText("Prompt"),{target:{value:"Explain with concrete examples"}});
   fireEvent.click(screen.getByRole("button",{name:"Generate video"}));
   await waitFor(()=>expect(db.insert).toHaveBeenCalledWith(expect.objectContaining({
-    voice:"stock_dorit_en_us",caption_config:expect.objectContaining({enabled:true,burnIn:true,highlight:true})
+    voice:"eleven_Alternate123",caption_config:expect.objectContaining({enabled:true,burnIn:true,highlight:true})
   })));
 });
 it("switches the whiteboard hand artwork when a male narrator is selected", async () => {
-  db.range.mockResolvedValue({data:[],count:0});db.invoke.mockResolvedValue({data:{voices:[{id:"stock_test_en_us",name:"Test",gender:"male",accent:"US"}]}});
+  db.range.mockResolvedValue({data:[],count:0});db.invoke.mockResolvedValue({data:{voices:[{id:"eleven_Test123",name:"Test",gender:"male",accent:"US"}]}});
   render(<MemoryRouter initialEntries={["/?format=whiteboard"]}><FormatStudio/></MemoryRouter>);
   expect(screen.getByText("Female hand follows the selected narrator voice.")).toBeInTheDocument();
   expect(screen.queryByText("Kokoro")).toBeNull();
   await screen.findByText("Test · US male");
-  fireEvent.change(screen.getByLabelText("Narrator voice"),{target:{value:"stock_test_en_us"}});
+  fireEvent.change(screen.getByLabelText("Narrator voice"),{target:{value:"eleven_Test123"}});
   expect(screen.getByText("Male hand follows the selected narrator voice.")).toBeInTheDocument();
 });
 it("offers three ideas for a title before submitting",async()=>{

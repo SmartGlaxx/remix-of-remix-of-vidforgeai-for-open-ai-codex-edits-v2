@@ -1,4 +1,4 @@
-import { countSpokenWords, performanceTagBrief } from "../_shared/narrationPerformance.ts";
+import { countSpokenWords, narrationTokens, performanceTagBrief } from "../_shared/narrationPerformance.ts";
 import { defaultDeliveryBrief, emotionDirection, narrationEmotions, normalizeNarrationEmotion } from "../_shared/narrationEmotion.ts";
 import { frameChainChapter, type CameraMode } from "../_shared/characterFrameChain.ts";
 import type { EventDirection } from "../_shared/automaticDirection.ts";
@@ -50,7 +50,7 @@ const shortText = z.string().trim().min(1).max(350);
 const bible = z.object({genre:shortText,audience:shortText,language:shortText,style:shortText,arc:z.string().min(1).max(1400),world:z.string().min(1).max(1800)});
 const point=z.tuple([z.number().min(0).max(1),z.number().min(0).max(1)]);
 const direction=z.object({purpose:shortText,subject:shortText,location:shortText,before:shortText,after:shortText,treatment:shortText,
-  boundary:z.enum(["same_shot","camera_cut","new_scene","time_passage"]).optional(),focus:point,destination:point,seconds:z.number().min(1).max(60),sound:z.enum(["speech","silence"]),emotion:z.enum(narrationEmotions).optional(),speaker:shortText.optional(),voice:z.enum(["stock_ava_en_us","stock_dorit_en_us","stock_aria_en"]).optional(),reprise:shortText.optional()});
+  boundary:z.enum(["same_shot","camera_cut","new_scene","time_passage"]).optional(),focus:point,destination:point,seconds:z.number().min(1).max(60),sound:z.enum(["speech","silence"]),emotion:z.enum(narrationEmotions).optional(),speaker:shortText.optional(),voice:z.string().max(110).optional(),reprise:shortText.optional()});
 
 const explainerPlan = (count: number) => z.object({
   music_brief:z.string().max(1200).optional(),
@@ -94,7 +94,7 @@ Deno.serve(async (req) => {
     const LOVABLE_API_KEY = Deno.env.get("OPENAI_API_KEY");
     if (!LOVABLE_API_KEY) return json({ error: "AI not configured" }, 500);
 
-    const { title, tone, duration, hook, language, explainerBrief, sceneCount, format, shotLines, previousBeat, automatic, sceneRecords, chapterSeconds, maxShots, productionContext, characterScript, pacing, adaptiveAction, cameraMode, parallelShots, mixed, defaultEmotion, provider, performanceTags } = await req.json().catch(() => ({}));
+    const { title, tone, duration, hook, language, explainerBrief, sceneCount, format, shotLines, previousBeat, automatic, sceneRecords, chapterSeconds, maxShots, productionContext, characterScript, pacing, adaptiveAction, cameraMode, parallelShots, mixed, defaultEmotion } = await req.json().catch(() => ({}));
     const chainMode: CameraMode | undefined = cameraMode === "static" || cameraMode === "moving" || cameraMode === "automatic" ? cameraMode : undefined;
     const speedShots = automatic === true && parallelShots === true && mixed !== true && !chainMode;
     const independentMixed = automatic === true && mixed === true && !chainMode;
@@ -117,7 +117,7 @@ Deno.serve(async (req) => {
     }
     if (!directing && !shortFilm && (typeof title !== "string" || !title.trim())) return json({ error: "Enter a title or topic and retry." }, 400);
     const workerFormat:WorkerFormat = typeof format==="string" && Object.hasOwn(treatments,format) ? format as WorkerFormat : "illustrated";
-    const contextSchema=z.object({production:bible.optional(), recent:z.array(direction.extend({seconds:z.number().positive()})).max(60), voices:z.record(z.enum(["stock_ava_en_us","stock_dorit_en_us","stock_aria_en"])).optional(),states:z.record(z.string().max(350)), start:z.number().int().nonnegative(), total:z.number().int().positive(), seconds:z.number().positive()});
+    const contextSchema=z.object({production:bible.optional(), recent:z.array(direction.extend({seconds:z.number().positive()})).max(60), voices:z.record(z.string().max(110)).optional(),states:z.record(z.string().max(350)), start:z.number().int().nonnegative(), total:z.number().int().positive(), seconds:z.number().positive()});
     const validated=contextSchema.safeParse(productionContext);
     if(productionContext !== undefined && !validated.success)return json({error:"Invalid explainer production context"},400);
     const context=validated.success?validated.data:undefined;
@@ -184,7 +184,7 @@ Each section text should be a punchy paragraph. Respect the requested total spok
     const artworkBrief = directing || shortFilm
       ? " Plan each generated image as one full-bleed composition at one moment. Use separate shots or separate opening and ending image prompts for different moments. Never ask for a grid, matrix, contact sheet, comic page, side-by-side layouts, or before-and-after panels."
       : "";
-    const taggedNarration = !directing && (provider === "elevenlabs" || performanceTags === true);
+    const taggedNarration = !directing;
     const messages = [{ role: "system", content: speedShots ? "Direct independent two-keyframe animation shots. Return strict JSON. Describe one moment per frame with stable cast and setting. Use only the supplied locations." : independentMixed ? "Plan independent scenes for a narrated film mixing animated video and illustrated stills. Return strictly typed JSON. Each scene serves its own sentence and may change subject or location. Keep the returning cast and illustration style recognizable." : chainMode ? "Direct an animated explainer with two distinct keyframes per shot. Return strictly typed JSON in the requested schema. Carry observable world state across every boundary, preserve the camera on continuations, and stage every physical change." : automatic ? "Direct a physically coherent animated scene using the provided observed reference. Return strictly typed JSON. All fields named in the user schema are required INSIDE each object. Use the supplied performance direction. Every field is a string except scenes/shots/cast/props/landmarks/movements arrays and integer duration. start_pose and end_pose describe the CHARACTER'S BODY, HANDS, SEATING AND PROPS, never camera coordinates; camera is a separate string. For the first shot, start_pose and start_state must match the observed opening image exactly. Keep existing cast appearance and room facts unchanged. Use one opening per clip, steady camera and motivated actions. Carry every visible person, prop owner and body position across same-location cuts. Show a handoff, exit or sit-down before depicting its result, or use an explicit insert to motivate elapsed time. Keep numerical typography out of the picture and motion prompts. Honor the requested cut or continuation policy." : shortFilm ? `Plan the requested genre in its selected medium. Return strict JSON with title and exactly ${count} scenes. Include production and direction in the required schema. endPrompt and transitionText must be inside each scene, never at the root.` : characterScript===true ? characterScriptFormat+" "+performanceBrief : SYSTEM }, { role: "user", content: userPrompt + deliveryBrief + artworkBrief + (taggedNarration ? " " + performanceTagBrief : "") }];
     if (taggedNarration) messages[0].content += " " + performanceTagBrief;
     // Require complete direction records at the provider, not only after JSON generation.
@@ -207,7 +207,7 @@ Each section text should be a punchy paragraph. Respect the requested total spok
         emotion: { type: "string", enum: narrationEmotions },
         boundary: nullable({ type: "string", enum: ["same_shot", "camera_cut", "new_scene", "time_passage"] }),
         speaker: nullable(wireText), reprise: nullable(wireText),
-        voice: nullable({ type: "string", enum: ["stock_ava_en_us", "stock_dorit_en_us", "stock_aria_en"] }),
+        voice: nullable({ type: "string" }),
       }),
       diagram: nullable(wireObject({ kind: { type: "string", enum: ["flow", "comparison", "sequence"] },
         labels: { ...wireArray(wireText), minItems: 3, maxItems: 3 } })),
@@ -380,7 +380,7 @@ Each section text should be a punchy paragraph. Respect the requested total spok
         const normalize = (text: string) => text.trim().replace(/\s+/g, " ");
         const script = normalize(shotLines.join(" "));
         if (normalize(shots.map(s => s.line).join(" ")) === script) return { ...chapter, shots };
-        const words = script.split(" ");
+        const words = narrationTokens(script);
         const seconds = shots.reduce((sum, s) => sum + s.duration, 0);
         let elapsed = 0, start = 0;
         return {...chapter, shots: shots.map((shot, i) => {

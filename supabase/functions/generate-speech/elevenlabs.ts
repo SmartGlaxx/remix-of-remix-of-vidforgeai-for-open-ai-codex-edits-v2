@@ -1,3 +1,5 @@
+import { normalizeNarrationEmotion } from "../_shared/narrationEmotion.ts";
+
 const taggedModel = /^(eleven_v3|eleven_v4(?:_turbo)?)$/;
 
 export function elevenLabsText(text: string, model: string) {
@@ -6,14 +8,17 @@ export function elevenLabsText(text: string, model: string) {
 }
 
 export function requestElevenLabsSpeech(
-  key: string, text: string, voiceId: string, model: string, wav: boolean, send = fetch,
+  key: string, text: string, voiceId: string, model: string, wav: boolean, send = fetch, emotion?: unknown, sampleRate = 44100,
 ) {
-  const format = wav ? "pcm_44100" : "mp3_44100_128";
+  const format = wav ? `pcm_${sampleRate}` : "mp3_44100_128";
+  const delivery = normalizeNarrationEmotion(emotion);
+  const performance = taggedModel.test(model) && delivery !== "neutral" && !/\[[^\]]*\]/.test(text)
+    ? `[${delivery}] ${text}` : text;
   return send(`https://api.elevenlabs.io/v1/text-to-speech/${encodeURIComponent(voiceId)}?output_format=${format}`, {
     method: "POST",
     headers: { "xi-api-key": key, "Content-Type": "application/json" },
     body: JSON.stringify({
-      text: elevenLabsText(text, model),
+      text: elevenLabsText(performance, model),
       model_id: model,
       voice_settings: model === "eleven_v3"
         ? { stability: 0.5 }
@@ -29,7 +34,7 @@ export function elevenLabsError(status: number) {
   return `ElevenLabs speech generation failed (HTTP ${status}). Check the voice, model, output format and available credits.`;
 }
 
-export function wavFromPcm(pcm: Uint8Array) {
+export function wavFromPcm(pcm: Uint8Array, sampleRate = 44100) {
   if (!pcm.length || pcm.length % 2) throw new Error("Invalid ElevenLabs PCM audio");
   const wav = new Uint8Array(44 + pcm.length);
   const view = new DataView(wav.buffer);
@@ -40,8 +45,8 @@ export function wavFromPcm(pcm: Uint8Array) {
   view.setUint32(16, 16, true);
   view.setUint16(20, 1, true);
   view.setUint16(22, 1, true);
-  view.setUint32(24, 44100, true);
-  view.setUint32(28, 88200, true);
+  view.setUint32(24, sampleRate, true);
+  view.setUint32(28, sampleRate * 2, true);
   view.setUint16(32, 2, true);
   view.setUint16(34, 16, true);
   label(36, "data");

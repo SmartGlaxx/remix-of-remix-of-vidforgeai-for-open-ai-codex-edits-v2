@@ -3,10 +3,9 @@ import { stripPerformanceTags } from "../_shared/narrationPerformance.ts";
 import { corsHeaders } from "npm:@supabase/supabase-js@2/cors";
 import { createClient } from "npm:@supabase/supabase-js@2";
 
-import { narrationEmotions } from "../_shared/narrationEmotion.ts";
-import { requestPyaiSpeech } from "./pyai.ts";
+import { defaultVoice, elevenVoicePattern } from "../_shared/narrationVoice.ts";
 
-type CatalogVoice = { id: string; name: string; gender: "male" | "female"; accent: string; emotions?: string[] };
+type CatalogVoice = { id: string; name: string; gender?: "male" | "female"; accent: string; previewUrl?: string };
 let voiceCatalog: { expires: number; voices: CatalogVoice[] } | null = null;
 
 Deno.serve(async (req) => {
@@ -14,17 +13,12 @@ Deno.serve(async (req) => {
 
   try {
     const body = await req.json().catch(() => ({}));
-    if (body?.action === "list_voices") return await listPyaiVoices();
-    if (body?.job_id || body?.endpoint_id) return errJson("Legacy speech jobs are paused. Confirm a new PyAI voiceover before retrying.");
-    const voice = typeof body?.voice === "string" && /^stock_[a-z0-9_]{1,80}$/.test(body.voice)
-      ? body.voice : "stock_ava_en_us";
+    if (body?.action === "list_voices") return await listElevenLabsVoices();
+    if (body?.job_id || body?.endpoint_id) return errJson("Legacy speech jobs are paused. Confirm a new ElevenLabs voiceover before retrying.");
     const serviceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
     const privateChapter = body?.private_chapter === true && !!serviceKey &&
       req.headers.get("Authorization") === `Bearer ${serviceKey}`;
-    if (body?.provider === "elevenlabs" || (typeof body?.voice === "string" && body.voice.startsWith("eleven_"))) {
-      return await elevenLabsSpeech(body, privateChapter);
-    }
-    return await pyaiSpeech(typeof body?.text === "string" ? stripPerformanceTags(body.text) : body?.text, voice, body?.response_format === "wav" ? "wav" : "mp3", privateChapter, body?.emotion);
+    return await elevenLabsSpeech(body, privateChapter);
   } catch (err) {
     console.error("generate-speech error:", err);
     return errJson("Something went wrong while generating the voiceover. Please try again.");
@@ -34,8 +28,12 @@ Deno.serve(async (req) => {
 async function elevenLabsSpeech(body: Record<string, unknown>, privateChapter: boolean) {
   const key = Deno.env.get("ELEVENLABS_API_KEY");
   if (!key) return errJson("ElevenLabs is not configured. Add ELEVENLABS_API_KEY in Project Settings → Secrets.");
-  const voiceId = (typeof body.voice === "string" ? body.voice.replace(/^eleven_/, "") : Deno.env.get("ELEVENLABS_VOICE_ID")) ?? "";
-  if (!/^[a-zA-Z0-9_-]{1,100}$/.test(voiceId)) return errJson("Supply an ElevenLabs voice ID or configure ELEVENLABS_VOICE_ID.");
+  const requested = typeof body.voice === "string" ? body.voice : defaultVoice;
+  const explicitVoice = elevenVoicePattern.test(requested) && requested !== defaultVoice
+    ? requested.slice("eleven_".length)
+    : body.provider === "elevenlabs" && !/^(eleven_|stock_|[ab][fm]_)/.test(requested) ? requested : "";
+  const voiceId = explicitVoice || Deno.env.get("ELEVENLABS_VOICE_ID") || "";
+  if (!/^[a-zA-Z0-9_-]{1,100}$/.test(voiceId)) return errJson("Set ELEVENLABS_VOICE_ID to an available ElevenLabs voice ID, or select a voice.");
   const model = body.model_id ?? body.model ?? Deno.env.get("ELEVENLABS_MODEL_ID") ?? "eleven_v3";
   if (typeof model !== "string" || !/^eleven_[a-z0-9_]{1,60}$/.test(model)) return errJson("Invalid ElevenLabs model ID.");
   const text = body.text;
@@ -47,19 +45,29 @@ async function elevenLabsSpeech(body: Record<string, unknown>, privateChapter: b
   const wav = body.output_format ? body.output_format === "wav_44100_16" : body.response_format === "wav";
   const format = wav ? "wav" : "mp3";
   const contentType = wav ? "audio/wav" : "audio/mpeg";
+  const admin = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!);
+  // Use the existing public narration bucket if the dedicated bucket hasn't been provisioned.
+  let bucketName = "speech";
+  if (!privateChapter) {
+    const speech = await admin.storage.getBucket(bucketName);
+    if (!speech.data?.public) {
+      bucketName = "tts-audio";
+      const existing = await admin.storage.getBucket(bucketName);
+      if (!existing.data?.public) return errJson("Public narration storage is unavailable. Configure the speech bucket before generating audio.");
+    }
+  }
   let bytes: Uint8Array;
   try {
-    const response = await requestElevenLabsSpeech(key, text, voiceId, model, wav);
+    const response = await requestElevenLabsSpeech(key, text, voiceId, model, wav, fetch, body.emotion, privateChapter ? 24000 : 44100);
     if (!response.ok) return errJson(elevenLabsError(response.status));
     const audio = new Uint8Array(await response.arrayBuffer());
     if (!audio.length) return errJson("ElevenLabs returned empty audio.");
-    bytes = wav ? wavFromPcm(audio) : audio;
+    bytes = wav ? wavFromPcm(audio, privateChapter ? 24000 : 44100) : audio;
   } catch {
     return errJson("Could not read audio from ElevenLabs. Please try again.");
   }
   if (privateChapter) return new Response(Uint8Array.from(bytes).buffer, { headers: { "Content-Type": contentType } });
-  const admin = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!);
-  const bucket = admin.storage.from("speech");
+  const bucket = admin.storage.from(bucketName);
   const path = `${crypto.randomUUID()}.${format}`;
   const { error } = await bucket.upload(path, bytes, { contentType, upsert: false });
   if (error) return errJson("ElevenLabs returned audio but it could not be saved to the speech bucket.");
@@ -67,54 +75,36 @@ async function elevenLabsSpeech(body: Record<string, unknown>, privateChapter: b
     characters: text.length, voice: `eleven_${voiceId}`, format, provider: "elevenlabs" });
 }
 
-async function listPyaiVoices() {
-  if (voiceCatalog && voiceCatalog.expires > Date.now()) return json({voices:voiceCatalog.voices});
-  const key = Deno.env.get("PYAI_API_KEY");
-  if (!key) return errJson("PyAI voices are not configured yet.");
-  const response = await fetch("https://api.pyai.com/v1/voices?language=en&source=stock", {
-    headers: {Authorization:`Bearer ${key}`}, signal:AbortSignal.timeout(10000),
-  });
-  if (!response.ok) return errJson("PyAI's voice catalog is temporarily unavailable.");
-  const data = await response.json().catch(() => ({}));
-  const voices = (Array.isArray(data?.data) ? data.data : [])
-    .filter((item: any) => typeof item.voice_id === "string" && /^stock_[a-z0-9_]+$/.test(item.voice_id)
-      && Array.isArray(item.available_on) && item.available_on.includes("speak")
-      && /^(m|f|male|female)$/i.test(String(item.gender)))
-    .map((item: any): CatalogVoice => ({
-      id:item.voice_id, name:String(item.name || item.voice_id).slice(0,80),
-      gender:/^m/i.test(item.gender) ? "male" : "female",
-      accent:String(item.accent || item.region || "English").slice(0,60),
-      emotions: Array.isArray(item.speak_emotions) ? narrationEmotions.filter(emotion => item.speak_emotions.includes(emotion)) : undefined,
-    }));
-  const women=voices.filter((voice:CatalogVoice)=>voice.gender==="female");
-  const men=voices.filter((voice:CatalogVoice)=>voice.gender==="male");
-  const priority = (voice: CatalogVoice) => Number(voice.id === "stock_ava_en_us") * 10
-    + (voice.emotions?.filter(emotion => emotion !== "neutral").length ?? 0);
-  const preferred = (voices: CatalogVoice[]) => voices.sort((a,b) => priority(b) - priority(a)).slice(0,5);
-  const selected=[...preferred(women),...preferred(men)];
-  if (selected.length < 10) return errJson("PyAI returned fewer than ten English voices. Please try again later.");
-  voiceCatalog={expires:Date.now()+30*60_000,voices:selected};
-  return json({voices:selected});
-}
-
-async function pyaiSpeech(text: unknown, voice: string, format: "mp3" | "wav", privateChapter: boolean, emotion: unknown) {
-  const key = Deno.env.get("PYAI_API_KEY");
-  if (!key) return errJson("PyAI voice isn't set up yet. Add PYAI_API_KEY in Project Settings → Secrets.");
-  if (typeof text !== "string" || !text.trim()) return errJson("Please enter some text to turn into a voiceover.");
-  if (text.length > 10000) return errJson("That script is too long. Please keep it under 10,000 characters.");
-  const resp = await requestPyaiSpeech(key, text, voice, format, emotion);
-  if (!resp.ok) {
-    console.error("PyAI error:", resp.status, (await resp.text()).slice(0, 500));
-    return errJson(resp.status === 401 || resp.status === 403 ? "PyAI rejected the API key. Check PYAI_API_KEY in Project Settings → Secrets." : "PyAI voice generation failed. Please try again.");
+async function listElevenLabsVoices() {
+  if (voiceCatalog && voiceCatalog.expires > Date.now()) return json({ voices: voiceCatalog.voices });
+  const key = Deno.env.get("ELEVENLABS_API_KEY");
+  if (!key) return errJson("ElevenLabs voices are not configured yet.");
+  const voices: CatalogVoice[] = [];
+  let token: string | undefined;
+  for (let page = 0; page < 5; page++) {
+    const query = new URLSearchParams({ page_size: "100" });
+    if (token) query.set("next_page_token", token);
+    const response = await fetch(`https://api.elevenlabs.io/v2/voices?${query}`, {
+      headers: { "xi-api-key": key }, signal: AbortSignal.timeout(10000),
+    });
+    if (!response.ok) return errJson(elevenLabsError(response.status));
+    const data = await response.json();
+    for (const item of Array.isArray(data.voices) ? data.voices : []) {
+      const id = `eleven_${item.voice_id ?? ""}`;
+      if (!elevenVoicePattern.test(id) || voices.some(voice => voice.id === id)) continue;
+      const gender = item.labels?.gender;
+      voices.push({
+        id, name: String(item.name || "Voice").slice(0, 80),
+        gender: gender === "male" || gender === "female" ? gender : undefined,
+        accent: String(item.labels?.accent ?? "").slice(0, 60),
+        previewUrl: typeof item.preview_url === "string" && item.preview_url.startsWith("https://") ? item.preview_url : undefined,
+      });
+    }
+    if (!data.has_more || typeof data.next_page_token !== "string") break;
+    token = data.next_page_token;
   }
-  if (privateChapter) return new Response(resp.body, { headers: { "Content-Type": format === "wav" ? "audio/wav" : "audio/mpeg" } });
-  const bytes = new Uint8Array(await resp.arrayBuffer());
-  const admin = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!);
-  const path = `${crypto.randomUUID()}.${format}`;
-  const { error } = await admin.storage.from("tts-audio").upload(path, bytes, { contentType: format === "wav" ? "audio/wav" : "audio/mpeg", upsert: false });
-  if (error) return errJson("Voice generation succeeded but audio couldn't be saved. Please try again.");
-  const { data: pub } = admin.storage.from("tts-audio").getPublicUrl(path);
-  return json({ status: "completed", audio_url: pub.publicUrl, source_url: null, characters: text.length, voice, format, provider: "pyai" });
+  voiceCatalog = { expires: Date.now() + 5 * 60_000, voices };
+  return json({ voices });
 }
 
 function json(data: unknown, status = 200) {

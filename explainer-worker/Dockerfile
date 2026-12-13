@@ -3,11 +3,13 @@ WORKDIR /src
 COPY package*.json ./
 RUN npm ci
 COPY src/components/explainer ./src/components/explainer
+COPY supabase/functions/_shared/narrationPerformance.ts ./supabase/functions/_shared/narrationPerformance.ts
 RUN ./node_modules/.bin/esbuild src/components/explainer/renderFilm.ts --bundle --loader:.webp=dataurl --global-name=Studio --outfile=/bundle.js
 FROM mcr.microsoft.com/playwright:v1.56.1-noble
 WORKDIR /worker
 RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg && rm -rf /var/lib/apt/lists/* && npm install playwright@1.56.1 @supabase/supabase-js@2
 COPY --from=bundle /bundle.js .
+COPY supabase/functions/_shared/narrationPerformance.ts /supabase/functions/_shared/narrationPerformance.ts
 COPY src/components/explainer/whiteboardArt.mjs /src/components/explainer/whiteboardArt.mjs
 COPY src/components/explainer/dataPresentation.mjs /src/components/explainer/dataPresentation.mjs
 COPY src/components/explainer/formatArt.mjs /src/components/explainer/formatArt.mjs

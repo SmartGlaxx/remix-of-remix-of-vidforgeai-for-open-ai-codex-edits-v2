@@ -17,7 +17,7 @@ import { renderFilm, type FilmScene } from "./renderFilm";
 import { artDirections, type StoryFormat } from "./sceneStyles";
 
 const sceneSchema = z.object({
-  direction:z.object({boundary:z.enum(["same_shot","camera_cut","new_scene","time_passage"]).optional(),purpose:z.string(),subject:z.string(),location:z.string(),before:z.string(),after:z.string(),treatment:z.string(),focus:z.tuple([z.number(),z.number()]),destination:z.tuple([z.number(),z.number()]),seconds:z.number().positive(),voice:z.string().transform(id=>/^stock_[a-z0-9_]+$/.test(id)?id:defaultVoice).optional(),sound:z.enum(["speech","silence"]),emotion:z.enum(narrationEmotions).optional()}).optional(),
+  direction:z.object({boundary:z.enum(["same_shot","camera_cut","new_scene","time_passage"]).optional(),purpose:z.string(),subject:z.string(),location:z.string(),before:z.string(),after:z.string(),treatment:z.string(),focus:z.tuple([z.number(),z.number()]),destination:z.tuple([z.number(),z.number()]),seconds:z.number().positive(),voice:z.string().optional(),sound:z.enum(["speech","silence"]),emotion:z.enum(narrationEmotions).optional()}).optional(),
   cameraRange:z.object({source:z.number(),from:z.number(),to:z.number(),direction:z.any()}).optional(),
   technical:z.object({title:z.string(),parts:z.array(z.object({id:z.string(),label:z.string(),x:z.number(),y:z.number(),shape:z.enum(["circle","box","blade","gear","pipe","vessel"])})),links:z.array(z.object({from:z.string(),to:z.string()}))}).optional(),
   depth:z.object({planes:z.tuple([z.object({kind:z.enum(["ridge","architecture","foliage"]),color:z.string(),height:z.number(),offset:z.number()}),z.object({kind:z.enum(["ridge","architecture","foliage"]),color:z.string(),height:z.number(),offset:z.number()})])}).optional(),
@@ -144,9 +144,9 @@ function Builder({storageKey,format: choice}: {storageKey: string;format:FormatC
         for (let poll = 0; !scene.audio && scene.direction?.sound!=="silence"; poll++) {
           if (poll >= 12) throw new Error("Voice generation is still queued. Resume to check again.");
           setStatus("Narrating scene " + (i+1) + " of 6…");
-          const narrator = scene.direction?.voice ?? voice;
+          const narrator = /^eleven_[A-Za-z0-9_-]+$/.test(scene.direction?.voice ?? "") ? scene.direction!.voice : voice;
           const speech = await invoke("generate-speech", {text:scene.line, voice:narrator,
-            ...(narrator.startsWith("stock_") && {emotion:scene.direction?.emotion ?? emotion}), job_id:scene.job_id, endpoint_id:scene.endpoint_id}, signal);
+            emotion:scene.direction?.emotion ?? emotion, job_id:scene.job_id, endpoint_id:scene.endpoint_id}, signal);
           if (speech.status === "processing" && speech.job_id) {
             scene.job_id = speech.job_id;
             scene.endpoint_id = speech.endpoint_id;

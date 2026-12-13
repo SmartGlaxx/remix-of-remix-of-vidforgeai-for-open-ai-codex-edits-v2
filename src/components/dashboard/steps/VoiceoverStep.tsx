@@ -1,4 +1,4 @@
-import { useState, useRef, useEffect, useCallback } from "react";
+import { useState, useRef, useEffect, useCallback, useMemo } from "react";
 import {
   Volume2, Mic, Play, Pause, Download, Loader2, Globe, Search,
 } from "lucide-react";
@@ -6,32 +6,24 @@ import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { supabase } from "@/integrations/supabase/client";
 import { toast } from "sonner";
-import { EmotionSelect, stockVoice } from "@/components/explainer/VoiceSettings";
+import { EmotionSelect, narrationVoice, narratorVoices, useNarratorCatalog } from "@/components/explainer/VoiceSettings";
 import { useProject } from "@/contexts/ProjectContext";
 
 async function invokeSpeech(body:Record<string, unknown>) {
   const {data,error}=await supabase.functions.invoke("generate-speech",{body});
   if (error) throw error;
-  if (data?.error || !data?.audio_url) throw new Error(data?.error ?? "PyAI returned no audio.");
+  if (data?.error || !data?.audio_url) throw new Error(data?.error ?? "ElevenLabs returned no audio.");
   return data;
 }
 
-const sampleTexts: Record<string, string> = {
-  stock_ava_en_us: "Every sunrise brings a new melody to the world.",
-};
-
-const allVoices = [
-  { id: "stock_aria_en", name: "Aria", style: "PyAI · expressive English", lang: "en-us", gender: "female", accent: "English" },
-  { id: "stock_ava_en_us", name: "Ava", style: "PyAI · American English", lang: "en-us", gender: "female", accent: "American" },
-  { id: "stock_dorit_en_us", name: "Dorit", style: "PyAI · American English", lang: "en-us", gender: "female", accent: "American" },
-];
+const sampleText = "Hello, this is a sample of my voice.";
 
 const languages = [{code:"en-us",label:"English"}];
 
 const VoiceoverStep = () => {
   const { scriptSections, voice: ctxVoice, setVoice: setCtxVoice, voiceEmotion, setVoiceEmotion, setAudioDuration, voiceoverTracks, setVoiceoverTracks } = useProject();
   const scriptText = scriptSections.map((s) => s.text).join("\n\n").trim();
-  const [selectedVoice, setSelectedVoice] = useState(stockVoice(ctxVoice));
+  const [selectedVoice, setSelectedVoice] = useState(narrationVoice(ctxVoice));
   const [text, setText] = useState(scriptText);
   const [isGenerating, setIsGenerating] = useState(false);
   const [audioUrl, setAudioUrl] = useState<string | null>(voiceoverTracks.filter(track => track.status === "done" && track.url).at(-1)?.url ?? null);
@@ -56,6 +48,10 @@ const VoiceoverStep = () => {
   // Main generation audio
   const audioRef = useRef<HTMLAudioElement | null>(null);
 
+  const { catalog, catalogError } = useNarratorCatalog();
+  const allVoices = useMemo(() => [...narratorVoices, ...catalog].map(voice => ({
+    ...voice, style: "ElevenLabs", lang: "en-us",
+  })), [catalog]);
   const filteredVoices = allVoices.filter((v) => {
     const matchesLang = langFilter === "all" || v.lang === langFilter;
     const matchesSearch =
@@ -135,15 +131,13 @@ const VoiceoverStep = () => {
 
       setLoadingSample(voiceId);
       try {
-        const sampleText = sampleTexts[voiceId] || "Hello, this is a sample of my voice.";
-        const data = await invokeSpeech({
+        const url = voice.previewUrl || (await invokeSpeech({
           text: sampleText,
           voice: voiceId,
           emotion:voiceEmotion,
           response_format: "mp3",
           language: voice.lang,
-        });
-        const url = data.audio_url;
+        })).audio_url;
         setSampleCache((prev) => ({ ...prev, [cacheKey]: url }));
 
         const audio = new Audio(url);
@@ -158,7 +152,7 @@ const VoiceoverStep = () => {
         setLoadingSample(null);
       }
     },
-    [playingVoiceId, sampleCache, stopSampleAudio, voiceEmotion]
+    [playingVoiceId, sampleCache, stopSampleAudio, voiceEmotion, allVoices]
   );
 
   const handleVoiceSelect = (voiceId: string) => {
@@ -330,7 +324,7 @@ const VoiceoverStep = () => {
 
                 {/* Sample text preview */}
                 <p className="text-[10px] text-muted-foreground/70 leading-tight line-clamp-2 mb-1.5 italic">
-                  "{sampleTexts[voice.id]?.slice(0, 80) || "Hello, this is a sample of my voice."}
+                  "{voice.previewUrl ? "ElevenLabs voice preview" : sampleText}
                   ..."
                 </p>
 
@@ -355,7 +349,7 @@ const VoiceoverStep = () => {
 
         <div className="mb-5">
           <EmotionSelect label="Default vocal delivery" value={voiceEmotion} onChange={value => {stopSampleAudio();setVoiceEmotion(value);}} disabled={isGenerating} />
-          {voiceEmotion !== "neutral" && <p className="mt-1 text-xs text-muted-foreground">PyAI uses neutral delivery when this voice cannot perform the selected emotion.</p>}
+          {catalogError && <p role="status" className="mt-1 text-xs text-muted-foreground">{catalogError}</p>}
         </div>
 
         <Button

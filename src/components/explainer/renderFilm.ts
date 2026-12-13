@@ -1,3 +1,4 @@
+import { stripPerformanceTags } from "../../../supabase/functions/_shared/narrationPerformance";
 import { silhouettePlate } from "./silhouettePlate";
 import type { BeatDirection } from "../../../supabase/functions/_shared/explainerDirection";
 import { drawKinetic, drawMap, drawTechnical, drawParallax, paintDirected, revealOrder } from "./directedScene";
@@ -49,6 +50,7 @@ async function loadImage(url: string) {
 }
 
 export async function renderFilm(scenes: FilmScene[], progress: (seconds: number) => void, signal: AbortSignal, format: StoryFormat = "illustrated", seconds = 60, captionConfig: CaptionConfig = defaultCaptions, onSubtitles?: (text:string)=>void, onNarrationTiming?: (durations:number[])=>void) {
+  scenes = scenes.map(scene => ({ ...scene, line: stripPerformanceTags(scene.line ?? "") }));
   const mime = ["video/mp4", "video/webm;codecs=vp9,opus", "video/webm"].find(type =>
     typeof MediaRecorder !== "undefined" && MediaRecorder.isTypeSupported(type));
   if (!mime) throw new Error("Video export requires a browser with MediaRecorder support.");

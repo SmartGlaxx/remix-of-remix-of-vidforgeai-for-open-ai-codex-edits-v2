@@ -1,4 +1,5 @@
-import { VoiceSettings, defaultVoice } from "./VoiceSettings";
+import { countSpokenWords } from "../../../supabase/functions/_shared/narrationPerformance";
+import { VoiceSettings, defaultVoice, narrationVoice } from "./VoiceSettings";
 import type { NarrationEmotion } from "../../../supabase/functions/_shared/narrationEmotion";
 import { animationDensities, mixedBudget, type FilmImage, type FilmStyle } from "../../../supabase/functions/_shared/characterCreative";
 import { frameChainBudget, type CameraMode } from "../../../supabase/functions/_shared/characterFrameChain";
@@ -113,7 +114,7 @@ function Builder({ owner,simple }: { owner: string; simple:boolean }) {
         if (simple && !filmId && !pending) return;
         const first = await call(filmId ? { action: "status", id: filmId } : pending ? JSON.parse(pending) : { action: "prepare" });
         if(pending&&!filmId)localStorage.removeItem(`film-create-${owner}`);
-        setView(first); setScript(first.film.preparation?.topic || first.film.preparation?.prompt ? "" : first.film.script); setTopic(first.film.preparation?.topic ?? ""); setPrompt(first.film.preparation?.prompt ?? ""); setSeconds(first.film.seconds); setEmotion(first.film.preparation?.voice_emotion ?? "neutral"); setNarrator(first.film.preparation?.narrator_voice ?? defaultVoice); setCameraMode(first.film.preparation?.camera_mode ?? "automatic"); setAudioMode(first.film.audio_mode as "native" | "uploaded");
+        setView(first); setScript(first.film.preparation?.topic || first.film.preparation?.prompt ? "" : first.film.script); setTopic(first.film.preparation?.topic ?? ""); setPrompt(first.film.preparation?.prompt ?? ""); setSeconds(first.film.seconds); setEmotion(first.film.preparation?.voice_emotion ?? "neutral"); setNarrator(narrationVoice(first.film.preparation?.narrator_voice)); setCameraMode(first.film.preparation?.camera_mode ?? "automatic"); setAudioMode(first.film.audio_mode as "native" | "uploaded");
         setSchedule(first.film.preparation?.camera_mode ? "quality" : "speed");
         setParallel(first.film.preparation?.maxParallelShots?.toString() ?? "");
         setCap(first.film.cap_cents ? (first.film.cap_cents/100).toFixed(2) : "");
@@ -279,7 +280,7 @@ function Builder({ owner,simple }: { owner: string; simple:boolean }) {
   const matchesStyle = !simple || ((view?.film.preparation?.style ?? "animated") === style &&
     (style !== "mixed" || view?.film.preparation?.animation_density === density));
   const matchesDelivery = !simple || ((view?.film.preparation?.voice_emotion ?? "neutral") === emotion &&
-    (view?.film.preparation?.narrator_voice ?? defaultVoice) === narrator);
+    narrationVoice(view?.film.preparation?.narrator_voice) === narrator);
   const matchesImage = Boolean(view && (view.film.preparation?.auto_reference ? !path && (view.film.preparation.image_prompt ?? "") === imagePrompt.trim() : view.film.image_path === path));
 
   async function createVideo(prepareOnly = false) {
@@ -409,7 +410,7 @@ function Builder({ owner,simple }: { owner: string; simple:boolean }) {
     {style==="animated" && schedule==="quality" && <label className="block">Scene movement<select className="block w-full rounded border bg-background p-2" value={cameraMode} disabled={running || !!busy} onChange={e=>setCameraMode(e.target.value as CameraMode)}>
       <option value="automatic">Automatic</option><option value="static">Static camera</option><option value="moving">Moving camera</option>
     </select></label>}
-    <VoiceSettings pyaiOnly value={narrator} onChange={setNarrator} emotion={emotion} onEmotionChange={setEmotion} disabled={running||!!busy} />
+    <VoiceSettings value={narrator} onChange={setNarrator} emotion={emotion} onEmotionChange={setEmotion} disabled={running||!!busy} />
     <details><summary>Use your own script</summary><Label htmlFor="simple-film-script">Script</Label><Textarea id="simple-film-script" value={script} disabled={running||!!busy} maxLength={20000} onChange={e=>{setScript(e.target.value);setTopic("");setPrompt("");}} /></details>
     <div className="space-y-2"><Label htmlFor="film-image-prompt">Image prompt</Label>
       {style==="talking" && <div className="flex flex-wrap gap-2">
@@ -492,7 +493,7 @@ function Builder({ owner,simple }: { owner: string; simple:boolean }) {
 
         </details>
         <div className="space-y-2">
-          <Label htmlFor="film-script">Script · {script.trim().split(/\s+/).filter(Boolean).length} words</Label>
+          <Label htmlFor="film-script">Script · {countSpokenWords(script)} words</Label>
           <Textarea id="film-script" rows={6} maxLength={20000} value={script} disabled={!!busy || running} onChange={e => {setScript(e.target.value);if(e.target.value.trim())setTopic("");}} placeholder="Paste a finished script, or write one from a topic." />
         </div>
 

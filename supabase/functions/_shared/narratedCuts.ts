@@ -1,8 +1,8 @@
-import { countSpokenWords } from "./narrationPerformance.ts";
+import { countSpokenWords, narrationTokens, stripPerformanceTags } from "./narrationPerformance.ts";
 // Prefer sentence endings near each time boundary. Long sentences still split
 // on a word boundary, keeping the complete script in its original order.
 export function spokenBeats(text: string, count: number): string[] {
-  const words = text.trim().split(/\s+/).filter(Boolean);
+  const words = narrationTokens(text);
   let start = 0;
   return Array.from({ length: count }, (_, i) => {
     let end = words.length;
@@ -26,7 +26,7 @@ export function spokenBeats(text: string, count: number): string[] {
 }
 
 export function narrationCue(line: string) {
-  const figures = line.match(/(?:[$£€])?\d[\d,]*(?:\.\d+)?%?/g);
+  const figures = stripPerformanceTags(line).match(/(?:[$£€])?\d[\d,]*(?:\.\d+)?%?/g);
   return { words: Math.max(1, countSpokenWords(line)),
     figure: figures?.at(-1)?.slice(0, 18) };
 }

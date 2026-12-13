@@ -112,8 +112,8 @@ Deno.serve(async request => {
     if (!Array.isArray(job.scenes) || b.index >= job.scenes.length) return json({ error: "Scene not found." }, 404);
     if (b.emotion) {
       const scene = job.scenes[b.index];
-      if (!scene?.line?.trim() || scene.direction?.sound === "silence" || !(scene.direction?.voice || job.voice || "").startsWith("stock_")) {
-        return json({ error: "Choose a narrated scene that uses a PyAI voice." }, 400);
+      if (!scene?.line?.trim() || scene.direction?.sound === "silence") {
+        return json({ error: "Choose a narrated scene." }, 400);
       }
     }
     patch = { edit_request: { kind: "retake", stage: "queued", index: b.index, prompt: b.prompt, emotion: b.emotion, request_id: b.request_id }, progress: `Preparing replacement for scene ${b.index + 1}` };

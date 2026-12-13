@@ -1,3 +1,4 @@
+import { narrationTokens } from "./narrationPerformance.ts";
 import { normalizeNarrationEmotion, type NarrationEmotion } from "./narrationEmotion.ts";
 import { filmImagePrompt, mixedChapter, mixedScenePrompt } from "./characterCreative.ts";
 import { chainedFramePrompt, frameChainChapter, type CameraMode } from "./characterFrameChain.ts";
@@ -115,7 +116,7 @@ export async function prepareFilm(s: PreparationServices) {
     const chapterSeconds = group.reduce((sum, shot) => sum + shot.duration, 0);
     // Use script slices by chapter, not stale generic lines after topic writing.
     const script = checkedScript(film.script ?? "");
-    const words = script.split(/\s+/);
+    const words = narrationTokens(script);
     const line = p.narrated ? spokenBeats(script, film.chapters.length)[p.chapter] :
       words.slice(Math.floor(p.chapter * words.length / film.chapters.length),
         Math.floor((p.chapter + 1) * words.length / film.chapters.length)).join(" ");
