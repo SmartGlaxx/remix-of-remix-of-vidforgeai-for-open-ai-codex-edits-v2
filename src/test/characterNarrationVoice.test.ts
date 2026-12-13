@@ -22,7 +22,7 @@ it("uses exactly the same explicit PyAI voice across chapters and never regenera
   await services.narrate("First chapter", "owner/narration-film-0.wav", true);
   expect(fetchMock).toHaveBeenCalledTimes(2);
   const bodies = fetchMock.mock.calls.map(call => JSON.parse((call as unknown as [string, RequestInit])[1].body as string));
-  expect(bodies.map(body => body.voice)).toEqual(["stock_ava_en_us", "stock_ava_en_us"]);
+  expect(bodies.map(body => body.voice)).toEqual(["eleven_default", "eleven_default"]);
   expect(bodies.map(body => body.private_chapter)).toEqual([true, true]);
 });
 

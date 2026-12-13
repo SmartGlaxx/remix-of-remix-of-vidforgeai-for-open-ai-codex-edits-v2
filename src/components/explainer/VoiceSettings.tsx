@@ -2,15 +2,33 @@ import { useEffect, useState } from "react";
 import { narrationEmotions, normalizeNarrationEmotion, type NarrationEmotion } from "../../../supabase/functions/_shared/narrationEmotion";
 import { supabase } from "@/integrations/supabase/client";
 
-export type PyaiVoice = {id:string;name:string;gender:"male"|"female";accent:string;emotions?:NarrationEmotion[]};
-export const pyaiVoices = [
-  { id: "stock_ava_en_us", label: "Ava · American female", gender:"female" },
-  { id: "stock_dorit_en_us", label: "Dorit · American female", gender:"female" },
-  { id: "stock_aria_en", label: "Aria · English female · expressive", gender:"female" },
-] as const;
-export const narratorVoices = pyaiVoices;
-export const defaultVoice: string = pyaiVoices[0].id;
-export const stockVoice = (voice?: string) => voice?.startsWith("stock_") ? voice : defaultVoice;
+import { defaultVoice, narrationVoice, elevenVoicePattern } from "../../../supabase/functions/_shared/narrationVoice";
+
+export { defaultVoice, narrationVoice };
+export type NarratorVoice = { id: string; name: string; gender?: "male" | "female"; accent: string; previewUrl?: string };
+const defaultOption: NarratorVoice = { id: defaultVoice, name: "Default ElevenLabs voice", accent: "" };
+
+export function useNarratorCatalog() {
+  const [catalog, setCatalog] = useState<NarratorVoice[]>([]);
+  const [catalogError, setCatalogError] = useState("");
+  useEffect(() => {
+    let active = true;
+    void supabase.functions.invoke("generate-speech", { body: { action: "list_voices" } }).then(({ data, error }) => {
+      if (!active) return;
+      if (error || data?.error || !Array.isArray(data?.voices)) {
+        setCatalogError(data?.error ?? "The ElevenLabs voice catalog is temporarily unavailable.");
+        return;
+      }
+      setCatalog(data.voices.filter((voice: NarratorVoice) => voice.id !== defaultVoice && elevenVoicePattern.test(voice.id)));
+    }).catch(() => {
+      if (active) setCatalogError("The ElevenLabs voice catalog is temporarily unavailable.");
+    });
+    return () => { active = false; };
+  }, []);
+  return { catalog, catalogError };
+}
+
+export const narratorVoices = [defaultOption];
 
 const field = "mt-2 h-11 w-full rounded-xl border border-border bg-background px-3 text-foreground focus:ring-2 focus:ring-primary";
 export function EmotionSelect({ value, onChange, label = "Emotion", disabled = false }: {
@@ -24,38 +42,24 @@ export function EmotionSelect({ value, onChange, label = "Emotion", disabled = f
 }
 
 export function VoiceSettings({value,onChange,disabled=false,onCatalog,emotion,onEmotionChange,}:{
-  value:string;onChange:(voice:string)=>void;disabled?:boolean;onCatalog?:(voices:PyaiVoice[])=>void;
-  emotion?:NarrationEmotion;onEmotionChange?:(emotion:NarrationEmotion)=>void;pyaiOnly?:boolean;
+  value:string;onChange:(voice:string)=>void;disabled?:boolean;onCatalog?:(voices:NarratorVoice[])=>void;
+  emotion?:NarrationEmotion;onEmotionChange?:(emotion:NarrationEmotion)=>void;
 }){
-  value=stockVoice(value);
-  const [catalog,setCatalog]=useState<PyaiVoice[]>([]);
-  const [catalogError,setCatalogError]=useState("");
-  useEffect(()=>{
-    let active=true;
-    void supabase.functions.invoke("generate-speech",{body:{action:"list_voices"}}).then(({data,error})=>{
-      if(!active)return;
-      if(error || data?.error || !Array.isArray(data?.voices)) {setCatalogError("More PyAI voices are temporarily unavailable.");return;}
-      const voices = data.voices.filter((v:PyaiVoice)=>v.id?.startsWith("stock_"));
-      setCatalog(voices);onCatalog?.(voices);
-    }).catch(()=>{if(active)setCatalogError("More PyAI voices are temporarily unavailable.");});
-    return ()=>{active=false;};
-  },[]);
-  const catalogList = catalog.map(voice => ({
-    id: voice.id, label: `${voice.name} · ${voice.accent} ${voice.gender}${voice.emotions?.some(item => item !== "neutral") ? " · expressive" : ""}`,
-  }));
-  const list = catalogList.length ? catalogList : pyaiVoices;
+  value=narrationVoice(value);
+  const { catalog, catalogError } = useNarratorCatalog();
+  useEffect(() => { if (catalog.length) onCatalog?.(catalog); }, [catalog]);
+  const list = [...narratorVoices, ...catalog];
   return <div className="space-y-4">
-    <p className="text-xs text-muted-foreground">PyAI narration</p>
+    <p className="text-xs text-muted-foreground">ElevenLabs narration</p>
     <label className="block space-y-2 text-sm font-medium">Narrator voice
       <select className={field} value={value} disabled={disabled} onChange={e=>onChange(e.target.value)}>
-        {!list.some(voice => voice.id === value) && <option value={value}>{pyaiVoices.find(voice => voice.id === value)?.label ?? value}</option>}
-        {list.map(voice=><option key={voice.id} value={voice.id}>{voice.label}</option>)}
+        {!list.some(voice => voice.id === value) && <option value={value}>Saved ElevenLabs voice</option>}
+        {list.map(voice=><option key={voice.id} value={voice.id}>{[voice.name, [voice.accent, voice.gender].filter(Boolean).join(" ")].filter(Boolean).join(" · ")}</option>)}
       </select>
     </label>
     {emotion && onEmotionChange && <div className="space-y-1">
       <EmotionSelect label="Default vocal delivery" value={emotion} onChange={onEmotionChange} disabled={disabled} />
-      {catalog.find(voice => voice.id === value)?.emotions?.includes(emotion) === false && emotion !== "neutral"
-          ? <p className="text-xs text-muted-foreground">This voice may use its neutral delivery for the selected emotion.</p> : null}
+
     </div>}
     {catalogError && <p role="status" className="text-xs text-muted-foreground">{catalogError}</p>}
   </div>;

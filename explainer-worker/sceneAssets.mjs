@@ -1,9 +1,9 @@
 export function sceneVoice(job,scene) {
-  return [scene.direction?.voice,job.voice].find(v=>typeof v==="string" && /^stock_[a-z0-9_]+$/.test(v)) ?? "stock_ava_en_us";
+  return [scene.direction?.voice,job.voice].find(v=>typeof v==="string" && /^eleven_[A-Za-z0-9_-]{1,100}$/.test(v)) ?? "eleven_default";
 }
 
 export function speechRequest(job,part,scene=part) {
-  if(part.job_id) throw Error("Saved speech request is paused. Confirm its status before replacing it with PyAI.");
+  if(part.job_id) throw Error("Saved speech request is paused. Confirm its status before replacing it with ElevenLabs.");
   return {text:part.line,voice:sceneVoice(job,scene),emotion:scene.direction?.emotion ?? job.voice_emotion ?? undefined};
 }
 

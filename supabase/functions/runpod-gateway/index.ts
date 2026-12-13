@@ -30,7 +30,7 @@ Deno.serve(async (req) => {
 
     // The deployed legacy workflows submit speech internally, even with a stock ID.
     if (["workflow/full-video","workflow/generate-tts","voxai/generate-tts"].includes(route.trim().toLowerCase())) {
-      return json({error:"This older workflow cannot use PyAI yet. Use Voiceover and Final Cut to generate with PyAI."});
+      return json({error:"Use Voiceover and Final Cut to generate speech with ElevenLabs."});
     }
 
     // Submit async job to gateway (/run) so long workflows don't hit the 90s runsync limit.

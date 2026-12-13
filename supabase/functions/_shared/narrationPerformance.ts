@@ -6,6 +6,11 @@ export function countSpokenWords(text: string) {
   return stripPerformanceTags(text).match(/[\p{L}\p{N}]+(?:['’-][\p{L}\p{N}]+)*/gu)?.length ?? 0;
 }
 
+// Keep performance cues whole when distributing narration across shots.
+export function narrationTokens(text: string) {
+  return text.match(/\[[^\]]*\]|<break\b[^>]*>|[^\s[<]+|[<[]/gi) ?? [];
+}
+
 export const performanceTagBrief = `Direct the narration at emotional turning points with occasional inline audio tags.
 Use short cues such as [deep breath], [soft gasp], [sighs], [chuckles], [clears throat],
 [whispers], [trembling voice], or [firm, resolute] immediately before the words they affect.

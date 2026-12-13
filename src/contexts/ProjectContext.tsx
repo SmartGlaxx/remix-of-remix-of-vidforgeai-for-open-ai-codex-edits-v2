@@ -1,3 +1,4 @@
+import { defaultVoice, narrationVoice } from "../../supabase/functions/_shared/narrationVoice";
 import { normalizeNarrationEmotion, type NarrationEmotion } from "../../supabase/functions/_shared/narrationEmotion";
 import { createContext, useContext, useEffect, useMemo, useRef, useState, ReactNode, MutableRefObject, Dispatch, SetStateAction } from "react";
 
@@ -219,7 +220,7 @@ export const ProjectProvider = ({ children }: { children: ReactNode }) => {
   const [visualPalette, setVisualPalette] = useState(saved.visualPalette ?? "Teal & Tangerine");
   const [imagePrompt, setImagePrompt] = useState(saved.imagePrompt ?? "Cinematic close-up portrait of a narrator, soft lighting, 4k");
   const [musicPrompt, setMusicPrompt] = useState(saved.musicPrompt ?? "Cinematic ambient background music, soft and atmospheric");
-  const [voice, setVoice] = useState(saved.voice?.startsWith("stock_") ? saved.voice : "stock_ava_en_us");
+  const [voice, setVoice] = useState(narrationVoice(saved.voice));
   const [voiceEmotion, setVoiceEmotion] = useState(normalizeNarrationEmotion(saved.voiceEmotion));
   const [videoUrl, setVideoUrl] = useState<string | null>(saved.videoUrl ?? null);
   // Older single-clip records have no takes; drop them rather than crash.
@@ -258,7 +259,7 @@ export const ProjectProvider = ({ children }: { children: ReactNode }) => {
     setVisualPalette("Teal & Tangerine");
     setImagePrompt("Cinematic close-up portrait of a narrator, soft lighting, 4k");
     setMusicPrompt("Cinematic ambient background music, soft and atmospheric");
-    setVoice("stock_ava_en_us");
+    setVoice(defaultVoice);
     setVoiceEmotion("neutral");
     setVideoUrl(null);
     setStudioClips([]);

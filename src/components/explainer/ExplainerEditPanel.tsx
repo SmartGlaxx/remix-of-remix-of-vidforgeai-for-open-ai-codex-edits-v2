@@ -23,7 +23,7 @@ export default function ExplainerEditPanel({job,onChanged}:{job:EditableExport;o
   const scenes=job.scenes??[];
   const scene=scenes[selected];
   const emotion=delivery?.index===selected ? delivery.emotion : normalizeNarrationEmotion(scene?.direction?.emotion);
-  const canRetakeNarration=!!scene?.line?.trim() && scene.direction?.sound!=="silence" && (scene.direction?.voice || job.voice || "").startsWith("stock_");
+  const canRetakeNarration=!!scene?.line?.trim() && scene.direction?.sound!=="silence";
   const edit=job.edit_request;
   const candidate=edit?.kind==="retake"&&edit.index===selected&&edit.stage==="ready"?edit.candidate_path:undefined;
   const current=scene?.clip_path??`${job.output_path?.split("/").slice(0,2).join("/")}/scene-${selected}.mp4`;

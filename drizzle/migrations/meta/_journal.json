@@ -218,6 +218,13 @@
       "when": 1797053230533,
       "tag": "0029_apply_character_parallel",
       "breakpoints": true
+    },
+    {
+      "idx": 30,
+      "version": "7",
+      "when": 1797120600000,
+      "tag": "0030_elevenlabs_default_voice",
+      "breakpoints": true
     }
   ]
 }

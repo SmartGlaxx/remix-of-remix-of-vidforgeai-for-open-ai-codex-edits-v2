@@ -82,7 +82,7 @@ function ExportForm({owner,format}:{owner:string;format:Exclude<Format,"characte
   const [deleteCandidate,setDeleteCandidate]=useState<Job|null>(null);
   const [retryCandidate,setRetryCandidate]=useState<Job|null>(null);
   const [managing,setManaging]=useState(false);
-  const [voiceCatalog,setVoiceCatalog]=useState<{id:string;gender:"male"|"female"}[]>([]);
+  const [voiceCatalog,setVoiceCatalog]=useState<{id:string;gender?:"male"|"female"}[]>([]);
   const [editorId,setEditorId]=useState<string|null>(null);
   const [refreshKey,setRefreshKey]=useState(0);
   const [error,setError]=useState("");
@@ -131,7 +131,7 @@ function ExportForm({owner,format}:{owner:string;format:Exclude<Format,"characte
         title=data.title;setTopic(title);
       }
       const chosen=host==="auto" ? format==="whiteboard"?"none":/money|financ|budget|interest|debt/i.test(topic)?"finance":"studio" :host;
-      const input={...(pacing!=="adaptive"?{pacing}:{}),...(format==="whiteboard"?{drawing_hand:hand}:{}),voice,...(voice.startsWith("stock_") && emotion !== "neutral" ? {voice_emotion:emotion} : {}),format,topic:title,prompt:prompt.trim(),music_config:{enabled:music},seconds,host:mode==="illustrated_host"?chosen:"none",
+      const input={...(pacing!=="adaptive"?{pacing}:{}),...(format==="whiteboard"?{drawing_hand:hand}:{}),voice,...(emotion !== "neutral" ? {voice_emotion:emotion} : {}),format,topic:title,prompt:prompt.trim(),music_config:{enabled:music},seconds,host:mode==="illustrated_host"?chosen:"none",
         presenter_mode:mode};
       const signature=JSON.stringify(input);
       const captionOptions=captions.enabled?{caption_config:{...captions}}:{};

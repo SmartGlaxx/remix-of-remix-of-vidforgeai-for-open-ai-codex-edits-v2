@@ -1,4 +1,5 @@
-import { countSpokenWords, performanceTagBrief } from "../../supabase/functions/_shared/narrationPerformance";
+import { defaultVoice, elevenVoicePattern } from "../../supabase/functions/_shared/narrationVoice";
+import { countSpokenWords, narrationTokens, performanceTagBrief } from "../../supabase/functions/_shared/narrationPerformance";
 import { narrationEmotions, normalizeNarrationEmotion, emotionDirection, defaultDeliveryBrief } from "../../supabase/functions/_shared/narrationEmotion";
 import { readFileSync } from "node:fs";
 import ts from "typescript";
@@ -22,8 +23,8 @@ async function runPlanner(plans: unknown[], sceneCount = 1, format = "illustrate
   let handler: ((request: Request) => Promise<Response>) | undefined;
   const fetchMock = vi.fn();
   for (const plan of plans) fetchMock.mockResolvedValueOnce(new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify(plan) } }] })));
-  new Function("countSpokenWords", "performanceTagBrief", "narrationEmotions", "normalizeNarrationEmotion", "emotionDirection", "defaultDeliveryBrief", "Deno", "z", "corsHeaders", "directingBrief", "performanceBrief", "paceBeats", "treatments", "resolveTreatment", "reconcileSceneDirection", "pacingBrief", "fetch", plannerCode)(
-    countSpokenWords, performanceTagBrief, narrationEmotions, normalizeNarrationEmotion, emotionDirection, defaultDeliveryBrief, { env: { get: () => "test-only-not-a-key" }, serve: (fn: typeof handler) => { handler = fn; } },
+  new Function("countSpokenWords", "narrationTokens", "performanceTagBrief", "narrationEmotions", "normalizeNarrationEmotion", "emotionDirection", "defaultDeliveryBrief", "Deno", "z", "corsHeaders", "directingBrief", "performanceBrief", "paceBeats", "treatments", "resolveTreatment", "reconcileSceneDirection", "pacingBrief", "fetch", plannerCode)(
+    countSpokenWords, narrationTokens, performanceTagBrief, narrationEmotions, normalizeNarrationEmotion, emotionDirection, defaultDeliveryBrief, { env: { get: () => "test-only-not-a-key" }, serve: (fn: typeof handler) => { handler = fn; } },
     z, {}, directingBrief, performanceBrief, paceBeats, treatments, resolveTreatment, reconcileSceneDirection, pacingBrief, fetchMock,
   );
   if (!handler) throw new Error("Planner handler not installed");
@@ -37,7 +38,7 @@ describe("Explainer direction reconciliation through the actual planner", () => 
   it("passes ElevenLabs planner narration through the speech handler with mocked providers and storage", async () => {
     const plan = fixture();
     plan.scenes[0].line = '[sighs] A lever lifts the load. <break time="0.8s" />';
-    const { response, body, fetchMock } = await runPlanner([plan], 1, "illustrated", "elevenlabs");
+    const { response, body, fetchMock } = await runPlanner([plan], 1, "illustrated");
     expect(response.status).toBe(200);
     const messages = JSON.parse(String(fetchMock.mock.calls[0][1]?.body)).messages;
     expect(messages.map((message: { content: string }) => message.content).join(" ")).toContain(performanceTagBrief);
@@ -49,15 +50,14 @@ describe("Explainer direction reconciliation through the actual planner", () => 
     const from = vi.fn().mockReturnValue({ upload, getPublicUrl: () => ({ data: { publicUrl: "https://test.invalid/speech/mock.mp3" } }) });
     const source = readFileSync("supabase/functions/generate-speech/index.ts", "utf8").replace(/^import .*;\n/gm, "");
     const code = ts.transpile(source, { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.None });
-    new Function("elevenLabsError", "requestElevenLabsSpeech", "wavFromPcm", "stripPerformanceTags", "corsHeaders", "createClient", "narrationEmotions", "requestPyaiSpeech", "Deno", code)(
+    new Function("elevenLabsError", "requestElevenLabsSpeech", "wavFromPcm", "stripPerformanceTags", "corsHeaders", "createClient", "defaultVoice", "elevenVoicePattern", "Deno", code)(
       elevenLabsError, (...args: Parameters<typeof requestElevenLabsSpeech>) => requestElevenLabsSpeech(args[0], args[1], args[2], args[3], args[4], send),
-      wavFromPcm, stripPerformanceTags, {}, () => ({ storage: { from } }), narrationEmotions,
-      () => { throw new Error("Unexpected PyAI request"); },
+      wavFromPcm, stripPerformanceTags, {}, () => ({ storage: { from, getBucket: async () => ({ data: { public: true } }) } }), defaultVoice, elevenVoicePattern,
       { env: { get: (name: string) => ["ELEVENLABS_API_KEY", "SUPABASE_SERVICE_ROLE_KEY", "SUPABASE_URL"].includes(name) ? "mock-only" : undefined }, serve: (fn: typeof handler) => { handler = fn; } },
     );
     if (!handler) throw new Error("Speech handler not installed");
     const speech = await handler(new Request("https://test.invalid", { method: "POST", body: JSON.stringify({
-      text: body.scenes[0].line, voice: "eleven_Voice123", provider: "elevenlabs",
+      text: body.scenes[0].line, voice: "eleven_Voice123",
     }) }));
     expect(await speech.json()).toMatchObject({ status: "completed", provider: "elevenlabs", voice: "eleven_Voice123" });
     expect(send).toHaveBeenCalledOnce();

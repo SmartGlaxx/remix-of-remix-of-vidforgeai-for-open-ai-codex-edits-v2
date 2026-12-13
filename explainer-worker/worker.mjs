@@ -1,3 +1,4 @@
+import { stripPerformanceTags } from "../supabase/functions/_shared/narrationPerformance.ts";
 import { arrangeScenes, boardDescription, previousPlate } from "../src/components/explainer/sceneEditing.mjs";
 import { prepareMusic } from "./music.mjs";
 import { renderValidatedClip } from "./renderRetry.mjs";
@@ -403,9 +404,10 @@ async function work(job,token){
       const cues=scenes.map((scene,i)=>{
         const duration=Number(execFileSync("ffprobe",["-v","error","-show_entries","format=duration","-of","csv=p=0",join(dir,i+".mp4")]));
         const start=elapsed; elapsed+=duration;
-        if(!scene.line.trim())return null;
+        const line = stripPerformanceTags(scene.line);
+        if(!line)return null;
         const end = start + Math.min(duration, scene.narration_seconds ?? duration);
-        return [i+1,stamp(start)+" --> "+stamp(end),scene.line].join("\n");
+        return [i+1,stamp(start)+" --> "+stamp(end),line].join("\n");
       }).filter(Boolean);
       const {error}=await bucket.upload(job.owner_id+"/"+job.id+"/subtitles.srt",Buffer.from(cues.length ? cues.join("\n\n")+"\n" : ""),{contentType:"text/plain"});
       if(error)throw error;
