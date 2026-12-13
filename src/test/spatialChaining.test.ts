@@ -57,7 +57,7 @@ function relabel(input: ReturnType<typeof fixture>, labels: string[]) {
 const shotsFor = (plan = compile()) => plan.shots.map((shot,i): Shot => ({ ...shot,
   id:"shot-"+i, request_id:"request-"+i, index:i, chapter:0, state:"pending", image_path:"owner/ref.png" }));
 
-it("runs the generate-script HTTP branch once with a strict schema and preserves narration", async () => {
+it.each(["static", "automatic", "moving"] as const)("accepts same-view physical action through generate-script in %s mode", async mode => {
   const source = readFileSync("supabase/functions/generate-script/index.ts","utf8").replace(/^import .*;\n/gm,"");
   const code = ts.transpile(source, {target:ts.ScriptTarget.ES2022, module:ts.ModuleKind.None});
   let handler!: (r: Request) => Promise<Response>;
@@ -71,6 +71,7 @@ it("runs the generate-script HTTP branch once with a strict schema and preserves
     expect(schema.properties.shots.items.properties.kinematic_movements).toMatchObject({minItems:2,maxItems:5});
     expect(body.messages[0].content).toContain("180-degree");
     const malformed = relabel(fixture(), ["mira", "character_2", "comp_3", "mug", "calendar"]);
+    for (const shot of malformed.shots) shot.camera_mode = "moving";
     return Response.json({ choices:[{message:{content:JSON.stringify(malformed)}}] });
   });
   const env = { ...delivery, ...narration, ...spatial, z, sceneSchema, spatialSceneSchema, directedChapterSchema,
@@ -78,7 +79,7 @@ it("runs the generate-script HTTP branch once with a strict schema and preserves
     Deno:{env:{get:()=>"mock"},serve:(fn:typeof handler)=>{handler=fn;}} };
   new Function(...Object.keys(env),code)(...Object.values(env));
   const response = await handler(new Request("https://example.invalid",{method:"POST",body:JSON.stringify({
-    automatic:true, cameraMode:"static", parallelShots:true, sceneRecords:[scene], shotLines:lines,
+    automatic:true, cameraMode:mode, parallelShots:true, sceneRecords:[scene], shotLines:lines,
     chapterSeconds:30, maxShots:10, spatialContext:context,
   })}));
   expect(response.status).toBe(200);
@@ -89,6 +90,48 @@ it("runs the generate-script HTTP branch once with a strict schema and preserves
   expect(plan.shots[1].direction.spatial.end_coordinates.comp_04.x).toBeCloseTo(.4);
   expect(plan.shots[3].direction.spatial.end_coordinates.comp_04.holder).toBe("comp_01");
   expect(plan.shots[5].direction.spatial.end_coordinates.comp_04.x).toBeCloseTo(.49);
+  expect(plan.shots.every(s => s.direction.chain!.camera_mode === (mode === "moving" ? "moving" : "static"))).toBe(true);
+});
+
+it("normalizes matching view descriptions while preserving exact shared camera boundaries", () => {
+  const raw = fixture();
+  for (const shot of raw.shots) Object.assign(shot, {
+    camera_mode: "moving", camera: "Wide   office", camera_end: " WIDE office ",
+  });
+  const plan = spatial.compileSpatial(raw, context, scene, lines, 30, "automatic");
+  const first = plan.shots[0].direction;
+  expect(first.chain).toMatchObject({ camera_mode: "static", camera_end: first.camera });
+  expect(plan.shots[0].direction.spatial!.start_coordinates.comp_01.x).not.toBe(
+    plan.shots[0].direction.spatial!.end_coordinates.comp_01.x,
+  );
+  for (let i = 1; i < plan.shots.length; i++) {
+    expect(plan.shots[i].direction.camera).toBe(plan.shots[i-1].direction.chain!.camera_end);
+  }
+  expect(() => validateDirectedChapter(plan, 30, 6, undefined, [scene])).not.toThrow();
+});
+
+it("preserves a planned camera move and inherits it across a chapter boundary", () => {
+  const raw = fixture();
+  Object.assign(raw.shots[0], { camera_mode: "moving", camera: "Wide office", camera_end: "Medium desk" });
+  for (const shot of raw.shots.slice(1)) Object.assign(shot, { camera: "Medium desk", camera_end: "Medium desk" });
+  const plan = spatial.compileSpatial(raw, context, scene, lines, 30, "automatic");
+  expect(plan.shots[0].direction.chain).toMatchObject({camera_mode:"moving",camera_end:"Medium desk"});
+  const previous = shotsFor(plan).at(-1)!;
+  const follow = fixture().shots[4];
+  Object.assign(follow, { camera_mode: "moving", camera: "Stale wide", camera_end: "Medium desk" });
+  const next = spatial.compileSpatial({shots:[follow]}, {...context, master_components:plan.master_components,
+    previous_end:previous.direction!.spatial!.end_coordinates,previous_camera:"Medium desk"}, scene, ["Next."], 5, "automatic");
+  expect(next.shots[0].direction.chain).toMatchObject({camera_mode:"static",camera_end:"Medium desk"});
+  expect(next.shots[0].direction.camera).toBe("Medium desk");
+  expect(() => validateDirectedChapter(next,5,1,previous,[scene])).not.toThrow();
+});
+
+it("still rejects frozen action when matching camera descriptions are allowed", () => {
+  const raw = fixture();
+  raw.shots[0].camera_mode = "moving";
+  const move = raw.shots[0].kinematic_movements[0];
+  move.target = {...raw.master_components[0].initial};
+  expect(() => spatial.compileSpatial(raw,context,scene,lines,30,"moving")).toThrow(/Show a physical change/);
 });
 
 it("assigns IDs once and rewrites initial holders, movement actors and handoff targets together", () => {
@@ -176,12 +219,15 @@ it("gives an editorial cut its own opening while preserving ownership",()=>{
   expect(pairs[4].start).not.toBe(pairs[3].end);
   expect(shots[4].direction!.spatial!.start_coordinates.comp_04.holder).toBe("comp_01");
 });
-function setup() {
-  const shots=shotsFor();
+function setup(mode: "static" | "automatic" | "moving" = "static") {
+  const raw = fixture();
+  for (const shot of raw.shots) shot.camera_mode = "moving";
+  const plan = spatial.compileSpatial(raw, context, scene, lines, 30, mode);
+  const shots=shotsFor(plan);
   const film:Film={id:"film",owner_id:"owner",state:"preparing",seconds:30,image_path:"owner/ref.png",scenes:[scene],audio_mode:"uploaded",
     chapters:[{key:"chapter-0",state:"pending",indices:[0,1,2,3,4,5]}],narration:[],preparation:{
-      phase:"frames",chapter:1,authorized:false,camera_mode:"static",schedule:"quality",parallel_shots:true,
-      budget:frameChainBudget(30,true),spatial_version:1,master_components:compile().master_components }};
+      phase:"frames",chapter:1,authorized:false,camera_mode:mode,schedule:"quality",parallel_shots:true,
+      budget:frameChainBudget(30,true),spatial_version:1,master_components:plan.master_components }};
   const saved=new Set<string>();
   let active=0,peak=0;
   const draw=vi.fn(async (_source:string,target:string)=>{
@@ -197,8 +243,8 @@ function setup() {
   } as unknown as PreparationServices;
   return {film,shots,draw,services,peak:()=>peak};
 }
-it("30s three-person rehearsal prepares seven unique boards and dispatches six independent LTX requests with five exact joins",async()=>{
-  const {film,shots,draw,services,peak}=setup();
+it.each(["static", "automatic", "moving"] as const)("30s %s-camera rehearsal prepares seven boards and dispatches six LTX requests with five exact joins",async mode=>{
+  const {film,shots,draw,services,peak}=setup(mode);
   for(let tick=0;tick<8 && film.state==="preparing";tick++) await prepareFilm(services);
   expect(film.state).toBe("draft");
   expect(draw).toHaveBeenCalledTimes(7);
@@ -214,6 +260,7 @@ it("30s three-person rehearsal prepares seven unique boards and dispatches six i
   });
   expect(payloads.every(p=>p.spatial_frames===120 && p.require_end_frame && !p.audio_enabled)).toBe(true);
   expect(payloads[0].prompt).toContain("left [0.1,0.8] to left [0.2,0.8]");
+  expect(payloads[0].prompt).toContain(mode === "moving" ? "Track the directed subject movement smoothly" : "Lock the camera, lens and background");
   for(let i=1;i<6;i++)expect(payloads[i].image_path).toBe(payloads[i-1].end_image_path);
 });
 it("retains completed boards after a failed wave and blocks blind paid retries",async()=>{
