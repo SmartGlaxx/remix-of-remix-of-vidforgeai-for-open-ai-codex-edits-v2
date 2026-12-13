@@ -1,3 +1,11 @@
+# PR #96 ElevenLabs speech deployment
+
+- [x] Confirm merged PR #96 at 8b360e57e6a87f6ad548e05a0b482d8a0e4e9652; existing ELEVENLABS_API_KEY is set and preserved. Current voice catalog remains unchanged.
+- [x] Fifty mocked checks pass, including actual planner provider=elevenlabs narration passed to actual generate-speech handler with eleven_Voice123, provider/storage mocks, and PyAI regressions. No paid request.
+- [x] Deploy generate-script and generate-speech from PR #96; submitted bundle fingerprints recorded in docs/pr96-speech-deployment-verification.md.
+- [ ] Speech bucket creation is blocked by workspace public-bucket policy. The PR SQL only creates this bucket; Lovable Cloud requires the storage tool instead of SQL. Workspace admin/owner must allow public buckets before this exact public-URL contract can be applied. No private-bucket substitution or SQL bypass.
+- [ ] Real planner + ElevenLabs speech verification awaits speech storage availability and explicit owner approval. Existing saved audio, images and jobs are untouched.
+
 # PR #91 single-frame artwork deployment
 
 - [x] Confirmed clean main at 16b7008ec89ca44df1e160b3bd0fa97a0601a153; all deployed function source matched that commit.
