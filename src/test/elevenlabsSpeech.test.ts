@@ -1,0 +1,51 @@
+// @vitest-environment node
+import { describe, expect, it, vi } from "vitest";
+import { countSpokenWords } from "../../supabase/functions/_shared/narrationPerformance";
+import { elevenLabsError, requestElevenLabsSpeech, wavFromPcm } from "../../supabase/functions/generate-speech/elevenlabs";
+
+describe("ElevenLabs performance narration", () => {
+  const text = '[sighs] I didn’t know. <break time="0.8s" /> [deep breath] Now I do.';
+
+  it("counts spoken words without directions or pause durations", () => {
+    expect(countSpokenWords(text)).toBe(6);
+  });
+
+  it("sends expressive settings and retains SSML breaks on Multilingual v2", async () => {
+    const send = vi.fn<typeof fetch>().mockResolvedValue(new Response("audio"));
+    await requestElevenLabsSpeech("mock", text, "Voice123", "eleven_multilingual_v2", false, send);
+    const [url, init] = send.mock.calls[0];
+    expect(url).toBe("https://api.elevenlabs.io/v1/text-to-speech/Voice123?output_format=mp3_44100_128");
+    const payload = JSON.parse(String(init?.body));
+    expect(payload.voice_settings).toEqual({ stability: 0.35, similarity_boost: 0.75, style: 0.45, use_speaker_boost: true });
+    expect(payload.text).toContain('<break time="0.8s" />');
+    expect(payload.text).not.toContain("[sighs]");
+  });
+
+  it("keeps v3 audio tags and converts SSML breaks to audio cues", async () => {
+    const send = vi.fn<typeof fetch>().mockResolvedValue(new Response("audio"));
+    await requestElevenLabsSpeech("mock", text, "Voice123", "eleven_v3", true, send);
+    const [url, init] = send.mock.calls[0];
+    expect(url).toContain("pcm_44100");
+    const payload = JSON.parse(String(init?.body));
+    expect(payload.text).toContain("[sighs]");
+    expect(payload.text).toContain("[pause]");
+    expect(payload.text).not.toContain("<break");
+    expect(payload.voice_settings.stability).toBe(0.5);
+  });
+
+  it("returns provider-specific messages without retrying a rejected synthesis", async () => {
+    const send = vi.fn<typeof fetch>().mockResolvedValue(new Response(null, { status: 401 }));
+    const response = await requestElevenLabsSpeech("mock", text, "Voice123", "eleven_v3", false, send);
+    expect(elevenLabsError(response.status)).toContain("ELEVENLABS_API_KEY");
+    expect(elevenLabsError(429)).toContain("rate");
+    expect(send).toHaveBeenCalledTimes(1);
+  });
+
+  it("wraps 44.1 kHz mono PCM in a WAV container", () => {
+    const audio = new Uint8Array([1, 2, 3, 4]);
+    const wav = wavFromPcm(audio);
+    expect(new TextDecoder().decode(wav.slice(0, 4))).toBe("RIFF");
+    expect(new DataView(wav.buffer).getUint32(24, true)).toBe(44100);
+    expect(wav.slice(44)).toEqual(audio);
+  });
+});

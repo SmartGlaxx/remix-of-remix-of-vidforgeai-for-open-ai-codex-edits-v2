@@ -1,3 +1,4 @@
+import { countSpokenWords, performanceTagBrief } from "../../supabase/functions/_shared/narrationPerformance";
 import { narrationEmotions, normalizeNarrationEmotion, emotionDirection, defaultDeliveryBrief } from "../../supabase/functions/_shared/narrationEmotion";
 import { readFileSync } from "node:fs";
 import ts from "typescript";
@@ -61,8 +62,8 @@ it("accepts 88 seconds for a 90-second target through the actual planner with co
   const plannerCode = ts.transpile(plannerSource, { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.None });
   let handler: ((request: Request) => Promise<Response>) | undefined;
   const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify(plan) } }] })));
-  new Function("narrationEmotions", "normalizeNarrationEmotion", "emotionDirection", "defaultDeliveryBrief", "Deno", "z", "corsHeaders", "directedChapterSchema", "sceneSchema", "performanceBrief", "treatments", "fetch", plannerCode)(
-    narrationEmotions, normalizeNarrationEmotion, emotionDirection, defaultDeliveryBrief, { env: { get: () => "test-only-not-a-key" }, serve: (fn: typeof handler) => { handler = fn; } }, z, {}, schema, z.object({ id: z.string() }).passthrough(), "Performance", {}, fetchMock,
+  new Function("countSpokenWords", "performanceTagBrief", "narrationEmotions", "normalizeNarrationEmotion", "emotionDirection", "defaultDeliveryBrief", "Deno", "z", "corsHeaders", "directedChapterSchema", "sceneSchema", "performanceBrief", "treatments", "fetch", plannerCode)(
+    countSpokenWords, performanceTagBrief, narrationEmotions, normalizeNarrationEmotion, emotionDirection, defaultDeliveryBrief, { env: { get: () => "test-only-not-a-key" }, serve: (fn: typeof handler) => { handler = fn; } }, z, {}, schema, z.object({ id: z.string() }).passthrough(), "Performance", {}, fetchMock,
   );
   if (!handler) throw new Error("Planner handler not installed");
   const response = await handler(new Request("https://test.invalid", { method: "POST", body: JSON.stringify({ automatic: true, shotLines: lines, chapterSeconds: 90, sceneRecords: [scene], maxShots: 9 }) }));
@@ -103,8 +104,8 @@ it("sanitizes movements and poses in one planner completion while preserving tim
   const plannerSource = readFileSync("supabase/functions/generate-script/index.ts", "utf8").replace(/^import .*;\n/gm, "");
   const plannerCode = ts.transpile(plannerSource, { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.None });
   let handler: ((request: Request) => Promise<Response>) | undefined;
-  new Function("narrationEmotions", "normalizeNarrationEmotion", "emotionDirection", "defaultDeliveryBrief", "Deno", "z", "corsHeaders", "directedChapterSchema", "sceneSchema", "performanceBrief", "treatments", "fetch", plannerCode)(
-    narrationEmotions, normalizeNarrationEmotion, emotionDirection, defaultDeliveryBrief, { env: { get: () => "test-only" }, serve: (fn: typeof handler) => { handler = fn; } }, z, {}, schema,
+  new Function("countSpokenWords", "performanceTagBrief", "narrationEmotions", "normalizeNarrationEmotion", "emotionDirection", "defaultDeliveryBrief", "Deno", "z", "corsHeaders", "directedChapterSchema", "sceneSchema", "performanceBrief", "treatments", "fetch", plannerCode)(
+    countSpokenWords, performanceTagBrief, narrationEmotions, normalizeNarrationEmotion, emotionDirection, defaultDeliveryBrief, { env: { get: () => "test-only" }, serve: (fn: typeof handler) => { handler = fn; } }, z, {}, schema,
     z.object({ id: z.string() }).passthrough(), "Performance", {}, provider,
   );
   if (!handler) throw new Error("Planner handler not installed");
@@ -149,8 +150,8 @@ it("requires both poses on chained plans and removes only null no-change entries
   const plannerSource = readFileSync("supabase/functions/generate-script/index.ts", "utf8").replace(/^import .*;\n/gm, "");
   const plannerCode = ts.transpile(plannerSource, { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.None });
   let handler: ((request: Request) => Promise<Response>) | undefined;
-  new Function("narrationEmotions", "normalizeNarrationEmotion", "emotionDirection", "defaultDeliveryBrief", "Deno", "z", "corsHeaders", "directedChapterSchema", "sceneSchema", "performanceBrief", "treatments", "fetch", "frameChainChapter", plannerCode)(
-    narrationEmotions, normalizeNarrationEmotion, emotionDirection, defaultDeliveryBrief, { env: { get: () => "test-only" }, serve: (fn: typeof handler) => { handler = fn; } }, z, {}, schema,
+  new Function("countSpokenWords", "performanceTagBrief", "narrationEmotions", "normalizeNarrationEmotion", "emotionDirection", "defaultDeliveryBrief", "Deno", "z", "corsHeaders", "directedChapterSchema", "sceneSchema", "performanceBrief", "treatments", "fetch", "frameChainChapter", plannerCode)(
+    countSpokenWords, performanceTagBrief, narrationEmotions, normalizeNarrationEmotion, emotionDirection, defaultDeliveryBrief, { env: { get: () => "test-only" }, serve: (fn: typeof handler) => { handler = fn; } }, z, {}, schema,
     z.object({ id: z.string() }).passthrough(), "Performance", {}, provider, frameChainChapter,
   );
   if (!handler) throw new Error("Planner handler not installed");
