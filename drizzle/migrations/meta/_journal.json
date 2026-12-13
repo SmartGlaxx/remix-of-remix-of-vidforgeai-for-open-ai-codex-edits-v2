@@ -232,6 +232,20 @@
       "when": 1797133074356,
       "tag": "0031_apply_elevenlabs_voice_default",
       "breakpoints": true
+    },
+    {
+      "idx": 32,
+      "version": "7",
+      "when": 1797137893725,
+      "tag": "0032_elevenlabs_speech_concurrency",
+      "breakpoints": true
+    },
+    {
+      "idx": 33,
+      "version": "7",
+      "when": 1797137968574,
+      "tag": "0033_elevenlabs_release_integer_slot",
+      "breakpoints": true
     }
   ]
 }

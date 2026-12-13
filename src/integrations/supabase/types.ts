@@ -326,6 +326,25 @@ export type Database = {
         }
         Relationships: []
       }
+      elevenlabs_speech_slots: {
+        Row: {
+          lease_token: string | null
+          lease_until: string | null
+          slot: number
+        }
+        ComputedFields: never
+        Insert: {
+          lease_token?: string | null
+          lease_until?: string | null
+          slot: number
+        }
+        Update: {
+          lease_token?: string | null
+          lease_until?: string | null
+          slot?: number
+        }
+        Relationships: []
+      }
       explainer_exports: {
         Row: {
           caption_config: Json | null
@@ -441,6 +460,10 @@ export type Database = {
         Args: { p_id: string; p_token: string }
         Returns: boolean
       }
+      claim_elevenlabs_speech_slot: {
+        Args: { p_token: string }
+        Returns: number
+      }
       claim_explainer_export: {
         Args: { token: string }
         Returns: {
@@ -493,6 +516,10 @@ export type Database = {
           p_shots: Json
         }
         Returns: undefined
+      }
+      release_elevenlabs_speech_slot: {
+        Args: { p_slot: number; p_token: string }
+        Returns: boolean
       }
       reserve_character_cost: {
         Args: { p_cents: number; p_id: string; p_owner: string }

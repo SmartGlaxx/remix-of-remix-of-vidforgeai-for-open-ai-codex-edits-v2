@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { countSpokenWords } from "../../supabase/functions/_shared/narrationPerformance";
 import { elevenLabsError, requestElevenLabsSpeech, wavFromPcm } from "../../supabase/functions/generate-speech/elevenlabs";
+import { ELEVENLABS_MAX_CONCURRENCY, guardedElevenLabsSpeech } from "../../supabase/functions/generate-speech/elevenlabsConcurrency";
 
 describe("ElevenLabs performance narration", () => {
   beforeEach(() => vi.stubGlobal("AbortSignal", { timeout: () => new AbortController().signal }));
@@ -48,5 +49,86 @@ describe("ElevenLabs performance narration", () => {
     expect(new TextDecoder().decode(wav.slice(0, 4))).toBe("RIFF");
     expect(new DataView(wav.buffer).getUint32(24, true)).toBe(44100);
     expect(wav.slice(44)).toEqual(audio);
+  });
+});
+
+describe("ElevenLabs distributed concurrency guard", () => {
+  function slots() {
+    const leases = new Map<number, string>();
+    return {
+      leases,
+      claim: async (token: string) => {
+        const slot = [0, 1].find(candidate => !leases.has(candidate));
+        if (slot === undefined) return null;
+        leases.set(slot, token);
+        return slot;
+      },
+      release: async (slot: number, token: string) => {
+        if (leases.get(slot) === token) leases.delete(slot);
+      },
+    };
+  }
+
+  it("limits six simultaneous scene narrations to two provider requests across independent callers", async () => {
+    const coordination = slots();
+    let active = 0;
+    let peak = 0;
+    const request = vi.fn(async () => {
+      peak = Math.max(peak, ++active);
+      await new Promise(resolve => setTimeout(resolve, 5));
+      active--;
+      return new Response("audio");
+    });
+    await Promise.all(Array.from({ length: 6 }, () => guardedElevenLabsSpeech(request, {
+      ...coordination, pollMs: 1, wait: milliseconds => new Promise(resolve => setTimeout(resolve, milliseconds)),
+    })));
+    expect(ELEVENLABS_MAX_CONCURRENCY).toBe(2);
+    expect(peak).toBe(2);
+    expect(request).toHaveBeenCalledTimes(6);
+    expect(coordination.leases.size).toBe(0);
+  });
+
+  it("releases the slot and retries only explicit 429 responses with bounded backoff", async () => {
+    const coordination = slots();
+    const request = vi.fn()
+      .mockResolvedValueOnce(new Response(null, { status: 429 }))
+      .mockResolvedValueOnce(new Response("audio"));
+    const delays: number[] = [];
+    const response = await guardedElevenLabsSpeech(request, {
+      ...coordination, wait: async milliseconds => { delays.push(milliseconds); },
+    });
+    expect(response.status).toBe(200);
+    expect(request).toHaveBeenCalledTimes(2);
+    expect(delays).toEqual([2000]);
+    expect(coordination.leases.size).toBe(0);
+  });
+
+  it("stops after the initial attempt plus three rate-limit retries", async () => {
+    const coordination = slots();
+    const request = vi.fn(async () => new Response(null, { status: 429 }));
+    const delays: number[] = [];
+    const response = await guardedElevenLabsSpeech(request, {
+      ...coordination, wait: async milliseconds => { delays.push(milliseconds); },
+    });
+    expect(response.status).toBe(429);
+    expect(request).toHaveBeenCalledTimes(4);
+    expect(delays).toEqual([2000, 5000, 12000]);
+    expect(coordination.leases.size).toBe(0);
+  });
+
+  it.each([401, 500])("does not retry non-rate-limit provider failure %i", async status => {
+    const coordination = slots();
+    const request = vi.fn(async () => new Response(null, { status }));
+    expect((await guardedElevenLabsSpeech(request, coordination)).status).toBe(status);
+    expect(request).toHaveBeenCalledOnce();
+    expect(coordination.leases.size).toBe(0);
+  });
+
+  it("never retries an uncertain network failure and still releases its slot", async () => {
+    const coordination = slots();
+    const request = vi.fn(async () => { throw new Error("connection dropped"); });
+    await expect(guardedElevenLabsSpeech(request, coordination)).rejects.toThrow("connection dropped");
+    expect(request).toHaveBeenCalledOnce();
+    expect(coordination.leases.size).toBe(0);
   });
 });

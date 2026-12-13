@@ -1,6 +1,7 @@
 import { stripPerformanceTags } from "../../supabase/functions/_shared/narrationPerformance";
 import { defaultVoice, elevenVoicePattern } from "../../supabase/functions/_shared/narrationVoice";
 import { elevenLabsError, requestElevenLabsSpeech, wavFromPcm } from "../../supabase/functions/generate-speech/elevenlabs";
+import { ElevenLabsConcurrencyError, guardedElevenLabsSpeech } from "../../supabase/functions/generate-speech/elevenlabsConcurrency";
 import { prepareSceneAssets, speechRequest } from "../../explainer-worker/sceneAssets.mjs";
 import { readFileSync } from "node:fs";
 import ts from "typescript";
@@ -13,18 +14,21 @@ const compiled = ts.transpile(
 beforeEach(() => vi.stubGlobal("AbortSignal", { timeout: () => new AbortController().signal }));
 afterEach(() => vi.unstubAllGlobals());
 
-function install(send: typeof fetch, publicBucket = "speech") {
+function install(send: typeof fetch, publicBucket = "speech", queueError = false) {
   let handler!: (request: Request) => Promise<Response>;
   const storage = {
     getBucket: vi.fn(async name => ({ data: { public: name === publicBucket } })),
     from: vi.fn(() => ({ upload: async () => ({}), getPublicUrl: () => ({ data: { publicUrl: "https://saved.test/narration.mp3" } }) })),
   };
   new Function("elevenLabsError", "requestElevenLabsSpeech", "wavFromPcm", "stripPerformanceTags",
-    "defaultVoice", "elevenVoicePattern", "Deno", "corsHeaders", "createClient", "fetch", compiled)(
+    "defaultVoice", "elevenVoicePattern", "guardedElevenLabsSpeech", "ElevenLabsConcurrencyError", "Deno", "corsHeaders", "createClient", "fetch", compiled)(
     elevenLabsError, requestElevenLabsSpeech, wavFromPcm, stripPerformanceTags, defaultVoice, elevenVoicePattern,
+    guardedElevenLabsSpeech, ElevenLabsConcurrencyError,
     { env: { get: (key: string) => ({ SUPABASE_SERVICE_ROLE_KEY: "service-test", ELEVENLABS_VOICE_ID: "Default123", ELEVENLABS_API_KEY: "mock" })[key] },
       serve: (fn: typeof handler) => { handler = fn; } },
-    {}, () => ({ storage }), send,
+    {}, () => ({ storage, rpc: async (name: string) => queueError && name === "claim_elevenlabs_speech_slot"
+      ? { data: null, error: new Error("queue unavailable") }
+      : { data: name === "claim_elevenlabs_speech_slot" ? 0 : true, error: null } }), send,
   );
   const speak = (body: Record<string, unknown>) => handler(new Request("https://backend.test/generate-speech", {
     method: "POST", headers: { Authorization: "Bearer service-test" }, body: JSON.stringify(body),
@@ -63,6 +67,13 @@ it("does not spend credits when public storage is unavailable or an old attempt 
   const { speak } = install(send, "");
   expect((await (await speak({ text: "A new story." })).json()).error).toMatch(/storage/);
   expect((await (await speak({ job_id: "old" })).json()).error).toMatch(/paused/);
+  expect(send).not.toHaveBeenCalled();
+});
+
+it("does not contact ElevenLabs when the shared narration queue is unavailable", async () => {
+  const send = vi.fn<typeof fetch>();
+  const { speak } = install(send, "speech", true);
+  expect((await (await speak({ text: "A new story." })).json()).error).toMatch(/queue is unavailable/);
   expect(send).not.toHaveBeenCalled();
 });
 

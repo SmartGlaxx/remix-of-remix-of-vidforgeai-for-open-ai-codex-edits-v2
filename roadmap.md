@@ -1,3 +1,9 @@
+# Permanent ElevenLabs concurrency guard
+
+- [x] Coordinate all speech-service instances with two account-wide database leases; queue excess narration without reducing video-render parallelism.
+- [x] Retry only explicit ElevenLabs 429 responses at 2s/5s/12s, never uncertain network/provider failures; release leases on every path and preserve saved audio.
+- [x] Six-caller mocks peak at two requests; targeted regressions and all 463 full-suite checks pass. Applied service-only migrations, deployed generate-speech, and verified live slot 0/1 claims, third-request waiting, release/reuse/cleanup and the voice-list endpoint without paid synthesis.
+
 # ElevenLabs voice catalog rollout
 
 - [x] Limit account-available voices to 30 with male/female balance and preserve smaller catalogs; offline checks pass.

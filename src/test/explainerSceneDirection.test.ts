@@ -9,6 +9,7 @@ import { directingBrief, performanceBrief, paceBeats, treatments, resolveTreatme
 import { pacingBrief } from "../../supabase/functions/_shared/explainerPacing";
 import { stripPerformanceTags } from "../../supabase/functions/_shared/narrationPerformance";
 import { elevenLabsError, requestElevenLabsSpeech, wavFromPcm } from "../../supabase/functions/generate-speech/elevenlabs";
+import { ElevenLabsConcurrencyError, guardedElevenLabsSpeech } from "../../supabase/functions/generate-speech/elevenlabsConcurrency";
 
 const plannerSource = readFileSync("supabase/functions/generate-script/index.ts", "utf8").replace(/^import .*;\n/gm, "");
 const plannerCode = ts.transpile(plannerSource, { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.None });
@@ -50,9 +51,12 @@ describe("Explainer direction reconciliation through the actual planner", () => 
     const from = vi.fn().mockReturnValue({ upload, getPublicUrl: () => ({ data: { publicUrl: "https://test.invalid/speech/mock.mp3" } }) });
     const source = readFileSync("supabase/functions/generate-speech/index.ts", "utf8").replace(/^import .*;\n/gm, "");
     const code = ts.transpile(source, { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.None });
-    new Function("elevenLabsError", "requestElevenLabsSpeech", "wavFromPcm", "stripPerformanceTags", "corsHeaders", "createClient", "defaultVoice", "elevenVoicePattern", "Deno", code)(
+    new Function("elevenLabsError", "requestElevenLabsSpeech", "wavFromPcm", "stripPerformanceTags", "guardedElevenLabsSpeech", "ElevenLabsConcurrencyError", "corsHeaders", "createClient", "defaultVoice", "elevenVoicePattern", "Deno", code)(
       elevenLabsError, (...args: Parameters<typeof requestElevenLabsSpeech>) => requestElevenLabsSpeech(args[0], args[1], args[2], args[3], args[4], send),
-      wavFromPcm, stripPerformanceTags, {}, () => ({ storage: { from, getBucket: async () => ({ data: { public: true } }) } }), defaultVoice, elevenVoicePattern,
+      wavFromPcm, stripPerformanceTags, guardedElevenLabsSpeech, ElevenLabsConcurrencyError, {}, () => ({
+        storage: { from, getBucket: async () => ({ data: { public: true } }) },
+        rpc: async (name: string) => ({ data: name === "claim_elevenlabs_speech_slot" ? 0 : true, error: null }),
+      }), defaultVoice, elevenVoicePattern,
       { env: { get: (name: string) => ["ELEVENLABS_API_KEY", "SUPABASE_SERVICE_ROLE_KEY", "SUPABASE_URL"].includes(name) ? "mock-only" : undefined }, serve: (fn: typeof handler) => { handler = fn; } },
     );
     if (!handler) throw new Error("Speech handler not installed");

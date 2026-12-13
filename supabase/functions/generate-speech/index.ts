@@ -1,4 +1,5 @@
 import { elevenLabsError, requestElevenLabsSpeech, wavFromPcm } from "./elevenlabs.ts";
+import { ElevenLabsConcurrencyError, guardedElevenLabsSpeech } from "./elevenlabsConcurrency.ts";
 import { stripPerformanceTags } from "../_shared/narrationPerformance.ts";
 import { corsHeaders } from "npm:@supabase/supabase-js@2/cors";
 import { createClient } from "npm:@supabase/supabase-js@2";
@@ -58,12 +59,26 @@ async function elevenLabsSpeech(body: Record<string, unknown>, privateChapter: b
   }
   let bytes: Uint8Array;
   try {
-    const response = await requestElevenLabsSpeech(key, text, voiceId, model, wav, fetch, body.emotion, privateChapter ? 24000 : 44100);
+    const response = await guardedElevenLabsSpeech(
+      () => requestElevenLabsSpeech(key, text, voiceId, model, wav, fetch, body.emotion, privateChapter ? 24000 : 44100),
+      {
+        claim: async token => {
+          const { data, error } = await admin.rpc("claim_elevenlabs_speech_slot", { p_token: token });
+          if (error) throw new ElevenLabsConcurrencyError("The narration queue is unavailable. No speech request was sent; saved work is retained.");
+          return typeof data === "number" ? data : null;
+        },
+        release: async (slot, token) => {
+          const { error } = await admin.rpc("release_elevenlabs_speech_slot", { p_slot: slot, p_token: token });
+          if (error) throw error;
+        },
+      },
+    );
     if (!response.ok) return errJson(elevenLabsError(response.status));
     const audio = new Uint8Array(await response.arrayBuffer());
     if (!audio.length) return errJson("ElevenLabs returned empty audio.");
     bytes = wav ? wavFromPcm(audio, privateChapter ? 24000 : 44100) : audio;
-  } catch {
+  } catch (error) {
+    if (error instanceof ElevenLabsConcurrencyError) return errJson(error.message);
     return errJson("Could not read audio from ElevenLabs. Please try again.");
   }
   if (privateChapter) return new Response(Uint8Array.from(bytes).buffer, { headers: { "Content-Type": contentType } });
