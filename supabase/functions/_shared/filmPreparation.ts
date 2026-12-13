@@ -1,3 +1,5 @@
+import { prepareSpatialBoards } from "./spatialBoards.ts";
+import type { MasterComponentSheet, SpatialContext } from "./spatialChaining.ts";
 import { narrationTokens } from "./narrationPerformance.ts";
 import { normalizeNarrationEmotion, type NarrationEmotion } from "./narrationEmotion.ts";
 import { filmImagePrompt, mixedChapter, mixedScenePrompt } from "./characterCreative.ts";
@@ -9,6 +11,8 @@ import type { Film, Shot } from "./filmEngine.ts";
 import { anchorDirectedChapter, cutDirectedChapter, performanceChapter, singleOpening, retiredReviewPhase, assertPreparedShot, reservePreparationCall, sceneFramePrompt, validateDirectedChapter, type DirectedChapter, type FrameEditReceipt, type FrameCheck, type Preparation, type SceneRecord } from "./automaticDirection.ts";
 
 export interface PreparationServices {
+  boardLimit?: number;
+  spatialPlan?(context: SpatialContext, lines: string[], seconds: number, scene: SceneRecord, mode: CameraMode, emotion?: NarrationEmotion): Promise<DirectedChapter & { master_components: MasterComponentSheet }>;
   load(): Promise<{ film: Film; shots: Shot[] }>;
   film(values: Partial<Film>): Promise<void>;
   shot(id: string, values: Partial<Shot>): Promise<void>;
@@ -17,13 +21,13 @@ export interface PreparationServices {
   narrationSegment?(source: string, target: string, start: number, end: number): Promise<number>;
   generateReference?(path: string, prompt: string): Promise<void>;
   illustrate?(source: string, target: string, prompt: string, quality: "low" | "medium"): Promise<void>;
-  observe(path: string, script: string): Promise<SceneRecord>;
+  observe(path: string, script: string, spatial?: boolean): Promise<SceneRecord>;
   plan(lines: string[], seconds: number, scenes: SceneRecord[], previous?: Shot, maxShots?: number, adaptiveAction?:boolean, cameraMode?:CameraMode, parallelShots?:boolean, mixed?:boolean, defaultEmotion?:NarrationEmotion): Promise<DirectedChapter>;
   replan(shots: Shot[], scene: SceneRecord, check: FrameCheck): Promise<DirectedChapter>;
   install(chapter: number, plan: DirectedChapter): Promise<void>;
-  draw(source: string, target: string, prompt: string, region?: FrameCheck["edit_region"]): Promise<void | FrameEditReceipt>;
+  draw(source: string, target: string, prompt: string, region?: FrameCheck["edit_region"], spatial?: boolean): Promise<void | FrameEditReceipt>;
   locate(opening: string, shot: Shot): Promise<EditRegion | null>;
-  frameDigest?(path: string): Promise<string>;
+  frameDigest?(path: string, encoded?: boolean): Promise<string>;
   exists(path: string): Promise<boolean>;
   review(shot: Shot, scene: SceneRecord): Promise<FrameCheck>;
 }
@@ -87,6 +91,15 @@ export async function prepareFilm(s: PreparationServices) {
     return;
   }
   if (p.phase === "scene") {
+    if (p.spatial_version && p.auto_reference) {
+      // There is no supplied picture to inspect. Plan the whole cast from the
+      // story first, then generate the roster's opening once as the master.
+      const scene: SceneRecord = { id: "stage", layout: p.image_prompt?.slice(0, 1800) || "Establish the setting described by the story",
+        lighting: "Consistent motivated lighting", materials: "Keep materials consistent with the setting",
+        cast: [], props: [], landmarks: [] };
+      await s.film({ scenes: [scene], preparation: { ...p, phase: "direction", task: null } });
+      return;
+    }
     if (p.auto_reference && film.image_path?.endsWith("/awaiting-illustration.png")) {
       if (!s.generateReference) throw new Error("Image generation is unavailable.");
       const path = `${film.owner_id}/film-${film.id}-reference.png`;
@@ -105,7 +118,7 @@ export async function prepareFilm(s: PreparationServices) {
     }
     const budget = reservePreparationCall(p.budget, "check");
     await persist({ ...p, budget, task: "reference scene inspection" });
-    const scene = await s.observe(film.image_path ?? "", film.script ?? "");
+    const scene = await s.observe(film.image_path ?? "", film.script ?? "", !!p.spatial_version);
     await s.film({ scenes: [{ ...scene, reference_path: film.image_path }], preparation: { ...p, budget, phase: "direction", task: null } });
     return;
   }
@@ -141,6 +154,20 @@ export async function prepareFilm(s: PreparationServices) {
     const maxShots = p.camera_mode ? Math.ceil(chapterSeconds / 3) : Math.ceil(chapterSeconds / (independentMixed ? 5 : economy ? 10 : 5));
     const recording = film.narration?.find(track => track.chapter === p.chapter);
     const directionTarget = (p.camera_mode || independentMixed) && recording ? Math.max(2, Math.min(120, Math.round(recording.seconds))) : chapterSeconds;
+    if (p.spatial_version === 1) {
+      const scene = film.scenes?.[0];
+      if (!scene || !p.camera_mode || !s.spatialPlan) throw new Error("Spatial planner unavailable.");
+      if (p.chapter && (!previous?.direction?.spatial || !p.master_components)) throw new Error("Missing spatial chapter handoff.");
+      const plan = await s.spatialPlan({ story: script, art_direction: p.image_prompt, master_components: p.master_components,
+        previous_end: previous?.direction?.spatial?.end_coordinates, previous_camera: previous?.direction?.chain?.camera_end },
+        lines, chapterSeconds, scene, p.camera_mode, p.voice_emotion);
+      validateDirectedChapter(plan, chapterSeconds, maxShots, previous, film.scenes);
+      if (plan.shots.map(shot => shot.line).join(" ").trim().replace(/\s+/g, " ") !== line.trim().replace(/\s+/g, " "))
+        throw new Error("Spatial direction changed the narration.");
+      await s.install(p.chapter, plan);
+      await persist({ ...p, master_components: plan.master_components, chapter: p.chapter + 1, task: null });
+      return;
+    }
     const directed = await s.plan(lines, directionTarget, film.scenes ?? [], previous, economy || p.camera_mode || independentMixed ? maxShots : undefined, p.shot_style==="adaptive", p.camera_mode, p.parallel_shots, p.style === "mixed", p.voice_emotion);
     const selected = p.style === "mixed" && !p.expressive_narration
       ? mixedChapter(directed, recording?.seconds ?? directionTarget, p.animation_density ?? 20, independentMixed) : directed;
@@ -229,6 +256,7 @@ export async function prepareFilm(s: PreparationServices) {
       await s.film({ state: "draft", preparation: { ...p, phase: "ready" }, error: undefined });
       return;
     }
+    if (p.spatial_version === 1) return prepareSpatialBoards(s, film, shots, p);
     if (p.camera_mode) {
       const scene = film.scenes?.[0];
       if (!scene || !s.frameDigest) throw new Error("Chained frame preparation is unavailable.");

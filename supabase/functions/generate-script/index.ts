@@ -1,3 +1,4 @@
+import { compileSpatial, spatialContextSchema, spatialMessages, spatialSlots, spatialWire } from "../_shared/spatialChaining.ts";
 import { countSpokenWords, narrationTokens, performanceTagBrief } from "../_shared/narrationPerformance.ts";
 import { defaultDeliveryBrief, emotionDirection, narrationEmotions, normalizeNarrationEmotion } from "../_shared/narrationEmotion.ts";
 import { frameChainChapter, type CameraMode } from "../_shared/characterFrameChain.ts";
@@ -7,7 +8,7 @@ import { directingBrief, performanceBrief, paceBeats, treatments, resolveTreatme
 import { dataStructure, finishDataScenes } from "../_shared/dataStructure.ts";
 import { z } from "npm:zod@3.25.76";
 import { corsHeaders } from "npm:@supabase/supabase-js@2/cors";
-import { directedChapterSchema, sceneSchema } from "../_shared/automaticDirectionSchema.ts";
+import { directedChapterSchema, sceneSchema, spatialSceneSchema } from "../_shared/automaticDirectionSchema.ts";
 
 const characterScriptFormat = "Return JSON {sections:[{section: string, text: string}]}. Each text must be a single plain-text string containing spoken narration or dialogue and any explicitly requested performance cues. Do not put arrays, objects, speaker tags or line records inside text.";
 const SYSTEM = `You are an elite YouTube long-form scriptwriter. Given a title, tone, duration, hook style, and language, write a high-retention script structured into clearly timed sections.
@@ -94,14 +95,18 @@ Deno.serve(async (req) => {
     const LOVABLE_API_KEY = Deno.env.get("OPENAI_API_KEY");
     if (!LOVABLE_API_KEY) return json({ error: "AI not configured" }, 500);
 
-    const { title, tone, duration, hook, language, explainerBrief, sceneCount, format, shotLines, previousBeat, automatic, sceneRecords, chapterSeconds, maxShots, productionContext, characterScript, pacing, adaptiveAction, cameraMode, parallelShots, mixed, defaultEmotion } = await req.json().catch(() => ({}));
+    const { spatialContext, title, tone, duration, hook, language, explainerBrief, sceneCount, format, shotLines, previousBeat, automatic, sceneRecords, chapterSeconds, maxShots, productionContext, characterScript, pacing, adaptiveAction, cameraMode, parallelShots, mixed, defaultEmotion } = await req.json().catch(() => ({}));
     const chainMode: CameraMode | undefined = cameraMode === "static" || cameraMode === "moving" || cameraMode === "automatic" ? cameraMode : undefined;
     const speedShots = automatic === true && parallelShots === true && mixed !== true && !chainMode;
     const independentMixed = automatic === true && mixed === true && !chainMode;
     const directing=Array.isArray(shotLines);
     if(directing && !z.array(z.string().max(600)).min(1).max(chainMode ? 48 : 12).safeParse(shotLines).success)return json({error:"Invalid chapter"},400);
-    if(automatic && (!directing || !z.number().int().min(2).max(120).safeParse(chapterSeconds).success || !z.array(sceneSchema.passthrough()).max(360).safeParse(sceneRecords).success))return json({error:"Invalid automatic direction request"},400);
+    if(automatic && (!directing || !z.number().int().min(2).max(120).safeParse(chapterSeconds).success || !z.array((spatialContext ? spatialSceneSchema : sceneSchema).passthrough()).max(360).safeParse(sceneRecords).success))return json({error:"Invalid automatic direction request"},400);
     if (chainMode && (!automatic || sceneRecords.length !== 1)) return json({error:"Frame chaining needs one observed reference scene."},400);
+    const spatial = spatialContext === undefined ? undefined : spatialContextSchema.safeParse(spatialContext);
+    if (spatial && (!spatial.success || !chainMode || mixed || chapterSeconds > 30)) return json({ error: "Invalid spatial chapter context" }, 400);
+    const stage = spatial?.success ? spatial.data : undefined;
+    const slots = stage ? spatialSlots(shotLines.join(" "), chapterSeconds) : [];
     const referenceSceneId = chainMode ? sceneRecords[0].id : undefined;
     if (automatic && maxShots !== undefined && (!z.number().int().min(1).max(chainMode ? 48 : 24).safeParse(maxShots).success || maxShots < 1)) return json({ error: "Invalid shot allowance" }, 400);
     const shotAllowance = maxShots ?? Math.ceil(chapterSeconds / 5);
@@ -303,9 +308,9 @@ Each section text should be a punchy paragraph. Respect the requested total spok
       headers: { "Content-Type": "application/json", Authorization: `Bearer ${LOVABLE_API_KEY}` },
       body: JSON.stringify({
         model: "gpt-4.1-mini",
-        messages,
+        messages: stage && chainMode ? spatialMessages(stage, sceneRecords[0], slots, chainMode, defaultEmotion) : messages,
         response_format: automatic ? { type: "json_schema", json_schema: {
-          name: "character_shot_plan", strict: true, schema: plannerOutput,
+          name: "character_shot_plan", strict: true, schema: stage && chainMode ? spatialWire(slots.length, !stage.master_components, chainMode) : plannerOutput,
         } } : shortFilm && !directing ? { type: "json_schema", json_schema: {
           name: "explainer_scene_plan", strict: true, schema: explainerOutput,
         } } : { type: "json_object" },
@@ -339,6 +344,15 @@ Each section text should be a punchy paragraph. Respect the requested total spok
     let response=await completion();
     if(response instanceof Response)return response;
     const {parsed}=response;
+    if (stage && chainMode) {
+      try {
+        return json(compileSpatial(parsed, stage, sceneRecords[0], slots, chapterSeconds, chainMode));
+      } catch (error) {
+        const issue = error instanceof z.ZodError ? error.issues.slice(0, 3).map(i => i.path.join(".") + " " + i.message).join("; ")
+          : error instanceof Error ? error.message : "Invalid choreography";
+        return json({ error: "Spatial plan failed: " + issue.slice(0, 360) + ". No video was submitted." }, 502);
+      }
+    }
     if (automatic) {
       const poseSchema = directedChapterSchema.shape.shots.element.shape.direction.shape.start_pose;
       const cleanPose = (value: unknown, fallback: string) => {

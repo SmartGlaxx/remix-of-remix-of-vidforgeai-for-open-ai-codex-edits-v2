@@ -8,7 +8,7 @@ export type Shot = FilmDirection & {started_ms?:number;render_ms?:number;poll_af
 export type Film = {stitch_sections?:Assembly[];cap_cents?:number;reserved_cents?:number;warmup_id?:string;asset_paths?:FilmImage[];id:string;owner_id:string;state:string;seconds:number;estimated_usd?:number;script?:string;image_path?:string;scenes?:SceneRecord[];preparation?:Preparation|null;audio_mode:string;narration:{chapter:number;path:string;seconds:number}[];chapters:Assembly[];final_video_path?:string;music_path?:string|null;output_history?:string[];error?:string};
 export type AssemblyClip = {url:string;shot_index:number;still_motion?:StillMotion;narration_frames?:number};
 export interface FilmServices {
-  limits?: { clips: number; stitch: number };
+  limits?: { clips: number; stitch: number; boards?: number };
   warming?(): Promise<boolean>;
   load():Promise<{film:Film;shots:Shot[]}>;
   film(values:Partial<Film>):Promise<void>;
@@ -26,7 +26,7 @@ export interface FilmServices {
 // One bounded tick; authoritative state lives in the database, never in a browser loop.
 export async function advanceFilm(s:FilmServices, dispatchOnly = false) {
   let {film,shots}=await s.load();
-  const generating = (f:Film) => f.state==="running" || (f.state==="preparing" && f.preparation?.phase==="frames" && f.preparation.authorized);
+  const generating = (f:Film) => f.state==="running" || (f.state==="preparing" && f.preparation?.phase==="frames" && !f.preparation.spatial_version && f.preparation.authorized);
   if(!generating(film) && film.state!=="assembling")return;
   const parallel = film.preparation?.parallel_shots === true;
   const talking = film.preparation?.style === "talking";

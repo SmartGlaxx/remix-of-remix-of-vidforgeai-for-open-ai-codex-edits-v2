@@ -49,3 +49,19 @@ it("clears an interrupted ending task on explicit Retry while keeping the saved 
  expect(h.writes).toHaveLength(1);
  expect(h.writes[0].values).toMatchObject({state:"preparing",preparation:{phase:"frames",task:null,located_ending,budget}});
 });
+it("versions only the rejected spatial image after explicit approval and keeps previous assets",async()=>{
+ const h=harness(["pending","pending"]);
+ const key="owner/boards/s0-spatial-end.png";
+ h.shots[0].board_end_path=key;
+ h.film.preparation={schedule:"quality",spatial_version:1,phase:"frames",task:"spatial review",
+  budget:{max_image_calls:7,max_check_calls:7},spatial_boards:{[key]:"sha"},spatial_rejections:{[key]:"Restore mug"}};
+ expect(await h.retryFilm("film","owner","lease",false)).toBe(false);
+ expect(h.writes).toHaveLength(0);
+ expect(await h.retryFilm("film","owner","lease",true)).toBe(true);
+ const p=h.writes[0].values.preparation;
+ expect(p.spatial_revisions[key].path).not.toBe(key);
+ expect(p.spatial_boards[key]).toBe("sha");
+ expect(p.budget.max_image_calls).toBe(8);
+ expect(p.task).toBeNull();
+ expect(h.removed).toHaveLength(0);
+});
