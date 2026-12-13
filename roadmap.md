@@ -4,7 +4,8 @@
 - [x] Fifty mocked checks pass, including actual planner provider=elevenlabs narration passed to actual generate-speech handler with eleven_Voice123, provider/storage mocks, and PyAI regressions. No paid request.
 - [x] Deploy generate-script and generate-speech from PR #96; submitted bundle fingerprints recorded in docs/pr96-speech-deployment-verification.md.
 - [ ] Speech bucket creation is blocked by workspace public-bucket policy. The PR SQL only creates this bucket; Lovable Cloud requires the storage tool instead of SQL. Workspace admin/owner must allow public buckets before this exact public-URL contract can be applied. No private-bucket substitution or SQL bypass.
-- [ ] Real planner + ElevenLabs speech verification awaits speech storage availability and explicit owner approval. Existing saved audio, images and jobs are untouched.
+- [x] Owner approved one paid planner request and one ElevenLabs synthesis of up to 10 seconds, with no video generation or paid retries.
+- [ ] Run the approved test only after public speech storage is enabled and created. Readiness recheck still found no speech bucket; no paid request has run. Existing saved audio, images and jobs are untouched.
 
 # PR #91 single-frame artwork deployment
 

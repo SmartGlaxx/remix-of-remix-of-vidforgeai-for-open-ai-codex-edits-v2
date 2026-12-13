@@ -27,7 +27,7 @@ A workspace owner/admin must allow public buckets in workspace Settings → Priv
 
 ## Boundaries
 
-No paid generation, regeneration, worker warm-up, endpoint allocation changes, speech picker changes or existing asset/job modifications. A real planner-to-speech test remains pending explicit owner approval and available speech storage. This deployment does not establish ElevenLabs account permissions, credits or voice/model availability.
+No paid generation, regeneration, worker warm-up, endpoint allocation changes, speech picker changes or existing asset/job modifications. The owner approved one paid planner request and one ElevenLabs synthesis of up to 10 seconds, with no video generation or paid retries. A readiness recheck still found no speech bucket, so the approved test remains held until public speech storage is enabled and created. This deployment does not establish ElevenLabs account permissions, credits or voice/model availability.
 
 ## Live no-charge validation
 
