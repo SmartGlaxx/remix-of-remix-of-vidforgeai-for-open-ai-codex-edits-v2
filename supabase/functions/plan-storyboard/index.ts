@@ -82,6 +82,7 @@ For each segment produce:
 - visual_purpose: what this image must accomplish in the sequence
 - conceptual_metaphor: ONE concrete photographable scene that lives inside the Visual Bible — never echo the segment text, never use abstract nouns, no on-screen text. 1-2 sentences, shorter than the segment.
 - image_prompt: a full director-ready prompt that bakes in the Visual Bible (style + world + palette + lighting + camera + recurring motifs) + the conceptual metaphor + continuity with previous frame. 40-80 words. No text/letters/logos/captions.
+- Each image_prompt describes one full-bleed composition from one camera at one moment. Use separate shots for multiple views, comparisons, or steps. Never request a grid, matrix, contact sheet, comic page, or split screen.
 - negative_prompt: short, frame-specific negatives in addition to global ones
 - camera_angle: pick exactly one of ${CAMERA_KEYS.join(" | ")}
 - previous_image_dependency: true if this frame should visually continue the previous frame's world/lighting/subject (almost always true)

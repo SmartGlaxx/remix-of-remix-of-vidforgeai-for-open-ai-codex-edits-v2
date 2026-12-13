@@ -1,11 +1,18 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it, vi, afterEach } from "vitest";
 import ts from "typescript";
+import { singleFramePrompt, verifyVideoFrame } from "../../supabase/functions/_shared/videoFrameComposition";
 
 const source = readFileSync("supabase/functions/_shared/openai-image.ts", "utf8")
   .replace(/^import .*;\n/gm, "").replace(/^export /gm, "");
 const code = ts.transpile(source, { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.None });
-const { generateAndStore, IMAGE_MODELS, IMAGE_QUALITY } = new Function("createClient", code + "\nreturn { generateAndStore, IMAGE_MODELS, IMAGE_QUALITY };")(() => { throw new Error("No storage expected for rejected requests"); });
+function loadImageGenerator(createClient = vi.fn(() => { throw new Error("No storage expected for rejected requests"); })) {
+  return new Function("createClient", "singleFramePrompt", "verifyVideoFrame", code + "\nreturn { generateAndStore, IMAGE_MODELS, IMAGE_QUALITY };")(
+    createClient, singleFramePrompt, verifyVideoFrame,
+  );
+}
+
+const { generateAndStore, IMAGE_MODELS, IMAGE_QUALITY } = loadImageGenerator();
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -23,12 +30,49 @@ describe("OpenAI image model repair", () => {
     await generateAndStore("test", "16:9", "visuals", "test", "low");
     expect(fetcher).toHaveBeenCalledTimes(2);
     expect(fetcher.mock.calls.map(call => JSON.parse(call[1].body))).toEqual([
-      { model: "gpt-image-2.5-flare", prompt: "test", size: "1536x1024", quality: "low", n: 1 },
-      { model: "gpt-image-2", prompt: "test", size: "1536x1024", quality: "low", n: 1 },
+      { model: "gpt-image-2.5-flare", prompt: singleFramePrompt("test"), size: "1536x1024", quality: "low", n: 1, output_format: "png" },
+      { model: "gpt-image-2", prompt: singleFramePrompt("test"), size: "1536x1024", quality: "low", n: 1, output_format: "png" },
     ]);
   });
 
   it("retains medium as the non-explainer default", () => {
     expect(IMAGE_QUALITY).toBe("medium");
+  });
+});
+
+describe("video artwork composition", () => {
+  const encoded = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jM3sAAAAASUVORK5CYII=";
+
+  it.each([
+    ["visuals", false, "GRID", false],
+    ["visuals", true, "UNCLEAR", false],
+    ["character-inputs", false, "GRID", false],
+    ["character-inputs", true, "SINGLE", true],
+    ["visuals", false, "SINGLE", true],
+  ] as const)("checks %s video artwork before storage (edit=%s, layout=%s)", async (bucket, edit, verdict, accepted) => {
+    vi.stubGlobal("Deno", { env: { get: () => "test-only-key" } });
+    const fetcher = vi.fn()
+      .mockResolvedValueOnce(Response.json({ data: [{ b64_json: encoded }] }))
+      .mockResolvedValueOnce(Response.json({ choices: [{ message: { content: verdict } }] }));
+    vi.stubGlobal("fetch", fetcher);
+    const upload = vi.fn().mockResolvedValue({ error: null });
+    const storage = { from: () => ({ upload, getPublicUrl: () => ({ data: { publicUrl: "https://saved.test/frame.png" } }) }) };
+    const { generateAndStore } = loadImageGenerator(vi.fn(() => ({ storage })));
+    const result = await generateAndStore("Generate a 3×3 collage of nine moments", "16:9", bucket, "test",
+      "low", edit ? new Blob(["reference image"]) : undefined);
+    const body = fetcher.mock.calls[0][1].body;
+    const prompt = edit ? body.get("prompt") : JSON.parse(body).prompt;
+    expect(prompt).toContain("exactly one full-bleed frame");
+    expect(prompt).toContain("Never divide the image into a grid, matrix");
+    const review = JSON.parse(fetcher.mock.calls[1][1].body);
+    expect(review.messages[1].content[0].image_url.url).toBe("data:image/png;base64," + encoded);
+    expect(fetcher).toHaveBeenCalledTimes(2);
+    if (accepted) {
+      expect(upload).toHaveBeenCalledOnce();
+      expect(result.ok).toBe(true);
+    } else {
+      expect(upload).not.toHaveBeenCalled();
+      expect(result).toMatchObject({ ok: false, status: 422, error: expect.stringMatching(/grid|layout check/) });
+    }
   });
 });

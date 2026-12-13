@@ -3,9 +3,10 @@ import { expect, it, vi } from "vitest";
 import ts from "typescript";
 import { validRegion } from "../../supabase/functions/_shared/frameMask";
 import { requirePng } from "../../supabase/functions/_shared/pngSignature";
+import { singleFramePrompt, verifyVideoFrame } from "../../supabase/functions/_shared/videoFrameComposition";
 import { ownsImage } from "../../supabase/functions/_shared/prunaContract";
 
-it("passes a static-camera ending through as a whole-frame edit with one provider call and no PNG raster work", async () => {
+it.each(["SINGLE", "GRID"])("reviews a static-camera ending (%s) before saving, with no PNG raster work", async verdict => {
   const source = readFileSync("supabase/functions/_shared/shotBoard.ts", "utf8")
     .replace(/^import .*;\n/gm, "").replace(/export /g, "");
   const code = ts.transpile(source, { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.None });
@@ -23,7 +24,11 @@ it("passes a static-camera ending through as a whole-frame edit with one provide
     upload: vi.fn().mockResolvedValue({}),
   };
   const fetch = vi.fn(async (_url: string, request: RequestInit) => {
+    if (_url.endsWith("/chat/completions")) {
+      return Response.json({ choices: [{ message: { content: verdict } }] });
+    }
     const body = request.body as FormData;
+    expect(body.get("prompt")).toContain("Never divide the image into a grid, matrix");
     expect(body.has("mask")).toBe(false);
     expect(body.get("prompt")).toContain("starting 16.5% from the left");
     expect(body.get("prompt")).toContain("Hold camera fixed.");
@@ -39,15 +44,21 @@ it("passes a static-camera ending through as a whole-frame edit with one provide
   });
   const read = vi.fn(() => { throw new Error("PNG decoding must not run in drawFrame"); });
   const drawFrame = new Function("admin", "IMAGE_MODEL", "IMAGE_QUALITY", "ownsImage", "Deno", "Buffer", "PNG",
-    "validRegion", "requirePng", "fetch", "Blob", "FormData", "crypto", code + "\nreturn drawFrame;")(
+    "validRegion", "requirePng", "fetch", "Blob", "FormData", "crypto", "singleFramePrompt", "verifyVideoFrame", code + "\nreturn drawFrame;")(
     { storage: { from: () => bucket } }, "image-model", "medium", ownsImage, { env: { get: () => "test-key" } },
     Buffer, { sync: { read } }, validRegion, requirePng, fetch, Blob, FormData, { subtle: { digest: async () => new ArrayBuffer(32) } },
+    singleFramePrompt, (key: string, image: string) => verifyVideoFrame(key, image, fetch),
   );
-  await expect(drawFrame("owner", "owner/start.png", "owner/end.png", "Hold camera fixed.",
-    { x: 0.165, y: 0.63, width: 0.109, height: 0.36 })).resolves.toMatchObject({
-    edit_region: null, provider_request_id: "mock-edit", status: 200,
-  });
+  const result = drawFrame("owner", "owner/start.png", "owner/end.png", "Hold camera fixed.",
+    { x: 0.165, y: 0.63, width: 0.109, height: 0.36 });
+  if (verdict === "SINGLE") {
+    await expect(result).resolves.toMatchObject({ edit_region: null, provider_request_id: "mock-edit", status: 200 });
+    expect(bucket.upload).toHaveBeenCalledOnce();
+    expect(bucket.upload).toHaveBeenCalledWith("owner/end.png", bytes, { contentType: "image/png" });
+  } else {
+    await expect(result).rejects.toThrow(/grid or split-screen/);
+    expect(bucket.upload).not.toHaveBeenCalled();
+  }
   expect(read).not.toHaveBeenCalled();
-  expect(fetch).toHaveBeenCalledOnce();
-  expect(bucket.upload).toHaveBeenCalledWith("owner/end.png", bytes, { contentType: "image/png" });
+  expect(fetch).toHaveBeenCalledTimes(2);
 });

@@ -1,3 +1,4 @@
+import { singleFramePrompt, verifyVideoFrame } from "./videoFrameComposition.ts";
 import { admin } from "./filmRuntime.ts";
 import { IMAGE_MODEL, IMAGE_QUALITY } from "./openai-image.ts";
 import { ownsImage } from "./prunaContract.ts";
@@ -40,7 +41,7 @@ Focus the change in the box starting ${percent(region.x)} from the left and ${pe
   }
   const startedAt = Date.now();
   form.set("model",IMAGE_MODEL); form.set("quality",IMAGE_QUALITY); form.set("size","1536x1024");
-  form.set("prompt","Preserve the reference character's exact face, clothing, palette, proportions and art style. Create exactly ONE continuous widescreen animation keyframe showing ONE moment and exactly ONE instance of the reference character. Never show before-and-after poses together, duplicate people, split screens, panels, montages, words or letters. The action describes timing context, not multiple poses to include in this image. "+prompt);
+  form.set("prompt",singleFramePrompt("Preserve the reference character's exact face, clothing, palette, proportions and art style. Create exactly ONE continuous widescreen animation keyframe showing ONE moment and exactly ONE instance of the reference character. Never show before-and-after poses together, duplicate people, split screens, panels, montages, words or letters. The action describes timing context, not multiple poses to include in this image. "+prompt));
   const response=await fetch("https://api.openai.com/v1/images/edits",{method:"POST",headers:{Authorization:"Bearer "+key},body:form});
   // Return exact edit provenance for private preparation records, without credentials or signed URLs.
   const digest = await crypto.subtle.digest("SHA-256", await reference.data.arrayBuffer());
@@ -50,6 +51,8 @@ Focus the change in the box starting ${percent(region.x)} from the left and ${pe
   if(!response.ok || !result.data?.[0]?.b64_json) throw new Error(result.error?.message || "Could not generate storyboard frame");
   const bytes = Buffer.from(result.data[0].b64_json, "base64");
   requirePng(bytes);
+  const layoutError = await verifyVideoFrame(key, "data:image/png;base64," + result.data[0].b64_json);
+  if (layoutError) throw new Error(layoutError);
   const upload = await bucket.upload(target, bytes, { contentType: "image/png" });
   if (upload.error && !(await bucket.info(target)).data) throw upload.error;
   console.info("Storyboard image saved", {
