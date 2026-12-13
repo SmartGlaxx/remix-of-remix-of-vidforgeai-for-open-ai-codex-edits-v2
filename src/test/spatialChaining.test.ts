@@ -1,0 +1,226 @@
+import { expect, it, vi } from "vitest";
+import { readFileSync } from "node:fs";
+import ts from "typescript";
+import { z } from "zod";
+import * as spatial from "../../supabase/functions/_shared/spatialChaining";
+import * as delivery from "../../supabase/functions/_shared/narrationEmotion";
+import * as narration from "../../supabase/functions/_shared/narrationPerformance";
+import { sceneSchema, spatialSceneSchema, directedChapterSchema } from "../../supabase/functions/_shared/automaticDirectionSchema";
+import { assertSpatialBoundary } from "../../supabase/functions/_shared/spatialBoundary";
+import { spatialBoards } from "../../supabase/functions/_shared/spatialBoards";
+import { prepareFilm, type PreparationServices } from "../../supabase/functions/_shared/filmPreparation";
+import { frameChainBudget } from "../../supabase/functions/_shared/characterFrameChain";
+import { validateDirectedChapter, sharesBoundary } from "../../supabase/functions/_shared/automaticDirection";
+import { filmAnimationRequest } from "../../supabase/functions/_shared/filmAnimationRequest";
+import type { Film, Shot } from "../../supabase/functions/_shared/filmEngine";
+import { pendingExtraction, readyShots } from "../../supabase/functions/_shared/filmWorkflow";
+
+const scene = { id: "office", layout: "Open studio", lighting: "daylight", materials: "oak",
+  cast: [], props: [], landmarks: [{ id: "wall", position: "behind desk" }] };
+const lines = ["Mira walks in.", "Bo brings the mug.", "Mira reaches for it.",
+  "Bo hands it over.", "Lina points at the calendar.", "Mira walks to Lina."];
+const context = { story: lines.join(" ") };
+const pose = (x: number, posture: string, holder: string | null = null): spatial.SpatialPose => ({
+  x, y: .8, posture, depth: "midground", facing: "screen_right", visibility: "visible",
+  holder, hand: holder ? "right" : null,
+});
+function fixture() {
+  const components = ["Mira","Bo","Lina","blue mug","calendar"].map((name,i) => ({
+    id: "comp_0" + (i+1), name, visual_spec: ["short red coat, curls","tall navy suit, bald","green dress, braids","ceramic","paper"][i],
+    kind: i < 3 ? "character" : i === 3 ? "prop" : "landmark", initial: pose([.1,.5,.8,.52,.9][i], "upright", i === 3 ? "comp_02" : null),
+  }));
+  const move = (id: number, verb: string, x: number, action: string, owner: string | null = null) =>
+    ({ component_id: "comp_0" + id, verb, target: pose(x, action, owner), action });
+  return { master_components: components, shots: [
+    [move(1,"walk",.2,"takes two strides"),move(1,"turn",.25,"turns toward Bo")],
+    [move(2,"walk",.38,"paces left"),move(2,"gesture",.38,"extends arm toward Mira")],
+    [move(1,"reach",.26,"reaches right hand"),move(2,"lower",.38,"bends elbow")],
+    [move(4,"pass",.29,"Bo passes the mug to Mira","comp_01"),move(2,"walk",.58,"steps away")],
+    [move(3,"turn",.8,"turns to Mira"),move(3,"gesture",.8,"points toward Friday")],
+    [move(1,"walk",.46,"crosses the rug"),move(3,"walk",.68,"approaches Mira")],
+  ].map((kinematic_movements,i) => ({ kinematic_movements, transition: i ? "continue" : "cut",
+    camera: "wide", camera_end: "wide", camera_mode: "static", purpose: lines[i], emotion: "neutral" })) };
+}
+const compile = (raw = fixture()) => spatial.compileSpatial(raw, context, scene, lines, 30, "static");
+const shotsFor = (plan = compile()) => plan.shots.map((shot,i): Shot => ({ ...shot,
+  id:"shot-"+i, request_id:"request-"+i, index:i, chapter:0, state:"pending", image_path:"owner/ref.png" }));
+
+it("runs the generate-script HTTP branch once with a strict schema and preserves narration", async () => {
+  const source = readFileSync("supabase/functions/generate-script/index.ts","utf8").replace(/^import .*;\n/gm,"");
+  const code = ts.transpile(source, {target:ts.ScriptTarget.ES2022, module:ts.ModuleKind.None});
+  let handler!: (r: Request) => Promise<Response>;
+  const provider = vi.fn(async (_: string, init: RequestInit) => {
+    const body = JSON.parse(String(init.body));
+    expect(body.response_format.json_schema.strict).toBe(true);
+    const schema = body.response_format.json_schema.schema;
+    expect(schema.required).toContain("master_components");
+    expect(schema.properties.shots.items.properties.kinematic_movements).toMatchObject({minItems:2,maxItems:5});
+    expect(body.messages[0].content).toContain("180-degree");
+    return Response.json({ choices:[{message:{content:JSON.stringify(fixture())}}] });
+  });
+  const env = { ...delivery, ...narration, ...spatial, z, sceneSchema, spatialSceneSchema, directedChapterSchema,
+    treatments:{}, performanceBrief:"", corsHeaders:{}, fetch:provider,
+    Deno:{env:{get:()=>"mock"},serve:(fn:typeof handler)=>{handler=fn;}} };
+  new Function(...Object.keys(env),code)(...Object.values(env));
+  const response = await handler(new Request("https://example.invalid",{method:"POST",body:JSON.stringify({
+    automatic:true, cameraMode:"static", parallelShots:true, sceneRecords:[scene], shotLines:lines,
+    chapterSeconds:30, maxShots:10, spatialContext:context,
+  })}));
+  expect(response.status).toBe(200);
+  const plan = spatial.spatialResultSchema.parse(await response.json());
+  expect(provider).toHaveBeenCalledOnce();
+  expect(plan.shots.map(s=>s.line).join(" ")).toBe(context.story);
+  expect(plan.shots.reduce((sum,s)=>sum+s.duration,0)).toBe(30);
+  expect(plan.shots[1].direction.spatial.end_coordinates.comp_04.x).toBeCloseTo(.4);
+  expect(plan.shots[3].direction.spatial.end_coordinates.comp_04.holder).toBe("comp_01");
+  expect(plan.shots[5].direction.spatial.end_coordinates.comp_04.x).toBeCloseTo(.49);
+});
+
+it("preserves the full roster and camera across chapter boundaries and accepts more than 35 assets", () => {
+  const input = fixture();
+  for (let n=6;n<=45;n++) input.master_components.push({...input.master_components[4],id:"comp_"+String(n).padStart(2,"0"),name:"landmark "+n});
+  const plan = compile(input);
+  const prior = shotsFor(plan).at(-1)!;
+  const next = spatial.compileSpatial({shots:[input.shots[1]]}, {...context, master_components:plan.master_components,
+    previous_end:prior.direction!.spatial!.end_coordinates,previous_camera:"wide"},scene,["Next."],5,"static");
+  expect(Object.keys(next.shots[0].direction.spatial!.start_coordinates)).toHaveLength(45);
+  expect(()=>validateDirectedChapter(next,5,1,prior,[scene])).not.toThrow();
+  expect(spatial.spatialWire(1,false,"static").required).toEqual(["shots"]);
+});
+
+it.each(["x","y","posture","depth","facing","holder","hand","visibility","missing"])("rejects even tiny boundary drift in %s", field=>{
+  const shots=shotsFor();
+  const start=shots[1].direction!.spatial!.start_coordinates;
+  if(field==="missing") delete start.comp_04;
+  else Object.assign(start.comp_04,{[field]:field==="x"||field==="y" ? start.comp_04.x+.00001 : "changed"});
+  expect(()=>assertSpatialBoundary(shots[0].direction!.spatial!.end_coordinates,start)).toThrow();
+  expect(()=>spatialBoards("owner",shots)).toThrow();
+});
+
+it("rejects invalid coordinates, unexplained handoffs, frozen gestures and missing steps",()=>{
+  const input=fixture();
+  input.shots[3].kinematic_movements[0].verb="walk";
+  expect(()=>compile(input)).toThrow(/Undocumented/);
+  const bad=fixture();
+  bad.shots[0].kinematic_movements[0].target.x=1.2;
+  expect(()=>compile(bad)).toThrow();
+  const still=fixture();
+  still.shots[0].kinematic_movements[0].action="stands thoughtfully";
+  expect(()=>compile(still)).toThrow(/physical/);
+  still.shots[0].kinematic_movements.pop();
+  expect(()=>compile(still)).toThrow();
+});
+it("gives an editorial cut its own opening while preserving ownership",()=>{
+  const raw=fixture();
+  Object.assign(raw.shots[4],{transition:"cut",camera:"medium"});
+  const shots=shotsFor(compile(raw));
+  const {unique,pairs}=spatialBoards("owner",shots);
+  expect(unique).toHaveLength(8);
+  expect(pairs[4].start).not.toBe(pairs[3].end);
+  expect(shots[4].direction!.spatial!.start_coordinates.comp_04.holder).toBe("comp_01");
+});
+function setup() {
+  const shots=shotsFor();
+  const film:Film={id:"film",owner_id:"owner",state:"preparing",seconds:30,image_path:"owner/ref.png",scenes:[scene],audio_mode:"uploaded",
+    chapters:[{key:"chapter-0",state:"pending",indices:[0,1,2,3,4,5]}],narration:[],preparation:{
+      phase:"frames",chapter:1,authorized:false,camera_mode:"static",schedule:"quality",parallel_shots:true,
+      budget:frameChainBudget(30,true),spatial_version:1,master_components:compile().master_components }};
+  const saved=new Set<string>();
+  let active=0,peak=0;
+  const draw=vi.fn(async (_source:string,target:string)=>{
+    active++; peak=Math.max(active,peak);
+    await Promise.resolve(); active--;saved.add(target);
+  });
+  const services={
+    load:async()=>({film,shots}),film:async(v:Partial<Film>)=>{Object.assign(film,v);},
+    shot:async(id:string,v:Partial<Shot>)=>{Object.assign(shots.find(s=>s.id===id)!,v);},
+    boardLimit:8,draw,exists:async(key:string)=>saved.has(key),frameDigest:async(key:string)=>key,
+    review:async()=>({ identity:true,pose:true,camera:true,lighting:true,landmarks:true,props:true,feasible:true,
+      issues:[],correction:"",offending_frame:"start" }),
+  } as unknown as PreparationServices;
+  return {film,shots,draw,services,peak:()=>peak};
+}
+it("30s three-person rehearsal prepares seven unique boards and dispatches six independent LTX requests with five exact joins",async()=>{
+  const {film,shots,draw,services,peak}=setup();
+  for(let tick=0;tick<8 && film.state==="preparing";tick++) await prepareFilm(services);
+  expect(film.state).toBe("draft");
+  expect(draw).toHaveBeenCalledTimes(7);
+  expect(peak()).toBe(6);
+  expect(draw.mock.calls.slice(1).every(([source])=>source===film.preparation?.master_path)).toBe(true);
+  expect(readyShots(shots,8,true)).toHaveLength(6);
+  expect(pendingExtraction(shots,true)).toBeUndefined();
+  const payloads=shots.map((shot,i)=>{
+    const chain=shot.direction!.chain!;
+    chain.first_frame={path:shot.board_start_path!,sha256:chain.boards!.start_sha256};
+    if(i)expect(sharesBoundary(shot,shots[i-1])).toBe(true);
+    return filmAnimationRequest(shot,"owner","uploaded",shots[i-1]);
+  });
+  expect(payloads.every(p=>p.spatial_frames===120 && p.require_end_frame && !p.audio_enabled)).toBe(true);
+  expect(payloads[0].prompt).toContain("left [0.1,0.8] to left [0.2,0.8]");
+  for(let i=1;i<6;i++)expect(payloads[i].image_path).toBe(payloads[i-1].end_image_path);
+});
+it("retains completed boards after a failed wave and blocks blind paid retries",async()=>{
+  const {film,services,draw}=setup();
+  await prepareFilm(services);
+  draw.mockRejectedValueOnce(new Error("interrupted"));
+  await expect(prepareFilm(services)).rejects.toThrow(/interrupted/);
+  await expect(prepareFilm(services)).rejects.toThrow(/No automatic duplicate/);
+  expect(Object.keys(film.preparation!.spatial_boards!)).toHaveLength(6);
+  expect(draw).toHaveBeenCalledTimes(7);
+});
+
+it("plans a no-upload Quality draft before spending on the first group reference",async()=>{
+  const {film,shots,services,draw}=setup();
+  film.script=context.story;
+  film.image_path="owner/awaiting-illustration.png";
+  film.scenes=[];
+  Object.assign(film.preparation!,{auto_reference:true,phase:"scene",chapter:0,master_components:undefined,
+    narrated:true,expressive_narration:true,scene_narration:true});
+  const generateReference=vi.fn(async (_key:string,_prompt:string)=>{});
+  const plan=vi.fn(async (ctx:spatial.SpatialContext,_lines:string[],seconds:number,room:typeof scene)=>
+    spatial.compileSpatial(fixture(),ctx,room,lines,seconds,"static"));
+  Object.assign(services,{spatialPlan:plan,generateReference,narrate:async()=>5,
+    install:async (_i:number,chapter:ReturnType<typeof compile>)=>shots.splice(0,shots.length,...shotsFor(chapter))});
+  for(let i=0;i<22 && film.state==="preparing";i++) await prepareFilm(services);
+  expect(film.state).toBe("draft");
+  expect(plan).toHaveBeenCalledOnce();
+  expect(plan.mock.invocationCallOrder[0]).toBeLessThan(generateReference.mock.invocationCallOrder[0]);
+  expect(generateReference).toHaveBeenCalledOnce();
+  expect(generateReference.mock.calls[0][1]).toContain("comp_03 Lina");
+  expect(film.image_path).toBe(film.preparation?.master_path);
+  expect(draw).toHaveBeenCalledTimes(6);
+  expect(shots.every(shot=>shot.direction?.narration_frames===120)).toBe(true);
+});
+
+it("a corrected shared boundary forces both neighboring shots through review before approval",async()=>{
+  const {film,shots,services,draw}=setup();
+  const pass=services.review;
+  let rejected=false;
+  const review=vi.fn(async (...args:Parameters<typeof pass>)=>{
+    const check=await pass(...args);
+    if(args[0].index===1 && !rejected){
+      rejected=true;
+      return {...check,identity:false,issues:["Mug missing"],correction:"Restore mug"};
+    }
+    return check;
+  });
+  services.review=review;
+  await prepareFilm(services);
+  await prepareFilm(services);
+  await expect(prepareFilm(services)).rejects.toThrow(/Mug missing/);
+  const path=shots[0].board_end_path!;
+  const p=film.preparation!;
+  expect(p.spatial_rejections?.[path]).toBe("Restore mug");
+  expect(p.task).toBe("spatial review");
+  // This is the state written by confirmed Retry.
+  p.spatial_revisions={[path]:{path:"owner/revised.png",correction:"Restore mug"}};
+  p.task=null;
+  await prepareFilm(services);
+  await prepareFilm(services);
+  await prepareFilm(services);
+  expect(draw).toHaveBeenCalledTimes(8);
+  expect(review.mock.calls.slice(6).map(([shot])=>shot.index)).toEqual([0,1]);
+  expect(shots[0].board_end_path).toBe("owner/revised.png");
+  expect(sharesBoundary(shots[1],shots[0])).toBe(true);
+  expect(film.state).toBe("draft");
+});

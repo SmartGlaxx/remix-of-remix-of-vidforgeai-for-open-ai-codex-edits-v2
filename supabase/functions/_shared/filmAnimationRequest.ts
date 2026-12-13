@@ -17,7 +17,9 @@ export function filmAnimationRequest(shot: Shot, owner: string, audioMode: strin
   if (chain && shot.transition === "continue" && shot.direction?.continuity === "shared" && !sharesBoundary(shot, previous)) {
     throw new Error("The planned opening does not match the preceding storyboard ending.");
   }
-  const choreography = chain ? [
+  const choreography = shot.direction?.spatial && chain
+    ? `One continuous physical action. ${chain.camera_mode} camera: ${shot.direction.camera} to ${chain.camera_end}. Preserve faces, wardrobe, lighting, contact and prop ownership. Coordinates are stage directions, never lettering.\n`
+    : chain ? [
     `Start camera: ${shot.direction!.camera.slice(0, 240)}. End camera: ${chain.camera_end.slice(0, 240)}.`,
     chain.camera_mode === "static" ? "Lock the camera." : "Carry out the directed subject or camera move smoothly.",
     "Keep the reference room, lighting, wardrobe and cast. Preserve all props and holders except during the directed action.",
@@ -27,8 +29,9 @@ export function filmAnimationRequest(shot: Shot, owner: string, audioMode: strin
     ? chain && shot.direction?.continuity === "shared" ? "Start at the shared storyboard frame. Follow the next beat from this planned pose and prop placement." : chain ? "Start at the exact previous ending. Perform the new beat from that pose and prop placement." : "Continue the movement from this exact frame. Previous action: " + (previous?.action ?? "") + ". Preserve pose, props, direction and camera."
     : "Start at the composed opening frame.";
   return {
+    ...(shot.direction?.spatial ? { spatial_frames: shot.direction.narration_frames ?? shot.duration * 24 } : {}),
     action: "submit", model:"ltx", audio_enabled: audioMode !== "uploaded", request_id: shot.request_id, owner_id: owner,
     image_path: image, ...(chain ? {require_end_frame:true} : {}), ...(shot.board_end_path ? { end_image_path: shot.board_end_path } : {}), duration: shot.duration,
-    prompt: `${continuity}\n${choreography}${(chain ? shot.direction?.motion_prompt.slice(0,1600) : shot.direction?.motion_prompt) ?? `${shot.visual}\nPhysical action: ${shot.action}`}\nNo on-screen lettering, floating figures or numerical graphics. One continuous take. No dissolve, frozen-picture crossfade, midpoint cut or camera morph.\n${audioMode === "native" ? `Native scene sound; dialogue, if appropriate: ${shot.line}` : "Environmental sound only. No speech, no dialogue, no music; narration will be added separately."}`.slice(0, 4000),
+    prompt: `${continuity}\n${choreography}${(shot.direction?.spatial ? shot.direction.motion_prompt : chain ? shot.direction?.motion_prompt.slice(0,1600) : shot.direction?.motion_prompt) ?? `${shot.visual}\nPhysical action: ${shot.action}`}\nNo on-screen lettering, floating figures or numerical graphics. One continuous take. No dissolve, frozen-picture crossfade, midpoint cut or camera morph.\n${audioMode === "native" ? `Native scene sound; dialogue, if appropriate: ${shot.line}` : "Environmental sound only. No speech, no dialogue, no music; narration will be added separately."}`.slice(0, 4000),
   };
 }

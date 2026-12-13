@@ -57,8 +57,13 @@ export const sceneObservationSchema = z.object({ scene: z.object({
   })),
   landmarks: z.array(z.object({ id: z.string(), position: z.string() })),
 }) });
-export const normalizeObservedScene = (observation: z.infer<typeof sceneObservationSchema>) => {
-  return sceneSchema.parse({
+export const spatialSceneSchema = sceneSchema.extend({
+  cast: z.array(z.object({ id: text, appearance: text, position: text, facing: text })),
+  props: z.array(propSchema),
+  landmarks: z.array(z.object({ id: text, position: text })),
+});
+export const normalizeObservedScene = (observation: z.infer<typeof sceneObservationSchema>, spatial = false) => {
+  return (spatial ? spatialSceneSchema : sceneSchema).parse({
     ...observation.scene,
     props: observation.scene.props.map(({ in_opening, ...prop }) =>
       !in_opening && !prop.position.trim()

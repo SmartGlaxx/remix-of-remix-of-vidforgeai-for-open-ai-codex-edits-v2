@@ -11,17 +11,22 @@ import { requirePng } from "./pngSignature.ts";
 // pngjs exposes sync at runtime, but its Deno-inferred class type omits it.
 const pngDecoder = PNG as unknown as { sync: { read(bytes: Uint8Array): { width: number; height: number; data: Uint8Array } } };
 
-export async function storyboardDigest(path: string) {
+export async function storyboardDigest(path: string, encoded = false) {
   const { data, error } = await admin.storage.from("character-inputs").download(path);
   if (error || !data) throw new Error("A prepared storyboard image is missing.");
   const bytes = new Uint8Array(await data.arrayBuffer());
   requirePng(bytes);
+  // Shared spatial boundaries use the same immutable PNG object on both sides.
+  if (encoded) {
+    const digest = await crypto.subtle.digest("SHA-256", bytes);
+    return "png:" + Array.from(new Uint8Array(digest), value => value.toString(16).padStart(2, "0")).join("");
+  }
   const raster = pngDecoder.sync.read(Buffer.from(bytes));
   const digest = await crypto.subtle.digest("SHA-256", new Uint8Array(raster.data));
   return `${raster.width}x${raster.height}:` + Array.from(new Uint8Array(digest), value => value.toString(16).padStart(2, "0")).join("");
 }
 
-export async function drawFrame(owner:string, source:string, target:string, prompt:string, region?: EditRegion | null) {
+export async function drawFrame(owner:string, source:string, target:string, prompt:string, region?: EditRegion | null, spatial = false) {
   if (!ownsImage(owner,source) || !ownsImage(owner,target)) throw new Error("Invalid storyboard image");
   const bucket=admin.storage.from("character-inputs");
   if ((await bucket.info(target)).data) return;
@@ -41,7 +46,10 @@ Focus the change in the box starting ${percent(region.x)} from the left and ${pe
   }
   const startedAt = Date.now();
   form.set("model",IMAGE_MODEL); form.set("quality",IMAGE_QUALITY); form.set("size","1536x1024");
-  form.set("prompt",singleFramePrompt("Preserve the reference character's exact face, clothing, palette, proportions and art style. Create exactly ONE continuous widescreen animation keyframe showing ONE moment and exactly ONE instance of the reference character. Never show before-and-after poses together, duplicate people, split screens, panels, montages, words or letters. The action describes timing context, not multiple poses to include in this image. "+prompt));
+  const cast = spatial
+    ? "Preserve every distinct cast member's face, proportions, wardrobe, palette and style. Show exactly one instance of each visible participant, all together in the same space. No duplicate bodies, inset poses, panels, text or captions. "
+    : "Preserve the reference character's exact face, clothing, palette, proportions and art style. Create exactly ONE continuous widescreen animation keyframe showing ONE moment and exactly ONE instance of the reference character. Never show before-and-after poses together, duplicate people, split screens, panels, montages, words or letters. The action describes timing context, not multiple poses to include in this image. ";
+  form.set("prompt", singleFramePrompt(cast + prompt));
   const response=await fetch("https://api.openai.com/v1/images/edits",{method:"POST",headers:{Authorization:"Bearer "+key},body:form});
   // Return exact edit provenance for private preparation records, without credentials or signed URLs.
   const digest = await crypto.subtle.digest("SHA-256", await reference.data.arrayBuffer());

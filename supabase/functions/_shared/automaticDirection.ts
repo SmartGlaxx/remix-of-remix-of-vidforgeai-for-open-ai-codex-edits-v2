@@ -1,3 +1,5 @@
+import type { MasterComponentSheet, SpatialDirection } from "./spatialChaining.ts";
+import { assertSpatialBoundary } from "./spatialBoundary.ts";
 import type { NarrationEmotion } from "./narrationEmotion.ts";
 import type { CameraMode, FrameChain } from "./characterFrameChain.ts";
 import type { FilmStyle, StillMotion } from "./characterCreative.ts";
@@ -14,6 +16,7 @@ export type SceneRecord = {
 export type EventDirection = {
   scene_id: string; camera: string; start_pose: string; end_pose: string;
   chain?: FrameChain;
+  spatial?: SpatialDirection;
   still_motion?: StillMotion;
   emotion?: NarrationEmotion;
   narration_frames?: number;
@@ -35,6 +38,12 @@ export type FrameCheck = {
 };
 export type FrameEditReceipt = { source: string; target: string; model: string; quality: string; prompt: string; edit_region: FrameCheck["edit_region"]; source_sha256: string; provider_request_id: string | null; status: number };
 export type Preparation = {
+  spatial_version?: 1;
+  master_components?: MasterComponentSheet;
+  master_path?: string;
+  spatial_boards?: Record<string, string>;
+  spatial_revisions?: Record<string, { path: string; correction: string }>;
+  spatial_rejections?: Record<string, string>;
   schedule?: "speed" | "quality";
   maxParallelShots?: number;
   sectionCount?: number;
@@ -92,6 +101,10 @@ export function validateDirectedChapter(plan: DirectedChapter, _targetSeconds: n
     if (!sceneIds.has(event.direction.scene_id) || event.duration < 2 || event.duration > 10 || !Number.isInteger(event.duration) || event.direction.movements.length < 1 || event.direction.movements.length > 5) throw new Error("The director returned an overloaded action or unknown scene.");
     if (event.direction.continuity === "independent" && event.transition !== "cut") throw new Error("Independent explainer shots require a cut.");
     if (event.transition === "continue" && event.direction.continuity === "shared" && (!prior?.direction || event.direction.start_pose !== prior.direction.end_pose || event.direction.start_state !== prior.direction.end_state || event.direction.camera !== (prior.direction.chain?.camera_end ?? prior.direction.camera) || event.direction.scene_id !== prior.direction.scene_id)) throw new Error("A camera or scene-state change requires a cut between clips.");
+    if (event.direction.spatial && event.transition === "continue") {
+      if (!prior?.direction?.spatial || event.direction.continuity !== "shared") throw new Error("Missing spatial predecessor.");
+      assertSpatialBoundary(prior.direction.spatial.end_coordinates, event.direction.spatial.start_coordinates);
+    }
     prior = { ...event, id: "planned-" + index, request_id: "", index, chapter: 0, state: "pending", image_path: "" };
   }
 }
@@ -119,6 +132,10 @@ export function checkPassed(check?: FrameCheck | null) {
   return Boolean(check && [check.identity, check.pose, check.camera, check.lighting, check.landmarks, check.props, check.feasible].every(value => value === true) && check.issues.length === 0);
 }
 export function sharesBoundary(shot: Shot, previous?: Shot) {
+  if (shot.direction?.spatial && shot.transition === "continue") {
+    if (!previous?.direction?.spatial || previous.direction.chain?.boards?.end_sha256 !== shot.direction.chain?.boards?.start_sha256) return false;
+    assertSpatialBoundary(previous.direction.spatial.end_coordinates, shot.direction.spatial.start_coordinates);
+  }
   return Boolean(shot.direction?.continuity === "shared" && shot.transition === "continue" && previous?.board_end_path &&
     shot.board_start_path === previous.board_end_path && shot.direction.scene_id === previous.direction?.scene_id &&
     shot.direction.camera === (previous.direction?.chain?.camera_end ?? previous.direction?.camera) && shot.direction.start_state === previous.direction?.end_state &&
@@ -137,10 +154,14 @@ export function hasPreparedFrames(shot: Shot) {
 export function assertPreparedShot(shot: Shot) {
   if (!shot.direction) throw new Error("Shot direction is incomplete.");
   if (shot.direction.continuity === "independent" && !independentShot(shot)) throw new Error("Independent explainer shots require a cut.");
-  if (shot.direction.chain && !shot.direction.still_motion && (shot.duration > 5 || !shot.direction.chain.boards ||
+  if (shot.direction.spatial && (!shot.direction.chain || !checkPassed(shot.frame_check) ||
+      shot.direction.spatial.continuity !== (shot.transition === "continue" ? "chained_rhyme" : "independent") ||
+      shot.direction.spatial.kinematic_movements.length < 2 || shot.direction.spatial.kinematic_movements.length > 5))
+    throw new Error("Spatial shot needs validated movement and both reviewed frames.");
+  if (shot.direction.chain && !shot.direction.still_motion && ((!shot.direction.spatial && shot.duration > 5) || !shot.direction.chain.boards ||
       shot.board_start_path === shot.board_end_path ||
       shot.direction.chain.boards.start_sha256 === shot.direction.chain.boards.end_sha256)) {
-    throw new Error("A chained clip requires a distinct opening and ending and a 2–5 second duration.");
+    throw new Error(shot.direction.spatial ? "Spatial shots require two distinct reviewed images." : "A chained clip requires a distinct opening and ending and a 2–5 second duration.");
   }
   if (!hasPreparedFrames(shot)) throw new Error("Required storyboard frames are missing.");
   const count = shot.direction.movements?.length ?? 0;

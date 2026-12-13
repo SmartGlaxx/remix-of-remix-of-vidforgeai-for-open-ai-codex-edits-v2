@@ -74,7 +74,20 @@ export async function retryFilm(id: string, owner: string, token: string, confir
     const tasks = preparation.activeTasks ?? [preparation.task ?? ""];
     const budget = { ...preparation.budget };
     budget.max_image_calls += tasks.filter(name => /^(start |end |opening frame |ending frame |generating reference)/.test(name)).length;
-    budget.max_check_calls += tasks.filter(name => /^(reference scene inspection|localizing movement)/.test(name)).length;
+    budget.max_check_calls += tasks.filter(name => /^(reference scene inspection|localizing movement|spatial review )/.test(name)).length;
+    // Only an explicitly confirmed retry can buy a replacement. Never
+    // overwrite either side of a shared boundary or replan completed shots.
+    if (preparation.spatial_version && preparation.spatial_rejections) {
+      const revisions = { ...preparation.spatial_revisions };
+      for (const [path, correction] of Object.entries(preparation.spatial_rejections)) {
+        const original = Object.keys(revisions).find(key => revisions[key].path === path) ?? path;
+        revisions[original] = { path: original.replace(/\.png$/, "-"+crypto.randomUUID()+".png"), correction };
+        budget.max_image_calls++;
+        budget.max_check_calls += shots.filter(s => s.board_start_path === path || s.board_end_path === path).length;
+      }
+      preparation.spatial_revisions = revisions;
+      delete preparation.spatial_rejections;
+    }
     preparation.budget = budget;
     delete preparation.activeTasks;
   }
@@ -111,6 +124,7 @@ export async function deleteFilm(film: Film, shots: Shot[], token: string) {
 
   const boardPrefixes = [`${owner}/boards/scene-${id}-`, ...shots.map(shot => `${owner}/boards/${shot.id}-`)];
   const boardPaths = [
+    ...Object.keys(film.preparation?.spatial_boards ?? {}),
     ...(film.scenes ?? []).map(scene => scene.reference_path),
     ...(film.preparation?.edits ?? []).map(edit => edit.target),
     film.preparation?.located_ending?.target,

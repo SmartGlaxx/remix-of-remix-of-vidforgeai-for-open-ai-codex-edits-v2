@@ -366,7 +366,7 @@ function Builder({ owner,simple }: { owner: string; simple:boolean }) {
   const capCents = cap ? Math.round(Number(cap)*100) : suggestedCap;
   const invalidLimits = style!=="talking" && (capCents<4 || capCents>1000000 ||
     Boolean(parallel && (!Number.isSafeInteger(Number(parallel)) || Number(parallel)<1)));
-  const imageCount = simple ? (style==="talking" ? 0 : allowance.max_image_calls) + Number(!path) : allowance.max_image_calls;
+  const imageCount = simple ? (style==="talking" ? 0 : allowance.max_image_calls) + Number(!path || (style==="animated" && schedule==="quality")) : allowance.max_image_calls;
   const imageEstimate=imageCount*0.05;
   const animatedShots=view?.shots.filter(item=>!item.direction?.still_motion) ?? [];
   const timelineSeconds=(item:Shot)=>(item.direction?.narration_frames ?? item.duration*NARRATION_FPS)/NARRATION_FPS;
@@ -436,7 +436,7 @@ function Builder({ owner,simple }: { owner: string; simple:boolean }) {
       onClick={()=>createVideo(false)}>Prepare and render · US${(capCents/100).toFixed(2)} budget</Button>}
     <Button variant="outline" disabled={invalidLimits||(!topic.trim()&&!prompt.trim()&&!script.trim())||running||!!busy} onClick={()=>createVideo(true)}><Wand2 className="mr-2 h-4 w-4"/>Prepare storyboard</Button>
     </div>
-    {!prepared && <p className="text-xs text-muted-foreground">Prepare storyboard pauses for review. {style!=="talking" && "Prepare and render starts paid clips as soon as they’re ready."}</p>}
+    {!prepared && <p className="text-xs text-muted-foreground">Prepare storyboard pauses for review. {style==="animated" && schedule==="quality" ? "Prepare and render checks the entire storyboard before starting paid clips." : style!=="talking" && "Prepare and render starts paid clips as soon as they’re ready."}</p>}
     <p className="text-xs text-muted-foreground">Storyboard image allowance: approximately US${imageEstimate.toFixed(2)} for up to {imageCount} storyboard images, plus reference-image input charges. OpenAI image generation and narration use credits. {style==="talking" ? "Talking-person rendering is billed separately." : "Video rendering is billed separately."}</p>
     </div><div className="min-w-0 space-y-5"><div className="explainer-panel space-y-4"><h3 className="font-semibold">Film preview</h3>{!view?.film.final_video_url && image && <img alt="Selected film image" src={image} className="aspect-video w-full rounded-xl bg-muted object-contain"/>}<FallbackNotice reason={view?.shots.find(s=>s.fallback)?.fallback} ready={view?.film.state==="ready"}/>
     {view && style!=="talking" && view.progress.clips !== undefined && <div className="space-y-1 text-sm">
@@ -448,6 +448,16 @@ function Builder({ owner,simple }: { owner: string; simple:boolean }) {
     {view?.film.final_video_url&&<><video controls src={view.film.final_video_url} className="w-full"/><div className="flex flex-wrap gap-2"><Button onClick={download}>Download MP4</Button>{editToggle}</div></>}
     {!view?.film.final_video_url && editToggle}{editor}
     {view?.film.preparation?.style === "mixed" && view.film.preparation.phase === "ready" && <p className="text-sm text-muted-foreground">Planned mix · {displaySeconds(plannedAnimation)}s animated · {displaySeconds(plannedIllustrated)}s illustrated</p>}
+    {view?.film.preparation?.master_components && <details className="rounded-xl border p-3 text-sm">
+      <summary className="cursor-pointer font-medium">Cast, props and landmarks · {view.film.preparation.master_components.length}</summary>
+      <ul className="mt-3 max-h-64 space-y-3 overflow-y-auto">
+        {view.film.preparation.master_components.map(component => <li key={component.id}>
+          <span className="mr-2 font-mono text-xs text-primary">{component.id}</span>
+          <strong>{component.name}</strong> · {component.kind}
+          <p className="text-muted-foreground">{component.visual_spec}</p>
+        </li>)}
+      </ul>
+    </details>}
     {view?.film.preparation?.style !== "talking" && view?.film.preparation?.camera_mode && view.film.preparation.phase === "ready" && view.film.state==="draft" && (
       <StoryboardReview shots={view.shots} selected={Math.min(selected, view.shots.length - 1)} onSelect={setSelected}/>
     )}
@@ -643,6 +653,11 @@ function StoryboardReview({shots, selected, onSelect}: {shots: Shot[]; selected:
       </select>
     </label>
     <p className="text-sm text-muted-foreground">{shot.line}</p>
+    {shot.direction?.spatial && <details className="text-sm">
+      <summary className="cursor-pointer font-medium">{shot.transition === "continue" ? "Continues from the previous frame" : "New camera shot"} · {shot.direction.spatial.kinematic_movements.length} movements</summary>
+      <ol className="mt-2 list-decimal space-y-1 pl-5">{shot.direction.spatial.kinematic_movements.map((move, i) =>
+        <li key={i}><span className="font-mono text-xs text-primary">{move.component_id}</span> {move.action}</li>)}</ol>
+    </details>}
     {frames ? <div className={frames.end ? "grid grid-cols-2 gap-3" : ""}>{(["start","end"] as const).filter(side=>frames[side]).map(side => <figure key={side}>
       <img className="aspect-video w-full rounded-lg bg-muted object-contain" src={frames[side]} alt={still ? "Planned illustration" : side === "start" ? "Planned opening frame" : "Planned ending frame"}/>
       <figcaption className="mt-1 text-sm">{still ? "Illustration" : side === "start" ? "Opening" : "Ending"}</figcaption>

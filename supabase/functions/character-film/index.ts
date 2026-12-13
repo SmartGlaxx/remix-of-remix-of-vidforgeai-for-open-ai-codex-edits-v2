@@ -187,7 +187,7 @@ Deno.serve(async request => {
         const style = body.style ?? "animated";
         const budget = style === "talking" ? { max_image_calls:0,image_calls:0,max_video_clips:0,max_check_calls:0,check_calls:0 }
           : style === "mixed" ? mixedBudget(body.seconds) : camera ? frameChainBudget(body.seconds,true) : automaticBudget(body.seconds,schedule==="speed" ? "paired":"economy");
-        budget.max_image_calls += Number(automaticReference);
+        budget.max_image_calls += Number(automaticReference || !!camera);
         const warmupStartedAt = Date.now();
         const warm = style!=="talking" && !automaticReference;
         const {clips:maxParallelShots,sections} = currentLimits(body.maxParallelShots);
@@ -196,7 +196,7 @@ Deno.serve(async request => {
           ? Math.min(sections,Math.ceil(body.seconds/30)) : undefined;
         const cap_cents = style==="talking" ? null : body.cap_cents ?? (50+budget.max_video_clips*40);
 
-        const {error}=await admin.from("character_films").update({state:"preparing",cap_cents,warmup_id:warm ? "starting":null,preparation:{style,schedule,maxParallelShots,sectionCount,scene_narration:style !== "talking" ? true : undefined,expressive_narration:style !== "talking" ? true : undefined,voice_emotion:body.voice_emotion,narrator_voice:body.narrator_voice,animation_density:style==="mixed" ? body.animation_density ?? 20 : undefined,auto_reference:automaticReference,image_prompt:automaticReference ? body.image_prompt : undefined,asset_paths:body.asset_paths,camera_mode:camera,parallel_shots:schedule ? true : undefined,narrated:true,warmup_started_at:style==="talking" || automaticReference ? undefined : warmupStartedAt,phase:body.script?"scene":"script",chapter:0,authorized:style!=="talking" && body.prepare_only===false,shot_style:"cuts",image_policy:schedule==="speed" && style==="animated" ? "paired":"economy",topic:body.topic,prompt:body.prompt,budget},estimated_usd:budget.max_video_clips*0.08}).eq("id",id).eq("owner_id",owner);
+        const {error}=await admin.from("character_films").update({state:"preparing",cap_cents,warmup_id:warm ? "starting":null,preparation:{style,schedule,spatial_version:camera ? 1 : undefined,maxParallelShots,sectionCount,scene_narration:style !== "talking" ? true : undefined,expressive_narration:style !== "talking" ? true : undefined,voice_emotion:body.voice_emotion,narrator_voice:body.narrator_voice,animation_density:style==="mixed" ? body.animation_density ?? 20 : undefined,auto_reference:automaticReference,image_prompt:automaticReference ? body.image_prompt : undefined,asset_paths:body.asset_paths,camera_mode:camera,parallel_shots:schedule ? true : undefined,narrated:true,warmup_started_at:style==="talking" || automaticReference ? undefined : warmupStartedAt,phase:body.script?"scene":"script",chapter:0,authorized:style!=="talking" && body.prepare_only===false,shot_style:"cuts",image_policy:schedule==="speed" && style==="animated" ? "paired":"economy",topic:body.topic,prompt:body.prompt,budget},estimated_usd:budget.max_video_clips*0.08}).eq("id",id).eq("owner_id",owner);
         if(error)throw error;
         if (warm) startFilmWarmup(id,owner,imagePath);
         kick(id);

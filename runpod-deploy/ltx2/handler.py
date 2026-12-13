@@ -356,6 +356,37 @@ def build_pipeline_cmd(model_cfg, paths, opts, work_dir):
 # Handler
 # ---------------------------------------------------------------------------
 
+def spatial_encode(raw, first, last, output, width, height, source_frames, frames):
+    """Resample once to the measured speech clock; anchor both exposed edges.
+
+    LTX samples 8n+1 frames. Trimming to speech length after inference can
+    otherwise discard the last conditioned frame. Ease the first and last
+    two neighbors toward the shared plate, leaving the interior untouched.
+    """
+    canvas = (f"scale={width}:{height}:force_original_aspect_ratio=increase,"
+              f"crop={width}:{height},setsar=1,format=yuv420p")
+    ramp = min(3, max(1, frames // 2))
+    graph = (
+        f"[0:v]crop={width}:{height},setsar=1,format=yuv420p,settb=AVTB,"
+        f"setpts=(PTS-STARTPTS)*{frames}/{source_frames},fps={FPS},"
+        f"tpad=stop_mode=clone:stop=-1,trim=end_frame={frames}[v];"
+        f"[1:v]{canvas}[a];[2:v]{canvas}[b];"
+        f"[v][a]blend=all_expr='B+(A-B)*min(1,(N-1)/{ramp})':shortest=1[open];"
+        f"[open][b]blend=all_expr='B+(A-B)*min(1,({frames}-N)/{ramp})':shortest=1[out]"
+    )
+    cmd = ["ffmpeg", "-y", "-filter_complex_threads", "1", "-i", raw]
+    for plate in (first, last):
+        cmd += ["-loop", "1", "-framerate", str(FPS), "-i", plate]
+    cmd += ["-filter_complex", graph, "-map", "[out]", "-frames:v", str(frames),
+            "-an", "-c:v", "libx264", "-crf", "18", "-pix_fmt", "yuv420p", output]
+    run_cmd(cmd, timeout=600)
+    measured = run_cmd(["ffprobe", "-v", "error", "-select_streams", "v:0",
+                        "-show_entries", "stream=nb_frames", "-of", "csv=p=0", output],
+                       timeout=60).stdout.strip()
+    if measured != str(frames):
+        raise RuntimeError(f"Spatial timing expected {frames} frames, encoded {measured}")
+
+
 def handler(job):
     started = time.time()
     try:
@@ -408,6 +439,13 @@ def handler(job):
         audio_enabled = inp.get("audio_enabled", True)
         if not isinstance(audio_enabled, bool):
             audio_enabled = str(audio_enabled).lower() not in ("false", "0", "no")
+        spatial_frames = inp.get("spatial_frames")
+        if spatial_frames is not None and (
+            type(spatial_frames) is not int or not 2 <= spatial_frames <= 1440
+            or not IMAGE_ARG or not inp.get("first_frame_url") or not inp.get("last_frame_url")
+            or audio_enabled
+        ):
+            return {"status": "error", "error": "Spatial rendering needs IMAGE_ARG, both keyframes and an external narration clock"}
         full_prompt = compose_prompt({**inp, "prompt": prompt})
         negative_prompt = inp.get(
             "negative_prompt",
@@ -486,7 +524,10 @@ def handler(job):
             # Center-crop to the requested final resolution (audio copied).
             # Same pattern as the benchmark: 1920x1088 -> 1920x1080.
             final_path = os.path.join(work_dir, "final.mp4")
-            if (gen_w, gen_h) != (final_w, final_h):
+            if spatial_frames:
+                spatial_encode(raw_path, first_frame_path, last_frame_path, final_path,
+                               final_w, final_h, num_frames, spatial_frames)
+            elif (gen_w, gen_h) != (final_w, final_h):
                 crop_x = (gen_w - final_w) // 2
                 crop_y = (gen_h - final_h) // 2
                 cmd = ["ffmpeg", "-y", "-i", raw_path,
@@ -512,8 +553,9 @@ def handler(job):
                         "model_used": model_id}
 
             # Last frame (same ffmpeg pattern as the api-gateway).
-            frame_path = os.path.join(work_dir, "last_frame.jpg")
+            frame_path = os.path.join(work_dir, "decoded_last.jpg")
             run_cmd(["ffmpeg", "-y", "-sseof", "-0.4", "-i", final_path,
+                     *(["-vf", "reverse"] if spatial_frames else []),
                      "-vframes", "1", "-q:v", "3", frame_path], timeout=120)
 
             video_url = upload_file_to_storage(final_path, "capscify/videos")
@@ -552,6 +594,7 @@ def handler(job):
                     "end_frame_url": inp.get("last_frame_url"),
                     "end_frame_index": num_frames - 1,
                     "end_frame_configured": bool(last_frame_path),
+                    **({"spatial_frames": spatial_frames} if spatial_frames else {}),
                     "worker_env_keys": sorted(os.environ.keys()),
                     "character_reference_urls": inp.get("character_reference_urls"),
                     "environment_reference_url": inp.get("environment_reference_url"),
