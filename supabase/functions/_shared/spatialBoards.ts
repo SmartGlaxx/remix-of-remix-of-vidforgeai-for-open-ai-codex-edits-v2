@@ -37,13 +37,15 @@ function frameBrief({ shot, side }: Board, p: Preparation, film: Film) {
     const at = state[c.id];
     if (!at) throw new Error("Missing component " + c.id);
     if (at.visibility === "offscreen") return "";
-    return `${c.id} ${c.name} (${c.visual_spec}) ${at.visibility} at x=${at.x}, y=${at.y}, ${at.depth}, ${at.facing}, ${at.posture}` +
+    const attachment = c.mobility === "anchored" ? " Its mount stays fixed; articulate only the directed part." :
+      c.mobility === "fixed" ? " Preserve this structural anchor unchanged." : "";
+    return `${c.id} ${c.name} (${c.visual_spec}) ${at.visibility} at x=${at.x}, y=${at.y}, ${at.depth}, ${at.facing}, ${at.posture}${attachment}` +
       (at.holder ? `, in ${at.holder}'s ${at.hand} hand` : "");
   }).filter(Boolean);
   return `Stage this ONE instant using the reference for identity and architecture. No IDs or labels in the image.
 ${scene.layout}. ${scene.materials}. Lighting: ${scene.lighting}.
 View: ${side === "start" ? d.camera : d.chain!.camera_end}. Keep the same side of the action axis. ${d.chain!.camera_mode === "static" ? "Lock the background and lens within this take." : ""}
-Story beat: ${shot.purpose}. Show only the listed target poses. Normalized master-stage positions (x left to right, y top to bottom, feet for people, centers for objects):
+Story beat: ${shot.purpose}. Show only the listed target poses. Normalized master-stage positions (x left to right, y top to bottom, feet for people, mounts for anchored parts, centers for free objects):
 ${stage.join("\n")}`;
 }
 
@@ -96,9 +98,10 @@ export async function prepareSpatialBoards(s: PreparationServices, film: Film, s
   const scene = { ...film.scenes[0], reference_path: master,
     cast: p.master_components.filter(c => c.kind === "character").map(c => ({ id:c.id, appearance:c.name+" "+c.visual_spec,
       position:c.initial.posture, facing:c.initial.facing })),
-    props: p.master_components.filter(c => c.kind === "prop").map(c => ({ id:c.id, position:c.name+" "+c.visual_spec,
+    props: p.master_components.filter(c => c.kind === "prop" || c.mobility === "anchored").map(c => ({ id:c.id, position:c.name+" "+c.visual_spec +
+      (c.mobility === "anchored" ? ". Fixed mount; directed opening, rotation or sliding is allowed." : ""),
       owner:c.initial.holder ?? "", hand:c.initial.hand ?? "" })),
-    landmarks: p.master_components.filter(c => c.kind === "landmark").map(c => ({id:c.id,position:c.name+" "+c.visual_spec})),
+    landmarks: p.master_components.filter(c => c.kind === "landmark" && c.mobility !== "anchored").map(c => ({id:c.id,position:c.name+" "+c.visual_spec})),
   };
   // A shared replacement invalidates both neighboring reviews, even after a restart.
   const reviews = shots.filter(shot => shot.board_start_path !== pairs[shot.index].start ||

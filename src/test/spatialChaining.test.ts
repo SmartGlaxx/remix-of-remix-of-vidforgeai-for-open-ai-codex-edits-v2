@@ -69,9 +69,19 @@ it.each(["static", "automatic", "moving"] as const)("accepts same-view physical 
     expect(schema.properties.master_components.items.properties.id.pattern).toBe("^comp_[0-9]{2,}$");
     expect(schema.properties.shots.items.properties.kinematic_movements.items.properties.component_id.pattern).toBe("^comp_[0-9]{2,}$");
     expect(schema.properties.shots.items.properties.kinematic_movements).toMatchObject({minItems:2,maxItems:5});
+    expect(schema.properties.master_components.items.required).toContain("mobility");
+    expect(schema.properties.shots.items.properties.kinematic_movements.items.required).toEqual(
+      expect.arrayContaining(["actor_id", "interaction_target_id"]),
+    );
     expect(body.messages[0].content).toContain("180-degree");
     const malformed = relabel(fixture(), ["mira", "character_2", "comp_3", "mug", "calendar"]);
+    // Reproduce the reported comp_02 failure: a performer labeled landmark.
+    Object.assign(malformed.master_components[1], {kind:"landmark", mobility:"free"});
     for (const shot of malformed.shots) shot.camera_mode = "moving";
+    for (const shot of malformed.shots) for (const move of shot.kinematic_movements) {
+      Object.assign(move, { actor_id:move.component_id === "mug" ? "character_2" : move.component_id,
+        interaction_target_id:null });
+    }
     return Response.json({ choices:[{message:{content:JSON.stringify(malformed)}}] });
   });
   const env = { ...delivery, ...narration, ...spatial, z, sceneSchema, spatialSceneSchema, directedChapterSchema,
@@ -90,6 +100,7 @@ it.each(["static", "automatic", "moving"] as const)("accepts same-view physical 
   expect(plan.shots[1].direction.spatial.end_coordinates.comp_04.x).toBeCloseTo(.4);
   expect(plan.shots[3].direction.spatial.end_coordinates.comp_04.holder).toBe("comp_01");
   expect(plan.shots[5].direction.spatial.end_coordinates.comp_04.x).toBeCloseTo(.49);
+  expect(plan.master_components[1]).toMatchObject({id:"comp_02",kind:"character",mobility:"free"});
   expect(plan.shots.every(s => s.direction.chain!.camera_mode === (mode === "moving" ? "moving" : "static"))).toBe(true);
 });
 
@@ -176,6 +187,115 @@ it("rejects ambiguous IDs and unresolved actors or holders without guessing an i
   expect(() => compile(unknownHolder)).toThrow(/Unknown component reference missing/);
 });
 
+it("reconciles a held object labeled as a landmark into a movable prop", () => {
+  const raw = fixture();
+  raw.master_components[3].kind = "landmark";
+  const plan = compile(raw);
+  expect(plan.master_components[3]).toMatchObject({id:"comp_04",kind:"prop",mobility:"free"});
+  expect(plan.shots[3].direction.spatial!.end_coordinates.comp_04.holder).toBe("comp_01");
+});
+
+it("keeps characters movable when the provider calls their initial standing pose fixed", () => {
+  const raw = fixture();
+  Object.assign(raw.master_components[1],{mobility:"fixed"});
+  Object.assign(raw.shots[1].kinematic_movements[0],{actor_id:"comp_02"});
+  expect(compile(raw).master_components[1]).toMatchObject({id:"comp_02",kind:"character",mobility:"free"});
+});
+
+function calendarGesture() {
+  const raw = fixture();
+  const calendar = raw.master_components[4];
+  Object.assign(calendar, {mobility:"fixed"});
+  const move = raw.shots[4].kinematic_movements[1];
+  // The provider aimed a gesture at the calendar instead of staging the person.
+  Object.assign(move, {component_id:calendar.id,verb:"point",actor_id:"comp_03",interaction_target_id:null,
+    target:{...calendar.initial,x:.05,posture:"points toward Friday"}});
+  return raw;
+}
+
+it("stages the explicit actor when a gesture is mistakenly attached to a fixed interaction target", () => {
+  const raw = calendarGesture();
+  const original = structuredClone(raw);
+  const plan = compile(raw);
+  const beat = plan.shots[4].direction;
+  expect(beat.spatial!.end_coordinates.comp_05).toEqual(raw.master_components[4].initial);
+  expect(beat.spatial!.end_coordinates.comp_03).toMatchObject({x:.8,y:.8,posture:"points toward Friday"});
+  expect(beat.spatial!.kinematic_movements[1]).toMatchObject({component_id:"comp_03",
+    actor_id:"comp_03",interaction_target_id:"comp_05"});
+  expect(beat.motion_prompt).toContain("Lina: point toward calendar");
+  expect(raw).toEqual(original);
+  expect(() => validateDirectedChapter(plan,30,6,undefined,[scene])).not.toThrow();
+});
+
+function doorFixture(explicit = true) {
+  const raw = fixture();
+  const door = raw.master_components[4];
+  Object.assign(door,{name:"oak door",kind:"landmark",visual_spec:"hinged oak panel",
+    initial:{...door.initial,posture:"closed"},...(explicit ? {mobility:"anchored"} : {})});
+  raw.shots[4].kinematic_movements = ["partly open", "fully open"].map(posture => ({
+    component_id:door.id,verb:"open",action:"Lina opens the door until it is "+posture,
+    actor_id:"comp_03",interaction_target_id:null,target:{...door.initial,posture},
+  }));
+  return raw;
+}
+
+it.each([true,false])("opens a mounted door without translating its anchor (explicit mobility %s)", explicit => {
+  const plan = compile(doorFixture(explicit));
+  const d = plan.shots[4].direction.spatial!;
+  expect(plan.master_components[4]).toMatchObject({kind:"prop",mobility:"anchored"});
+  expect(d.end_coordinates.comp_05).toMatchObject({x:.9,y:.8,depth:"midground",posture:"fully open"});
+  expect(plan.shots[5].direction.spatial!.start_coordinates.comp_05).toEqual(d.end_coordinates.comp_05);
+});
+
+it("rejects translated mounts and moving, carrying or impersonating truly fixed scenery", () => {
+  const slide = doorFixture();
+  slide.shots[4].kinematic_movements[0].target.x = .4;
+  expect(() => compile(slide)).toThrow(/must keep its mount position/);
+  const fixed = doorFixture();
+  Object.assign(fixed.master_components[4],{mobility:"fixed"});
+  expect(() => compile(fixed)).toThrow(/Fixed component comp_05 \(oak door\) cannot open/);
+  const carry = doorFixture();
+  Object.assign(carry.shots[4].kinematic_movements[0].target,{holder:"comp_03",hand:"right"});
+  expect(() => compile(carry)).toThrow(/cannot be carried/);
+  const actor = fixture();
+  Object.assign(actor.master_components[4],{mobility:"fixed"});
+  Object.assign(actor.shots[0].kinematic_movements[0],{actor_id:"comp_05"});
+  expect(() => compile(actor)).toThrow(/cannot be a movement actor/);
+});
+
+it("requires an explicit actor when correcting a gesture at scenery", () => {
+  const raw = calendarGesture();
+  Object.assign(raw.shots[4].kinematic_movements[1],{actor_id:null});
+  expect(() => compile(raw)).toThrow(/Fixed component.*specify the acting character/);
+});
+
+it("restricts later movement IDs to the saved movable roster and preserves saved roles", () => {
+  const plan = compile(doorFixture());
+  const schema = spatial.spatialWire(1,false,"static",plan.master_components);
+  const move = schema.properties.shots.items.properties.kinematic_movements.items;
+  expect(move.properties.component_id).toMatchObject({enum:expect.arrayContaining(["comp_05"])});
+  expect(move.properties.actor_id).toMatchObject({anyOf:[{enum:["comp_01","comp_02","comp_03"]},{type:"null"}]});
+  const fixedPlan = compile();
+  const fixedSchema = spatial.spatialWire(1,false,"static",fixedPlan.master_components);
+  expect(fixedSchema.properties.shots.items.properties.kinematic_movements.items.properties.component_id).toMatchObject({enum:expect.not.arrayContaining(["comp_05"])});
+  const previous = fixedPlan.shots.at(-1)!.direction;
+  const bad = fixture().shots[0];
+  Object.assign(bad.kinematic_movements[0],{actor_id:"comp_05"});
+  expect(() => spatial.compileSpatial({shots:[bad]}, {...context, master_components:fixedPlan.master_components,
+    previous_end:previous.spatial!.end_coordinates,previous_camera:previous.chain!.camera_end},scene,["Next."],5,"static"))
+    .toThrow(/Movement actor must be a character/);
+  expect(fixedPlan.master_components[4]).toMatchObject({kind:"landmark",mobility:"fixed"});
+});
+
+it("canonicalizes actor and interaction-target IDs and rejects unknown references", () => {
+  const raw = relabel(fixture(),["mira","bo","lina","mug","calendar"]);
+  Object.assign(raw.shots[4].kinematic_movements[1],{actor_id:"lina",interaction_target_id:"calendar"});
+  const d = compile(raw).shots[4].direction.spatial!;
+  expect(d.kinematic_movements[1]).toMatchObject({actor_id:"comp_03",interaction_target_id:"comp_05"});
+  Object.assign(raw.shots[4].kinematic_movements[1],{interaction_target_id:"nonexistent"});
+  expect(() => compile(raw)).toThrow(/Unknown component reference nonexistent/);
+});
+
 it("preserves the full roster and camera across chapter boundaries and accepts more than 35 assets", () => {
   const input = fixture();
   for (let n=6;n<=45;n++) input.master_components.push({...input.master_components[4],id:"comp_"+String(n).padStart(2,"0"),name:"landmark "+n});
@@ -219,8 +339,7 @@ it("gives an editorial cut its own opening while preserving ownership",()=>{
   expect(pairs[4].start).not.toBe(pairs[3].end);
   expect(shots[4].direction!.spatial!.start_coordinates.comp_04.holder).toBe("comp_01");
 });
-function setup(mode: "static" | "automatic" | "moving" = "static") {
-  const raw = fixture();
+function setup(mode: "static" | "automatic" | "moving" = "static", raw = fixture()) {
   for (const shot of raw.shots) shot.camera_mode = "moving";
   const plan = spatial.compileSpatial(raw, context, scene, lines, 30, mode);
   const shots=shotsFor(plan);
@@ -230,7 +349,7 @@ function setup(mode: "static" | "automatic" | "moving" = "static") {
       budget:frameChainBudget(30,true),spatial_version:1,master_components:plan.master_components }};
   const saved=new Set<string>();
   let active=0,peak=0;
-  const draw=vi.fn(async (_source:string,target:string)=>{
+  const draw=vi.fn(async (_source:string,target:string,_prompt:string)=>{
     active++; peak=Math.max(active,peak);
     await Promise.resolve(); active--;saved.add(target);
   });
@@ -262,6 +381,30 @@ it.each(["static", "automatic", "moving"] as const)("30s %s-camera rehearsal pre
   expect(payloads[0].prompt).toContain("left [0.1,0.8] to left [0.2,0.8]");
   expect(payloads[0].prompt).toContain(mode === "moving" ? "Track the directed subject movement smoothly" : "Lock the camera, lens and background");
   for(let i=1;i<6;i++)expect(payloads[i].image_path).toBe(payloads[i-1].end_image_path);
+});
+
+it.each(["calendar", "door"] as const)("prepares and reviews a complete 30s %s interaction with unchanged shared joins",async subject=>{
+  const {film,shots,draw,services}=setup("static",subject === "calendar" ? calendarGesture() : doorFixture());
+  const review = vi.fn(services.review);
+  services.review = review;
+  for(let tick=0;tick<8 && film.state==="preparing";tick++) await prepareFilm(services);
+  expect(film.state).toBe("draft");
+  expect(draw).toHaveBeenCalledTimes(7);
+  expect(readyShots(shots,8,true)).toHaveLength(6);
+  if(subject === "door") {
+    expect(review.mock.calls[0][1].props.find(p=>p.id==="comp_05")?.position).toContain("Fixed mount");
+    expect(review.mock.calls[0][1].landmarks.find(p=>p.id==="comp_05")).toBeUndefined();
+    expect(draw.mock.calls.some(call=>String(call[2]).includes("mount stays fixed"))).toBe(true);
+  } else {
+    expect(review.mock.calls[0][1].landmarks.find(p=>p.id==="comp_05")).toBeDefined();
+  }
+  shots.forEach((shot,i)=>{
+    const chain=shot.direction!.chain!;
+    chain.first_frame={path:shot.board_start_path!,sha256:chain.boards!.start_sha256};
+    const payload=filmAnimationRequest(shot,"owner","uploaded",shots[i-1]);
+    expect(payload.require_end_frame).toBe(true);
+    if(i)expect(payload.image_path).toBe(shots[i-1].board_end_path);
+  });
 });
 it("retains completed boards after a failed wave and blocks blind paid retries",async()=>{
   const {film,services,draw}=setup();
