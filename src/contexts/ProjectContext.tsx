@@ -1,6 +1,7 @@
 import { defaultVoice, narrationVoice } from "../../supabase/functions/_shared/narrationVoice";
 import { normalizeNarrationEmotion, type NarrationEmotion } from "../../supabase/functions/_shared/narrationEmotion";
-import { createContext, useContext, useEffect, useMemo, useRef, useState, ReactNode, MutableRefObject, Dispatch, SetStateAction } from "react";
+import { useContext, useEffect, useMemo, useRef, useState, ReactNode, MutableRefObject, Dispatch, SetStateAction } from "react";
+import { ProjectContext as Ctx } from "./projectState";
 
 import { DEFAULT_STUDIO_DRAFT, DEFAULT_SCRIPT_DRAFT, DEFAULT_MUSIC_DRAFT } from "./projectDrafts";
 
@@ -100,7 +101,7 @@ export type StudioSequence = {
   voiceover?: SoundtrackTrack;
 };
 
-type ProjectState = {
+export type ProjectState = {
   studioDraft: typeof DEFAULT_STUDIO_DRAFT;
   setStudioDraft: Dispatch<SetStateAction<typeof DEFAULT_STUDIO_DRAFT>>;
   scriptDraft: typeof DEFAULT_SCRIPT_DRAFT;
@@ -177,7 +178,6 @@ type ProjectState = {
   resetNonce: number;
 };
 
-const Ctx = createContext<ProjectState | null>(null);
 const STORAGE_KEY = "vidforge_project_state_v1";
 
 const readSavedProject = (): Partial<ProjectState> => {

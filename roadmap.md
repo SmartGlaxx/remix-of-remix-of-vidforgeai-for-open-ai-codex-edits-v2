@@ -1,3 +1,9 @@
+# Project preview blank screen
+
+- [x] Isolate project context identity from the refreshed provider/hook module without changing saved data or dashboard navigation.
+- [x] Four project/auth regression tests pass; build OK. Signed-in browser verified Character Animation, reload, Projects/Script/Explainer navigation and no unhandled page errors.
+- [x] Refreshed the user's crashed preview tab; it disconnected before final inspection, so its post-refresh display is unconfirmed. No saved project changes or generation requests were made.
+
 # Borderless explainer images
 
 - [x] Strengthen shared image prompts and pre-save review for borderless single images; remove conflicting collage and panel art directions.
