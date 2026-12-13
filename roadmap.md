@@ -1,3 +1,10 @@
+# ElevenLabs voice catalog rollout
+
+- [x] Limit account-available voices to 30 with male/female balance and preserve smaller catalogs; offline checks pass.
+- [x] Apply merged voice migration, deploy six requested functions, and verify existing public tts-audio storage and its mocked save fallback.
+- [x] Signed-in picker shows the account error without blank screens or generation. API key exists; ElevenLabs reports missing voices_read permission.
+- [ ] Choose an account-verified default voice and publish after the owner enables Voices Read on the ElevenLabs key. No guessed default ID, paid generation or saved recording changes.
+
 # Project preview blank screen
 
 - [x] Isolate project context identity from the refreshed provider/hook module without changing saved data or dashboard navigation.

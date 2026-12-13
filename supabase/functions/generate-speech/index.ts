@@ -87,7 +87,14 @@ async function listElevenLabsVoices() {
     const response = await fetch(`https://api.elevenlabs.io/v2/voices?${query}`, {
       headers: { "xi-api-key": key }, signal: AbortSignal.timeout(10000),
     });
-    if (!response.ok) return errJson(elevenLabsError(response.status));
+    if (!response.ok) {
+      const details = await response.text();
+      console.error("ElevenLabs voice catalog failed:", response.status, details.slice(0, 1500));
+      const error = details.includes("voices_read")
+        ? "Your ElevenLabs API key needs Voices Read permission to list available voices."
+        : elevenLabsError(response.status);
+      return json({ error, status: response.status });
+    }
     const data = await response.json();
     for (const item of Array.isArray(data.voices) ? data.voices : []) {
       const id = `eleven_${item.voice_id ?? ""}`;
@@ -103,8 +110,17 @@ async function listElevenLabsVoices() {
     if (!data.has_more || typeof data.next_page_token !== "string") break;
     token = data.next_page_token;
   }
-  voiceCatalog = { expires: Date.now() + 5 * 60_000, voices };
-  return json({ voices });
+  // Keep every small catalog; larger catalogs share slots across both genders.
+  const selected = voices.length <= 30 ? voices : [
+    ...voices.filter(voice => voice.gender === "female").slice(0, 15),
+    ...voices.filter(voice => voice.gender === "male").slice(0, 15),
+  ];
+  if (voices.length > 30) {
+    const selectedIds = new Set(selected.map(voice => voice.id));
+    selected.push(...voices.filter(voice => !selectedIds.has(voice.id)).slice(0, 30 - selected.length));
+  }
+  voiceCatalog = { expires: Date.now() + 5 * 60_000, voices: selected };
+  return json({ voices: selected });
 }
 
 function json(data: unknown, status = 200) {

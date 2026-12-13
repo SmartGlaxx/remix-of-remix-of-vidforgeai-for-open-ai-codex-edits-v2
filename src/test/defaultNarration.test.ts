@@ -77,6 +77,39 @@ it("lists the available ElevenLabs voices for both voice pickers", async () => {
   expect(send.mock.calls[0][0]).toBe("https://api.elevenlabs.io/v2/voices?page_size=100");
 });
 
+it.each([
+  { female: 25, male: 25, unknown: 0, expectedFemale: 15, expectedMale: 15, total: 30 },
+  { female: 4, male: 40, unknown: 0, expectedFemale: 4, expectedMale: 26, total: 30 },
+  { female: 40, male: 3, unknown: 0, expectedFemale: 27, expectedMale: 3, total: 30 },
+  { female: 5, male: 5, unknown: 25, expectedFemale: 5, expectedMale: 5, total: 30 },
+  { female: 8, male: 7, unknown: 2, expectedFemale: 8, expectedMale: 7, total: 17 },
+])("caps and balances an account catalog: $female female / $male male / $unknown unlabeled", async config => {
+  const voices = ["female", "male", "unknown"].flatMap(gender =>
+    Array.from({ length: config[gender] }, (_, index) => ({
+      voice_id: `${gender}${index}`, name: `${gender} ${index}`, labels: { gender },
+    })));
+  const send = vi.fn<typeof fetch>().mockResolvedValue(Response.json({ voices }));
+  const { speak } = install(send);
+  const result = (await (await speak({ action: "list_voices" })).json()).voices;
+  expect(result).toHaveLength(config.total);
+  expect(result.filter(voice => voice.gender === "female")).toHaveLength(config.expectedFemale);
+  expect(result.filter(voice => voice.gender === "male")).toHaveLength(config.expectedMale);
+  expect(new Set(result.map(voice => voice.id)).size).toBe(config.total);
+  expect(result.every(voice => voices.some(item => `eleven_${item.voice_id}` === voice.id))).toBe(true);
+});
+
+it("reports the account's missing voice-list permission without synthesizing audio", async () => {
+  const send = vi.fn<typeof fetch>().mockResolvedValue(Response.json({
+    detail: { message: "The API key is missing voices_read permission." },
+  }, { status: 401 }));
+  const { speak } = install(send);
+  expect(await (await speak({ action: "list_voices" })).json()).toEqual({
+    error: "Your ElevenLabs API key needs Voices Read permission to list available voices.", status: 401,
+  });
+  expect(send).toHaveBeenCalledOnce();
+  expect(send.mock.calls[0][0]).toContain("/v2/voices?");
+});
+
 it("uses the selected ElevenLabs voice for new scenes and reuses saved narration", async () => {
   const send = vi.fn<typeof fetch>().mockResolvedValueOnce(new Response("audio"));
   const { speak } = install(send);
