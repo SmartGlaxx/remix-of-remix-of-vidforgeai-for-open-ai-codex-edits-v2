@@ -1,3 +1,4 @@
+import { countSpokenWords, performanceTagBrief } from "../../supabase/functions/_shared/narrationPerformance";
 import { narrationEmotions, normalizeNarrationEmotion, emotionDirection, defaultDeliveryBrief } from "../../supabase/functions/_shared/narrationEmotion";
 import { readFileSync } from "node:fs";
 import ts from "typescript";
@@ -21,9 +22,9 @@ const plannerCode = ts.transpile(
 function installPlanner(provider: ReturnType<typeof vi.fn>) {
   let handler: ((request: Request) => Promise<Response>) | undefined;
   new Function(
-    "narrationEmotions", "normalizeNarrationEmotion", "emotionDirection", "defaultDeliveryBrief", "Deno", "z", "corsHeaders", "directedChapterSchema", "sceneSchema", "performanceBrief", "treatments", "fetch", "frameChainChapter", plannerCode,
+    "countSpokenWords", "performanceTagBrief", "narrationEmotions", "normalizeNarrationEmotion", "emotionDirection", "defaultDeliveryBrief", "Deno", "z", "corsHeaders", "directedChapterSchema", "sceneSchema", "performanceBrief", "treatments", "fetch", "frameChainChapter", plannerCode,
   )(
-    narrationEmotions, normalizeNarrationEmotion, emotionDirection, defaultDeliveryBrief, { env: { get: () => "test-only" }, serve: (fn: typeof handler) => { handler = fn; } },
+    countSpokenWords, performanceTagBrief, narrationEmotions, normalizeNarrationEmotion, emotionDirection, defaultDeliveryBrief, { env: { get: () => "test-only" }, serve: (fn: typeof handler) => { handler = fn; } },
     z, {}, schemas.directedChapterSchema, schemas.sceneSchema, "Performance", {}, provider, frameChainChapter,
   );
   if (!handler) throw new Error("Planner handler not installed");

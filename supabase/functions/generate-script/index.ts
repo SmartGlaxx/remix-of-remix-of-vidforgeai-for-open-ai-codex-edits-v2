@@ -1,3 +1,4 @@
+import { countSpokenWords, performanceTagBrief } from "../_shared/narrationPerformance.ts";
 import { defaultDeliveryBrief, emotionDirection, narrationEmotions, normalizeNarrationEmotion } from "../_shared/narrationEmotion.ts";
 import { frameChainChapter, type CameraMode } from "../_shared/characterFrameChain.ts";
 import type { EventDirection } from "../_shared/automaticDirection.ts";
@@ -8,11 +9,10 @@ import { z } from "npm:zod@3.25.76";
 import { corsHeaders } from "npm:@supabase/supabase-js@2/cors";
 import { directedChapterSchema, sceneSchema } from "../_shared/automaticDirectionSchema.ts";
 
-const characterScriptFormat = "Return JSON {sections:[{section: string, text: string}]}. Each text must be a single plain-text string containing only spoken narration or dialogue. Do not put arrays, objects, speaker tags or line records inside text.";
+const characterScriptFormat = "Return JSON {sections:[{section: string, text: string}]}. Each text must be a single plain-text string containing spoken narration or dialogue and any explicitly requested performance cues. Do not put arrays, objects, speaker tags or line records inside text.";
 const SYSTEM = `You are an elite YouTube long-form scriptwriter. Given a title, tone, duration, hook style, and language, write a high-retention script structured into clearly timed sections.
 Return STRICT JSON only.`;
 
-const spokenWords = (text: string) => text.match(/[\p{L}\p{N}]+(?:['’-][\p{L}\p{N}]+)*/gu)?.length ?? 0;
 function characterRuntimeSeconds(value: unknown) {
   if (typeof value !== "string") return undefined;
   const seconds = Number(value.match(/^\s*(\d+)\s*seconds?\b/i)?.[1]);
@@ -24,7 +24,7 @@ const characterScriptPlan = (maxWords: number) => z.object({
     text: z.string().trim().min(1).max(10000),
   })).min(1).max(12),
 }).passthrough().superRefine((plan, ctx) => {
-  const count = plan.sections.reduce((total, section) => total + spokenWords(section.text), 0);
+  const count = plan.sections.reduce((total, section) => total + countSpokenWords(section.text), 0);
   if (count > maxWords) ctx.addIssue({ code: "custom", path: ["sections"], message: `Use at most ${maxWords} spoken words for the requested runtime; received ${count}.` });
 });
 function chainedShotGoal(seconds: number, allowance: number) {
@@ -94,7 +94,7 @@ Deno.serve(async (req) => {
     const LOVABLE_API_KEY = Deno.env.get("OPENAI_API_KEY");
     if (!LOVABLE_API_KEY) return json({ error: "AI not configured" }, 500);
 
-    const { title, tone, duration, hook, language, explainerBrief, sceneCount, format, shotLines, previousBeat, automatic, sceneRecords, chapterSeconds, maxShots, productionContext, characterScript, pacing, adaptiveAction, cameraMode, parallelShots, mixed, defaultEmotion } = await req.json().catch(() => ({}));
+    const { title, tone, duration, hook, language, explainerBrief, sceneCount, format, shotLines, previousBeat, automatic, sceneRecords, chapterSeconds, maxShots, productionContext, characterScript, pacing, adaptiveAction, cameraMode, parallelShots, mixed, defaultEmotion, provider, performanceTags } = await req.json().catch(() => ({}));
     const chainMode: CameraMode | undefined = cameraMode === "static" || cameraMode === "moving" || cameraMode === "automatic" ? cameraMode : undefined;
     const speedShots = automatic === true && parallelShots === true && mixed !== true && !chainMode;
     const independentMixed = automatic === true && mixed === true && !chainMode;
@@ -184,7 +184,9 @@ Each section text should be a punchy paragraph. Respect the requested total spok
     const artworkBrief = directing || shortFilm
       ? " Plan each generated image as one full-bleed composition at one moment. Use separate shots or separate opening and ending image prompts for different moments. Never ask for a grid, matrix, contact sheet, comic page, side-by-side layouts, or before-and-after panels."
       : "";
-    const messages = [{ role: "system", content: speedShots ? "Direct independent two-keyframe animation shots. Return strict JSON. Describe one moment per frame with stable cast and setting. Use only the supplied locations." : independentMixed ? "Plan independent scenes for a narrated film mixing animated video and illustrated stills. Return strictly typed JSON. Each scene serves its own sentence and may change subject or location. Keep the returning cast and illustration style recognizable." : chainMode ? "Direct an animated explainer with two distinct keyframes per shot. Return strictly typed JSON in the requested schema. Carry observable world state across every boundary, preserve the camera on continuations, and stage every physical change." : automatic ? "Direct a physically coherent animated scene using the provided observed reference. Return strictly typed JSON. All fields named in the user schema are required INSIDE each object. Use the supplied performance direction. Every field is a string except scenes/shots/cast/props/landmarks/movements arrays and integer duration. start_pose and end_pose describe the CHARACTER'S BODY, HANDS, SEATING AND PROPS, never camera coordinates; camera is a separate string. For the first shot, start_pose and start_state must match the observed opening image exactly. Keep existing cast appearance and room facts unchanged. Use one opening per clip, steady camera and motivated actions. Carry every visible person, prop owner and body position across same-location cuts. Show a handoff, exit or sit-down before depicting its result, or use an explicit insert to motivate elapsed time. Keep numerical typography out of the picture and motion prompts. Honor the requested cut or continuation policy." : shortFilm ? `Plan the requested genre in its selected medium. Return strict JSON with title and exactly ${count} scenes. Include production and direction in the required schema. endPrompt and transitionText must be inside each scene, never at the root.` : characterScript===true ? characterScriptFormat+" "+performanceBrief : SYSTEM }, { role: "user", content: userPrompt + deliveryBrief + artworkBrief }];
+    const taggedNarration = !directing && (provider === "elevenlabs" || performanceTags === true);
+    const messages = [{ role: "system", content: speedShots ? "Direct independent two-keyframe animation shots. Return strict JSON. Describe one moment per frame with stable cast and setting. Use only the supplied locations." : independentMixed ? "Plan independent scenes for a narrated film mixing animated video and illustrated stills. Return strictly typed JSON. Each scene serves its own sentence and may change subject or location. Keep the returning cast and illustration style recognizable." : chainMode ? "Direct an animated explainer with two distinct keyframes per shot. Return strictly typed JSON in the requested schema. Carry observable world state across every boundary, preserve the camera on continuations, and stage every physical change." : automatic ? "Direct a physically coherent animated scene using the provided observed reference. Return strictly typed JSON. All fields named in the user schema are required INSIDE each object. Use the supplied performance direction. Every field is a string except scenes/shots/cast/props/landmarks/movements arrays and integer duration. start_pose and end_pose describe the CHARACTER'S BODY, HANDS, SEATING AND PROPS, never camera coordinates; camera is a separate string. For the first shot, start_pose and start_state must match the observed opening image exactly. Keep existing cast appearance and room facts unchanged. Use one opening per clip, steady camera and motivated actions. Carry every visible person, prop owner and body position across same-location cuts. Show a handoff, exit or sit-down before depicting its result, or use an explicit insert to motivate elapsed time. Keep numerical typography out of the picture and motion prompts. Honor the requested cut or continuation policy." : shortFilm ? `Plan the requested genre in its selected medium. Return strict JSON with title and exactly ${count} scenes. Include production and direction in the required schema. endPrompt and transitionText must be inside each scene, never at the root.` : characterScript===true ? characterScriptFormat+" "+performanceBrief : SYSTEM }, { role: "user", content: userPrompt + deliveryBrief + artworkBrief + (taggedNarration ? " " + performanceTagBrief : "") }];
+    if (taggedNarration) messages[0].content += " " + performanceTagBrief;
     // Require complete direction records at the provider, not only after JSON generation.
     const wireObject = (properties: Record<string, unknown>) => ({
       type: "object", properties, required: Object.keys(properties), additionalProperties: false,
@@ -421,7 +423,7 @@ Each section text should be a punchy paragraph. Respect the requested total spok
       const schema=explainerPlan(count).superRefine((plan,ctx)=>{
         if(!plan.production)ctx.addIssue({code:"custom",message:"production bible required"});
         const spokenWords = plan.scenes.reduce((total, scene) =>
-          total + (scene.line.match(/[\p{L}\p{N}]+(?:['’-][\p{L}\p{N}]+)*/gu)?.length ?? 0), 0);
+          total + countSpokenWords(scene.line), 0);
         if (spokenWords < whiteboardWords) ctx.addIssue({code:"custom",path:["scenes"],message:
           `Whiteboard narration is too short (${spokenWords} words). Write at least ${whiteboardWords} spoken words for this batch.`});
         const seen=new Set<string>();
@@ -497,7 +499,7 @@ Each section text should be a punchy paragraph. Respect the requested total spok
       let result = schema.safeParse(parsed);
       if (!result.success) {
         messages.push({ role: "assistant", content: JSON.stringify(parsed).slice(0, 32000) }, { role: "user", content:
-          `Rewrite the complete script to fit the ${characterSeconds}-second runtime with at most ${characterWordLimit} spoken words. Keep only spoken narration in each section's text string, preserve the story and requested language, and return the entire JSON. Errors: ` + JSON.stringify(result.error.issues.slice(0, 6)) });
+          `Rewrite the complete script to fit the ${characterSeconds}-second runtime with at most ${characterWordLimit} spoken words. Keep spoken narration and any requested performance cues in each section's text string, preserve the story and requested language, and return the entire JSON. Errors: ` + JSON.stringify(result.error.issues.slice(0, 6)) });
         response = await completion();
         if (response instanceof Response) return response;
         result = schema.safeParse(response.parsed);

@@ -1,3 +1,4 @@
+import { stripPerformanceTags } from "../../supabase/functions/_shared/narrationPerformance";
 import { prepareSceneAssets, speechRequest } from "../../explainer-worker/sceneAssets.mjs";
 import { readFileSync } from "node:fs";
 import ts from "typescript";
@@ -13,7 +14,8 @@ const rejection = (code: string, status = 400) => Response.json({ error: { code 
 function speechHandler(send: typeof fetch) {
   let handler!: (request: Request) => Promise<Response>;
   const admin = { storage:{ from:() => ({ upload:async () => ({}), getPublicUrl: () => ({data:{publicUrl:"https://saved.test/narration.mp3"}}) }) } };
-  new Function("Deno","corsHeaders","createClient","narrationEmotions","requestPyaiSpeech","fetch",compiled)(
+  new Function("stripPerformanceTags", "Deno","corsHeaders","createClient","narrationEmotions","requestPyaiSpeech","fetch",compiled)(
+    stripPerformanceTags,
     {env:{get:(key:string) => key === "SUPABASE_SERVICE_ROLE_KEY" ? "service-test" : "fixture"}, serve:(fn:typeof handler)=>{handler=fn;}},
     {}, () => admin, narrationEmotions,
     (key:string,text:string,voice:string,format:"mp3"|"wav",emotion:unknown) => requestPyaiSpeech(key,text,voice,format,emotion,send),
