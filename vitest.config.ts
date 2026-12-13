@@ -11,6 +11,6 @@ export default defineConfig({
     include: ["src/**/*.{test,spec}.{ts,tsx}"],
   },
   resolve: {
-    alias: { "npm:zod@3.25.76": "zod", "@": path.resolve(__dirname, "./src") },
+    alias: { "npm:zod@3.25.76": "zod", "npm:zod@3": "zod", "@": path.resolve(__dirname, "./src") },
   },
 });
