@@ -42,6 +42,18 @@ function fixture() {
     camera: "wide", camera_end: "wide", camera_mode: "static", purpose: lines[i], emotion: "neutral" })) };
 }
 const compile = (raw = fixture()) => spatial.compileSpatial(raw, context, scene, lines, 30, "static");
+function relabel(input: ReturnType<typeof fixture>, labels: string[]) {
+  const aliases = new Map(input.master_components.map((c, i) => [c.id, labels[i]]));
+  for (const c of input.master_components) {
+    c.id = aliases.get(c.id)!;
+    if (c.initial.holder) c.initial.holder = aliases.get(c.initial.holder)!;
+  }
+  for (const shot of input.shots) for (const move of shot.kinematic_movements) {
+    move.component_id = aliases.get(move.component_id)!;
+    if (move.target.holder) move.target.holder = aliases.get(move.target.holder)!;
+  }
+  return input;
+}
 const shotsFor = (plan = compile()) => plan.shots.map((shot,i): Shot => ({ ...shot,
   id:"shot-"+i, request_id:"request-"+i, index:i, chapter:0, state:"pending", image_path:"owner/ref.png" }));
 
@@ -54,9 +66,12 @@ it("runs the generate-script HTTP branch once with a strict schema and preserves
     expect(body.response_format.json_schema.strict).toBe(true);
     const schema = body.response_format.json_schema.schema;
     expect(schema.required).toContain("master_components");
+    expect(schema.properties.master_components.items.properties.id.pattern).toBe("^comp_[0-9]{2,}$");
+    expect(schema.properties.shots.items.properties.kinematic_movements.items.properties.component_id.pattern).toBe("^comp_[0-9]{2,}$");
     expect(schema.properties.shots.items.properties.kinematic_movements).toMatchObject({minItems:2,maxItems:5});
     expect(body.messages[0].content).toContain("180-degree");
-    return Response.json({ choices:[{message:{content:JSON.stringify(fixture())}}] });
+    const malformed = relabel(fixture(), ["mira", "character_2", "comp_3", "mug", "calendar"]);
+    return Response.json({ choices:[{message:{content:JSON.stringify(malformed)}}] });
   });
   const env = { ...delivery, ...narration, ...spatial, z, sceneSchema, spatialSceneSchema, directedChapterSchema,
     treatments:{}, performanceBrief:"", corsHeaders:{}, fetch:provider,
@@ -74,6 +89,48 @@ it("runs the generate-script HTTP branch once with a strict schema and preserves
   expect(plan.shots[1].direction.spatial.end_coordinates.comp_04.x).toBeCloseTo(.4);
   expect(plan.shots[3].direction.spatial.end_coordinates.comp_04.holder).toBe("comp_01");
   expect(plan.shots[5].direction.spatial.end_coordinates.comp_04.x).toBeCloseTo(.49);
+});
+
+it("assigns IDs once and rewrites initial holders, movement actors and handoff targets together", () => {
+  const raw = relabel(fixture(), ["MIRA", "comp_2", "Lina", "blue_mug", "wall_calendar"]);
+  raw.shots[0].kinematic_movements[0].component_id = " mira ";
+  const original = structuredClone(raw);
+  const plan = compile(raw);
+  expect(plan).toEqual(compile());
+  expect(raw).toEqual(original);
+  expect(plan.master_components[3].initial.holder).toBe("comp_02");
+  expect(plan.shots[3].direction.spatial!.kinematic_movements[0]).toMatchObject({
+    component_id: "comp_04", target: { holder: "comp_01", hand: "right" },
+  });
+  for (let i = 1; i < plan.shots.length; i++) assertSpatialBoundary(
+    plan.shots[i - 1].direction.spatial!.end_coordinates,
+    plan.shots[i].direction.spatial!.start_coordinates,
+  );
+});
+
+it("preserves a saved chapter roster even if a later response supplies a replacement", () => {
+  const plan = compile();
+  const prior = plan.shots.at(-1)!.direction;
+  const raw = fixture();
+  const shot = raw.shots[4];
+  const next = spatial.compileSpatial({ master_components: [{ id: "intruder" }], shots: [shot] }, {
+    ...context, master_components: plan.master_components,
+    previous_end: prior.spatial!.end_coordinates, previous_camera: prior.chain!.camera_end,
+  }, scene, ["Next."], 5, "static");
+  expect(next.master_components).toEqual(plan.master_components);
+  expect(next.shots[0].direction.spatial!.start_coordinates).toEqual(prior.spatial!.end_coordinates);
+});
+
+it("rejects ambiguous IDs and unresolved actors or holders without guessing an identity", () => {
+  const duplicate = fixture();
+  duplicate.master_components[1].id = " COMP_01 ";
+  expect(() => compile(duplicate)).toThrow(/Duplicate component ID/);
+  const unknownActor = fixture();
+  unknownActor.shots[0].kinematic_movements[0].component_id = "missing";
+  expect(() => compile(unknownActor)).toThrow(/Unknown component reference missing/);
+  const unknownHolder = fixture();
+  unknownHolder.shots[3].kinematic_movements[0].target.holder = "missing";
+  expect(() => compile(unknownHolder)).toThrow(/Unknown component reference missing/);
 });
 
 it("preserves the full roster and camera across chapter boundaries and accepts more than 35 assets", () => {
