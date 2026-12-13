@@ -1,4 +1,4 @@
-import { z } from "npm:zod@3.25.76";
+import { z } from "npm:zod@3";
 import { narrationEmotions } from "./narrationEmotion.ts";
 const joinDescriptions = (value: unknown) => Array.isArray(value) && value.every(item => typeof item === "string") ? value.join("; ") : value;
 const text = z.preprocess(joinDescriptions, z.string().trim().min(1).max(1800));

@@ -6,7 +6,7 @@ import type { EventDirection } from "../_shared/automaticDirection.ts";
 import { pacingBrief } from "../_shared/explainerPacing.ts";
 import { directingBrief, performanceBrief, paceBeats, treatments, resolveTreatment, reconcileSceneDirection, type WorkerFormat } from "../_shared/explainerDirection.ts";
 import { dataStructure, finishDataScenes } from "../_shared/dataStructure.ts";
-import { z } from "npm:zod@3.25.76";
+import { z } from "npm:zod@3";
 import { corsHeaders } from "npm:@supabase/supabase-js@2/cors";
 import { directedChapterSchema, sceneSchema, spatialSceneSchema } from "../_shared/automaticDirectionSchema.ts";
 

@@ -1,5 +1,5 @@
 import { directedChapterSchema } from "./automaticDirectionSchema.ts";
-import { z } from "npm:zod@3.25.76";
+import { z } from "npm:zod@3";
 import type { DirectedChapter, EventDirection, SceneRecord } from "./automaticDirection.ts";
 import type { CameraMode, FrameState } from "./characterFrameChain.ts";
 import { narrationEmotions, defaultDeliveryBrief } from "./narrationEmotion.ts";
