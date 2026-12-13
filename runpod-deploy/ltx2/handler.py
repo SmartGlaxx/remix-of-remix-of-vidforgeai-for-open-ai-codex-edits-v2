@@ -47,7 +47,7 @@ import subprocess
 import tempfile
 import time
 import uuid
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit
 
 import boto3
 import requests
@@ -185,6 +185,55 @@ def upload_file_to_storage(local_path, prefix):
     raise last_error
 
 
+def storage_probe():
+    """Explicit diagnostic only. No user-supplied destination, content or model."""
+    import hashlib
+
+    public = urlsplit(BUCKET_PUBLIC_BASE_URL)
+    if public.scheme != "https" or not public.hostname or public.username or public.query or public.fragment:
+        return {"status": "error", "error": "Storage probe requires a public HTTPS base URL"}
+    client = get_s3_client()
+    host = urlsplit(client.meta.endpoint_url).hostname or ""
+    details = {
+        "probe": "ltx-storage-v1",
+        "provider": "r2" if host.endswith(".r2.cloudflarestorage.com") else
+                    "filebase" if host.endswith(".filebase.com") else "other",
+        "endpoint_host_sha256": hashlib.sha256(host.encode()).hexdigest(),
+        "bucket": S3_BUCKET,
+        "public_host": public.hostname,
+    }
+    if public.hostname.endswith(".r2.dev") and details["provider"] != "r2":
+        return {"status": "error", "error": "Public R2 URL with non-R2 S3 destination", "output": details}
+    payload = uuid.uuid4().hex.encode()
+    stage = "upload"
+    try:
+        with tempfile.TemporaryDirectory() as directory:
+            path = os.path.join(directory, "probe.txt")
+            with open(path, "wb") as out:
+                out.write(payload)
+            url = upload_file_to_storage(path, "capscify/videos")
+        key = url[len(BUCKET_PUBLIC_BASE_URL) + 1:]
+        details.update(key=key, url=url)
+        stage = "signed HEAD"
+        head = client.head_object(Bucket=S3_BUCKET, Key=key)
+        details["bytes"] = head.get("ContentLength")
+        details["request_id"] = head.get("ResponseMetadata", {}).get("RequestId")
+        if details["bytes"] != len(payload):
+            raise ValueError("Size mismatch")
+        stage = "public GET"
+        with requests.get(url, timeout=10, allow_redirects=False, stream=True) as response:
+            details["http_status"] = response.status_code
+            if response.status_code != 200 or response.raw.read(len(payload) + 1) != payload:
+                raise ValueError("Public read mismatch")
+        return {"status": "success", "output": details}
+    except Exception as exc:
+        # No exception strings, credentials or signed request headers in probe output.
+        code = getattr(exc, "response", {})
+        code = code.get("Error", {}).get("Code") if isinstance(code, dict) else None
+        return {"status": "error", "error": f"{stage} failed ({code or type(exc).__name__})",
+                "output": details}
+
+
 def run_cmd(cmd, timeout):
     proc = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
     if proc.returncode != 0:
@@ -311,6 +360,8 @@ def handler(job):
     started = time.time()
     try:
         inp = job["input"]
+        if inp.get("action") == "storage_probe":
+            return storage_probe()
         prompt = inp.get("prompt")
         if not prompt:
             return {"status": "error", "error": "prompt is required"}

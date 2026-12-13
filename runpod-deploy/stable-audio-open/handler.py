@@ -23,13 +23,18 @@ def load_model():
     from diffusers import StableAudioPipeline
 
     print("Loading Stable Audio Open 1.0 pipeline...")
-    pipe = StableAudioPipeline.from_pretrained(
+    model = StableAudioPipeline.from_pretrained(
         MODEL_ID,
         torch_dtype=torch.float16,
         token=os.environ.get("HF_TOKEN"),
     )
-    pipe = pipe.to("cuda")
-    pipe.enable_vae_slicing()
+    model = model.to("cuda")
+    # Slicing is an optional memory optimization absent from some audio pipelines.
+    enable_slicing = getattr(model, "enable_vae_slicing", None)
+    if callable(enable_slicing):
+        enable_slicing()
+    # Only cache a fully initialized pipeline across warm requests.
+    pipe = model
     print("Pipeline loaded successfully.")
 
 
