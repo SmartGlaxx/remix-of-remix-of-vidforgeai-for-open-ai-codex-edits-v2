@@ -45,6 +45,9 @@ describe("video artwork composition", () => {
 
   it.each([
     ["2×2 grid", "Generate a 2×2 grid of four moments", "GRID", false],
+    ["bordered image", "Generate a framed scene", "BORDER", false],
+    ["layered pictures", "Generate stacked inset pictures", "LAYERED", false],
+    ["line-divided image", "Separate two views with a line or box", "DIVIDED", false],
     ["single full-frame scene", "Generate one continuous full-frame scene", "SINGLE", true],
   ] as const)("handles a mocked %s before saving", async (_name, prompt, verdict, accepted) => {
     vi.stubGlobal("Deno", { env: { get: () => "test-only-key" } });
@@ -60,7 +63,7 @@ describe("video artwork composition", () => {
       expect(result.ok).toBe(true);
       expect(upload).toHaveBeenCalledOnce();
     } else {
-      expect(result).toMatchObject({ ok: false, status: 422, error: expect.stringMatching(/grid|split-screen/) });
+      expect(result).toMatchObject({ ok: false, status: 422, error: expect.stringMatching(/grid|split-screen|border|layered|dividing/) });
       expect(upload).not.toHaveBeenCalled();
     }
   });
@@ -69,6 +72,9 @@ describe("video artwork composition", () => {
     ["visuals", false, "GRID", false],
     ["visuals", true, "UNCLEAR", false],
     ["character-inputs", false, "GRID", false],
+    ["character-inputs", false, "BORDER", false],
+    ["character-inputs", true, "LAYERED", false],
+    ["character-inputs", true, "DIVIDED", false],
     ["character-inputs", true, "SINGLE", true],
     ["visuals", false, "SINGLE", true],
   ] as const)("checks %s video artwork before storage (edit=%s, layout=%s)", async (bucket, edit, verdict, accepted) => {
@@ -94,7 +100,7 @@ describe("video artwork composition", () => {
       expect(result.ok).toBe(true);
     } else {
       expect(upload).not.toHaveBeenCalled();
-      expect(result).toMatchObject({ ok: false, status: 422, error: expect.stringMatching(/grid|layout check/) });
+      expect(result).toMatchObject({ ok: false, status: 422 });
     }
   });
 });

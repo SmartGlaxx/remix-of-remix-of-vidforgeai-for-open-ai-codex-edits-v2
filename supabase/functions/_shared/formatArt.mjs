@@ -1,14 +1,14 @@
 export const formatArt = {
   illustrated: "One clean editorial storybook illustration. Use the same drawn proportions, contour weight, flat cel shading and palette throughout. Never switch to photographic skin, CGI or comic inking.",
-  comic: "Single full-bleed inked graphic novel panel. Lock brush weight, shadow shapes, costume and palette. No speech bubbles, empty balloons, thought bubbles, caption boxes, lettering or sound-effect glyphs.",
+  comic: "Single borderless full-bleed inked graphic novel scene, never a comic page or framed panel. Lock brush weight, shadow shapes, costume and palette. No speech bubbles, empty balloons, thought bubbles, caption boxes, lettering or sound-effect glyphs.",
   silhouette: "Bold solid black silhouette figures against a vivid gradient sky, legible gestures, no facial detail.",
-  papercut: "Layered torn-paper collage, visible fibers, flat color and soft cast shadows.",
+  papercut: "One continuous borderless paper-textured illustration with visible fibers and flat color. No layered pictures, collage, stacked panels or inset images.",
   motiongraphics: "Clear flat geometric artwork. Place subjects and related objects in the directed positions on a quiet background.",
   kinetic: "Quiet abstract graphic backdrop with generous negative space for separately rendered typography. No text, letters or fake writing.",
   maps: "Clean illustrated map or chronological landscape. Accurate location relationships from the supplied brief, no labels or fake writing; route and labels are rendered separately.",
   scientific: "Accurate clean technical illustration, one system at a time, ample space for separately rendered labels and diagram parts. No text or measurements in image.",
   parallax: "Wide illustrated distant background landscape only, no foreground objects, characters, large trees or near-field structures. Maintain consistent horizon and lighting across the scene.",
-  data: "Futuristic dark analytics dashboard with precise geometric shapes, sharp contrast, neon cyan and amber accents.",
+  data: "One continuous borderless data visualization with precise geometric shapes, sharp contrast, neon cyan and amber accents. No dashboard boxes, tiled charts or separate image panels.",
 };
 
 // The first saved illustration doubles as the film's visual reference. No extra generation.
@@ -30,6 +30,7 @@ export function sceneArtPrompt(format, direction, host, production, shot) {
     : host;
   const world = typeof production?.world === "string" ? production.world : JSON.stringify(production?.world ?? "");
   return [
+    "Exactly one borderless full-bleed image, one continuous composition at one moment. No grid, split screen, layered or inset pictures, outer frame, border, or lines/boxes demarcating images. Natural object outlines are allowed; different moments belong in separate shots.",
     direction,
     usesArtReference(format) && "When a reference is attached, redraw the requested event using its exact illustration medium, palette, proportions, facial construction and contour treatment. Scene instructions describe action and framing only. Compose a new shot; retain likeness when the same person returns.",
 

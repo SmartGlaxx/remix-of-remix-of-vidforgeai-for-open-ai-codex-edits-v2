@@ -1,3 +1,9 @@
+# Borderless explainer images
+
+- [x] Strengthen shared image prompts and pre-save review for borderless single images; remove conflicting collage and panel art directions.
+- [x] Full regression suite: 457 passed, 8 skipped. Mocked grids, borders, layered pictures and dividers are rejected before storage; a single full-frame image passes. Build OK.
+- [x] Deployed generate-visual, character-film, character-film-worker, generate-script and plan-storyboard with the shared safeguards. Existing assets/jobs remain unchanged; no paid generation or live provider image test ran.
+
 # PR #96 ElevenLabs speech deployment
 
 - [x] Confirm merged PR #96 at 8b360e57e6a87f6ad548e05a0b482d8a0e4e9652; existing ELEVENLABS_API_KEY is set and preserved. Current voice catalog remains unchanged.

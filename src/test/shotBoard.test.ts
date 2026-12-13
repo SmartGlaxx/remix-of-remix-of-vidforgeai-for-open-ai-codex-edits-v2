@@ -6,7 +6,7 @@ import { requirePng } from "../../supabase/functions/_shared/pngSignature";
 import { singleFramePrompt, verifyVideoFrame } from "../../supabase/functions/_shared/videoFrameComposition";
 import { ownsImage } from "../../supabase/functions/_shared/prunaContract";
 
-it.each(["SINGLE", "GRID"])("reviews a static-camera ending (%s) before saving, with no PNG raster work", async verdict => {
+it.each(["SINGLE", "GRID", "BORDER", "LAYERED", "DIVIDED"])("reviews a static-camera ending (%s) before saving, with no PNG raster work", async verdict => {
   const source = readFileSync("supabase/functions/_shared/shotBoard.ts", "utf8")
     .replace(/^import .*;\n/gm, "").replace(/export /g, "");
   const code = ts.transpile(source, { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.None });
@@ -56,7 +56,7 @@ it.each(["SINGLE", "GRID"])("reviews a static-camera ending (%s) before saving, 
     expect(bucket.upload).toHaveBeenCalledOnce();
     expect(bucket.upload).toHaveBeenCalledWith("owner/end.png", bytes, { contentType: "image/png" });
   } else {
-    await expect(result).rejects.toThrow(/grid or split-screen/);
+    await expect(result).rejects.toThrow(/grid or split-screen|border|layered|dividing/);
     expect(bucket.upload).not.toHaveBeenCalled();
   }
   expect(read).not.toHaveBeenCalled();
