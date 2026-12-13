@@ -60,25 +60,26 @@ export type SpatialContext = z.infer<typeof spatialContextSchema>;
 
 const obj = (properties: Record<string, unknown>) => ({ type: "object", properties, required: Object.keys(properties), additionalProperties: false });
 const str = { type: "string" };
+const wireId = { type: "string", pattern: "^comp_[0-9]{2,}$" };
 const choices = (values: readonly string[]) => ({ type: "string", enum: values });
 const nullable = (value: unknown) => ({ anyOf: [value, { type: "null" }] });
 const coordinate = { type: "number", minimum: 0, maximum: 1 };
 const pose = obj({ x: coordinate, y: coordinate, depth: choices(planes), facing: choices(facing), posture: str,
-  visibility: choices(visibility), holder: nullable(str), hand: nullable(choices(hands)) });
+  visibility: choices(visibility), holder: nullable(wireId), hand: nullable(choices(hands)) });
 
 // A sparse change log avoids re-generating two full world snapshots per shot.
 // Only the first window declares identities. Later windows cannot rewrite the sheet.
 export function spatialWire(count: number, first: boolean, mode: CameraMode) {
   return obj({
     ...(first ? { master_components: { type: "array", minItems: 1, items: obj({
-      id: str, kind: choices(kinds), name: str, visual_spec: str, initial: pose,
+      id: wireId, kind: choices(kinds), name: str, visual_spec: str, initial: pose,
     }) } } : {}),
     shots: { type: "array", minItems: count, maxItems: count, items: obj({
       transition: choices(["cut", "continue"]), camera: str, camera_end: str,
       camera_mode: choices(mode === "automatic" ? ["static", "moving"] : [mode]),
       purpose: str, emotion: choices(narrationEmotions),
       kinematic_movements: { type: "array", minItems: 2, maxItems: 5,
-        items: obj({ component_id: str, verb: choices(verbs), action: str, target: pose }) },
+        items: obj({ component_id: wireId, verb: choices(verbs), action: str, target: pose }) },
     }) },
   });
 }
@@ -117,10 +118,50 @@ export function spatialSlots(script: string, seconds: number) {
   return spokenBeats(script, Math.ceil(seconds / 5));
 }
 
+// Provider labels are temporary. Assign permanent IDs once, before the strict
+// schema checks them, and resolve every reference through that same map.
+// Subsequent chapters must keep the saved roster's IDs and order unchanged.
+const sourcePose = spatialPoseSchema.extend({ holder: text.nullable() });
+const sourceMovement = movement.extend({ component_id: text, target: sourcePose });
+const sourceChapter = spatialChapterSchema.extend({
+  master_components: z.array(component.extend({ id: text, initial: sourcePose })).min(1),
+  shots: z.array(spatialChapterSchema.shape.shots.element.extend({
+    kinematic_movements: z.array(sourceMovement).min(2).max(5),
+  })).min(1),
+});
+export function normalizeSpatialIds(raw: unknown, saved?: MasterComponentSheet) {
+  const source = sourceChapter.parse(saved ? { ...(raw as object), master_components: saved } : raw);
+  const aliases = new Map<string, string>();
+  const key = (value: string) => value.trim().toLowerCase();
+  source.master_components.forEach((entry, index) => {
+    const label = key(entry.id);
+    if (aliases.has(label)) throw new Error("Duplicate component ID " + entry.id);
+    aliases.set(label, saved ? entry.id : "comp_" + String(index + 1).padStart(2, "0"));
+  });
+  const resolve = (label: string) => {
+    const canonical = aliases.get(key(label));
+    if (!canonical) throw new Error("Unknown component reference " + label.slice(0, 80));
+    return canonical;
+  };
+  const remapPose = (value: z.infer<typeof sourcePose>) => ({ ...value,
+    holder: value.holder === null ? null : resolve(value.holder),
+  });
+  return {
+    ...source,
+    master_components: source.master_components.map(entry => ({ ...entry,
+      id: resolve(entry.id), initial: remapPose(entry.initial),
+    })),
+    shots: source.shots.map(shot => ({ ...shot,
+      kinematic_movements: shot.kinematic_movements.map(move => ({ ...move,
+        component_id: resolve(move.component_id), target: remapPose(move.target),
+      })),
+    })),
+  };
+}
+
 export function compileSpatial(raw: unknown, context: SpatialContext, scene: SceneRecord, lines: string[],
   seconds: number, mode: CameraMode): DirectedChapter & { master_components: MasterComponentSheet } {
-  const input = spatialChapterSchema.parse(context.master_components
-    ? { ...(raw as object), master_components: context.master_components } : raw);
+  const input = spatialChapterSchema.parse(normalizeSpatialIds(raw, context.master_components));
   const sheet = input.master_components;
   if (input.shots.length !== lines.length) throw new Error("Expected one shot per narration beat.");
   if (!!context.master_components !== !!context.previous_end || !!context.previous_end !== !!context.previous_camera)
