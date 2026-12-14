@@ -31,7 +31,8 @@ Continuity rules:
 3. For new_canvas, image_prompt fully describes the location, lighting, character appearance and pose in the visual style.
 4. motion_direction describes in physical real-world terms how the subject moves from the previous keyframe to this one.
 5. Every image is one borderless full-bleed frame from one camera at one instant. Never grids, panels, turnarounds, collages or text.
-6. Every narration line is covered by at least one shot, in order. Copy each line exactly into narration_line; a line may span several shots.`;
+6. TWO IMAGES PER SCENE: every scene (run of shots in one location) has at least two keyframes. The video model animates each clip from one keyframe (start) to the next keyframe in the same scene (end), so the next clip starts exactly where the last one ended. A new_canvas opens a scene and must be followed by at least one edit_previous shot.
+7. Every narration line is covered by at least one shot, in order. Copy each line exactly into narration_line; a line may span several shots.`;
 
 const str = { type: "string" };
 export const visualDirectorWire = {
@@ -81,6 +82,11 @@ export function validateVisualPlan(plan: VisualDirectorPlan, lines: string[]): s
     if (s.generation_mode === "new_canvas" && s.location_id === shots[i].location_id && !/time|reverse|angle/i.test(s.motion_direction))
       issues.push(`Shot ${i + 2} stays in ${s.location_id}; edit the previous image instead of drawing a new one.`);
   });
+  // Each scene needs a start and end keyframe for the video model.
+  shots.forEach((s, i) => {
+    if (s.generation_mode === "new_canvas" && shots[i + 1]?.generation_mode !== "edit_previous")
+      issues.push(`Shot ${i + 1} opens a scene with only one image; add an edit_previous end keyframe after it.`);
+  });
   let cursor = 0;
   const norm = (t: string) => t.trim().replace(/\s+/g, " ").toLowerCase();
   for (const line of lines.map(norm).filter(Boolean)) {
@@ -101,4 +107,11 @@ export function executionSteps(plan: VisualDirectorPlan) {
 /** Splits narration into sentence lines for the planner. */
 export function narrationLines(text: string) {
   return text.split(/(?<=[.!?])\s+/).map((l) => l.trim()).filter(Boolean);
+}
+
+/** Clips to animate: each consecutive keyframe pair inside a scene, start = previous image, end = edited image. */
+export function keyframeClips(plan: VisualDirectorPlan) {
+  return plan.shots.slice(1).flatMap((end, i) => end.generation_mode === "edit_previous"
+    ? [{ start: i + 1, end: end.shot_index, prompt: `${end.motion_direction}. Camera ${end.camera.camera_motion.replace(/_/g, " ")}. Keep the room, lighting and character identical.`.slice(0, 3900) }]
+    : []);
 }

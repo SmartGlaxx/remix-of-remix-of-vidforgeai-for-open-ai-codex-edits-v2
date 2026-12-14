@@ -1,4 +1,5 @@
 import Explainer from "./Explainer";
+import StoryFramesPage from "@/components/dashboard/StoryFramesPage";
 import StudioClipPlayer from "@/components/dashboard/StudioClipPlayer";
 import "@/components/dashboard/workspace.css";
 import { ThemeProvider, useTheme } from "next-themes";
@@ -19,6 +20,7 @@ export const workspacePages = [
   { id: "projects", label: "Projects", icon: FolderKanban, group: "01 · STORY" },
   { id: "script", label: "Script", icon: BookOpen, group: "01 · STORY" },
   { id: "story-canvas", label: "Story Canvas", icon: GitBranch, group: "01 · STORY" },
+  { id: "story-frames", label: "Story Frames", icon: Images, group: "01 · STORY" },
   { id: "storyboard", label: "Storyboard", icon: Images, group: "01 · STORY" },
   { id: "director", label: "Director", icon: Clapperboard, group: "02 · SHOOT" },
   { id: "shot-lab", label: "Shot Lab", icon: Beaker, group: "02 · SHOOT" },
@@ -80,6 +82,7 @@ function DashboardInner() {
             {page.id === "explainer" && <Explainer />}
             {page.id === "projects" && <ProjectsPage />}
             {page.id === "story-canvas" && <StoryCanvasPage />}
+            {visited.includes("story-frames") && <div hidden={page.id !== "story-frames"}><StoryFramesPage /></div>}
             {visited.includes("storyboard") && <div hidden={page.id !== "storyboard"}>
               <div className="workspace-page-head"><div><h2>Storyboard</h2><p>The shooting plan: every shot in story order. Each shot begins on its start frame and arrives at its end frame. Both are mandatory before directing.</p></div><Button asChild className="workspace-export"><NavLink to="/dashboard/director">Open Director →</NavLink></Button></div><section className="mb-5 space-y-4">
                 {visualScenes.length > 1 ? <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">{visualScenes.slice(0, -1).map((scene, index) => { const end = visualScenes[index + 1]; return <article key={scene.id} className="rounded-xl border border-border bg-background/40 p-3"><div className="grid grid-cols-2 gap-2"><div><span className="mb-1 block text-[10px] uppercase tracking-wide text-muted-foreground">Start frame</span><div className="aspect-video overflow-hidden rounded-lg bg-muted">{scene.imageUrl && <img src={scene.imageUrl} alt={`Shot ${index + 1} start frame`} className="h-full w-full object-cover" />}</div></div><div><span className="mb-1 block text-[10px] uppercase tracking-wide text-muted-foreground">End frame</span><div className="aspect-video overflow-hidden rounded-lg bg-muted">{end.imageUrl && <img src={end.imageUrl} alt={`Shot ${index + 1} end frame`} className="h-full w-full object-cover" />}</div></div></div><p className="my-2 truncate text-xs font-medium">Shot {String(index + 1).padStart(2, "0")} · {scene.section}</p><Button size="sm" variant="outline" className="w-full" onClick={() => { setStudioDraft((draft) => ({ ...draft, startFrame: scene.imageUrl || "", endFrame: end.imageUrl || "", prompt: scene.prompt || scene.text })); navigate("/dashboard/director"); }}>Direct this shot</Button></article>; })}</div> : <p className="rounded-lg border border-dashed border-border p-4 text-sm text-muted-foreground">Generate at least two storyboard frames to create a start/end pair for a shot.</p>}

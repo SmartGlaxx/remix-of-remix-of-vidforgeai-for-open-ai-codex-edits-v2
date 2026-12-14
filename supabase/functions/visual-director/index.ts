@@ -3,11 +3,12 @@ import { createClient } from "npm:@supabase/supabase-js@2";
 import { z } from "npm:zod@3";
 import { VISUAL_DIRECTOR_SYSTEM, visualDirectorWire, validateVisualPlan, executionSteps, narrationLines, type VisualDirectorPlan } from "../_shared/visualDirector.ts";
 import { generateAndStore } from "../_shared/openai-image.ts";
+import { ownsImage } from "../_shared/prunaContract.ts";
 
 const json = (b: unknown, status = 200) => new Response(JSON.stringify(b), { status, headers: { ...corsHeaders, "Content-Type": "application/json" } });
 const Body = z.discriminatedUnion("action", [
   z.object({ action: z.literal("plan"), narration: z.string().trim().min(1).max(12000), style: z.string().max(400).optional() }),
-  z.object({ action: z.literal("render"), plan: z.any(), aspectRatio: z.enum(["16:9", "9:16", "1:1"]).default("16:9") }),
+  z.object({ action: z.literal("render_step"), plan: z.any(), shot: z.number().int().min(1).max(48), source_path: z.string().max(250).optional(), aspectRatio: z.enum(["16:9", "9:16", "1:1"]).default("16:9") }),
 ]);
 
 async function plan(key: string, narration: string, style?: string) {
@@ -53,16 +54,20 @@ Deno.serve(async (req) => {
     const p = body.plan as VisualDirectorPlan;
     const issues = validateVisualPlan(p, p?.shots?.map((s) => s.narration_line) ?? []);
     if (issues.length) return json({ error: "Plan is not executable", issues }, 400);
-    // Sequential: each edit needs the image produced by the previous step.
-    const images: { shot: number; url: string; kind: string }[] = [];
-    let previous: Blob | undefined;
-    for (const step of executionSteps(p)) {
-      const res = await generateAndStore(step.prompt, body.aspectRatio, "character-inputs", `director/${user.id}`, "medium", step.kind === "edit" ? previous : undefined);
-      if (!res.ok) return json({ error: `Shot ${step.shot}: ${res.error}`, images }, res.status);
-      previous = await (await fetch(res.url)).blob();
-      images.push({ shot: step.shot, url: res.url, kind: step.kind });
+    // One keyframe per request so long stories never hit the function time limit; edits load the previous saved keyframe.
+    const step = executionSteps(p).find((s) => s.shot === body.shot);
+    if (!step) return json({ error: "Unknown shot" }, 400);
+    let reference: Blob | undefined;
+    if (step.kind === "edit") {
+      if (!body.source_path || !ownsImage(user.id, body.source_path)) return json({ error: "Edits need your previous keyframe" }, 400);
+      const { data, error } = await admin.storage.from("character-inputs").download(body.source_path);
+      if (error || !data) return json({ error: "Previous keyframe is missing" }, 400);
+      reference = data;
     }
-    return json({ images });
+    const path = `${user.id}/director/${crypto.randomUUID()}.png`;
+    const res = await generateAndStore(step.prompt, body.aspectRatio, "character-inputs", "", "medium", reference, path);
+    if (!res.ok) return json({ error: `Shot ${step.shot}: ${res.error}` }, res.status);
+    return json({ shot: step.shot, kind: step.kind, path, url: res.url });
   } catch (e) {
     console.error("visual-director failed:", e);
     return json({ error: "Visual director failed" }, 500);

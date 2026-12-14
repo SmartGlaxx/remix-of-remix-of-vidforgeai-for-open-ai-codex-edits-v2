@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { validateVisualPlan, executionSteps, narrationLines, type ShotGuide, type VisualDirectorPlan } from "../../supabase/functions/_shared/visualDirector";
+import { validateVisualPlan, executionSteps, narrationLines, keyframeClips, type ShotGuide, type VisualDirectorPlan } from "../../supabase/functions/_shared/visualDirector";
 
 const shot = (n: number, mode: "new_canvas" | "edit_previous", line: string, loc = "study"): ShotGuide => ({
   shot_index: n, narration_line: line, location_id: loc, generation_mode: mode,
@@ -30,6 +30,15 @@ describe("visual director continuity", () => {
   });
   it("rejects uncovered narration", () => {
     expect(validateVisualPlan(plan([shot(1, "new_canvas", lines[0])]), lines).length).toBeGreaterThan(0);
+  });
+  it("requires two images per scene", () => {
+    const p = plan([shot(1, "new_canvas", lines[0]), shot(2, "edit_previous", lines[1]), shot(3, "new_canvas", lines[2], "street")]);
+    expect(validateVisualPlan(p, lines).join()).toMatch(/Shot 3 opens a scene with only one image/);
+  });
+  it("animates each scene pair with the previous end as the next start, never across a cut", () => {
+    const p = plan([shot(1, "new_canvas", lines[0]), shot(2, "edit_previous", lines[1]), shot(3, "edit_previous", lines[2]),
+      shot(4, "new_canvas", "x", "street"), shot(5, "edit_previous", "y", "street")]);
+    expect(keyframeClips(p).map((c) => [c.start, c.end])).toEqual([[1, 2], [2, 3], [4, 5]]);
   });
   it("splits narration into sentences", () => {
     expect(narrationLines(lines.join(" "))).toEqual(lines);

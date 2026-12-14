@@ -41,4 +41,4 @@
 - Functions use _shared/formatArt.mjs, a test-guarded copy of the src file, since functions can't import src/.
 - New Character Animation drafts (incl. Mixed) use single-opening cuts with coverage planning; chaining stays only for old drafts, as ending frames exhausted CPU.
 - Worker polls in-flight jobs every 12s (exact rate-limit cooldowns); reuse saved scene inspections by reference_path, to cut spend.
-- visual-director: same-location shots edit the previous image (pure-validated) to keep scenes identical.
+- visual-director: same-location shots edit the previous image; each scene has ≥2 keyframes and clips animate consecutive pairs (keyframeClips), one image per request to avoid timeouts.
