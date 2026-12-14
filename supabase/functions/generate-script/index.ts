@@ -364,7 +364,7 @@ Each section text should be a punchy paragraph. Respect the requested total spok
       try { return json(compileSpatial(response.parsed,context,sceneRecords[0],slots,chapterSeconds,chainMode)); }
       catch(error) {
         let issue = issueText(error);
-        const recoverable = (error instanceof z.ZodError && error.issues.every(i=>i.path.includes("kinematic_movements"))) || /physical change|visible progression|holder|hand change|out of reach|Fixed component|Anchored component|Movement actor|Unknown component/i.test(issue);
+        const recoverable = (error instanceof z.ZodError && error.issues.every(i=>i.path.includes("kinematic_movements"))) || /physical change|visible progression|holder|hand change|grip|must target the prop|out of reach|Fixed component|Anchored component|Movement actor|Unknown component/i.test(issue);
         if (recoverable && 135_000-(Date.now()-startTime)>30_000) {
           console.info("Spatial choreography repair", {issue:issue.slice(0,360)});
           const original=response.parsed;

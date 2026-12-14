@@ -325,6 +325,59 @@ it("rejects invalid coordinates, unexplained handoffs, frozen gestures and missi
   still.shots[0].kinematic_movements.pop();
   expect(()=>compile(still)).toThrow();
 });
+
+it("carries grip forward through ordinary moves and changes it only on explicit prop actions", async () => {
+  const raw = fixture();
+  // Start with the mug on the desk, then have Bo pick it up before he walks.
+  const mug = raw.master_components[3];
+  mug.initial = pose(.52, "mug on the desk");
+  const sheet = spatial.prepareSpatialRoster({ master_components: raw.master_components });
+  const placement = ({ holder: _holder, hand: _hand, ...rest }: spatial.SpatialPose) => rest;
+  const shots = raw.shots.map(shot => ({
+    ...shot,
+    kinematic_movements: shot.kinematic_movements.map(move => ({
+      ...move, target: placement(move.target),
+      grip: move.target.holder ? { holder: move.target.holder, hand: move.target.hand! } : null,
+    })),
+  }));
+  shots[1].kinematic_movements.unshift({
+    component_id: mug.id, verb: "grasp", action: "Bo picks up the mug with his right hand",
+    target: placement(pose(.52, "raised to chest")), grip: { holder: "comp_02", hand: "right" },
+  });
+  shots[2].kinematic_movements.push({
+    component_id: mug.id, verb: "lower", action: "Bo lowers the mug toward Mira",
+    target: placement(pose(.36, "lowered toward Mira")), grip: null,
+  });
+  shots[5].kinematic_movements.push({
+    component_id: mug.id, verb: "release", action: "Mira sets the mug on Lina's desk",
+    target: placement(pose(.49, "on Lina's desk")), grip: null,
+  });
+  const provider = vi.fn(async (_url: string, init: RequestInit) => {
+    const { response_format } = JSON.parse(String(init.body));
+    const schema = response_format.json_schema.schema;
+    const move = schema.properties.shots.items.properties.kinematic_movements.items;
+    expect(move.required).toContain("grip");
+    expect(move.properties.target.required).not.toContain("holder");
+    expect(move.properties.target.required).not.toContain("hand");
+    return modelReply({ shots });
+  });
+  const response = await spatialHandler(provider)({ spatialContext: { ...context, master_components: sheet } });
+  expect(response.status).toBe(200);
+  expect(provider).toHaveBeenCalledOnce();
+  const plan = spatial.spatialResultSchema.parse(await response.json());
+  const poses = plan.shots.map(s => s.direction.spatial.end_coordinates[mug.id]);
+  expect(poses.map(p => [p.holder, p.hand])).toEqual([
+    [null, null], ["comp_02", "right"], ["comp_02", "right"],
+    ["comp_01", "right"], ["comp_01", "right"], [null, null],
+  ]);
+  expect(poses[1].x).toBeCloseTo(.4);
+  assertSpatialBoundary(plan.shots[2].direction.spatial.end_coordinates, plan.shots[3].direction.spatial.start_coordinates);
+
+  shots[3].kinematic_movements[0].verb = "lift";
+  expect(() => spatial.compileSpatial({ shots }, { ...context, master_components: sheet }, scene, lines, 30, "static"))
+    .toThrow(/requires a prop grasp or pass/);
+});
+
 it("gives an editorial cut its own opening while preserving ownership",()=>{
   const raw=fixture();
   Object.assign(raw.shots[4],{transition:"cut",camera:"medium"});
