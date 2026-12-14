@@ -391,3 +391,10 @@
 - Synced `a6ba322`; deployed generate-script and character-film-worker (plus character-film so paused drafts read "Paused").
 - Nested dialogue fixture test: only spoken words reach scene planning; saved `[object Object]` scripts are refused before planning.
 - Draft `6b656511-f8c7-4b47-8490-a3ba389a3b70`: no original writer response was saved, so it returned to the script-writing step, paused (`stopped`), prepare-only, budget 4/35 images and 4/19 checks kept. Waits on the owner clicking Prepare.
+
+# PR #101 actor/object interaction deployment
+
+- [x] Confirm merged PR #101 at 452a8c9; 38 mocked spatial/interaction checks and eight recovery-control checks pass. Full regression suite: 502 passed, eight live-only skipped; TypeScript check passes.
+- [x] Deploy generate-script, character-film-worker, character-film and character-animation; unauthenticated GET probes return expected validation/authentication errors without starting work.
+- [x] Preserve remaining saved films and assets: after the owner's intentional deletion of The Missing Office Key (c5dbd8f6-ed0d-40ca-bf1e-1dd7210fb411), repeated checks retain identical checksums for all 68 films and 513 shots; take count remains zero. No Retry, migration, paid generation or infrastructure change.
+- [x] Confirm mocked Retry safeguards preserve saved clips and require owner confirmation for possible new charges. Actual successful paid planning/animation is deliberately untested.
