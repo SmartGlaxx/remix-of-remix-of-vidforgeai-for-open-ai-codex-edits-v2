@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import ts from 'typescript';
 import { expect, it } from 'vitest';
+import { spatialReviewVersion } from '../../supabase/functions/_shared/spatialReview';
 const source=readFileSync('supabase/functions/character-film/manage.ts','utf8').replace(/^import .*;\n/gm,'');
 const code=ts.transpile(source,{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS});
 function harness(states:string[], takes:{animation_id?:string}[]=[]){
@@ -8,7 +9,7 @@ function harness(states:string[], takes:{animation_id?:string}[]=[]){
  const film:any={id:'film',owner_id:'owner',image_path:'owner/reusable.png',preparation:{phase:'ready',authorized:false},chapters:[]};
  const shots=states.map((state,index)=>({id:`s${index}`,index,state,request_id:`original-${index}`,video_path:`owner/saved-${index}.mp4`}));
  const admin={from:(table:string)=>({update:(values:any)=>{writes.push({table,values});const q:any={eq:()=>q,then:(resolve:any)=>resolve({error:null})};return q;},delete:()=>{writes.push({table,delete:true});const q:any={eq:()=>q,then:(resolve:any)=>resolve({error:null})};return q;},select:()=>{const q:any={eq:()=>q,then:(resolve:any)=>resolve({data:takes,error:null})};return q;}}),storage:{from:(bucket:string)=>({remove:async(paths:string[])=>{removed.push({bucket,paths});return {error:null};}})}};
- const exports:any={};new Function('exports','admin','loadFilm','retiredReviewPhase',code)(exports,admin,async()=>({film,shots}),()=>false);
+ const exports:any={};new Function('exports','admin','loadFilm','retiredReviewPhase','spatialReviewVersion',code)(exports,admin,async()=>({film,shots}),()=>false,spatialReviewVersion);
  return {film,shots,writes,removed,...exports};
 }
 it('Retry preserves every ready clip and original request ID',async()=>{const h=harness(['ready','save_failed']);expect(await h.retryFilm('film','owner','lease',false)).toBe(true);expect(h.writes.filter((w:any)=>w.table==='character_film_shots')).toEqual([{table:'character_film_shots',values:{state:'saving',error:null}}]);expect(h.shots[0]).toMatchObject({request_id:'original-0',video_path:'owner/saved-0.mp4',state:'ready'});});
@@ -53,7 +54,7 @@ it("versions only the rejected spatial image after explicit approval and keeps p
  const h=harness(["pending","pending"]);
  const key="owner/boards/s0-spatial-end.png";
  h.shots[0].board_end_path=key;
- h.film.preparation={schedule:"quality",spatial_version:1,phase:"frames",task:"spatial review",
+ h.film.preparation={schedule:"quality",spatial_version:1,spatial_review_version:spatialReviewVersion,phase:"frames",task:"spatial review",
   budget:{max_image_calls:7,max_check_calls:7},spatial_boards:{[key]:"sha"},spatial_rejections:{[key]:"Restore mug"}};
  expect(await h.retryFilm("film","owner","lease",false)).toBe(false);
  expect(h.writes).toHaveLength(0);
@@ -64,4 +65,19 @@ it("versions only the rejected spatial image after explicit approval and keeps p
  expect(p.budget.max_image_calls).toBe(8);
  expect(p.task).toBeNull();
  expect(h.removed).toHaveLength(0);
+});
+it("rechecks existing spatial frames under the new review policy before generating replacements", async () => {
+ const h = harness(["pending"]);
+ const board = "owner/boards/s0-spatial-start.png";
+ h.film.preparation = {
+   schedule: "quality", spatial_version: 1, phase: "frames", task: "spatial review",
+   activeTasks: ["spatial review s0"], budget: { max_image_calls: 7, max_check_calls: 7 },
+   spatial_boards: { [board]: "saved-sha" }, spatial_rejections: { [board]: "Turn pencil left" },
+ };
+ expect(await h.retryFilm("film", "owner", "lease", true)).toBe(true);
+ const p = h.writes[0].values.preparation;
+ expect(p.spatial_boards).toEqual({ [board]: "saved-sha" });
+ expect(p.spatial_revisions).toBeUndefined();
+ expect(p.spatial_rejections).toBeUndefined();
+ expect(p.budget).toEqual({ max_image_calls: 7, max_check_calls: 8 });
 });
