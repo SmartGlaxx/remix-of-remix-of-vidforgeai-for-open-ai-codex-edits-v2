@@ -6,6 +6,7 @@ import type { FilmStyle, StillMotion } from "./characterCreative.ts";
 import type { Shot } from "./filmEngine.ts";
 import type { Assembly } from "./filmWorkflow.ts";
 import type { ContinuityTransition } from "./continuityTransition.ts";
+import { oneFrameReminder } from "./videoFrameComposition.ts";
 
 export type SceneRecord = {
   id: string; layout: string; materials: string; lighting: string;
@@ -176,5 +177,5 @@ export function assertPreparedShot(shot: Shot) {
   if (count < 1 || count > 5 || !Number.isInteger(shot.duration) || shot.duration < 2 || shot.duration > 10) throw new Error("Split the action into achievable 2–10 second shots.");
 }
 export function sceneFramePrompt(scene: SceneRecord, direction: EventDirection, side: "start" | "end") {
-  return `${JSON.stringify(scene)}\nClean single illustration. No generated lettering, figures as text, labels or floating numerals. Preserve visible cast and props consistent with their last established positions. World coordinates are authoritative, not screen-left/right. Camera: ${direction.camera}. ${side === "start" ? direction.start_state : direction.end_state}. Show ONLY the ${side === "start" ? direction.start_pose : direction.end_pose}. ${side === "end" ? "Edit this attached opening frame as the ending of the SAME take. Only the directed character/prop movement changes; lock lens, scale, camera, landmarks, lighting, clothes and background geometry." : "Place the camera using the fixed world-space landmarks. This is one opening composition, not an action sequence."}`;
+  return `${JSON.stringify(scene)}\nOne clean illustration of a single room seen from one camera at one instant. No generated lettering, figures as text, labels or floating numerals. Preserve visible cast and props consistent with their last established positions. World coordinates are authoritative, not screen-left/right. Camera: ${direction.camera}. ${side === "start" ? direction.start_state : direction.end_state}. Show ONLY the ${side === "start" ? direction.start_pose : direction.end_pose}. ${side === "end" ? "Edit this attached opening frame as the ending of the SAME take. Only the directed character/prop movement changes; lock lens, scale, camera, landmarks, lighting, clothes and background geometry." : "Place the camera using the fixed world-space landmarks. This is one opening composition, not an action sequence."}\n${oneFrameReminder}`;
 }

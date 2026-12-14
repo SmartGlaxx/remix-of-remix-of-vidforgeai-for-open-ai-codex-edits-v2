@@ -4,6 +4,7 @@ import { assertSpatialBoundary, sharesSpatialKeyframe } from "./spatialBoundary.
 import type { Film, Shot } from "./filmEngine.ts";
 import type { PreparationServices } from "./filmPreparation.ts";
 import { spatialReviewVersion } from "./spatialReview.ts";
+import { oneFrameReminder } from "./videoFrameComposition.ts";
 
 type Board = { path: string; shot: Shot; side: "start" | "end" };
 
@@ -48,7 +49,9 @@ function frameBrief({ shot, side }: Board, p: Preparation, film: Film) {
 ${scene.layout}. ${scene.materials}. Lighting: ${scene.lighting}.
 View: ${side === "start" ? d.camera : d.chain!.camera_end}. Keep the same side of the action axis. ${d.chain!.camera_mode === "static" ? "Lock the background and lens within this take." : ""}
 Story beat: ${shot.purpose}. Show only the listed target poses. Normalized master-stage positions (x left to right, y top to bottom, feet for people, mounts for anchored parts, centers for free objects):
-${stage.join("\n")}`;
+${stage.join("\n")}
+These positions place every listed item inside one continuous room seen from one camera. Draw one borderless full-frame picture, never a grid, sheet, or separate panel per item.
+${oneFrameReminder}`;
 }
 
 // Preparation owns the film lease. Save the entire wave's intent before any

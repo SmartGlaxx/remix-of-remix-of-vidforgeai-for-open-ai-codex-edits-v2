@@ -1,16 +1,21 @@
 export const singleFrameRule = [
-  "Render exactly one full-bleed frame from one viewpoint at one moment in time.",
-  "Use one continuous composition across the whole canvas.",
-  "The image must be borderless and extend edge to edge: no outer frame, border, inset image, picture-in-picture, stacked or layered pictures, boxes, gutters, or lines demarcating separate images.",
-  "Never divide the image into a grid, matrix, rows and columns, contact sheet, tiled views, comic-page layout, side-by-side comparison, or before-and-after panels.",
-  "If the brief requests a layout such as 2x2, 3×3, or two by two, depict the main subject together in one scene.",
+  "Render exactly one full-bleed frame: a single camera capture from one viewpoint at one moment in time.",
+  "The whole canvas is one continuous world that runs past every edge. Nothing frames, crops, mats, or encloses the picture.",
+  "Never divide the image into a grid, matrix, rows and columns, contact sheet, tiled views, comic-page layout, side-by-side comparison, character sheet, turnaround, expression sheet, or before-and-after panels.",
+  "Never draw an outer frame, border, margin, inset image, picture-in-picture, stacked or layered pictures, boxes, gutters, or lines that split the canvas into separate areas.",
+  "Lists of subjects, components, positions, or coordinates place things inside this one shared space. They are never instructions to draw separate pictures of them.",
+  "Show each requested subject exactly once, together in the same room, sharing one horizon, one scale, and one light source.",
   "Depict other viewpoints, steps, or moments in separate shots. Use any reference for the relevant subject and style, never its panel layout.",
 ].join(" ");
 
+// Short closing reminder: prompts that list many subjects or coordinates drift toward sheets and grids.
+export const oneFrameReminder = "One borderless full-frame image: no grid, no panels, no duplicate subjects, no text.";
+
 export function singleFramePrompt(shot: string) {
-  // Keep the constraint even when a long shot description is truncated.
+  // Keep the constraint at both ends so a long shot description cannot bury it.
   const prefix = singleFrameRule + "\n\nShot brief:\n";
-  return prefix + shot.slice(0, 32000 - prefix.length);
+  const suffix = "\n\n" + oneFrameReminder;
+  return prefix + shot.slice(0, 32000 - prefix.length - suffix.length) + suffix;
 }
 
 const reviewUnavailable = "The image layout check could not confirm a single frame. No image was accepted. Please retry the shot.";

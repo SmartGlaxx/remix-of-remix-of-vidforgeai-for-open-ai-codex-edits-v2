@@ -3,6 +3,7 @@ import type { Shot } from "./filmEngine.ts";
 import { planCharacterFilm } from "./characterFilmPlan.ts";
 import { formatArt, sceneArtPrompt } from "./formatArt.mjs";
 import { narrationFramePlan } from "./narratedCuts.ts";
+import { oneFrameReminder } from "./videoFrameComposition.ts";
 import type { CharacterImageStyleId } from "./characterImageStyles.ts";
 
 export const animationDensities = [10, 15, 20, 25, 30] as const;
@@ -48,14 +49,16 @@ export function mixedScenePrompt(scene: SceneRecord, shot: Shot, side: "start" |
       (side === "end" ? d.end_state : d.start_state).slice(0, 200),
       "Scene: " + scene.layout.slice(0, 150) + ". Lighting: " + scene.lighting.slice(0, 100),
       "Scene cast and props: " + JSON.stringify({ cast: scene.cast, props: scene.props }).slice(0, 350),
-      "One full-frame composition. No panels, captions, speech bubbles or lettering.",
+      "No captions, speech bubbles or lettering.",
+      oneFrameReminder,
     ].filter(Boolean).join("\n"));
 }
 
 export function independentOpeningPrompt(scene: SceneRecord, shot: Shot, artDirection?: string) {
   const direction = shot.direction!;
   return [
-    "Compose one fresh, full-frame opening for this shot. Frame the visible subject for this beat. Include only the subjects and props called for by this shot.",
+    "Compose one fresh, full-frame opening for this shot: a single camera view of one room at one instant.",
+    "Frame the visible subject for this beat. Include only the subjects and props called for by this shot, each appearing exactly once in the same shared space.",
     "Shot: " + shot.visual,
     "Camera: " + direction.camera,
     "At this instant: " + direction.start_state + ". Pose: " + direction.start_pose,
@@ -63,12 +66,14 @@ export function independentOpeningPrompt(scene: SceneRecord, shot: Shot, artDire
     artDirection && "Film art direction: " + artDirection,
     scene.cast.length && "When a named character returns, keep their appearance consistent: " +
       scene.cast.map(character => character.id + ": " + character.appearance).join("; "),
+    oneFrameReminder,
   ].filter(Boolean).join("\n");
 }
 
 export function filmImagePrompt(brief: string, talking: boolean) {
   return (talking
-    ? "Create one straight-on waist-up or chest-up presenter portrait, a single subject, eyes toward camera, face evenly lit and mouth fully visible. Place microphones below the face. Preserve the requested news desk, microphone or podium setting. Landscape 16:9 safe crop. No text, logos, panels, or extra people."
-    : "Create one cohesive wide opening frame for this production. Show the main cast specified in the brief in a single scene, with distinct faces, silhouettes and wardrobe. Use the requested visual style. Include an on-camera presenter only if the brief asks for one. No collage, extra characters, logos or text.")
-    + "\n\nProduction brief: " + brief;
+    ? "Create one straight-on waist-up or chest-up presenter portrait: one subject, eyes toward camera, face evenly lit, mouth fully visible. Place microphones below the face. Preserve the requested news desk, microphone or podium setting. Landscape 16:9 safe crop. No text or logos."
+    : "Create one cohesive wide opening frame for this production: a single continuous location seen from one camera at one instant. Place the main cast named in the brief together in that one space, with distinct faces, silhouettes and wardrobe. Use the requested visual style. Include an on-camera presenter only if the brief asks for one. No extra characters, logos or text.")
+    + "\n\nProduction brief: " + brief
+    + "\n\n" + oneFrameReminder;
 }
