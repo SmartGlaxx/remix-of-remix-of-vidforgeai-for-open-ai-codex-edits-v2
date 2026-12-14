@@ -238,3 +238,15 @@ it("uses a generated presenter asset in a Talking Person draft", async () => {
     action:"create",style:"talking",image_path:asset.path,asset_paths:[asset.path],
   })}));
 });
+
+it("shows an adjusted non-preset runtime and enables rendering after polling completes",async()=>{
+ window.history.replaceState(null,"","/?film=film-1");
+ const preparing={...view,film:{...view.film,state:"preparing",preparation:{phase:"script",chapter:0,authorized:false}}};
+ const ready={...view,film:{...view.film,seconds:70,preparation:{phase:"ready",chapter:1,authorized:false,
+   requested_seconds:30,auto_adjusted_seconds:70}}};
+ invoke.mockImplementation(async (_name,{body})=>({data:body.action==="status" ? ready : preparing,error:null}));
+ render(<CharacterFilm simple />);
+ await waitFor(()=>expect(screen.getByRole("combobox",{name:"Target length"})).toHaveValue("70"),{timeout:7000});
+ expect(screen.getByText(/extended from 30s to 70s/)).toBeInTheDocument();
+ expect(screen.getByRole("button",{name:/Generate video/})).toBeEnabled();
+});
