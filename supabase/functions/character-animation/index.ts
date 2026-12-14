@@ -141,9 +141,12 @@ Deno.serve(async req => {
     let endUrl:string|undefined;
     if (body.spatial_frames && (!body.require_end_frame || body.audio_enabled || !body.film_id))
       return json({error:"Spatial shots require a narrated film and both keyframes."},400);
-    if (body.require_end_frame && (bearer !== serviceKey || !body.end_image_path || body.end_image_path === body.image_path ||
+    if (body.require_end_frame && (bearer !== serviceKey || !body.end_image_path ||
+        (!body.spatial_frames && body.end_image_path === body.image_path) ||
         body.duration < 2 || body.duration > (body.spatial_frames ? 10 : 5))) return json({error:"A chained clip requires distinct frames and a valid shot duration."},400);
-    if(body.end_image_path){
+    if (body.spatial_frames && body.end_image_path === body.image_path) {
+      endUrl = signed.data.signedUrl;
+    } else if(body.end_image_path){
       if(!ownsImage(owner,body.end_image_path))return json({error:"Choose your own ending frame"},400);
       const bucket=admin.storage.from("character-inputs");
       if(!(await bucket.info(body.end_image_path)).data)return json({error:"Ending frame is missing"},400);

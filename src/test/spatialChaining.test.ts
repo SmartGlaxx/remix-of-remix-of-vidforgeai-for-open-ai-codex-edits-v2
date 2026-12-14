@@ -72,7 +72,7 @@ it.each(["static", "automatic", "moving"] as const)("accepts same-view physical 
       return Response.json({choices:[{message:{content:JSON.stringify({master_components:roster.master_components})}}]});
     }
     expect(schema.properties.master_components).toBeUndefined();
-    expect(schema.properties.shots.items.properties.kinematic_movements).toMatchObject({minItems:1,maxItems:5});
+    expect(schema.properties.shots.items.properties.kinematic_movements).toMatchObject({minItems:0,maxItems:5});
     expect(body.messages[0].content).toContain("180-degree");
     const choreography=fixture();
     for(const shot of choreography.shots)shot.camera_mode="moving";
@@ -131,13 +131,16 @@ it("preserves a planned camera move and inherits it across a chapter boundary", 
   expect(() => validateDirectedChapter(next,5,1,previous,[scene])).not.toThrow();
 });
 
-it("still rejects frozen action when matching camera descriptions are allowed", () => {
-  const raw = fixture();
-  raw.shots[0].camera_mode = "moving";
-  const move = raw.shots[0].kinematic_movements[0];
-  move.target = {...raw.master_components[0].initial};
-  raw.shots[0].kinematic_movements=[move];
-  expect(() => spatial.compileSpatial(raw,context,scene,lines,30,"moving")).toThrow(/Show a physical change/);
+it("allows camera movement while subject poses hold", () => {
+  const raw = frozenFixture();
+  Object.assign(raw.shots[0], { camera_mode: "moving", camera_end: "medium" });
+  const plan = spatial.compileSpatial(raw, context, scene, lines, 30, "moving");
+  const first = plan.shots[0].direction;
+  expect(first.spatial.kinematic_movements).toEqual([]);
+  expect(first.spatial.end_coordinates).toEqual(first.spatial.start_coordinates);
+  expect(first.chain.camera_end).toBe("medium");
+  const { pairs } = spatialBoards("owner", shotsFor(plan));
+  expect(pairs[0].start).not.toBe(pairs[0].end);
 });
 
 it("assigns IDs once and rewrites initial holders, movement actors and handoff targets together", () => {
@@ -312,7 +315,7 @@ it.each(["x","y","posture","depth","facing","holder","hand","visibility","missin
   expect(()=>spatialBoards("owner",shots)).toThrow();
 });
 
-it("rejects invalid coordinates, unexplained handoffs, frozen gestures and missing steps",()=>{
+it("rejects invalid coordinates and unexplained handoffs while allowing idle gestures",()=>{
   const input=fixture();
   input.shots[3].kinematic_movements[0].verb="walk";
   expect(()=>compile(input)).toThrow(/Undocumented/);
@@ -323,7 +326,7 @@ it("rejects invalid coordinates, unexplained handoffs, frozen gestures and missi
   still.shots[0].kinematic_movements[0].action="stands thoughtfully";
   expect(compile(still).shots[0].direction.movements).toHaveLength(1);
   still.shots[0].kinematic_movements.pop();
-  expect(()=>compile(still)).toThrow();
+  expect(compile(still).shots[0].direction.spatial!.kinematic_movements).toEqual([]);
 });
 
 it("carries grip forward through ordinary moves and changes it only on explicit prop actions", async () => {
@@ -453,6 +456,24 @@ it.each(["static", "automatic", "moving"] as const)("30s %s-camera rehearsal pre
   for(let i=1;i<6;i++)expect(payloads[i].image_path).toBe(payloads[i-1].end_image_path);
 });
 
+it("prepares and dispatches a held pose using one image while retaining its exact continuation", async () => {
+  const { film, shots, draw, services } = setup("moving", frozenFixture());
+  for (let tick = 0; tick < 8 && film.state === "preparing"; tick++) await prepareFilm(services);
+  expect(film.state).toBe("draft");
+  expect(draw).toHaveBeenCalledTimes(6);
+  const [held, next] = shots;
+  const chain = held.direction!.chain!;
+  chain.first_frame = { path: held.board_start_path!, sha256: chain.boards!.start_sha256 };
+  const request = filmAnimationRequest(held, "owner", "uploaded");
+  expect(request.image_path).toBe(request.end_image_path);
+  expect(request.prompt).toContain("Hold the framing");
+  expect(request.spatial_frames).toBe(120);
+  expect(sharesBoundary(next, held)).toBe(true);
+  expect(readyShots(shots, 8, true)).toHaveLength(6);
+  next.board_end_path = next.board_start_path;
+  expect(() => filmAnimationRequest(next,"owner","uploaded",held)).toThrow(/distinct reviewed images/);
+});
+
 it.each(["calendar", "door"] as const)("prepares and reviews a complete 30s %s interaction with unchanged shared joins",async subject=>{
   const {film,shots,draw,services}=setup("static",subject === "calendar" ? calendarGesture() : doorFixture());
   const review = vi.fn(services.review);
@@ -578,7 +599,24 @@ function frozenFixture() {
  raw.shots[0].kinematic_movements=[{...move,target:{...raw.master_components[0].initial}}];
  return raw;
 }
-it.each([false,true])("repairs a static shot only while sufficient execution time remains (late %s)",async late=>{
+function invalidHandoffFixture() {
+ const raw=fixture();
+ raw.shots[3].kinematic_movements[0].verb="walk";
+ return raw;
+}
+it("allows empty movement lists without buying a repair completion", async () => {
+ const raw = frozenFixture();
+ raw.shots[1].kinematic_movements = [];
+ const provider = vi.fn(async () => modelReply({ shots: raw.shots }));
+ const response = await spatialHandler(provider)({ spatialContext: {
+   ...context, master_components: spatial.prepareSpatialRoster({ master_components: raw.master_components }),
+ } });
+ expect(response.status).toBe(200);
+ expect(provider).toHaveBeenCalledOnce();
+ const result = spatial.spatialResultSchema.parse(await response.json());
+ expect(result.shots.slice(0,2).map(shot => shot.direction.spatial.kinematic_movements)).toEqual([[], []]);
+});
+it.each([false,true])("repairs an invalid handoff only while sufficient execution time remains (late %s)",async late=>{
  let clock=0;const now=vi.spyOn(Date,"now").mockImplementation(()=>clock);
  try {
   const provider=vi.fn(async (_:string,init:RequestInit)=>{
@@ -587,9 +625,9 @@ it.each([false,true])("repairs a static shot only while sufficient execution tim
     clock=10000;return modelReply({master_components:fixture().master_components});
    }
    const attempt=provider.mock.calls.length;
-   if(attempt===2){clock=late?110000:30000;return modelReply({shots:frozenFixture().shots});}
-   expect(payload.messages.at(-1).content).toContain("Shot 1: Show a physical change for comp_01");
-   return modelReply({patches:[{shot_index:0,kinematic_movements:fixture().shots[0].kinematic_movements}]});
+   if(attempt===2){clock=late?110000:30000;return modelReply({shots:invalidHandoffFixture().shots});}
+   expect(payload.messages.at(-1).content).toContain("Shot 4: Undocumented holder or hand change");
+   return modelReply({patches:[{shot_index:3,kinematic_movements:fixture().shots[3].kinematic_movements}]});
   });
   const response=await spatialHandler(provider)();
   expect(response.status).toBe(late?502:200);
@@ -601,18 +639,18 @@ it("uses only one repair when the corrected shot is still invalid",async()=>{
   const payload=JSON.parse(String(init.body));
   return modelReply(payload.response_format.json_schema.schema.properties.master_components
    ? {master_components:fixture().master_components} : provider.mock.calls.length===3
-     ? {patches:[{shot_index:0,kinematic_movements:frozenFixture().shots[0].kinematic_movements}]} : {shots:frozenFixture().shots});
+     ? {patches:[{shot_index:3,kinematic_movements:invalidHandoffFixture().shots[3].kinematic_movements}]} : {shots:invalidHandoffFixture().shots});
  });
  const response=await spatialHandler(provider)();
  expect(response.status).toBe(502);expect(provider).toHaveBeenCalledTimes(3);
- expect((await response.json()).error).toContain("Shot 1: Show a physical change");
+ expect((await response.json()).error).toContain("Shot 4: Undocumented holder or hand change");
 });
 it("ends a stalled repair within its ten-second timeout",async()=>{
  vi.useFakeTimers();
  try {
   const provider=vi.fn(async (_:string,init:RequestInit)=>{
    if(provider.mock.calls.length===1)return modelReply({master_components:fixture().master_components});
-   if(provider.mock.calls.length===2)return modelReply({shots:frozenFixture().shots});
+   if(provider.mock.calls.length===2)return modelReply({shots:invalidHandoffFixture().shots});
    return new Promise<Response>((_resolve,reject)=>init.signal!.addEventListener("abort",()=>reject(new DOMException("Timed out","AbortError"))));
   });
   const pending=spatialHandler(provider)();
@@ -620,7 +658,7 @@ it("ends a stalled repair within its ten-second timeout",async()=>{
   await vi.advanceTimersByTimeAsync(10001);
   const response=await pending;
   expect(response.status).toBe(502);expect(provider).toHaveBeenCalledTimes(3);
-  expect((await response.json()).error).toContain("Shot 1: Show a physical change");
+  expect((await response.json()).error).toContain("Shot 4: Undocumented holder or hand change");
  } finally {vi.useRealTimers();}
 });
 it("returns only the asset roster for the durable first pass",async()=>{

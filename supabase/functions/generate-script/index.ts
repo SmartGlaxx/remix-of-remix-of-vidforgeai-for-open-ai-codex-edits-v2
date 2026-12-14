@@ -364,13 +364,13 @@ Each section text should be a punchy paragraph. Respect the requested total spok
       try { return json(compileSpatial(response.parsed,context,sceneRecords[0],slots,chapterSeconds,chainMode)); }
       catch(error) {
         let issue = issueText(error);
-        const recoverable = (error instanceof z.ZodError && error.issues.every(i=>i.path.includes("kinematic_movements"))) || /physical change|visible progression|holder|hand change|grip|must target the prop|out of reach|Fixed component|Anchored component|Movement actor|Unknown component/i.test(issue);
+        const recoverable = (error instanceof z.ZodError && error.issues.every(i=>i.path.includes("kinematic_movements"))) || /holder|hand change|grip|must target the prop|out of reach|Fixed component|Anchored component|Movement actor|Unknown component/i.test(issue);
         if (recoverable && 135_000-(Date.now()-startTime)>30_000) {
           console.info("Spatial choreography repair", {issue:issue.slice(0,360)});
           const original=response.parsed;
           response = await completion({schema:spatialRepairWire(slots.length,context.master_components!),timeoutMs:10_000,stage:"repair",messages:[...choreographyMessages,
             {role:"assistant",content:JSON.stringify(response.parsed)},
-            {role:"user",content:"Spatial validation error: "+issue.slice(0,1000)+". Return only patches:[{shot_index:zero-based integer,kinematic_movements:[corrected movements]}] for up to three faulty shots. Preserve permanent roster IDs, valid actions and all other story beats. One meaningful action per shot is sufficient; omit idle observers."}]});
+            {role:"user",content:"Spatial validation error: "+issue.slice(0,1000)+". Return only patches:[{shot_index:zero-based integer,kinematic_movements:[corrected movements]}] for up to three faulty shots. Preserve permanent roster IDs, valid actions and all other story beats. Keep directed actions. An empty movement list is valid for a held pose; omit idle observers."}]});
           if (!(response instanceof Response)) {
             try { return json(compileSpatial(applySpatialRepair(original,response.parsed,slots.length),context,sceneRecords[0],slots,chapterSeconds,chainMode)); }
             catch(repairError) { issue = issueText(repairError); }

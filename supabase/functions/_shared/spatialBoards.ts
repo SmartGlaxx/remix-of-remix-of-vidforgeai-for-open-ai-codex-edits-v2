@@ -1,6 +1,6 @@
 import { filmImagePrompt } from "./characterCreative.ts";
 import { assertPreparedShot, checkPassed, reservePreparationCall, sharesBoundary, type Preparation } from "./automaticDirection.ts";
-import { assertSpatialBoundary } from "./spatialBoundary.ts";
+import { assertSpatialBoundary, sharesSpatialKeyframe } from "./spatialBoundary.ts";
 import type { Film, Shot } from "./filmEngine.ts";
 import type { PreparationServices } from "./filmPreparation.ts";
 
@@ -22,8 +22,9 @@ export function spatialBoards(owner: string, shots: Shot[], revisions: Preparati
       assertSpatialBoundary(previous.spatial.end_coordinates, stage.start_coordinates);
       start = unique[unique.length - 1].path;
     } else unique.push({ path: start, shot, side: "start" });
-    const end = revised(prefix + "end.png");
-    unique.push({ path: end, shot, side: "end" });
+    const sameFrame = sharesSpatialKeyframe(shot.direction);
+    const end = sameFrame ? start : revised(prefix + "end.png");
+    if (!sameFrame) unique.push({ path: end, shot, side: "end" });
     return { start, end };
   });
   return { pairs, unique };
@@ -110,7 +111,8 @@ export async function prepareSpatialBoards(s: PreparationServices, film: Film, s
     const candidates = reviews.map(shot => {
       const { start, end } = pairs[shot.index];
       const boards = { start_sha256: hashes[start], end_sha256: hashes[end] };
-      if (boards.start_sha256 === boards.end_sha256) throw new Error("Duplicate spatial frames for shot " + (shot.index + 1));
+      if (boards.start_sha256 === boards.end_sha256 && !sharesSpatialKeyframe(shot.direction))
+        throw new Error("Duplicate spatial frames for shot " + (shot.index + 1));
       return { ...shot, board_start_path: start, board_end_path: end,
         direction: { ...shot.direction!, chain: { ...shot.direction!.chain!, boards } } };
     });

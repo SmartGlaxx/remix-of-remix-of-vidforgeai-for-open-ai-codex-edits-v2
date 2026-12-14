@@ -30,7 +30,7 @@ const movement = z.object({
   component_id: id, verb: z.enum(verbs), action: text.max(120), target: spatialPoseSchema,
   actor_id: id.nullish(), interaction_target_id: id.nullish(),
 }).strict();
-const moves = z.array(movement).min(1).max(5);
+const moves = z.array(movement).max(5);
 const coordinates = z.record(id, spatialPoseSchema);
 export const spatialDirectionSchema = z.object({
   continuity: z.enum(["independent", "chained_rhyme"]),
@@ -92,7 +92,7 @@ export function spatialWire(count: number, first: boolean, mode: CameraMode, she
       transition: choices(["cut", "continue"]), camera: str, camera_end: str,
       camera_mode: choices(mode === "automatic" ? ["static", "moving"] : [mode]),
       purpose: str, emotion: choices(narrationEmotions),
-      kinematic_movements: { type: "array", minItems: 1, maxItems: 5,
+      kinematic_movements: { type: "array", minItems: 0, maxItems: 5,
         items: obj({ component_id: affected, actor_id: actor,
           interaction_target_id: nullable(sheet ? choices(sheet.map(c => c.id)) : wireId),
           verb: choices(verbs), action: str, target: obj(placement),
@@ -108,7 +108,7 @@ export function spatialMessages(context: SpatialContext, scene: SceneRecord, slo
 First analyze the ENTIRE story and observed setting. On the first window list every distinct character, landmark and interactive prop once, comp_01, comp_02, ... in order of first appearance. Include later arrivals offscreen. Typical complex films have 10–35 elements; never pad or truncate. Specify height, hair, face, wardrobe and color for people, material and size for objects. Preserve these identities forever. Stage the cast together in the opening when possible. Later windows inherit this sheet.
 Separate identity, mobility and interaction. A character has mobility free. A portable or held object is a prop with mobility free, even if initially resting on a desk or wall. A hinged door, drawer or calendar with pages has mobility anchored: its mount stays at the same x, y and depth while its posture or facing changes. Fixed walls and immovable room anchors have mobility fixed. Do not freeze every room object just because it is a landmark. For every movement, component_id identifies what actually changes pose. actor_id names the character performing the action, or null for autonomous motion. interaction_target_id names another component being pointed at, touched or approached, or null. When a person points at a calendar, component_id is the PERSON and interaction_target_id is the calendar; leave the calendar unchanged. When opening a door, component_id is the anchored door and actor_id is the person. When grasping a key, component_id is the free prop and actor_id is the person. Never move a fixed landmark, and never make it an actor.
 Return one shot per numbered narration slot in order. Show the meaning of that line. Use an establishing cut only at film start. Continue ongoing actions across windows. Cut for a motivated new angle on the same side of the 180-degree line. Preserve screen order and physical positions. Keep camera framing continuous on continue. Camera mode: ${mode}. Static locks the lens but allows full physical action. In automatic mode choose static when the camera holds its view. Moving allows smooth subject tracking with the same lens and framing, or a described camera path to a different view. Matching camera descriptions do not mean matching subject poses. Do not invent a new camera angle just to make the descriptions differ.
-Coordinates are normalized on the master stage (left 0 to right 1, top 0 to floor 1), feet for people, mount positions for anchored parts, centers for free props. Keep fixed structural landmarks unchanged; anchored parts articulate at their mounts. Every shot starts from the previous end. Write 1–5 ordered visible actions; one deliberate action is sufficient for a short shot. Omit idle observers from the movement list. Specify the affected component and its resulting placement. Unchanged components persist. Show strides, weight transfer, contact and directional gestures. Held objects follow the holder.
+Coordinates are normalized on the master stage (left 0 to right 1, top 0 to floor 1), feet for people, mount positions for anchored parts, centers for free props. Keep fixed structural landmarks unchanged; anchored parts articulate at their mounts. Every shot starts from the previous end. Prefer meaningful, visible actions for story beats that call for them. When a listening beat, reaction or pause holds the established poses, return an empty movement list. A purposeful camera move can also cover a held pose. Use at most five ordered movements and omit idle observers. Specify the affected component and its resulting placement. Unchanged components persist. Show strides, weight transfer, contact and directional gestures. Held objects follow the holder.
 Only a prop's grasp, pass or release changes its grip. Use grasp when picking up an unheld prop, pass when transferring a held prop to another hand or character, and release when setting down a held prop. Always name the acting character in actor_id for these three verbs. For grasp or pass set grip to the receiving character ID and hand. Use grip:null for release and every other verb. A lift or lower of an already-held prop preserves its current grip. To reposition an unheld prop on a surface and leave it unheld in the same beat, use slide, push, or pull with the actor and describe the contact. Sequence changes in order, using the initial roster or previous chapter as the source of truth for who already holds each prop. Keep movements compact, physical, and achievable. Never use grids or duplicate poses. ${defaultDeliveryBrief(emotion)}` },
     { role: "user", content: JSON.stringify({ ...context, scene, slots: slots.map((line, i) => ({ number: i + 1, line })) }) },
   ];
@@ -156,7 +156,7 @@ const sourceMovement = z.union([
 const sourceChapter = spatialChapterSchema.extend({
   master_components: z.array(component.extend({ id: text, initial: sourcePose })).min(1),
   shots: z.array(spatialChapterSchema.shape.shots.element.extend({
-    kinematic_movements: z.array(sourceMovement).min(1).max(5),
+    kinematic_movements: z.array(sourceMovement).max(5),
   })).min(0),
 });
 export function normalizeSpatialIds(raw: unknown, saved?: MasterComponentSheet) {
@@ -334,9 +334,7 @@ export function compileSpatial(raw: unknown, context: SpatialContext, scene: Sce
       const interaction = interactionId ? ` toward ${registry.get(interactionId)!.name}` : "";
       return [`${resolvedMovements.length}. ${subject}${interaction} — ${action}${contact}. ${side(from.x)} [${from.x},${from.y}] to ${side(target.x)} [${target.x},${target.y}] ${target.depth}, facing ${target.facing}`];
     });
-    if (!resolvedMovements.length) throw new Error(`Shot ${index + 1}: Show a physical change for ${shot.kinematic_movements[0].component_id}. All movements were static.`);
-    if (!Object.keys(changes).some(key => (start[key].visibility === "visible" || state[key].visibility === "visible")
-      && !sameSpatialPose(start[key], state[key]))) throw new Error("Shot " + (index + 1) + " has no visible progression.");
+    if (!movements.length) movements.push("Hold the established poses and prop placement. Allow natural breathing and subtle expression where appropriate.");
     const spatial = spatialDirectionSchema.parse({ continuity: transition === "continue" ? "chained_rhyme" : "independent",
       start_coordinates: start, end_coordinates: state, kinematic_movements: resolvedMovements });
     if (transition === "continue") assertSpatialBoundary(start, spatial.start_coordinates);
@@ -350,10 +348,11 @@ export function compileSpatial(raw: unknown, context: SpatialContext, scene: Sce
       spatial, scene_id: scene.id, camera, emotion: shot.emotion, movements,
       continuity: transition === "continue" ? "shared" : "independent",
       start_pose: summary(start), end_pose: summary(state), start_state: summary(start), end_state: summary(state),
-      motion_prompt: identities.slice(0, 600) + ". " + movements.join(" Then "), chain: { camera_mode: cameraMode, camera_end, start: legacy(start), end: legacy(state), changes },
+      motion_prompt: [identities.slice(0, 600), movements.join(" Then ")].filter(Boolean).join(". "),
+      chain: { camera_mode: cameraMode, camera_end, start: legacy(start), end: legacy(state), changes },
     };
     return { direction, duration, line: lines[index], transition, purpose: shot.purpose, visual: shot.purpose,
-      action: resolvedMovements.map(m => m.action).join("; ").slice(0, 600) };
+      action: resolvedMovements.length ? resolvedMovements.map(m => m.action).join("; ").slice(0, 600) : movements[0] };
   });
   return { scenes: [], master_components: sheet, shots };
 }
@@ -385,7 +384,7 @@ export function spatialRepairWire(count: number, sheet: MasterComponentSheet) {
 export function applySpatialRepair(original: unknown, repair: unknown, count: number) {
   const base=z.object({shots:z.array(z.record(z.unknown())).length(count)}).passthrough().parse(original);
   const patches=z.object({patches:z.array(z.object({shot_index:z.number().int().min(0).max(count-1),
-    kinematic_movements:z.array(sourceMovement).min(1).max(5)}).strict()).min(1).max(Math.min(count,3))}).strict().parse(repair).patches;
+    kinematic_movements:z.array(sourceMovement).max(5)}).strict()).min(1).max(Math.min(count,3))}).strict().parse(repair).patches;
   if(new Set(patches.map(p=>p.shot_index)).size!==patches.length)throw new Error("Duplicate shot repair index.");
   const shots=base.shots.map(shot=>({...shot}));
   for(const patch of patches)shots[patch.shot_index].kinematic_movements=patch.kinematic_movements;
