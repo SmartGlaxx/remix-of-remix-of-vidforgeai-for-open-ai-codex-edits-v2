@@ -1,0 +1,70 @@
+import { corsHeaders } from "npm:@supabase/supabase-js@2/cors";
+import { createClient } from "npm:@supabase/supabase-js@2";
+import { z } from "npm:zod@3";
+import { VISUAL_DIRECTOR_SYSTEM, visualDirectorWire, validateVisualPlan, executionSteps, narrationLines, type VisualDirectorPlan } from "../_shared/visualDirector.ts";
+import { generateAndStore } from "../_shared/openai-image.ts";
+
+const json = (b: unknown, status = 200) => new Response(JSON.stringify(b), { status, headers: { ...corsHeaders, "Content-Type": "application/json" } });
+const Body = z.discriminatedUnion("action", [
+  z.object({ action: z.literal("plan"), narration: z.string().trim().min(1).max(12000), style: z.string().max(400).optional() }),
+  z.object({ action: z.literal("render"), plan: z.any(), aspectRatio: z.enum(["16:9", "9:16", "1:1"]).default("16:9") }),
+]);
+
+async function plan(key: string, narration: string, style?: string) {
+  const lines = narrationLines(narration);
+  const messages: { role: string; content: string }[] = [
+    { role: "system", content: VISUAL_DIRECTOR_SYSTEM },
+    { role: "user", content: `Visual style: ${style ?? "Flat 2D cartoon illustration, clean line art, warm light"}\nNarration lines:\n${lines.map((l, i) => `${i + 1}. ${l}`).join("\n")}` },
+  ];
+  let last: string[] = [];
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const r = await fetch("https://api.openai.com/v1/chat/completions", {
+      method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${key}` },
+      body: JSON.stringify({ model: "gpt-4.1", messages, response_format: { type: "json_schema", json_schema: { name: "visual_director_plan", strict: true, schema: visualDirectorWire } } }),
+    });
+    if (!r.ok) return { error: `Planner request failed (${r.status})`, status: r.status === 429 ? 429 : 502 };
+    const content = (await r.json())?.choices?.[0]?.message?.content ?? "{}";
+    const p = JSON.parse(content) as VisualDirectorPlan;
+    last = validateVisualPlan(p, lines);
+    if (!last.length) return { plan: p, steps: executionSteps(p) };
+    messages.push({ role: "assistant", content }, { role: "user", content: `Fix these continuity problems and return the full plan:\n- ${last.join("\n- ")}` });
+  }
+  return { error: "The director plan failed continuity checks.", issues: last, status: 422 };
+}
+
+Deno.serve(async (req) => {
+  if (req.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
+  try {
+    const key = Deno.env.get("OPENAI_API_KEY");
+    if (!key) return json({ error: "AI not configured" }, 500);
+    const admin = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!);
+    const bearer = req.headers.get("Authorization")?.replace(/^Bearer\s+/i, "") ?? "";
+    const { data: { user } } = await admin.auth.getUser(bearer);
+    if (!user) return json({ error: "Sign in to plan a film." }, 401);
+    const parsed = Body.safeParse(await req.json().catch(() => ({})));
+    if (!parsed.success) return json({ error: parsed.error.flatten().fieldErrors }, 400);
+    const body = parsed.data;
+
+    if (body.action === "plan") {
+      const { status, ...result } = await plan(key, body.narration, body.style) as any;
+      return json(result, status ?? 200);
+    }
+
+    const p = body.plan as VisualDirectorPlan;
+    const issues = validateVisualPlan(p, p?.shots?.map((s) => s.narration_line) ?? []);
+    if (issues.length) return json({ error: "Plan is not executable", issues }, 400);
+    // Sequential: each edit needs the image produced by the previous step.
+    const images: { shot: number; url: string; kind: string }[] = [];
+    let previous: Blob | undefined;
+    for (const step of executionSteps(p)) {
+      const res = await generateAndStore(step.prompt, body.aspectRatio, "character-inputs", `director/${user.id}`, "medium", step.kind === "edit" ? previous : undefined);
+      if (!res.ok) return json({ error: `Shot ${step.shot}: ${res.error}`, images }, res.status);
+      previous = await (await fetch(res.url)).blob();
+      images.push({ shot: step.shot, url: res.url, kind: step.kind });
+    }
+    return json({ images });
+  } catch (e) {
+    console.error("visual-director failed:", e);
+    return json({ error: "Visual director failed" }, 500);
+  }
+});
