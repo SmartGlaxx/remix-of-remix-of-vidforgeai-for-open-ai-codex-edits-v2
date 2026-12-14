@@ -11,3 +11,8 @@ export function assertSpatialBoundary(end: Record<string, SpatialPose>, start: R
       throw new Error("Spatial mismatch at a continuation for " + id);
   }
 }
+
+export function sameSpatialPose(a: SpatialPose, b: SpatialPose) {
+  return a.x===b.x && a.y===b.y && a.depth===b.depth && a.posture===b.posture && a.facing===b.facing &&
+    a.visibility===b.visibility && a.holder===b.holder && a.hand===b.hand;
+}

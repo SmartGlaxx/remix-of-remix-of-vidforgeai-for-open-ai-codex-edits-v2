@@ -158,7 +158,7 @@ export function assertPreparedShot(shot: Shot) {
   if (shot.direction.continuity === "independent" && !independentShot(shot)) throw new Error("Independent explainer shots require a cut.");
   if (shot.direction.spatial && (!shot.direction.chain || !checkPassed(shot.frame_check) ||
       shot.direction.spatial.continuity !== (shot.transition === "continue" ? "chained_rhyme" : "independent") ||
-      shot.direction.spatial.kinematic_movements.length < 2 || shot.direction.spatial.kinematic_movements.length > 5))
+      shot.direction.spatial.kinematic_movements.length < 1 || shot.direction.spatial.kinematic_movements.length > 5))
     throw new Error("Spatial shot needs validated movement and both reviewed frames.");
   if (shot.direction.chain && !shot.direction.still_motion && ((!shot.direction.spatial && shot.duration > 5) || !shot.direction.chain.boards ||
       shot.board_start_path === shot.board_end_path ||
