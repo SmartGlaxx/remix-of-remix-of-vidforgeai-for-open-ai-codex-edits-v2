@@ -136,119 +136,119 @@
       "breakpoints": true
     },
     {
-      "idx": 18,
+      "idx": 19,
       "version": "7",
       "when": 1796270400000,
       "tag": "0018_explainer_brief_music",
       "breakpoints": true
     },
     {
-      "idx": 19,
+      "idx": 20,
       "version": "7",
       "when": 1796330025119,
       "tag": "0019_apply_explainer_brief_music",
       "breakpoints": true
     },
     {
-      "idx": 20,
+      "idx": 21,
       "version": "7",
       "when": 1796439555612,
       "tag": "0020_explainer_drawing_hand",
       "breakpoints": true
     },
     {
-      "idx": 21,
+      "idx": 22,
       "version": "7",
       "when": 1796439562701,
       "tag": "0021_explainer_pacing",
       "breakpoints": true
     },
     {
-      "idx": 22,
+      "idx": 23,
       "version": "7",
       "when": 1796440500000,
       "tag": "0022_explainer_hand_and_voice_choices",
       "breakpoints": true
     },
     {
-      "idx": 23,
+      "idx": 24,
       "version": "7",
       "when": 1796504509821,
       "tag": "0023_refresh_explainer_hand_voice_cache",
       "breakpoints": true
     },
     {
-      "idx": 24,
+      "idx": 25,
       "version": "7",
       "when": 1796876581184,
       "tag": "0024_character_film_scene_editing",
       "breakpoints": true
     },
     {
-      "idx": 25,
+      "idx": 26,
       "version": "7",
       "when": 1797037361419,
       "tag": "0025_allow_character_film_music_uploads",
       "breakpoints": true
     },
     {
-      "idx": 26,
+      "idx": 27,
       "version": "7",
       "when": 1797040800000,
       "tag": "0026_scene_narration_emotion",
       "breakpoints": true
     },
     {
-      "idx": 27,
+      "idx": 28,
       "version": "7",
       "when": 1797047951366,
       "tag": "0027_character_film_20_seconds",
       "breakpoints": true
     },
     {
-      "idx": 28,
+      "idx": 29,
       "version": "7",
       "when": 1797053198891,
       "tag": "0028_refresh_character_parallel_schema",
       "breakpoints": true
     },
     {
-      "idx": 29,
+      "idx": 30,
       "version": "7",
       "when": 1797053230533,
       "tag": "0029_apply_character_parallel",
       "breakpoints": true
     },
     {
-      "idx": 30,
+      "idx": 31,
       "version": "7",
       "when": 1797120600000,
       "tag": "0030_elevenlabs_default_voice",
       "breakpoints": true
     },
     {
-      "idx": 31,
+      "idx": 32,
       "version": "7",
       "when": 1797133074356,
       "tag": "0031_apply_elevenlabs_voice_default",
       "breakpoints": true
     },
     {
-      "idx": 32,
+      "idx": 33,
       "version": "7",
       "when": 1797137893725,
       "tag": "0032_elevenlabs_speech_concurrency",
       "breakpoints": true
     },
     {
-      "idx": 33,
+      "idx": 34,
       "version": "7",
       "when": 1797137968574,
       "tag": "0033_elevenlabs_release_integer_slot",
       "breakpoints": true
     },
     {
-      "idx": 34,
+      "idx": 35,
       "version": "7",
       "when": 1797137968575,
       "tag": "0034_character_script_runtime",
