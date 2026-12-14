@@ -677,6 +677,25 @@ it("starts a new shot for a required opening pose even when the camera is unchan
  expect(plan.shots[4].direction.spatial!.start_coordinates.comp_03.posture).toBe("kneeling beside a desk");
  expect(() => validateDirectedChapter(plan, 30, 6, undefined, [scene])).not.toThrow();
 });
+it("uses the last opening pose for an aliased component without retrying the chapter", async () => {
+  const raw = fixture();
+  const first = raw.shots[0];
+  Object.assign(first, {
+    opening: [
+      { component_id: " COMP_01 ", pose: pose(.16, "sitting") },
+      { component_id: "comp_01", pose: pose(.18, "standing by the door") },
+    ],
+  });
+  const sheet = spatial.prepareSpatialRoster({ master_components: raw.master_components });
+  const provider = vi.fn(async () => modelReply({ shots: raw.shots }));
+  const response = await spatialHandler(provider)({ spatialContext: { ...context, master_components: sheet } });
+  expect(response.status).toBe(200);
+  expect(provider).toHaveBeenCalledOnce();
+  const plan = spatial.spatialResultSchema.parse(await response.json());
+  expect(plan.shots[0].direction.spatial.start_coordinates.comp_01).toMatchObject({ x: .18, posture: "standing by the door" });
+  expect(plan.shots[1].transition).toBe("continue");
+  assertSpatialBoundary(plan.shots[0].direction.spatial.end_coordinates, plan.shots[1].direction.spatial.start_coordinates);
+});
 it("allows empty movement lists without buying a repair completion", async () => {
  const raw = frozenFixture();
  raw.shots[1].kinematic_movements = [];
