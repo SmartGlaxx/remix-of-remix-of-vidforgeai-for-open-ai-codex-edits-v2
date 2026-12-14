@@ -18,7 +18,9 @@ export function runtimeScriptUpdate(film: Film, shots: Shot[], written: {script:
   const chained = !!p.schedule || !!p.camera_mode;
   const budget = p.style === "talking" ? {...p.budget} : p.style === "mixed" ? mixedBudget(seconds)
     : p.camera_mode ? frameChainBudget(seconds,!!p.parallel_shots) : automaticBudget(seconds,p.image_policy);
-  budget.max_image_calls += p.style === "talking" ? 0 : Number(!!p.auto_reference || !!p.camera_mode);
+  if (p.style !== "talking" && p.image_policy !== "independent") {
+    budget.max_image_calls += Number(!!p.auto_reference || !!p.camera_mode);
+  }
   budget.image_calls = p.budget.image_calls;
   budget.check_calls = p.budget.check_calls;
   values.seconds = seconds;

@@ -26,7 +26,7 @@ export interface PreparationServices {
   generateReference?(path: string, prompt: string): Promise<void>;
   illustrate?(source: string, target: string, prompt: string, quality: "low" | "medium"): Promise<void>;
   observe(path: string, script: string, spatial?: boolean): Promise<SceneRecord>;
-  plan(lines: string[], seconds: number, scenes: SceneRecord[], previous?: Shot, maxShots?: number, adaptiveAction?:boolean, cameraMode?:CameraMode, parallelShots?:boolean, mixed?:boolean, defaultEmotion?:NarrationEmotion): Promise<DirectedChapter>;
+  plan(lines: string[], seconds: number, scenes: SceneRecord[], previous?: Shot, maxShots?: number, adaptiveAction?:boolean, cameraMode?:CameraMode, parallelShots?:boolean, mixed?:boolean, defaultEmotion?:NarrationEmotion, independentVisualBrief?: string): Promise<DirectedChapter>;
   replan(shots: Shot[], scene: SceneRecord, check: FrameCheck): Promise<DirectedChapter>;
   install(chapter: number, plan: DirectedChapter): Promise<void>;
   draw(source: string, target: string, prompt: string, region?: FrameCheck["edit_region"], spatial?: boolean): Promise<void | FrameEditReceipt>;
@@ -50,6 +50,7 @@ export async function prepareFilm(s: PreparationServices) {
   const p = film.preparation;
   if (film.state !== "preparing" || !p) return;
   const economy = Boolean(p.image_policy) && (p.shot_style === "cuts" || p.shot_style === "adaptive");
+  const independentArt = p.image_policy === "independent";
   const independentMixed = p.style === "mixed" && !p.camera_mode;
   if (retiredReviewPhase(p)) {
     await s.film({ preparation: { ...p, phase: "frames", task: null } });
@@ -99,6 +100,10 @@ export async function prepareFilm(s: PreparationServices) {
     return;
   }
   if (p.phase === "scene") {
+    if (independentArt && p.auto_reference) {
+      await persist({ ...p, phase: "direction", task: null });
+      return;
+    }
     if (p.spatial_version && p.auto_reference) {
       // There is no supplied picture to inspect. Plan the whole cast from the
       // story first, then generate the roster's opening once as the master.

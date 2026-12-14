@@ -4,9 +4,9 @@ import { restartFilmAssembly } from "../../supabase/functions/_shared/filmEditin
 import { expect, it, vi } from "vitest";
 import { advanceFilm, type Film, type FilmServices, type Shot } from "../../supabase/functions/_shared/filmEngine";
 import { clipProgress, filmLimits } from "../../supabase/functions/_shared/filmLimits";
-import { automaticBudget } from "../../supabase/functions/_shared/automaticDirection";
+import { automaticBudget, type DirectedChapter, type SceneRecord } from "../../supabase/functions/_shared/automaticDirection";
 import { prepareIndependent } from "../../supabase/functions/_shared/parallelPreparation";
-import type { PreparationServices } from "../../supabase/functions/_shared/filmPreparation";
+import { prepareFilm, type PreparationServices } from "../../supabase/functions/_shared/filmPreparation";
 import { assemblies } from "../../supabase/functions/_shared/filmWorkflow";
 
 const defaults = filmLimits(()=>undefined);
@@ -172,6 +172,71 @@ it("plans independent chapters concurrently and keeps review-only films off the 
   await prepareIndependent(prep,film,shots,defaults,dispatch);
   expect(peak).toBe(2);
   expect(installed.sort()).toEqual([0,1]);
+  expect(dispatch).not.toHaveBeenCalled();
+});
+
+it.each([false, true])("generates each Speed opening separately with uploaded image = %s", async uploaded => {
+  const { film, shots, services } = fixture(2);
+  const suppliedImage = uploaded ? "owner/style.png" : "owner/awaiting-illustration.png";
+  film.image_path = suppliedImage;
+  film.scenes = [];
+  Object.assign(film.preparation!, {
+    phase: "scene", authorized: false, image_policy: "independent",
+    auto_reference: !uploaded, prompt: "Cut from a studio to a garden.",
+    budget: automaticBudget(20, "independent"),
+  });
+  const scenes = ["studio", "garden"].map(id => ({
+    id, layout: id, lighting: "Diffuse daylight", materials: "Painted surfaces",
+    cast: [], props: [], landmarks: [],
+  } satisfies SceneRecord));
+  const planned: DirectedChapter = {
+    scenes,
+    shots: shots.map((shot, index) => ({
+      ...shot,
+      visual: index ? "A leaf fills the frame" : "Wide view of the desk",
+      direction: {
+        ...shot.direction!, scene_id: scenes[index].id,
+        camera: index ? "Macro" : "Wide", start_state: index ? "Wet leaf" : "Closed book",
+      },
+    })),
+  };
+  for (const shot of shots) {
+    delete shot.direction;
+    delete shot.board_start_path;
+    delete shot.board_end_path;
+  }
+  const plan = vi.fn<PreparationServices["plan"]>(async () => structuredClone(planned));
+  const generated = new Set<string>();
+  const generateReference = vi.fn(async (target: string, _prompt: string) => { generated.add(target); });
+  const observe = vi.fn(async () => scenes[0]);
+  const draw = vi.fn(async (_source: string, target: string) => { generated.add(target); });
+  const dispatch = vi.fn();
+  const prep = {
+    ...services, observe, plan, generateReference, draw, narrate: async () => 7,
+    exists: async (path: string) => generated.has(path),
+    install: async (_chapter: number, chapter: DirectedChapter) => {
+      film.scenes!.push(...chapter.scenes.filter(scene => !film.scenes!.some(saved => saved.id === scene.id)));
+      chapter.shots.forEach(({ visual, direction }, index) => Object.assign(shots[index], { visual, direction }));
+    },
+  } as unknown as PreparationServices;
+
+  await prepareFilm(prep);
+  expect(observe).toHaveBeenCalledTimes(uploaded ? 1 : 0);
+  expect(generateReference).not.toHaveBeenCalled();
+  for (let tick = 0; film.state === "preparing" && tick < 8; tick++) {
+    await prepareIndependent(prep, film, shots, defaults, dispatch);
+  }
+
+  const openings = ["owner/boards/0-speed-start.png", "owner/boards/1-speed-start.png"];
+  const endings = ["owner/boards/0-speed-end.png", "owner/boards/1-speed-end.png"];
+  expect(plan.mock.calls[0][10]).toContain("Cut from a studio to a garden.");
+  expect(generateReference.mock.calls).toEqual([
+    [openings[0], expect.stringContaining("Wide view of the desk")],
+    [openings[1], expect.stringContaining("A leaf fills the frame")],
+  ]);
+  expect(draw.mock.calls).toEqual(openings.map((opening, index) => [opening, endings[index], expect.any(String)]));
+  expect(film).toMatchObject({ state: "draft", image_path: uploaded ? suppliedImage : openings[0] });
+  expect(film.preparation?.budget.image_calls).toBe(4);
   expect(dispatch).not.toHaveBeenCalled();
 });
 

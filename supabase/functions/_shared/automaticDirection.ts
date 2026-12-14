@@ -56,7 +56,7 @@ export type Preparation = {
   activeTasks?: string[];
   boardsStartedAt?: number;
   assemblyStartedAt?: number;
-   scene_narration?: boolean; expressive_narration?: boolean; voice_emotion?: NarrationEmotion; narrator_voice?: string; style?: FilmStyle; animation_density?: number; asset_paths?: string[]; image_prompt?: string; auto_reference?: boolean; parallel_shots?: true; camera_mode?: CameraMode; narrated?: boolean; warmup_started_at?: number; image_policy?: "economy" | "paired"; shot_style?: "cuts" | "adaptive"; phase: "script" | "scene" | "direction" | "frames" | "review" | "replan" | "ready"; chapter: number; authorized: boolean; topic?: string; prompt?: string; budget: PreparationBudget; task?: string | null; recovery_shot?: string; frame_revision?: number; located_ending?: { target: string; region: FrameCheck["edit_region"] }; edits?: FrameEditReceipt[]; replans?: Record<string, number>; evidence?: { shot_id: string; start: string; end: string; attempt: number; check: FrameCheck }[] };
+   scene_narration?: boolean; expressive_narration?: boolean; voice_emotion?: NarrationEmotion; narrator_voice?: string; style?: FilmStyle; animation_density?: number; asset_paths?: string[]; image_prompt?: string; auto_reference?: boolean; parallel_shots?: true; camera_mode?: CameraMode; narrated?: boolean; warmup_started_at?: number; image_policy?: "economy" | "paired" | "independent"; shot_style?: "cuts" | "adaptive"; phase: "script" | "scene" | "direction" | "frames" | "review" | "replan" | "ready"; chapter: number; authorized: boolean; topic?: string; prompt?: string; budget: PreparationBudget; task?: string | null; recovery_shot?: string; frame_revision?: number; located_ending?: { target: string; region: FrameCheck["edit_region"] }; edits?: FrameEditReceipt[]; replans?: Record<string, number>; evidence?: { shot_id: string; start: string; end: string; attempt: number; check: FrameCheck }[] };
 export type DirectedEvent = { line: string; purpose: string; visual: string; action: string; transition: "cut" | "continue"; duration: number; direction: EventDirection };
 export type DirectedChapter = { scenes: SceneRecord[]; shots: DirectedEvent[] };
 // New explainers use independent single-image clips; existing paired drafts stay paired.
@@ -118,8 +118,9 @@ export type PreparationBudget = {
   max_video_clips: number; max_image_calls: number; image_calls: number;
   max_check_calls: number; check_calls: number;
 };
-export function automaticBudget(seconds: number, policy?: "economy" | "paired"): PreparationBudget {
+export function automaticBudget(seconds: number, policy?: Preparation["image_policy"]): PreparationBudget {
   const clips = Math.ceil(seconds / (policy ? 10 : 5));
+  if (policy === "independent") return { max_video_clips: clips, max_image_calls: clips*2, image_calls:0, max_check_calls:clips+1,check_calls:0 };
   if (policy === "paired") return { max_video_clips: clips, max_image_calls: clips*2-1, image_calls:0, max_check_calls:clips+1,check_calls:0 };
   if (policy === "economy") return { max_video_clips: clips, max_image_calls: Math.max(0, clips - 1), image_calls: 0, max_check_calls: clips + 1, check_calls: 0 };
   return { max_video_clips: clips, max_image_calls: clips * 3 + 2, image_calls: 0, max_check_calls: clips * 3, check_calls: 0 };

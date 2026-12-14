@@ -1,5 +1,5 @@
 import { assertPreparedShot, cutDirectedChapter, hasPreparedFrames, reservePreparationCall, sceneFramePrompt, validateDirectedChapter, type Preparation } from "./automaticDirection.ts";
-import { mixedChapter, mixedScenePrompt } from "./characterCreative.ts";
+import { independentOpeningPrompt, mixedChapter, mixedScenePrompt } from "./characterCreative.ts";
 import type { Film, Shot } from "./filmEngine.ts";
 import type { PreparationServices } from "./filmPreparation.ts";
 import { settleWork, type filmLimits } from "./filmLimits.ts";
@@ -16,6 +16,8 @@ export async function prepareIndependent(s: PreparationServices, film: Film, sho
   const p: Preparation = { ...film.preparation!, phase:"frames" };
   if (p.task) throw new Error("Interrupted work needs confirmation before retry. Saved assets are retained.");
   const mixed = p.style === "mixed";
+  const independentArt = p.image_policy === "independent";
+  const visualBrief = independentArt ? [p.topic, p.prompt, p.image_prompt].filter(Boolean).join("\n").slice(0, 9500) : undefined;
   const work: Work[] = [];
   const lines = spokenBeats(checkedScript(film.script ?? ""), film.chapters.length);
   const groups = film.chapters.map((_, index) => shots.filter(shot => shot.chapter === index));
@@ -28,14 +30,15 @@ export async function prepareIndependent(s: PreparationServices, film: Film, sho
       const max = Math.ceil(seconds / (mixed ? 5 : 10));
       const line = lines[chapter];
       const directed = await s.plan(spokenBeats(line,group.length),seconds,film.scenes ?? [],undefined,
-        max,false,undefined,true,mixed,p.voice_emotion);
+        max,false,undefined,true,mixed,p.voice_emotion,visualBrief);
       const plan = cutDirectedChapter(directed);
-      // Concurrent Mixed planners can independently name different new locations
-      // "scene_1". Keep existing shared IDs and scope new ones to this chapter.
-      if (mixed) {
+      // Concurrent planners can assign the same name to different new locations.
+      // Keep existing shared IDs and scope new ones to this chapter.
+      if (mixed || independentArt) {
+        const mode = mixed ? "mixed" : "speed";
         const names = new Map(plan.scenes
           .filter(scene=>!film.scenes?.some(saved=>saved.id===scene.id))
-          .map((scene,i)=>[scene.id,`mixed_${chapter}_${i}`] as const));
+          .map((scene,i)=>[scene.id,`${mode}_${chapter}_${i}`] as const));
         for (const scene of plan.scenes) scene.id=names.get(scene.id) ?? scene.id;
         for (const {direction} of plan.shots) direction.scene_id=names.get(direction.scene_id) ?? direction.scene_id;
       }
@@ -85,7 +88,8 @@ export async function prepareIndependent(s: PreparationServices, film: Film, sho
     const ending = Boolean(shot.board_start_path);
     const side = ending ? "end" : "start";
     const source = shot.board_start_path || film.image_path!;
-    const useReference = !mixed && !ending && shot.index===0;
+    const freshOpening = independentArt && !ending;
+    const useReference = !mixed && !independentArt && !ending && shot.index===0;
     const target = useReference ? source : `${film.owner_id}/boards/${shot.id}-speed-${side}.png`;
     const draw = !useReference && !await s.exists(target);
     if (draw) p.budget = reservePreparationCall(p.budget,"image");
@@ -93,7 +97,15 @@ export async function prepareIndependent(s: PreparationServices, film: Film, sho
     work.push({name:side+" "+shot.id, async run() {
       if (draw) {
         if (mixed) await s.illustrate!(source,target,mixedScenePrompt(scene,shot,side,p.image_prompt),shot.direction!.still_motion ? "low" : "medium");
+        else if (freshOpening) {
+          if (!s.generateReference) throw new Error("Scene artwork generation is unavailable.");
+          await s.generateReference(target, independentOpeningPrompt(scene,shot,p.image_prompt));
+        }
         else await s.draw(source,target,sceneFramePrompt(scene,shot.direction!,side));
+      }
+      // Keep the film thumbnail and warmup available when the user supplied no image.
+      if (freshOpening && shot.index === 0 && p.auto_reference && film.image_path?.endsWith("/awaiting-illustration.png")) {
+        await s.film({image_path:target});
       }
       await s.shot(shot.id,ending ? {board_end_path:target} : {image_path:target,board_start_path:target});
     }});
