@@ -3,6 +3,7 @@ import { assertPreparedShot, checkPassed, reservePreparationCall, sharesBoundary
 import { assertSpatialBoundary, sharesSpatialKeyframe } from "./spatialBoundary.ts";
 import type { Film, Shot } from "./filmEngine.ts";
 import type { PreparationServices } from "./filmPreparation.ts";
+import { spatialReviewVersion } from "./spatialReview.ts";
 
 type Board = { path: string; shot: Shot; side: "start" | "end" };
 
@@ -117,7 +118,8 @@ export async function prepareSpatialBoards(s: PreparationServices, film: Film, s
         direction: { ...shot.direction!, chain: { ...shot.direction!.chain!, boards } } };
     });
     for (const _ of candidates) budget = reservePreparationCall(budget, "check");
-    await s.film({ preparation: { ...p, budget, activeTasks: reviews.map(shot => "spatial review " + shot.id), task: "spatial review" } });
+    const reviewIntent = { ...p, budget, spatial_review_version: spatialReviewVersion };
+    await s.film({ preparation: { ...reviewIntent, activeTasks: reviews.map(shot => "spatial review " + shot.id), task: "spatial review" } });
     const rejections: Record<string, string> = {};
     const results = await Promise.allSettled(candidates.map(async candidate => {
       const check = await s.review(candidate, scene);
@@ -132,12 +134,12 @@ export async function prepareSpatialBoards(s: PreparationServices, film: Film, s
     }));
     const failure = results.find(r => r.status === "rejected");
     if (failure) {
-      await s.film({ preparation: { ...p, budget, task: "spatial review",
+      await s.film({ preparation: { ...reviewIntent, task: "spatial review",
         activeTasks: reviews.flatMap((shot,i) => results[i].status === "rejected" ? ["spatial review " + shot.id] : []),
         spatial_rejections: rejections } });
       throw failure.reason;
     }
-    await s.film({ preparation: { ...p, budget, task: null, activeTasks: undefined } });
+    await s.film({ preparation: { ...reviewIntent, task: null, activeTasks: undefined } });
     return;
   }
   for (const [i, shot] of shots.entries()) {

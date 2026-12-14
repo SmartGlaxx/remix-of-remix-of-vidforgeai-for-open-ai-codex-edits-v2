@@ -1,6 +1,7 @@
 import { retiredReviewPhase } from "../_shared/automaticDirection.ts";
 import type { Film, Shot } from "../_shared/filmEngine.ts";
 import { admin, loadFilm } from "../_shared/filmRuntime.ts";
+import { spatialReviewVersion } from "../_shared/spatialReview.ts";
 
 export const retryableFilmStates = ["attention", "billing_paused"];
 
@@ -77,7 +78,8 @@ export async function retryFilm(id: string, owner: string, token: string, confir
     budget.max_check_calls += tasks.filter(name => /^(reference scene inspection|localizing movement|spatial review )/.test(name)).length;
     // Only an explicitly confirmed retry can buy a replacement. Never
     // overwrite either side of a shared boundary or replan completed shots.
-    if (preparation.spatial_version && preparation.spatial_rejections) {
+    if (preparation.spatial_version && preparation.spatial_rejections &&
+        preparation.spatial_review_version === spatialReviewVersion) {
       const revisions = { ...preparation.spatial_revisions };
       for (const [path, correction] of Object.entries(preparation.spatial_rejections)) {
         const original = Object.keys(revisions).find(key => revisions[key].path === path) ?? path;
@@ -86,8 +88,10 @@ export async function retryFilm(id: string, owner: string, token: string, confir
         budget.max_check_calls += shots.filter(s => s.board_start_path === path || s.board_end_path === path).length;
       }
       preparation.spatial_revisions = revisions;
-      delete preparation.spatial_rejections;
     }
+    // Re-evaluate existing frames on the first retry after a review policy
+    // update. Only a current rejection requires a new image.
+    if (preparation.spatial_version) delete preparation.spatial_rejections;
     preparation.budget = budget;
     delete preparation.activeTasks;
   }

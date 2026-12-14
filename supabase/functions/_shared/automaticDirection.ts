@@ -43,6 +43,7 @@ export type Preparation = {
   requested_seconds?: number;
   auto_adjusted_seconds?: number;
   spatial_version?: 1;
+  spatial_review_version?: number;
   continuity_transition?: ContinuityTransition;
   master_components?: MasterComponentSheet;
   master_path?: string;
