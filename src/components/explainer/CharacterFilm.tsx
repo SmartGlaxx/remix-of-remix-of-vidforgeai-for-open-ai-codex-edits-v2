@@ -2,6 +2,7 @@ import { countSpokenWords } from "../../../supabase/functions/_shared/narrationP
 import { VoiceSettings, defaultVoice, narrationVoice } from "./VoiceSettings";
 import type { NarrationEmotion } from "../../../supabase/functions/_shared/narrationEmotion";
 import { animationDensities, mixedBudget, type FilmImage, type FilmStyle } from "../../../supabase/functions/_shared/characterCreative";
+import type { ContinuityTransition } from "../../../supabase/functions/_shared/continuityTransition";
 import { frameChainBudget, type CameraMode } from "../../../supabase/functions/_shared/characterFrameChain";
 import { assembleScript } from "../../../supabase/functions/_shared/spokenScript";
 import { NARRATION_FPS } from "../../../supabase/functions/_shared/narratedCuts";
@@ -69,6 +70,7 @@ function Builder({ owner,simple }: { owner: string; simple:boolean }) {
   const [parallel,setParallel] = useState("");
   const [cap,setCap] = useState("");
   const [cameraMode, setCameraMode] = useState<CameraMode>("automatic");
+  const [continuityTransition, setContinuityTransition] = useState<ContinuityTransition>("cut");
   const [seconds, setSeconds] = useState(30);
   const [narrator,setNarrator] = useState(defaultVoice);
   const [emotion,setEmotion] = useState<NarrationEmotion>("neutral");
@@ -121,7 +123,7 @@ function Builder({ owner,simple }: { owner: string; simple:boolean }) {
         if (simple && !filmId && !pending) return;
         const first = await call(filmId ? { action: "status", id: filmId } : pending ? JSON.parse(pending) : { action: "prepare" });
         if(pending&&!filmId)localStorage.removeItem(`film-create-${owner}`);
-        setView(first); setScript(first.film.preparation?.topic || first.film.preparation?.prompt ? "" : first.film.script); setTopic(first.film.preparation?.topic ?? ""); setPrompt(first.film.preparation?.prompt ?? ""); setSeconds(first.film.seconds); setEmotion(first.film.preparation?.voice_emotion ?? "neutral"); setNarrator(narrationVoice(first.film.preparation?.narrator_voice)); setCameraMode(first.film.preparation?.camera_mode ?? "automatic"); setAudioMode(first.film.audio_mode as "native" | "uploaded");
+        setView(first); setScript(first.film.preparation?.topic || first.film.preparation?.prompt ? "" : first.film.script); setTopic(first.film.preparation?.topic ?? ""); setPrompt(first.film.preparation?.prompt ?? ""); setSeconds(first.film.seconds); setEmotion(first.film.preparation?.voice_emotion ?? "neutral"); setNarrator(narrationVoice(first.film.preparation?.narrator_voice)); setCameraMode(first.film.preparation?.camera_mode ?? "automatic"); setContinuityTransition(first.film.preparation?.continuity_transition ?? "cut"); setAudioMode(first.film.audio_mode as "native" | "uploaded");
         setSchedule(first.film.preparation?.camera_mode ? "quality" : "speed");
         setParallel(first.film.preparation?.maxParallelShots?.toString() ?? "");
         setCap(first.film.cap_cents ? (first.film.cap_cents/100).toFixed(2) : "");
@@ -285,7 +287,7 @@ function Builder({ owner,simple }: { owner: string; simple:boolean }) {
     ? (view?.film.preparation?.topic ?? "") === topic.trim() && (view?.film.preparation?.prompt ?? "") === prompt.trim() && !script.trim()
     : view?.film.script === script.trim();
   const matchesCamera = !simple || style !== "animated" || (schedule==="quality"
-    ? view?.film.preparation?.camera_mode === cameraMode : !view?.film.preparation?.camera_mode);
+    ? view?.film.preparation?.camera_mode === cameraMode && (view.film.preparation.continuity_transition ?? "cut") === continuityTransition : !view?.film.preparation?.camera_mode);
   const matchesStyle = !simple || ((view?.film.preparation?.style ?? "animated") === style &&
     (style !== "mixed" || view?.film.preparation?.animation_density === density));
   const matchesDelivery = !simple || ((view?.film.preparation?.voice_emotion ?? "neutral") === emotion &&
@@ -306,6 +308,7 @@ function Builder({ owner,simple }: { owner: string; simple:boolean }) {
         style, ...(style !== "talking" && {
           schedule:style==="mixed" ? "speed" : schedule,
           camera_mode:style==="animated" && schedule==="quality" ? cameraMode : undefined,
+          continuity_transition:style==="animated" && schedule==="quality" ? continuityTransition : undefined,
           maxParallelShots:parallel ? Number(parallel) : undefined, cap_cents:capCents,
         }), ...(emotion !== "neutral" && {voice_emotion:emotion}), ...(narrator !== defaultVoice && {narrator_voice:narrator}), image_prompt:imagePrompt.trim(), animation_density:style==="mixed" ? density : undefined, asset_paths:assets.map(a=>a.path),
       } : {})};
@@ -419,6 +422,12 @@ function Builder({ owner,simple }: { owner: string; simple:boolean }) {
     {style==="animated" && schedule==="quality" && <label className="block">Scene movement<select className="block w-full rounded border bg-background p-2" value={cameraMode} disabled={running || !!busy} onChange={e=>setCameraMode(e.target.value as CameraMode)}>
       <option value="automatic">Automatic</option><option value="static">Static camera</option><option value="moving">Moving camera</option>
     </select></label>}
+    {style==="animated" && schedule==="quality" && <label className="block">Transition when a shot cannot continue
+      <select className="block w-full rounded border bg-background p-2" value={continuityTransition} disabled={running || !!busy}
+        onChange={e=>setContinuityTransition(e.target.value as ContinuityTransition)}>
+        <option value="cut">Direct cut</option><option value="fade_black">Fade through black</option><option value="fade_white">Fade through white</option>
+      </select>
+    </label>}
     <VoiceSettings value={narrator} onChange={setNarrator} emotion={emotion} onEmotionChange={setEmotion} disabled={running||!!busy} />
     <details><summary>Use your own script</summary><Label htmlFor="simple-film-script">Script</Label><Textarea id="simple-film-script" value={script} disabled={running||!!busy} maxLength={20000} onChange={e=>{setScript(e.target.value);setTopic("");setPrompt("");}} /></details>
     <div className="space-y-2"><Label htmlFor="film-image-prompt">Image prompt</Label>
@@ -664,7 +673,7 @@ function StoryboardReview({shots, selected, onSelect}: {shots: Shot[]; selected:
     </label>
     <p className="text-sm text-muted-foreground">{shot.line}</p>
     {shot.direction?.spatial && <details className="text-sm">
-      <summary className="cursor-pointer font-medium">{shot.transition === "continue" ? "Continues from the previous frame" : "New camera shot"} · {shot.direction.spatial.kinematic_movements.length} movements</summary>
+      <summary className="cursor-pointer font-medium">{shot.transition === "continue" ? "Continues from the previous frame" : shot.direction.continuity_fallback ? "New opening after a continuity change" : "New camera shot"} · {shot.direction.spatial.kinematic_movements.length} movements</summary>
       <ol className="mt-2 list-decimal space-y-1 pl-5">{shot.direction.spatial.kinematic_movements.map((move, i) =>
         <li key={i}><span className="font-mono text-xs text-primary">{move.component_id}</span> {move.action}</li>)}</ol>
     </details>}

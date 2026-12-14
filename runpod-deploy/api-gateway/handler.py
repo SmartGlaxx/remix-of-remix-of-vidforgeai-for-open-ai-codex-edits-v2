@@ -790,6 +790,19 @@ def capscify_stitch_final(params):
                     vf += (f",drawtext=text='{figure}':expansion=none:fontsize={max(14,H//24)}:"
                            "fontcolor=white:box=1:boxcolor=black@0.65:boxborderw=8:"
                            "x=w-tw-w*0.05:y=h*0.07")
+            # Fade inside each clip's existing timeline, including seams
+            # between sections that will be concatenated later.
+            for kind in ("in", "out"):
+                color = clip.get(f"fade_{kind}")
+                if color is None:
+                    continue
+                if not narrated or color not in ("black", "white"):
+                    return {"error": f"Invalid continuity transition for clip {i}"}
+                frames = frame_counts[i]
+                if frames >= 3:
+                    length = min(4, (frames - 1) // 2)
+                    start = 0 if kind == "in" else frames - 1 - length
+                    vf += f",fade=t={kind}:s={start}:n={length}:color={color}"
             if preserve_clip_audio and _clip_has_audio(src):
                 # keep native audio, normalized to AAC 48kHz stereo
                 cmd = ["ffmpeg", "-y", "-i", src, "-vf", vf,

@@ -14,6 +14,7 @@ import { validateDirectedChapter, sharesBoundary } from "../../supabase/function
 import { filmAnimationRequest } from "../../supabase/functions/_shared/filmAnimationRequest";
 import type { Film, Shot } from "../../supabase/functions/_shared/filmEngine";
 import { pendingExtraction, readyShots } from "../../supabase/functions/_shared/filmWorkflow";
+import { continuityFades } from "../../supabase/functions/_shared/continuityTransition";
 
 const scene = { id: "office", layout: "Open studio", lighting: "daylight", materials: "oak",
   cast: [], props: [], landmarks: [{ id: "wall", position: "behind desk" }] };
@@ -316,9 +317,7 @@ it.each(["x","y","posture","depth","facing","holder","hand","visibility","missin
 });
 
 it("rejects invalid coordinates and unexplained handoffs while allowing idle gestures",()=>{
-  const input=fixture();
-  input.shots[3].kinematic_movements[0].verb="walk";
-  expect(()=>compile(input)).toThrow(/Undocumented/);
+  expect(()=>compile(invalidHandoffFixture())).toThrow(/Undocumented/);
   const bad=fixture();
   bad.shots[0].kinematic_movements[0].target.x=1.2;
   expect(()=>compile(bad)).toThrow();
@@ -400,7 +399,9 @@ it("can place an unheld prop in reach without inventing a holder between shots",
   expect(direction.motion_prompt).toContain("Picks up blue mug");
   expect(direction.spatial!.end_coordinates.comp_04).toMatchObject({ x: .49, holder: null, hand: null });
   assertSpatialBoundary(prior, direction.spatial!.start_coordinates);
-  expect(() => chapter(.99)).toThrow(/already unheld/);
+  const cut = chapter(.99).shots[0];
+  expect(cut.transition).toBe("cut");
+  expect(cut.direction.spatial!.start_coordinates.comp_04).toMatchObject({ x: .99, holder: null });
 });
 
 it("gives an editorial cut its own opening while preserving ownership",()=>{
@@ -601,9 +602,48 @@ function frozenFixture() {
 }
 function invalidHandoffFixture() {
  const raw=fixture();
- raw.shots[3].kinematic_movements[0].verb="walk";
+ const moves = raw.shots[3].kinematic_movements;
+ moves.push({ ...moves[0], verb: "walk", target: pose(.5, "back with Bo", "comp_02") });
  return raw;
 }
+it("cuts only at a mismatched join and reuses the new ending for the next valid join", async () => {
+ const raw = fixture();
+ // This continuation assumes the receiving character already has the prop.
+ raw.shots[3].kinematic_movements[0].verb = "lift";
+ const provider = vi.fn(async () => modelReply({ shots: raw.shots }));
+ const response = await spatialHandler(provider)({ spatialContext: {
+   ...context, master_components: spatial.prepareSpatialRoster({ master_components: raw.master_components }),
+ } });
+ expect(response.status).toBe(200);
+ expect(provider).toHaveBeenCalledOnce();
+ const plan: ReturnType<typeof compile> = await response.json();
+ expect(spatial.spatialResultSchema.safeParse(plan).success).toBe(true);
+ expect(plan.shots.map(shot => shot.transition)).toEqual(["cut", "continue", "continue", "cut", "continue", "continue"]);
+ expect(plan.shots[2].direction.spatial.end_coordinates.comp_04.holder).toBe("comp_02");
+ expect(plan.shots[3].direction.spatial.start_coordinates.comp_04.holder).toBe("comp_01");
+ expect(plan.shots[3].direction.continuity_fallback).toBe(true);
+ expect(plan.shots[3].direction.camera).toBe(plan.shots[2].direction.camera);
+ expect(plan.shots.map(shot => shot.line)).toEqual(lines);
+ const { pairs } = spatialBoards("owner", shotsFor(plan));
+ expect(pairs[3].start).not.toBe(pairs[2].end);
+ expect(pairs[4].start).toBe(pairs[3].end);
+ expect(continuityFades("fade_black", false, true)).toEqual({ fade_out: "black" });
+ expect(continuityFades("fade_white", true, false)).toEqual({ fade_in: "white" });
+ expect(continuityFades("cut", true, false)).toEqual({});
+ expect(continuityFades("fade_black", false, false)).toEqual({});
+});
+it("starts a new shot for a required opening pose even when the camera is unchanged", () => {
+ const raw = fixture();
+ const next = raw.shots[4];
+ Object.assign(next, {
+   opening: [{ component_id: "comp_03", pose: pose(.7, "kneeling beside a desk") }],
+ });
+ const plan = compile(raw);
+ expect(plan.shots.map(shot => shot.transition)).toEqual(["cut", "continue", "continue", "continue", "cut", "continue"]);
+ expect(plan.shots[4].direction).toMatchObject({ camera: "wide", continuity_fallback: true });
+ expect(plan.shots[4].direction.spatial!.start_coordinates.comp_03.posture).toBe("kneeling beside a desk");
+ expect(() => validateDirectedChapter(plan, 30, 6, undefined, [scene])).not.toThrow();
+});
 it("allows empty movement lists without buying a repair completion", async () => {
  const raw = frozenFixture();
  raw.shots[1].kinematic_movements = [];
