@@ -525,6 +525,20 @@ export type Database = {
         Args: { p_cents: number; p_id: string; p_owner: string }
         Returns: boolean
       }
+      resize_character_script: {
+        Args: {
+          p_chapters: Json
+          p_estimated: number
+          p_id: string
+          p_owner: string
+          p_preparation: Json
+          p_script: string
+          p_seconds: number
+          p_shots: Json
+          p_token: string
+        }
+        Returns: undefined
+      }
     }
     Enums: {
       [_ in never]: never

@@ -12,7 +12,7 @@ it("offers five female and five male voices returned by ElevenLabs, with their a
   render(<VoiceSettings value={voices[0].id} onChange={onChange} onCatalog={onCatalog}/>);
   await waitFor(()=>expect(screen.getAllByRole("option")).toHaveLength(11));
   expect(invoke).toHaveBeenCalledWith("generate-speech",{body:{action:"list_voices"}});
-  expect(onCatalog).toHaveBeenCalledWith(voices);
+  await waitFor(()=>expect(onCatalog).toHaveBeenCalledWith(voices));
   fireEvent.change(screen.getByLabelText("Narrator voice"),{target:{value:voices[7].id}});
   expect(onChange).toHaveBeenCalledWith(voices[7].id);
 });

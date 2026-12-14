@@ -398,3 +398,13 @@
 - [x] Deploy generate-script, character-film-worker, character-film and character-animation; unauthenticated GET probes return expected validation/authentication errors without starting work.
 - [x] Preserve remaining saved films and assets: after the owner's intentional deletion of The Missing Office Key (c5dbd8f6-ed0d-40ca-bf1e-1dd7210fb411), repeated checks retain identical checksums for all 68 films and 513 shots; take count remains zero. No Retry, migration, paid generation or infrastructure change.
 - [x] Confirm mocked Retry safeguards preserve saved clips and require owner confirmation for possible new charges. Actual successful paid planning/animation is deliberately untested.
+
+# PR #102 automatic runtime deployment
+
+- [x] Confirm merged PR #102 at f4c1b51; repair journal numbering using the platform tool and apply pending 0034_character_script_runtime.sql. The tool also records its identical service-permissions SQL as migration 0036.
+- [x] Verify resize_character_script is SECURITY DEFINER with search_path=public; EXECUTE denied to anon/authenticated and granted only to postgres/service_role.
+- [x] Deploy generate-script, character-film-worker and character-film; owner-scoped status succeeds, invalid GET probes start no work.
+- [x] Run 51 targeted mocked tests and full regressions (512 passed, 8 live-only skipped). Correct a voice-catalog test to await its callback rather than racing its effect.
+- [x] Browser: preserved owner draft opens at 60 seconds; mocked 115-second saved runtime displays adjusted duration and unchanged spending-limit notice after reload. No Retry or generation submitted.
+- [x] Verify identical row checksums for all 69 films, 519 shots and zero takes after migration/deployment; retain existing drafts and media.
+- [ ] Request frontend publication after final checks; no paid generation or real runtime resize during verification.
