@@ -1,5 +1,5 @@
 import type { MasterComponentSheet, SpatialDirection } from "./spatialChaining.ts";
-import { assertSpatialBoundary } from "./spatialBoundary.ts";
+import { assertSpatialBoundary, sharesSpatialKeyframe } from "./spatialBoundary.ts";
 import type { NarrationEmotion } from "./narrationEmotion.ts";
 import type { CameraMode, FrameChain } from "./characterFrameChain.ts";
 import type { FilmStyle, StillMotion } from "./characterCreative.ts";
@@ -158,11 +158,11 @@ export function assertPreparedShot(shot: Shot) {
   if (shot.direction.continuity === "independent" && !independentShot(shot)) throw new Error("Independent explainer shots require a cut.");
   if (shot.direction.spatial && (!shot.direction.chain || !checkPassed(shot.frame_check) ||
       shot.direction.spatial.continuity !== (shot.transition === "continue" ? "chained_rhyme" : "independent") ||
-      shot.direction.spatial.kinematic_movements.length < 1 || shot.direction.spatial.kinematic_movements.length > 5))
-    throw new Error("Spatial shot needs validated movement and both reviewed frames.");
+      shot.direction.spatial.kinematic_movements.length > 5))
+    throw new Error("Spatial shot needs validated direction and reviewed keyframes.");
   if (shot.direction.chain && !shot.direction.still_motion && ((!shot.direction.spatial && shot.duration > 5) || !shot.direction.chain.boards ||
-      shot.board_start_path === shot.board_end_path ||
-      shot.direction.chain.boards.start_sha256 === shot.direction.chain.boards.end_sha256)) {
+      (!sharesSpatialKeyframe(shot.direction) && (shot.board_start_path === shot.board_end_path ||
+      shot.direction.chain.boards.start_sha256 === shot.direction.chain.boards.end_sha256)))) {
     throw new Error(shot.direction.spatial ? "Spatial shots require two distinct reviewed images." : "A chained clip requires a distinct opening and ending and a 2–5 second duration.");
   }
   if (!hasPreparedFrames(shot)) throw new Error("Required storyboard frames are missing.");

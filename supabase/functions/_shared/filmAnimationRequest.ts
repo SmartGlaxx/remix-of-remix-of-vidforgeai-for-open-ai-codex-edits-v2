@@ -1,5 +1,6 @@
 import type { Shot } from "./filmEngine.ts";
 import { assertPreparedShot, requiresExtraction, sharesBoundary } from "./automaticDirection.ts";
+import { sharesSpatialKeyframe } from "./spatialBoundary.ts";
 
 // Chained shots use the decoded predecessor ending; older paired shots can render independently.
 export function filmAnimationRequest(shot: Shot, owner: string, audioMode: string, previous?: Shot) {
@@ -7,7 +8,8 @@ export function filmAnimationRequest(shot: Shot, owner: string, audioMode: strin
   if (requiresExtraction(shot) && !shot.frame_path) throw new Error("Waiting for the preceding final frame");
   const chain = shot.direction?.chain;
   const image = requiresExtraction(shot) ? shot.frame_path : shot.board_start_path ?? shot.image_path;
-  if (chain && (!chain.first_frame || chain.first_frame.path !== image || shot.board_end_path === image ||
+  if (chain && (!chain.first_frame || chain.first_frame.path !== image ||
+    (shot.board_end_path === image && !sharesSpatialKeyframe(shot.direction)) ||
     (requiresExtraction(shot) && (!previous?.direction?.chain?.last_frame ||
       chain.first_frame.predecessor_id !== previous.id ||
       chain.first_frame.sha256 !== previous.direction.chain.last_frame.sha256 ||
@@ -18,7 +20,9 @@ export function filmAnimationRequest(shot: Shot, owner: string, audioMode: strin
     throw new Error("The planned opening does not match the preceding storyboard ending.");
   }
   const choreography = shot.direction?.spatial && chain
-    ? `One continuous physical action. Camera: ${shot.direction.camera}. ${chain.camera_mode === "static"
+    ? `One continuous take. Camera: ${shot.direction.camera}. ${chain.camera_end === shot.direction.camera && !shot.direction.spatial.kinematic_movements.length
+      ? "Hold the framing and allow natural subtle movement in the established poses."
+      : chain.camera_mode === "static"
       ? "Lock the camera, lens and background while the subjects perform the ordered movements."
       : chain.camera_end === shot.direction.camera
         ? "Track the directed subject movement smoothly with the established lens and framing. Stay on the same side of the action axis."
