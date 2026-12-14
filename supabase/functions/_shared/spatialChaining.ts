@@ -298,13 +298,16 @@ export function compileSpatial(raw: unknown, context: SpatialContext, scene: Sce
           placement = state[key];
         }
         const from = state[key];
-        if (move.grip && item.kind !== "character" && (item.kind !== "prop" || (verb !== "grasp" && verb !== "pass")))
-          throw movementError(`Grip on ${key} (${item.name}) requires a prop grasp or pass.`);
+        if (move.grip && item.kind === "landmark")
+          throw movementError(`Grip on ${key} (${item.name}) requires a movable prop.`);
         if (gripVerbs.has(verb) && item.kind !== "prop")
           throw movementError(`A ${verb} must target the prop instead of ${key} (${item.name}).`);
         if ((verb === "grasp" || verb === "pass") && !move.grip)
           throw movementError(`The ${verb} for ${key} (${item.name}) needs a receiving holder and hand.`);
-        const grip = gripVerbs.has(verb) ? move.grip : from;
+        // A repeated grip describes an ongoing hold. For an ordinary move
+        // with a different grip, let the normal transfer and cut checks
+        // decide whether the change is possible.
+        const grip = verb === "release" ? null : item.kind === "prop" ? move.grip ?? from : from;
         target = { ...placement, holder: grip?.holder ?? null, hand: grip?.hand ?? null };
       } else {
         target = item.kind === "character" && !gripVerbs.has(verb)
@@ -326,6 +329,13 @@ export function compileSpatial(raw: unknown, context: SpatialContext, scene: Sce
       const from = state[key];
       const gripStateUnchanged = from.holder === target.holder && from.hand === target.hand;
       if (sameSpatialPose(from, target) && ("grip" in move || !gripVerbs.has(verb))) return [];
+
+      if (verb === "lift" && item.kind === "prop" && mobilityOf(item) === "free" &&
+          !from.holder && actor && target.holder === actor.id && target.hand &&
+          from.visibility !== "offscreen" && withinPropReach(from, state[actor.id]) &&
+          withinPropReach(target, state[actor.id])) {
+        verb = "grasp";
+      }
 
       if ("grip" in move && verb === "release" && gripStateUnchanged && !from.holder &&
           item.kind === "prop" && mobilityOf(item) === "free" && actor &&
