@@ -310,7 +310,7 @@ Each section text should be a punchy paragraph. Respect the requested total spok
         model: "gpt-4.1-mini",
         messages: stage && chainMode ? spatialMessages(stage, sceneRecords[0], slots, chainMode, defaultEmotion) : messages,
         response_format: automatic ? { type: "json_schema", json_schema: {
-          name: "character_shot_plan", strict: true, schema: stage && chainMode ? spatialWire(slots.length, !stage.master_components, chainMode) : plannerOutput,
+          name: "character_shot_plan", strict: true, schema: stage && chainMode ? spatialWire(slots.length, !stage.master_components, chainMode, stage.master_components) : plannerOutput,
         } } : shortFilm && !directing ? { type: "json_schema", json_schema: {
           name: "explainer_scene_plan", strict: true, schema: explainerOutput,
         } } : { type: "json_object" },
