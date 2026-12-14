@@ -3,6 +3,7 @@ import type { Shot } from "./filmEngine.ts";
 import { planCharacterFilm } from "./characterFilmPlan.ts";
 import { formatArt, sceneArtPrompt } from "./formatArt.mjs";
 import { narrationFramePlan } from "./narratedCuts.ts";
+import type { CharacterImageStyleId } from "./characterImageStyles.ts";
 
 export const animationDensities = [10, 15, 20, 25, 30] as const;
 export type FilmStyle = "animated" | "mixed" | "talking";
@@ -34,11 +35,13 @@ export function mixedBudget(seconds: number): PreparationBudget {
   return { max_image_calls: scenes * 2, max_video_clips: scenes, max_check_calls: 1, image_calls: 0, check_calls: 0 };
 }
 
-export function mixedScenePrompt(scene: SceneRecord, shot: Shot, side: "start" | "end", artDirection?: string) {
+export function mixedScenePrompt(scene: SceneRecord, shot: Shot, side: "start" | "end", artDirection?: string, imageStyle?: CharacterImageStyleId) {
   const d = shot.direction!;
-  return sceneArtPrompt("illustrated", formatArt.illustrated, "Include only the people and objects requested for this scene.", undefined,
+  const style = imageStyle ? "Follow the selected visual style throughout the film." : formatArt.illustrated;
+  return sceneArtPrompt(imageStyle ? "character" : "illustrated", style, "Include only the people and objects requested for this scene.", undefined,
     [artDirection && "Film art direction: " + artDirection.slice(0, 200),
-      "The attached reference sets illustration style and returning character likeness. Compose the requested subject and location independently of other scenes.",
+      imageStyle ? "Use the content reference for returning character likeness. Compose this shot from its own brief." :
+        "The attached reference sets illustration style and returning character likeness. Compose the requested subject and location independently of other scenes.",
       "Visual: " + shot.visual.slice(0, 400), "Camera: " + d.camera.slice(0, 150),
       side === "end" ? "Show the ending of this one take, after: " + shot.action.slice(0, 200) : "Show the opening of this scene.",
       (side === "end" ? d.end_pose : d.start_pose).slice(0, 200),

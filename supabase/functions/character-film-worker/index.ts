@@ -39,7 +39,7 @@ Deno.serve(async request => {
           await services.film({warmup_id:"starting",preparation:{...p,warmup_started_at:Date.now()}});
           startFilmWarmup(id,film.owner_id,film.image_path);
         }
-        const prep = preparationServices(id, film.owner_id, request.signal, token);
+        const prep = preparationServices(id, film.owner_id, request.signal, token, film);
         if (p?.schedule === "speed" && ["direction","frames"].includes(p.phase)) {
           if (p.authorized && p.phase === "frames") {
             await advanceFilm(services);

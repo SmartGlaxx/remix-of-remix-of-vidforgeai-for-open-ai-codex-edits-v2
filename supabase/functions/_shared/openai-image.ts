@@ -2,6 +2,7 @@ import { Buffer } from "node:buffer";
 import { singleFramePrompt, verifyVideoFrame } from "./videoFrameComposition.ts";
 import { requirePng } from "./pngSignature.ts";
 import { createClient } from "npm:@supabase/supabase-js@2";
+import { addImageReferences, imageStyleInstructions, type ImageStyleReference } from "./imageStyleReference.ts";
 
 // OpenAI account image models; preserve low explainer / medium storyboard quality. Never use "high".
 export const IMAGE_MODELS = ["gpt-image-2.5-flare", "gpt-image-2"];
@@ -14,12 +15,13 @@ export function openaiSize(aspectRatio: string) {
 
 export type GenResult = { ok: true; url: string } | { ok: false; status: number; error: string };
 
-export async function generateAndStore(prompt: string, aspectRatio: string, bucket: string, prefix: string, quality: "low" | "medium" = IMAGE_QUALITY, reference?: Blob, privatePath?: string): Promise<GenResult> {
+export async function generateAndStore(prompt: string, aspectRatio: string, bucket: string, prefix: string, quality: "low" | "medium" = IMAGE_QUALITY, reference?: Blob, privatePath?: string, style?: ImageStyleReference): Promise<GenResult> {
   const key = Deno.env.get("OPENAI_API_KEY");
   if (!key) return { ok: false, status: 500, error: "Image generation is not configured" };
 
   const videoArt = bucket === "visuals" || bucket === "character-inputs";
-  const imagePrompt = videoArt ? singleFramePrompt(prompt) : prompt.slice(0, 32000);
+  const brief = style ? imageStyleInstructions(style, Boolean(reference)) + "\n\n" + prompt : prompt;
+  const imagePrompt = videoArt ? singleFramePrompt(brief) : brief.slice(0, 32000);
   let res: Response | null = null;
   let body: any = {};
   let model = IMAGE_MODELS[0];
@@ -27,16 +29,17 @@ export async function generateAndStore(prompt: string, aspectRatio: string, buck
     const fields = { model, prompt: imagePrompt, size: openaiSize(aspectRatio), quality };
     const headers = new Headers({ Authorization: `Bearer ${key}` });
     let payload: FormData | string;
-    if (reference) {
+    if (reference || style) {
       const form = new FormData();
       for (const [name, value] of Object.entries(fields)) form.append(name, value);
-      form.append("image", reference, "film-reference.png");
+      addImageReferences(form, reference, undefined, style);
+      if (style && videoArt) form.set("output_format", "png");
       payload = form;
     } else {
       headers.set("Content-Type", "application/json");
       payload = JSON.stringify({ ...fields, n: 1, ...(videoArt || privatePath ? {output_format:"png"} : {}) });
     }
-    res = await fetch("https://api.openai.com/v1/images/" + (reference ? "edits" : "generations"), {
+    res = await fetch("https://api.openai.com/v1/images/" + (reference || style ? "edits" : "generations"), {
       method: "POST", headers, body: payload,
     });
     body = await res.json().catch(() => ({}));

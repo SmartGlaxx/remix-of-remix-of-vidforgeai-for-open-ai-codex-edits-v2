@@ -5,6 +5,7 @@ import { validRegion } from "../../supabase/functions/_shared/frameMask";
 import { requirePng } from "../../supabase/functions/_shared/pngSignature";
 import { singleFramePrompt, verifyVideoFrame } from "../../supabase/functions/_shared/videoFrameComposition";
 import { ownsImage } from "../../supabase/functions/_shared/prunaContract";
+import { addImageReferences, imageStyleInstructions } from "../../supabase/functions/_shared/imageStyleReference";
 
 it.each(["SINGLE", "GRID", "BORDER", "LAYERED", "DIVIDED"])("reviews a static-camera ending (%s) before saving, with no PNG raster work", async verdict => {
   const source = readFileSync("supabase/functions/_shared/shotBoard.ts", "utf8")
@@ -44,10 +45,10 @@ it.each(["SINGLE", "GRID", "BORDER", "LAYERED", "DIVIDED"])("reviews a static-ca
   });
   const read = vi.fn(() => { throw new Error("PNG decoding must not run in drawFrame"); });
   const drawFrame = new Function("admin", "IMAGE_MODEL", "IMAGE_QUALITY", "ownsImage", "Deno", "Buffer", "PNG",
-    "validRegion", "requirePng", "fetch", "Blob", "FormData", "crypto", "singleFramePrompt", "verifyVideoFrame", code + "\nreturn drawFrame;")(
+    "validRegion", "requirePng", "fetch", "Blob", "FormData", "crypto", "singleFramePrompt", "verifyVideoFrame", "addImageReferences", "imageStyleInstructions", code + "\nreturn drawFrame;")(
     { storage: { from: () => bucket } }, "image-model", "medium", ownsImage, { env: { get: () => "test-key" } },
     Buffer, { sync: { read } }, validRegion, requirePng, fetch, Blob, FormData, { subtle: { digest: async () => new ArrayBuffer(32) } },
-    singleFramePrompt, (key: string, image: string) => verifyVideoFrame(key, image, fetch),
+    singleFramePrompt, (key: string, image: string) => verifyVideoFrame(key, image, fetch), addImageReferences, imageStyleInstructions,
   );
   const result = drawFrame("owner", "owner/start.png", "owner/end.png", "Hold camera fixed.",
     { x: 0.165, y: 0.63, width: 0.109, height: 0.36 });

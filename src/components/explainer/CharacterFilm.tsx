@@ -8,6 +8,8 @@ import { assembleScript } from "../../../supabase/functions/_shared/spokenScript
 import { NARRATION_FPS } from "../../../supabase/functions/_shared/narratedCuts";
 import CharacterVideoHistory from "./CharacterVideoHistory";
 import CharacterFilmEditor, { type EditableTake } from "./CharacterFilmEditor";
+import CharacterImageStylePicker from "./CharacterImageStylePicker";
+import { characterImageStyle, type CharacterImageStyleId } from "../../../supabase/functions/_shared/characterImageStyles";
 import FallbackNotice from "./FallbackNotice";
 import ShotBoard from "./ShotBoard";
 import { referencePng } from "./referencePng";
@@ -61,6 +63,8 @@ function Builder({ owner,simple }: { owner: string; simple:boolean }) {
   const [style, setStyle] = useState<FilmStyle>("animated");
   const [density, setDensity] = useState<number>(20);
   const [imagePrompt, setImagePrompt] = useState("");
+  const [imageStyle, setImageStyle] = useState<CharacterImageStyleId>();
+  const selectedImageStyle = style === "talking" ? undefined : imageStyle;
   const [assets, setAssets] = useState<FilmImage[]>([]);
   const [path, setPath] = useState("");
   const [script, setScript] = useState("");
@@ -130,6 +134,7 @@ function Builder({ owner,simple }: { owner: string; simple:boolean }) {
         setStyle(first.film.preparation?.style ?? "animated");
         setDensity(first.film.preparation?.animation_density ?? 20);
         setImagePrompt(first.film.preparation?.image_prompt ?? "");
+        setImageStyle(characterImageStyle(first.film.preparation?.image_style)?.id);
         setAssets(first.film.asset_paths ?? []);
         if (first.film.image_path && !first.film.image_path.includes("awaiting-illustration")) {
           if (!first.film.preparation?.auto_reference) setPath(first.film.image_path);
@@ -182,6 +187,7 @@ function Builder({ owner,simple }: { owner: string; simple:boolean }) {
     try {
       const {data,error} = await supabase.functions.invoke("character-film", {body:{
         action:"generate_image", request_id:crypto.randomUUID(), prompt:imagePrompt.trim(), talking:style==="talking",
+        ...(selectedImageStyle && { image_style: selectedImageStyle }),
       }});
       if (error) {
         const detail = await error.context?.json?.().catch(() => null);
@@ -294,7 +300,8 @@ function Builder({ owner,simple }: { owner: string; simple:boolean }) {
     narrationVoice(view?.film.preparation?.narrator_voice) === narrator);
   const matchesImage = Boolean(view &&
     (view.film.preparation?.auto_reference ? !path : view.film.image_path === path) &&
-    (!(view.film.preparation?.auto_reference || view.film.preparation?.image_policy === "independent") ||
+    view.film.preparation?.image_style === selectedImageStyle &&
+    (!(view.film.preparation?.auto_reference || view.film.preparation?.image_policy === "independent" || selectedImageStyle) ||
       (view.film.preparation?.image_prompt ?? "") === imagePrompt.trim()));
 
   async function createVideo(prepareOnly = false) {
@@ -313,7 +320,7 @@ function Builder({ owner,simple }: { owner: string; simple:boolean }) {
           camera_mode:style==="animated" && schedule==="quality" ? cameraMode : undefined,
           continuity_transition:style==="animated" && schedule==="quality" ? continuityTransition : undefined,
           maxParallelShots:parallel ? Number(parallel) : undefined, cap_cents:capCents,
-        }), ...(emotion !== "neutral" && {voice_emotion:emotion}), ...(narrator !== defaultVoice && {narrator_voice:narrator}), image_prompt:imagePrompt.trim(), animation_density:style==="mixed" ? density : undefined, asset_paths:assets.map(a=>a.path),
+        }), ...(emotion !== "neutral" && {voice_emotion:emotion}), ...(narrator !== defaultVoice && {narrator_voice:narrator}), image_prompt:imagePrompt.trim(), image_style:selectedImageStyle, animation_density:style==="mixed" ? density : undefined, asset_paths:assets.map(a=>a.path),
       } : {})};
       const pending=localStorage.getItem(key);
       const previous=pending?JSON.parse(pending):null;
@@ -434,6 +441,7 @@ function Builder({ owner,simple }: { owner: string; simple:boolean }) {
     </label>}
     <VoiceSettings value={narrator} onChange={setNarrator} emotion={emotion} onEmotionChange={setEmotion} disabled={running||!!busy} />
     <details><summary>Use your own script</summary><Label htmlFor="simple-film-script">Script</Label><Textarea id="simple-film-script" value={script} disabled={running||!!busy} maxLength={20000} onChange={e=>{setScript(e.target.value);setTopic("");setPrompt("");}} /></details>
+    {style !== "talking" && <CharacterImageStylePicker value={selectedImageStyle} disabled={running || !!busy} onChange={setImageStyle} />}
     <div className="space-y-2"><Label htmlFor="film-image-prompt">Image prompt</Label>
       {style==="talking" && <div className="flex flex-wrap gap-2">
         {[
