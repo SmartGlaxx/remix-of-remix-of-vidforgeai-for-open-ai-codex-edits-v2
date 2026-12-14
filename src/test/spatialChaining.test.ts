@@ -378,6 +378,28 @@ it("carries grip forward through ordinary moves and changes it only on explicit 
     .toThrow(/requires a prop grasp or pass/);
 });
 
+it("can place an unheld prop in reach without inventing a holder between shots", () => {
+  const raw = fixture();
+  const plan = compile(raw);
+  const previous = plan.shots[4].direction;
+  const prior = { ...previous.spatial!.end_coordinates, comp_04: pose(.42, "on the edge of the desk") };
+  const move = {
+    component_id: "comp_04", actor_id: "comp_01", interaction_target_id: null,
+    verb: "release", action: "Mira sets the mug down", grip: null,
+    target: { x: .49, y: .8, depth: "midground", facing: "screen_right", posture: "on the center of the desk", visibility: "visible" },
+  };
+  const follow = { master_components: plan.master_components, previous_end: prior, previous_camera: "wide" };
+  const chapter = (x: number) => spatial.compileSpatial({
+    shots: [{ ...raw.shots[5], kinematic_movements: [{ ...move, target: { ...move.target, x } }] }],
+  }, { ...context, ...follow }, scene, ["Mira puts the mug on the desk."], 5, "static");
+  const direction = chapter(.49).shots[0].direction;
+  expect(direction.spatial!.kinematic_movements[0].verb).toBe("lower");
+  expect(direction.motion_prompt).toContain("Picks up blue mug");
+  expect(direction.spatial!.end_coordinates.comp_04).toMatchObject({ x: .49, holder: null, hand: null });
+  assertSpatialBoundary(prior, direction.spatial!.start_coordinates);
+  expect(() => chapter(.99)).toThrow(/already unheld/);
+});
+
 it("gives an editorial cut its own opening while preserving ownership",()=>{
   const raw=fixture();
   Object.assign(raw.shots[4],{transition:"cut",camera:"medium"});
