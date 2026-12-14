@@ -380,6 +380,35 @@ it("carries grip forward through ordinary moves and changes it only on explicit 
     .toThrow(/requires a prop grasp or pass/);
 });
 
+it("keeps character motion with stray grip data and routes an explicit handoff to its named prop", async () => {
+  const raw = fixture();
+  const placement = ({ holder: _holder, hand: _hand, ...rest }: spatial.SpatialPose) => rest;
+  const walk = raw.shots[1].kinematic_movements[0];
+  Object.assign(walk, { target: placement(walk.target), grip: { holder: "comp_02", hand: "right" } });
+  const pass = raw.shots[3].kinematic_movements[0];
+  Object.assign(pass, {
+    component_id: "comp_02", interaction_target_id: "comp_04",
+    target: placement(pose(.99, "character pose")), grip: { holder: "comp_01", hand: "right" },
+  });
+  const sheet = spatial.prepareSpatialRoster({ master_components: raw.master_components });
+  const provider = vi.fn(async () => modelReply({ shots: raw.shots }));
+  const response = await spatialHandler(provider)({ spatialContext: { ...context, master_components: sheet } });
+  expect(response.status).toBe(200);
+  expect(provider).toHaveBeenCalledOnce();
+  const plan = spatial.spatialResultSchema.parse(await response.json());
+  expect(plan.shots[1].direction.spatial.end_coordinates.comp_02).toMatchObject({ x: .38, holder: null, hand: null });
+  expect(plan.shots[1].direction.spatial.end_coordinates.comp_04.holder).toBe("comp_02");
+  expect(plan.shots[3].direction.spatial.kinematic_movements[0]).toMatchObject({
+    component_id: "comp_04", actor_id: "comp_02", verb: "pass", target: { holder: "comp_01", hand: "right" },
+  });
+  expect(plan.shots[3].direction.spatial.end_coordinates.comp_04.x).toBeCloseTo(.4);
+  expect(plan.shots[3].transition).toBe("continue");
+
+  Object.assign(pass, { interaction_target_id: null });
+  expect(() => spatial.compileSpatial(raw, { ...context, master_components: sheet }, scene, lines, 30, "static"))
+    .toThrow(/must target the prop/);
+});
+
 it("can place an unheld prop in reach without inventing a holder between shots", () => {
   const raw = fixture();
   const plan = compile(raw);

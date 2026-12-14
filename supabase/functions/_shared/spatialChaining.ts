@@ -111,7 +111,7 @@ First analyze the ENTIRE story and observed setting. On the first window list ev
 Separate identity, mobility and interaction. A character has mobility free. A portable or held object is a prop with mobility free, even if initially resting on a desk or wall. A hinged door, drawer or calendar with pages has mobility anchored: its mount stays at the same x, y and depth while its posture or facing changes. Fixed walls and immovable room anchors have mobility fixed. Do not freeze every room object just because it is a landmark. For every movement, component_id identifies what actually changes pose. actor_id names the character performing the action, or null for autonomous motion. interaction_target_id names another component being pointed at, touched or approached, or null. When a person points at a calendar, component_id is the PERSON and interaction_target_id is the calendar; leave the calendar unchanged. When opening a door, component_id is the anchored door and actor_id is the person. When grasping a key, component_id is the free prop and actor_id is the person. Never move a fixed landmark, and never make it an actor.
 Return one shot per numbered narration slot in order. Show the meaning of that line. Use an establishing cut only at film start. Continue ongoing actions across windows. Cut for a motivated new angle on the same side of the 180-degree line. Preserve screen order and physical positions. Keep camera framing continuous on continue. Normally return opening:[] to inherit the previous state, even on a new camera angle. If a story beat needs to begin after a change already happened offscreen, specify only the changed components and their full opening poses, without moving fixed or mounted anchors. The compiler can start a new shot there. Camera mode: ${mode}. Static locks the lens but allows full physical action. In automatic mode choose static when the camera holds its view. Moving allows smooth subject tracking with the same lens and framing, or a described camera path to a different view. Matching camera descriptions do not mean matching subject poses. Do not invent a new camera angle just to make the descriptions differ.
 Coordinates are normalized on the master stage (left 0 to right 1, top 0 to floor 1), feet for people, mount positions for anchored parts, centers for free props. Keep fixed structural landmarks unchanged; anchored parts articulate at their mounts. Every shot starts from the previous end. Prefer meaningful, visible actions for story beats that call for them. When a listening beat, reaction or pause holds the established poses, return an empty movement list. A purposeful camera move can also cover a held pose. Use at most five ordered movements and omit idle observers. Specify the affected component and its resulting placement. Unchanged components persist. Show strides, weight transfer, contact and directional gestures. Held objects follow the holder.
-Only a prop's grasp, pass or release changes its grip. Use grasp when picking up an unheld prop, pass when transferring a held prop to another hand or character, and release when setting down a held prop. Always name the acting character in actor_id for these three verbs. For grasp or pass set grip to the receiving character ID and hand. Use grip:null for release and every other verb. A lift or lower of an already-held prop preserves its current grip. To reposition an unheld prop on a surface and leave it unheld in the same beat, use slide, push, or pull with the actor and describe the contact. Sequence changes in order, using the initial roster or previous chapter as the source of truth for who already holds each prop. Keep movements compact, physical, and achievable. Never use grids or duplicate poses. ${defaultDeliveryBrief(emotion)}` },
+Only a prop's grasp, pass or release changes its grip. Use grasp when picking up an unheld prop, pass when transferring a held prop to another hand or character, and release when setting down a held prop. Always name the acting character in actor_id for these three verbs. For grasp or pass set grip to the receiving character ID and hand. Use grip:null for release, for every body movement, and for every other verb. Record a body move and its separate prop transfer as two movements when both happen. A lift or lower of an already-held prop preserves its current grip. To reposition an unheld prop on a surface and leave it unheld in the same beat, use slide, push, or pull with the actor and describe the contact. Sequence changes in order, using the initial roster or previous chapter as the source of truth for who already holds each prop. Keep movements compact, physical, and achievable. Never use grids or duplicate poses. ${defaultDeliveryBrief(emotion)}` },
     { role: "user", content: JSON.stringify({ ...context, scene, slots: slots.map((line, i) => ({ number: i + 1, line })) }) },
   ];
 }
@@ -279,24 +279,40 @@ export function compileSpatial(raw: unknown, context: SpatialContext, scene: Sce
       let item = registry.get(key);
       if (!item) throw movementError("Unknown movement component " + key);
       if (/^(?:stands? thoughtfully|stands? watching|waits?|holds? still|remains? still|pauses?|stays? still)\b/i.test(action)) return [];
+      let interactionId = move.interaction_target_id;
+      let actorId = move.actor_id;
       let target: SpatialPose;
       if ("grip" in move) {
+        let placement = move.target;
+        if (item.kind === "character" && gripVerbs.has(verb)) {
+          const prop = interactionId ? registry.get(interactionId) : undefined;
+          if (prop?.kind !== "prop" || mobilityOf(prop) !== "free") {
+            throw movementError(`A ${verb} must target the prop instead of ${key} (${item.name}).`);
+          }
+          // The interaction explicitly identifies the object. Keep its
+          // placement rather than applying the character's body coordinates.
+          actorId ??= key;
+          key = prop.id;
+          item = prop;
+          interactionId = null;
+          placement = state[key];
+        }
         const from = state[key];
-        if (move.grip && (item.kind !== "prop" || (verb !== "grasp" && verb !== "pass")))
+        if (move.grip && item.kind !== "character" && (item.kind !== "prop" || (verb !== "grasp" && verb !== "pass")))
           throw movementError(`Grip on ${key} (${item.name}) requires a prop grasp or pass.`);
         if (gripVerbs.has(verb) && item.kind !== "prop")
           throw movementError(`A ${verb} must target the prop instead of ${key} (${item.name}).`);
         if ((verb === "grasp" || verb === "pass") && !move.grip)
           throw movementError(`The ${verb} for ${key} (${item.name}) needs a receiving holder and hand.`);
         const grip = gripVerbs.has(verb) ? move.grip : from;
-        target = { ...move.target, holder: grip?.holder ?? null, hand: grip?.hand ?? null };
+        target = { ...placement, holder: grip?.holder ?? null, hand: grip?.hand ?? null };
       } else {
-        target = move.target;
+        target = item.kind === "character" && !gripVerbs.has(verb)
+          ? { ...move.target, holder: null, hand: null } : move.target;
       }
-      const actorId = move.actor_id ?? (item.kind === "character" ? key : state[key].holder ?? target.holder);
+      actorId ??= item.kind === "character" ? key : state[key].holder ?? target.holder;
       const actor = actorId ? registry.get(actorId) : undefined;
       if (actorId && actor?.kind !== "character") throw movementError("Movement actor must be a character: " + actorId);
-      let interactionId = move.interaction_target_id;
       if (mobilityOf(item) === "fixed") {
         // A gesture aimed at scenery changes the explicit actor's pose.
         // The landmark's supplied pose must never relocate that actor.
