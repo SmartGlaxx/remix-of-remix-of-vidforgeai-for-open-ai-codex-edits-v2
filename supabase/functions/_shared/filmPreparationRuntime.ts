@@ -1,4 +1,4 @@
-import { spatialResultSchema } from "./spatialChaining.ts";
+import { masterComponentSheet, spatialResultSchema } from "./spatialChaining.ts";
 import { generateAndStore } from "./openai-image.ts";
 import { recordedSeconds, silentWav, sliceNarrationWav } from "./narratedCuts.ts";
 import { assembleScript } from "./spokenScript.ts";
@@ -194,6 +194,12 @@ export function preparationServices(id: string, owner: string, signal?: AbortSig
       if (!result.ok) throw new Error(result.error);
     },
     boardLimit: persisted.limits?.boards,
+    async spatialRoster(spatialContext, scene, cameraMode) {
+      await reserve("plan");
+      const data = await planner({automatic:true,spatialRosterOnly:true,cameraMode,spatialContext,
+        sceneRecords:[scene],shotLines:["Asset roster"],chapterSeconds:30},()=>reserve("plan"));
+      return masterComponentSheet.parse(data.master_components);
+    },
     async spatialPlan(spatialContext, shotLines, chapterSeconds, scene, cameraMode, defaultEmotion) {
       await reserve("plan");
       return spatialResultSchema.parse(await planner({ automatic: true, cameraMode, parallelShots: true,

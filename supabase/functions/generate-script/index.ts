@@ -1,4 +1,4 @@
-import { compileSpatial, spatialContextSchema, spatialMessages, spatialSlots, spatialWire } from "../_shared/spatialChaining.ts";
+import { compileSpatial, spatialContextSchema, spatialMessages, spatialSlots, spatialWire, prepareSpatialRoster, spatialRosterMessages, spatialRosterWire, spatialRepairWire, applySpatialRepair } from "../_shared/spatialChaining.ts";
 import { countSpokenWords, narrationTokens, performanceTagBrief } from "../_shared/narrationPerformance.ts";
 import { defaultDeliveryBrief, emotionDirection, narrationEmotions, normalizeNarrationEmotion } from "../_shared/narrationEmotion.ts";
 import { frameChainChapter, type CameraMode } from "../_shared/characterFrameChain.ts";
@@ -95,7 +95,7 @@ Deno.serve(async (req) => {
     const LOVABLE_API_KEY = Deno.env.get("OPENAI_API_KEY");
     if (!LOVABLE_API_KEY) return json({ error: "AI not configured" }, 500);
 
-    const { spatialContext, title, tone, duration, hook, language, explainerBrief, sceneCount, format, shotLines, previousBeat, automatic, sceneRecords, chapterSeconds, maxShots, productionContext, characterScript, pacing, adaptiveAction, cameraMode, parallelShots, mixed, defaultEmotion } = await req.json().catch(() => ({}));
+    const { spatialRosterOnly, spatialContext, title, tone, duration, hook, language, explainerBrief, sceneCount, format, shotLines, previousBeat, automatic, sceneRecords, chapterSeconds, maxShots, productionContext, characterScript, pacing, adaptiveAction, cameraMode, parallelShots, mixed, defaultEmotion } = await req.json().catch(() => ({}));
     const chainMode: CameraMode | undefined = cameraMode === "static" || cameraMode === "moving" || cameraMode === "automatic" ? cameraMode : undefined;
     const speedShots = automatic === true && parallelShots === true && mixed !== true && !chainMode;
     const independentMixed = automatic === true && mixed === true && !chainMode;
@@ -106,6 +106,7 @@ Deno.serve(async (req) => {
     const spatial = spatialContext === undefined ? undefined : spatialContextSchema.safeParse(spatialContext);
     if (spatial && (!spatial.success || !chainMode || mixed || chapterSeconds > 30)) return json({ error: "Invalid spatial chapter context" }, 400);
     const stage = spatial?.success ? spatial.data : undefined;
+    if (spatialRosterOnly && (!stage || stage.master_components)) return json({error:"Invalid roster-only request"},400);
     const slots = stage ? spatialSlots(shotLines.join(" "), chapterSeconds) : [];
     const referenceSceneId = chainMode ? sceneRecords[0].id : undefined;
     if (automatic && maxShots !== undefined && (!z.number().int().min(1).max(chainMode ? 48 : 24).safeParse(maxShots).success || maxShots < 1)) return json({ error: "Invalid shot allowance" }, 400);
@@ -295,22 +296,23 @@ Each section text should be a punchy paragraph. Respect the requested total spok
     // Strict outputs enforce the chained shot count so short narration cannot collapse into too few clips.
     if (speedShots) Object.assign(plannerOutput.properties.shots as Record<string,unknown>, {minItems:shotAllowance,maxItems:shotAllowance});
     if (shotGoal) Object.assign((plannerOutput as unknown as { properties: { shots: Record<string, unknown> } }).properties.shots, { minItems: shotGoal.minimum, maxItems: shotAllowance });
-    async function completion(){
+    async function completion(options: {messages?: typeof messages; schema?: unknown; timeoutMs?: number; stage?: string} = {}){
       // Bound each completion by the time left before the platform's 150s idle limit.
       const remaining = 135_000 - (Date.now() - startTime);
       if (remaining < 10_000) return json({ error: "The planner ran out of time for this chapter. Nothing was charged for video; please retry." }, 504);
+      const callStartedAt=Date.now();
       let r: Response;
       const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(new DOMException("Planner timed out", "TimeoutError")), remaining);
+      const timer = setTimeout(() => controller.abort(new DOMException("Planner timed out", "TimeoutError")), Math.min(remaining, options.timeoutMs ?? remaining));
       try { r = await fetch("https://api.openai.com/v1/chat/completions", {
       signal: controller.signal,
       method: "POST",
       headers: { "Content-Type": "application/json", Authorization: `Bearer ${LOVABLE_API_KEY}` },
       body: JSON.stringify({
         model: "gpt-4.1-mini",
-        messages: stage && chainMode ? spatialMessages(stage, sceneRecords[0], slots, chainMode, defaultEmotion) : messages,
+        messages: options.messages ?? (stage && chainMode ? spatialMessages(stage, sceneRecords[0], slots, chainMode, defaultEmotion) : messages),
         response_format: automatic ? { type: "json_schema", json_schema: {
-          name: "character_shot_plan", strict: true, schema: stage && chainMode ? spatialWire(slots.length, !stage.master_components, chainMode, stage.master_components) : plannerOutput,
+          name: "character_shot_plan", strict: true, schema: options.schema ?? (stage && chainMode ? spatialWire(slots.length, !stage.master_components, chainMode, stage.master_components) : plannerOutput),
         } } : shortFilm && !directing ? { type: "json_schema", json_schema: {
           name: "explainer_scene_plan", strict: true, schema: explainerOutput,
         } } : { type: "json_object" },
@@ -321,12 +323,14 @@ Each section text should be a punchy paragraph. Respect the requested total spok
       console.error("Planner model call failed:", e);
       return json({ error: timedOut ? "The planner ran out of time for this chapter. Nothing was charged for video; please retry." : "AI request failed (connection)" }, timedOut ? 504 : 502);
     }
+    if (!r.ok) clearTimeout(timer);
     if (r.status === 429) return json({ error: "Rate limit exceeded." }, 429);
     if (r.status === 402) return json({ error: "AI credits exhausted." }, 402);
     if (!r.ok) { const detail = (await r.text()).slice(0, 300); console.error("AI request failed", r.status, detail); return json({ error: `AI request failed (${r.status})` }, 502); }
     let data: any;
     try { data = await r.json(); } catch (e) { clearTimeout(timer); console.error("Planner response read failed:", e); return json({ error: "The planner ran out of time for this chapter. Nothing was charged for video; please retry." }, 504); }
     clearTimeout(timer);
+    if(options.stage) console.info("Spatial planner stage", {stage:options.stage,elapsedMs:Date.now()-callStartedAt,outputTokens:data?.usage?.completion_tokens ?? null});
     const content: string = data?.choices?.[0]?.message?.content ?? "{}";
     let parsed: unknown;
     try {
@@ -341,18 +345,43 @@ Each section text should be a punchy paragraph. Respect the requested total spok
     }
     return {parsed};
     }
+    if (stage && chainMode) {
+      let context = stage;
+      const issueText = (error: unknown) => error instanceof z.ZodError
+        ? error.issues.slice(0,3).map(i=>i.path.join(".")+" "+i.message).join("; ")
+        : error instanceof Error ? error.message : "Invalid choreography";
+      if (!context.master_components) {
+        const roster = await completion({messages:spatialRosterMessages(context,sceneRecords[0]),schema:spatialRosterWire(),timeoutMs:spatialRosterOnly ? 100_000 : 70_000,stage:"roster"});
+        if (roster instanceof Response) return roster;
+        try { context = {...context,master_components:prepareSpatialRoster(roster.parsed)}; }
+        catch(error) { return json({error:"Spatial roster failed: "+issueText(error).slice(0,360)+". No video was submitted."},502); }
+      }
+      if (spatialRosterOnly) return json({master_components:context.master_components});
+      const choreographyMessages = spatialMessages(context,sceneRecords[0],slots,chainMode,defaultEmotion);
+      const wire = spatialWire(slots.length,false,chainMode,context.master_components);
+      let response = await completion({messages:choreographyMessages,schema:wire,timeoutMs:stage.master_components ? 100_000 : 70_000,stage:"choreography"});
+      if (response instanceof Response) return response;
+      try { return json(compileSpatial(response.parsed,context,sceneRecords[0],slots,chapterSeconds,chainMode)); }
+      catch(error) {
+        let issue = issueText(error);
+        const recoverable = (error instanceof z.ZodError && error.issues.every(i=>i.path.includes("kinematic_movements"))) || /physical change|visible progression|holder|hand change|out of reach|Fixed component|Anchored component|Movement actor|Unknown component/i.test(issue);
+        if (recoverable && 135_000-(Date.now()-startTime)>30_000) {
+          console.info("Spatial choreography repair", {issue:issue.slice(0,360)});
+          const original=response.parsed;
+          response = await completion({schema:spatialRepairWire(slots.length,context.master_components!),timeoutMs:10_000,stage:"repair",messages:[...choreographyMessages,
+            {role:"assistant",content:JSON.stringify(response.parsed)},
+            {role:"user",content:"Spatial validation error: "+issue.slice(0,1000)+". Return only patches:[{shot_index:zero-based integer,kinematic_movements:[corrected movements]}] for up to three faulty shots. Preserve permanent roster IDs, valid actions and all other story beats. One meaningful action per shot is sufficient; omit idle observers."}]});
+          if (!(response instanceof Response)) {
+            try { return json(compileSpatial(applySpatialRepair(original,response.parsed,slots.length),context,sceneRecords[0],slots,chapterSeconds,chainMode)); }
+            catch(repairError) { issue = issueText(repairError); }
+          }
+        }
+        return json({error:"Spatial plan failed: "+issue.slice(0,360)+". No video was submitted."},502);
+      }
+    }
     let response=await completion();
     if(response instanceof Response)return response;
     const {parsed}=response;
-    if (stage && chainMode) {
-      try {
-        return json(compileSpatial(parsed, stage, sceneRecords[0], slots, chapterSeconds, chainMode));
-      } catch (error) {
-        const issue = error instanceof z.ZodError ? error.issues.slice(0, 3).map(i => i.path.join(".") + " " + i.message).join("; ")
-          : error instanceof Error ? error.message : "Invalid choreography";
-        return json({ error: "Spatial plan failed: " + issue.slice(0, 360) + ". No video was submitted." }, 502);
-      }
-    }
     if (automatic) {
       const poseSchema = directedChapterSchema.shape.shots.element.shape.direction.shape.start_pose;
       const cleanPose = (value: unknown, fallback: string) => {

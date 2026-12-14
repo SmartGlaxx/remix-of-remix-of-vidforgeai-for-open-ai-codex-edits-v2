@@ -65,24 +65,18 @@ it.each(["static", "automatic", "moving"] as const)("accepts same-view physical 
     const body = JSON.parse(String(init.body));
     expect(body.response_format.json_schema.strict).toBe(true);
     const schema = body.response_format.json_schema.schema;
-    expect(schema.required).toContain("master_components");
-    expect(schema.properties.master_components.items.properties.id.pattern).toBe("^comp_[0-9]{2,}$");
-    expect(schema.properties.shots.items.properties.kinematic_movements.items.properties.component_id.pattern).toBe("^comp_[0-9]{2,}$");
-    expect(schema.properties.shots.items.properties.kinematic_movements).toMatchObject({minItems:2,maxItems:5});
-    expect(schema.properties.master_components.items.required).toContain("mobility");
-    expect(schema.properties.shots.items.properties.kinematic_movements.items.required).toEqual(
-      expect.arrayContaining(["actor_id", "interaction_target_id"]),
-    );
-    expect(body.messages[0].content).toContain("180-degree");
-    const malformed = relabel(fixture(), ["mira", "character_2", "comp_3", "mug", "calendar"]);
-    // Reproduce the reported comp_02 failure: a performer labeled landmark.
-    Object.assign(malformed.master_components[1], {kind:"landmark", mobility:"free"});
-    for (const shot of malformed.shots) shot.camera_mode = "moving";
-    for (const shot of malformed.shots) for (const move of shot.kinematic_movements) {
-      Object.assign(move, { actor_id:move.component_id === "mug" ? "character_2" : move.component_id,
-        interaction_target_id:null });
+    if (schema.required.includes("master_components")) {
+      expect(schema.properties.shots).toBeUndefined();
+      expect(schema.properties.master_components).toMatchObject({minItems:3,maxItems:40});
+      const roster=relabel(fixture(),["mira","bo","lina","mug","calendar"]);
+      return Response.json({choices:[{message:{content:JSON.stringify({master_components:roster.master_components})}}]});
     }
-    return Response.json({ choices:[{message:{content:JSON.stringify(malformed)}}] });
+    expect(schema.properties.master_components).toBeUndefined();
+    expect(schema.properties.shots.items.properties.kinematic_movements).toMatchObject({minItems:1,maxItems:5});
+    expect(body.messages[0].content).toContain("180-degree");
+    const choreography=fixture();
+    for(const shot of choreography.shots)shot.camera_mode="moving";
+    return Response.json({choices:[{message:{content:JSON.stringify({shots:choreography.shots})}}]});
   });
   const env = { ...delivery, ...narration, ...spatial, z, sceneSchema, spatialSceneSchema, directedChapterSchema,
     treatments:{}, performanceBrief:"", corsHeaders:{}, fetch:provider,
@@ -94,7 +88,7 @@ it.each(["static", "automatic", "moving"] as const)("accepts same-view physical 
   })}));
   expect(response.status).toBe(200);
   const plan = spatial.spatialResultSchema.parse(await response.json());
-  expect(provider).toHaveBeenCalledOnce();
+  expect(provider).toHaveBeenCalledTimes(2);
   expect(plan.shots.map(s=>s.line).join(" ")).toBe(context.story);
   expect(plan.shots.reduce((sum,s)=>sum+s.duration,0)).toBe(30);
   expect(plan.shots[1].direction.spatial.end_coordinates.comp_04.x).toBeCloseTo(.4);
@@ -142,6 +136,7 @@ it("still rejects frozen action when matching camera descriptions are allowed", 
   raw.shots[0].camera_mode = "moving";
   const move = raw.shots[0].kinematic_movements[0];
   move.target = {...raw.master_components[0].initial};
+  raw.shots[0].kinematic_movements=[move];
   expect(() => spatial.compileSpatial(raw,context,scene,lines,30,"moving")).toThrow(/Show a physical change/);
 });
 
@@ -326,7 +321,7 @@ it("rejects invalid coordinates, unexplained handoffs, frozen gestures and missi
   expect(()=>compile(bad)).toThrow();
   const still=fixture();
   still.shots[0].kinematic_movements[0].action="stands thoughtfully";
-  expect(()=>compile(still)).toThrow(/physical/);
+  expect(compile(still).shots[0].direction.movements).toHaveLength(1);
   still.shots[0].kinematic_movements.pop();
   expect(()=>compile(still)).toThrow();
 });
@@ -470,4 +465,120 @@ it("a corrected shared boundary forces both neighboring shots through review bef
   expect(shots[0].board_end_path).toBe("owner/revised.png");
   expect(sharesBoundary(shots[1],shots[0])).toBe(true);
   expect(film.state).toBe("draft");
+});
+
+it("accepts one deliberate action and drops idle entries both before and after it",()=>{
+ const raw=fixture();
+ const active=raw.shots[0].kinematic_movements[0];
+ const idle={...active,component_id:"comp_02",action:"stands watching",target:{...raw.master_components[1].initial}};
+ raw.shots[0].kinematic_movements=[idle,active,idle];
+ const plan=compile(raw);
+ expect(plan.shots[0].direction.movements).toHaveLength(1);
+ expect(plan.shots[0].direction.movements[0]).toMatch(/^1\./);
+ expect(plan.shots[0].direction.spatial!.end_coordinates.comp_02).toEqual(raw.master_components[1].initial);
+ assertSpatialBoundary(plan.shots[0].direction.spatial!.end_coordinates,plan.shots[1].direction.spatial!.start_coordinates);
+});
+it("accepts identical states with different JSON key order as an idle entry",()=>{
+ const raw=fixture();
+ const a=raw.master_components[1].initial;
+ raw.shots[0].kinematic_movements.push({...raw.shots[0].kinematic_movements[0],component_id:"comp_02",
+ target:Object.fromEntries(Object.entries(a).reverse()) as typeof a,action:"keeps watching"});
+ expect(compile(raw).shots[0].direction.movements).toHaveLength(2);
+});
+
+function spatialHandler(provider: ReturnType<typeof vi.fn>) {
+ const source=readFileSync("supabase/functions/generate-script/index.ts","utf8").replace(/^import .*;\n/gm,"");
+ let handler!:(r:Request)=>Promise<Response>;
+ const env={...delivery,...narration,...spatial,z,sceneSchema,spatialSceneSchema,directedChapterSchema,
+  treatments:{},performanceBrief:"",corsHeaders:{},fetch:provider,
+  Deno:{env:{get:()=>"mock"},serve:(fn:typeof handler)=>{handler=fn;}}};
+ new Function(...Object.keys(env),ts.transpile(source,{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.None}))(...Object.values(env));
+ return (extra:Record<string,unknown>={})=>handler(new Request("https://example.invalid",{method:"POST",body:JSON.stringify({
+  automatic:true,cameraMode:"static",parallelShots:true,sceneRecords:[scene],shotLines:lines,
+  chapterSeconds:30,maxShots:10,spatialContext:context,...extra})}));
+}
+const modelReply=(value:unknown)=>Response.json({choices:[{message:{content:JSON.stringify(value)}}]});
+function frozenFixture() {
+ const raw=fixture();const move=raw.shots[0].kinematic_movements[0];
+ raw.shots[0].kinematic_movements=[{...move,target:{...raw.master_components[0].initial}}];
+ return raw;
+}
+it.each([false,true])("repairs a static shot only while sufficient execution time remains (late %s)",async late=>{
+ let clock=0;const now=vi.spyOn(Date,"now").mockImplementation(()=>clock);
+ try {
+  const provider=vi.fn(async (_:string,init:RequestInit)=>{
+   const payload=JSON.parse(String(init.body));
+   if(payload.response_format.json_schema.schema.properties.master_components) {
+    clock=10000;return modelReply({master_components:fixture().master_components});
+   }
+   const attempt=provider.mock.calls.length;
+   if(attempt===2){clock=late?110000:30000;return modelReply({shots:frozenFixture().shots});}
+   expect(payload.messages.at(-1).content).toContain("Shot 1: Show a physical change for comp_01");
+   return modelReply({patches:[{shot_index:0,kinematic_movements:fixture().shots[0].kinematic_movements}]});
+  });
+  const response=await spatialHandler(provider)();
+  expect(response.status).toBe(late?502:200);
+  expect(provider).toHaveBeenCalledTimes(late?2:3);
+ } finally {now.mockRestore();}
+});
+it("uses only one repair when the corrected shot is still invalid",async()=>{
+ const provider=vi.fn(async (_:string,init:RequestInit)=>{
+  const payload=JSON.parse(String(init.body));
+  return modelReply(payload.response_format.json_schema.schema.properties.master_components
+   ? {master_components:fixture().master_components} : provider.mock.calls.length===3
+     ? {patches:[{shot_index:0,kinematic_movements:frozenFixture().shots[0].kinematic_movements}]} : {shots:frozenFixture().shots});
+ });
+ const response=await spatialHandler(provider)();
+ expect(response.status).toBe(502);expect(provider).toHaveBeenCalledTimes(3);
+ expect((await response.json()).error).toContain("Shot 1: Show a physical change");
+});
+it("ends a stalled repair within its ten-second timeout",async()=>{
+ vi.useFakeTimers();
+ try {
+  const provider=vi.fn(async (_:string,init:RequestInit)=>{
+   if(provider.mock.calls.length===1)return modelReply({master_components:fixture().master_components});
+   if(provider.mock.calls.length===2)return modelReply({shots:frozenFixture().shots});
+   return new Promise<Response>((_resolve,reject)=>init.signal!.addEventListener("abort",()=>reject(new DOMException("Timed out","AbortError"))));
+  });
+  const pending=spatialHandler(provider)();
+  await vi.waitFor(()=>expect(provider).toHaveBeenCalledTimes(3));
+  await vi.advanceTimersByTimeAsync(10001);
+  const response=await pending;
+  expect(response.status).toBe(502);expect(provider).toHaveBeenCalledTimes(3);
+  expect((await response.json()).error).toContain("Shot 1: Show a physical change");
+ } finally {vi.useRealTimers();}
+});
+it("returns only the asset roster for the durable first pass",async()=>{
+ const provider=vi.fn(async()=>modelReply({master_components:fixture().master_components}));
+ const response=await spatialHandler(provider)({spatialRosterOnly:true});
+ const result=await response.json();
+ expect(response.status).toBe(200);expect(result.shots).toBeUndefined();
+ expect(result.master_components).toHaveLength(5);expect(provider).toHaveBeenCalledOnce();
+});
+it("persists a roster checkpoint before buying chapter choreography",async()=>{
+ const {film,shots,services}=setup();
+ film.script=context.story;film.preparation={...film.preparation!,phase:"direction",chapter:0,master_components:undefined};
+ const sheet=spatial.prepareSpatialRoster({master_components:fixture().master_components});
+ const roster=vi.fn(async()=>sheet);
+ const plan=vi.fn(async(_context:spatial.SpatialContext)=>compile());
+ Object.assign(services,{spatialRoster:roster,spatialPlan:plan,install:vi.fn()});
+ await prepareFilm(services);
+ expect(roster).toHaveBeenCalledOnce();expect(plan).not.toHaveBeenCalled();
+ expect(film.preparation.master_components).toEqual(sheet);expect(film.preparation.task).toBeNull();
+ await prepareFilm(services);
+ expect(roster).toHaveBeenCalledOnce();expect(plan).toHaveBeenCalledOnce();
+ expect(plan.mock.calls[0][0]).toMatchObject({master_components:sheet});
+ expect(shots).toHaveLength(6);
+});
+it("applies a small repair without changing story, camera or roster",()=>{
+ const original=frozenFixture();const snapshot=structuredClone(original);
+ const repaired=spatial.applySpatialRepair(original,{patches:[{shot_index:0,
+  kinematic_movements:[fixture().shots[0].kinematic_movements[0]]}]},6);
+ expect(compile(repaired as ReturnType<typeof fixture>).shots[0].direction.movements).toHaveLength(1);
+ expect(original).toEqual(snapshot);
+ expect(repaired.shots[1]).toEqual(original.shots[1]);
+ expect(()=>spatial.applySpatialRepair(original,{patches:[{shot_index:0,line:"Change the story",
+  kinematic_movements:[fixture().shots[0].kinematic_movements[0]]}]},6)).toThrow();
+ expect(()=>spatial.applySpatialRepair(original,{patches:[{shot_index:8,
+  kinematic_movements:[fixture().shots[0].kinematic_movements[0]]}]},6)).toThrow();
 });

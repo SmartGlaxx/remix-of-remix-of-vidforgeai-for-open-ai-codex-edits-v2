@@ -14,6 +14,7 @@ import { anchorDirectedChapter, cutDirectedChapter, performanceChapter, singleOp
 
 export interface PreparationServices {
   commitScript?(values: Partial<Film>, directions: ReturnType<typeof draftDirections>): Promise<void>;
+  spatialRoster?(context: SpatialContext, scene: SceneRecord, mode: CameraMode): Promise<MasterComponentSheet>;
   boardLimit?: number;
   spatialPlan?(context: SpatialContext, lines: string[], seconds: number, scene: SceneRecord, mode: CameraMode, emotion?: NarrationEmotion): Promise<DirectedChapter & { master_components: MasterComponentSheet }>;
   load(): Promise<{ film: Film; shots: Shot[] }>;
@@ -165,6 +166,12 @@ export async function prepareFilm(s: PreparationServices) {
       const scene = film.scenes?.[0];
       if (!scene || !p.camera_mode || !s.spatialPlan) throw new Error("Spatial planner unavailable.");
       if (p.chapter && (!previous?.direction?.spatial || !p.master_components)) throw new Error("Missing spatial chapter handoff.");
+      if (!p.master_components && s.spatialRoster) {
+        await persist({...p,task:"asset roster"});
+        const master_components = await s.spatialRoster({story:script,art_direction:p.image_prompt},scene,p.camera_mode);
+        await persist({...p,master_components,task:null});
+        return;
+      }
       const plan = await s.spatialPlan({ story: script, art_direction: p.image_prompt, master_components: p.master_components,
         previous_end: previous?.direction?.spatial?.end_coordinates, previous_camera: previous?.direction?.chain?.camera_end },
         lines, chapterSeconds, scene, p.camera_mode, p.voice_emotion);
