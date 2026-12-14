@@ -343,16 +343,16 @@ it("carries grip forward through ordinary moves and changes it only on explicit 
     })),
   }));
   shots[1].kinematic_movements.unshift({
-    component_id: mug.id, verb: "grasp", action: "Bo picks up the mug with his right hand",
+    component_id: mug.id, verb: "lift", action: "Bo picks up the mug with his right hand",
     target: placement(pose(.52, "raised to chest")), grip: { holder: "comp_02", hand: "right" },
   });
   shots[2].kinematic_movements.push({
     component_id: mug.id, verb: "lower", action: "Bo lowers the mug toward Mira",
-    target: placement(pose(.36, "lowered toward Mira")), grip: null,
+    target: placement(pose(.36, "lowered toward Mira")), grip: { holder: "comp_02", hand: "right" },
   });
   shots[5].kinematic_movements.push({
     component_id: mug.id, verb: "release", action: "Mira sets the mug on Lina's desk",
-    target: placement(pose(.49, "on Lina's desk")), grip: null,
+    target: placement(pose(.49, "on Lina's desk")), grip: { holder: "comp_01", hand: "right" },
   });
   const provider = vi.fn(async (_url: string, init: RequestInit) => {
     const { response_format } = JSON.parse(String(init.body));
@@ -373,11 +373,15 @@ it("carries grip forward through ordinary moves and changes it only on explicit 
     ["comp_01", "right"], ["comp_01", "right"], [null, null],
   ]);
   expect(poses[1].x).toBeCloseTo(.4);
+  expect(plan.shots[1].direction.spatial.kinematic_movements[0].verb).toBe("grasp");
+  expect(plan.shots.slice(1).every(shot => shot.transition === "continue")).toBe(true);
   assertSpatialBoundary(plan.shots[2].direction.spatial.end_coordinates, plan.shots[3].direction.spatial.start_coordinates);
 
   shots[3].kinematic_movements[0].verb = "lift";
-  expect(() => spatial.compileSpatial({ shots }, { ...context, master_components: sheet }, scene, lines, 30, "static"))
-    .toThrow(/requires a prop grasp or pass/);
+  const withCut = spatial.compileSpatial({ shots }, { ...context, master_components: sheet }, scene, lines, 30, "static");
+  expect(withCut.shots[3].transition).toBe("cut");
+  expect(withCut.shots[3].direction.continuity_fallback).toBe(true);
+  expect(withCut.shots[4].transition).toBe("continue");
 });
 
 it("keeps character motion with stray grip data and routes an explicit handoff to its named prop", async () => {
