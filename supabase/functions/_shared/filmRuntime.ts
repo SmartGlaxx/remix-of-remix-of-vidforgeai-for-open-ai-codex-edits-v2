@@ -10,6 +10,7 @@ import { sectionWav } from "./filmSections.ts";
 import { narrationCue } from "./narratedCuts.ts";
 import { musicForAssembly } from "./filmEditing.ts";
 import { filmAnimationRequest } from "./filmAnimationRequest.ts";
+import { continuityFades } from "./continuityTransition.ts";
 declare global {
   const EdgeRuntime: { waitUntil(promise: Promise<unknown>): void };
 }
@@ -167,7 +168,10 @@ export function filmServices(id:string,owner:string,token?:string):FilmServices 
           const clips = narrated && !talking ? inputs.map((input, i) => {
             const shot = context.shots.find(s => s.index === a.indices[i]);
             if (!shot) throw new Error("Chapter shot is missing.");
+            const next = context.shots.find(s => s.index === shot.index + 1);
             return { ...input, ...narrationCue(shot.line),
+              ...continuityFades(context.film.preparation?.continuity_transition,
+                shot.direction?.continuity_fallback === true, next?.direction?.continuity_fallback === true),
               ...(!input.narration_frames && shot.direction?.narration_frames ? {narration_frames:shot.direction.narration_frames} : {}),
               ...(shot.direction?.still_motion ? {still_motion:shot.direction.still_motion} : {}) };
           }) : inputs;

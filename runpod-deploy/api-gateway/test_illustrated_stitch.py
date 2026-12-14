@@ -12,6 +12,53 @@ import uuid
 
 
 class IllustratedStitchTest(unittest.TestCase):
+    def test_selected_fade_changes_only_the_marked_join_without_losing_frames(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            sources = {}
+            for color in ("red", "blue", "green", "yellow"):
+                path = root / f"{color}.mp4"
+                subprocess.check_call(["ffmpeg", "-loglevel", "error", "-y", "-f", "lavfi",
+                                       "-i", f"color={color}:s=160x90:r=24:d=1", "-c:v", "libx264", str(path)])
+                sources[f"https://saved.test/{color}"] = path.read_bytes()
+            audio = root / "voice.wav"
+            subprocess.check_call(["ffmpeg", "-loglevel", "error", "-y", "-f", "lavfi",
+                                   "-i", "sine=frequency=700:duration=4", str(audio)])
+            sources["https://saved.test/voice"] = audio.read_bytes()
+
+            def get(url, **_options):
+                return SimpleNamespace(content=sources[url], raise_for_status=lambda: None)
+
+            final = root / "final.mp4"
+            names = {"_ffprobe_duration", "_decoded_narration_duration", "narrated_frame_counts", "capscify_stitch_final"}
+            tree = ast.parse(Path(__file__).with_name("handler.py").read_text())
+            selected = ast.Module(body=[node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name in names], type_ignores=[])
+            namespace = {"os": os, "tempfile": tempfile, "uuid": uuid, "requests": SimpleNamespace(get=get),
+                         "upload_file_to_storage": lambda path, _prefix: shutil.copyfile(path, final)}
+            exec(compile(selected, "handler.py", "exec"), namespace)
+            for fade in ("black", "white"):
+                with self.subTest(fade=fade):
+                    clips = [{"url": f"https://saved.test/{color}", "shot_index": i, "narration_frames": 24}
+                             for i, color in enumerate(("red", "blue", "green", "yellow"))]
+                    clips[0]["fade_out"] = clips[1]["fade_in"] = fade
+                    result = namespace["capscify_stitch_final"]({
+                        "video_clips": clips, "voiceover_url": "https://saved.test/voice",
+                        "narrated_cuts": True, "preserve_clip_audio": False, "resolution": "160x90",
+                    })
+                    self.assertEqual(result.get("status"), "success", result)
+                    pixels = subprocess.check_output(["ffmpeg", "-v", "error", "-i", str(final),
+                                                      "-vf", "scale=2:2", "-pix_fmt", "rgb24", "-f", "rawvideo", "-"])
+                    self.assertEqual(len(pixels), 96 * 12)
+                    for index in (23, 24):
+                        pixel = pixels[index * 12:index * 12 + 3]
+                        self.assertTrue(max(pixel) <= 6 if fade == "black" else min(pixel) >= 245, tuple(pixel))
+                    # Blue goes directly to green at the unmarked join.
+                    self.assertGreater(pixels[47 * 12 + 2], 220)
+                    self.assertGreater(pixels[48 * 12 + 1], 100)
+                    audio_duration = subprocess.check_output(["ffprobe", "-v", "error", "-select_streams", "a:0",
+                                                              "-show_entries", "stream=duration", "-of", "csv=p=0", str(final)])
+                    self.assertAlmostEqual(float(audio_duration), 4.0, places=2)
+
     def test_still_and_video_follow_one_audio_track(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

@@ -5,6 +5,7 @@ import type { CameraMode, FrameChain } from "./characterFrameChain.ts";
 import type { FilmStyle, StillMotion } from "./characterCreative.ts";
 import type { Shot } from "./filmEngine.ts";
 import type { Assembly } from "./filmWorkflow.ts";
+import type { ContinuityTransition } from "./continuityTransition.ts";
 
 export type SceneRecord = {
   id: string; layout: string; materials: string; lighting: string;
@@ -25,6 +26,7 @@ export type EventDirection = {
   animation_priority?: number;
   single_opening?: boolean;
   boundary_note?: string;
+  continuity_fallback?: true;
   edit_region?: FrameCheck["edit_region"];
   movements: string[]; motion_prompt: string;
   start_state: string; end_state: string;
@@ -41,6 +43,7 @@ export type Preparation = {
   requested_seconds?: number;
   auto_adjusted_seconds?: number;
   spatial_version?: 1;
+  continuity_transition?: ContinuityTransition;
   master_components?: MasterComponentSheet;
   master_path?: string;
   spatial_boards?: Record<string, string>;
