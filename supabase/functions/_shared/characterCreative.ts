@@ -49,6 +49,20 @@ export function mixedScenePrompt(scene: SceneRecord, shot: Shot, side: "start" |
     ].filter(Boolean).join("\n"));
 }
 
+export function independentOpeningPrompt(scene: SceneRecord, shot: Shot, artDirection?: string) {
+  const direction = shot.direction!;
+  return [
+    "Compose one fresh, full-frame opening for this shot. Frame the visible subject for this beat. Include only the subjects and props called for by this shot.",
+    "Shot: " + shot.visual,
+    "Camera: " + direction.camera,
+    "At this instant: " + direction.start_state + ". Pose: " + direction.start_pose,
+    "Setting: " + scene.layout + ". Materials: " + scene.materials + ". Lighting: " + scene.lighting,
+    artDirection && "Film art direction: " + artDirection,
+    scene.cast.length && "When a named character returns, keep their appearance consistent: " +
+      scene.cast.map(character => character.id + ": " + character.appearance).join("; "),
+  ].filter(Boolean).join("\n");
+}
+
 export function filmImagePrompt(brief: string, talking: boolean) {
   return (talking
     ? "Create one straight-on waist-up or chest-up presenter portrait, a single subject, eyes toward camera, face evenly lit and mouth fully visible. Place microphones below the face. Preserve the requested news desk, microphone or podium setting. Landscape 16:9 safe crop. No text, logos, panels, or extra people."

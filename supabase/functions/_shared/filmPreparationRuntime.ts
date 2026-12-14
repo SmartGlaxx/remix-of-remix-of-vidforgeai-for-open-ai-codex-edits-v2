@@ -213,9 +213,9 @@ export function preparationServices(id: string, owner: string, signal?: AbortSig
       return spatialResultSchema.parse(await planner({ automatic: true, cameraMode, parallelShots: true,
         defaultEmotion, shotLines, chapterSeconds, sceneRecords: [scene], spatialContext }, () => reserve("plan")));
     },
-    async plan(lines, seconds, scenes, previous, maxShots, adaptiveAction, cameraMode, parallelShots, mixed, defaultEmotion) {
+    async plan(lines, seconds, scenes, previous, maxShots, adaptiveAction, cameraMode, parallelShots, mixed, defaultEmotion, independentVisualBrief) {
       await reserve("plan");
-      return directedChapterSchema.parse(await planner({ automatic: true, adaptiveAction, cameraMode, parallelShots, mixed, defaultEmotion, shotLines: lines, chapterSeconds: seconds, sceneRecords: scenes, previousBeat: previous?.direction ?? null, ...(maxShots ? { maxShots } : {}) },()=>reserve("plan")));
+      return directedChapterSchema.parse(await planner({ automatic: true, adaptiveAction, cameraMode, parallelShots, mixed, defaultEmotion, independentVisualBrief, shotLines: lines, chapterSeconds: seconds, sceneRecords: scenes, previousBeat: previous?.direction ?? null, ...(maxShots ? { maxShots } : {}) },()=>reserve("plan")));
     },
     async replan(shots, scene, check) {
       const first = shots[0];
@@ -236,7 +236,10 @@ export function preparationServices(id: string, owner: string, signal?: AbortSig
       const scenes = [...(film.scenes ?? [])];
       for (const scene of plan.scenes) {
         // Existing scene identity/layout is immutable; events carry the changing poses/ownership state.
-        if (!scenes.some(saved => saved.id === scene.id)) scenes.push({ ...scene, reference_path: Boolean(film.preparation?.image_policy) || scenes.length === 0 ? film.image_path : `${owner}/boards/scene-${id}-${scenes.length}.png` });
+        if (scenes.some(saved => saved.id === scene.id)) continue;
+        const reference_path = film.preparation?.image_policy === "independent" ? undefined :
+          film.preparation?.image_policy || scenes.length === 0 ? film.image_path : `${owner}/boards/scene-${id}-${scenes.length}.png`;
+        scenes.push({ ...scene, reference_path });
       }
       const { error } = await admin.rpc("install_character_film_chapter", { p_id: id, p_owner: owner, p_chapter: chapter, p_scenes: scenes, p_shots: plan.shots });
       if (error) throw error;

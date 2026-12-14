@@ -292,7 +292,10 @@ function Builder({ owner,simple }: { owner: string; simple:boolean }) {
     (style !== "mixed" || view?.film.preparation?.animation_density === density));
   const matchesDelivery = !simple || ((view?.film.preparation?.voice_emotion ?? "neutral") === emotion &&
     narrationVoice(view?.film.preparation?.narrator_voice) === narrator);
-  const matchesImage = Boolean(view && (view.film.preparation?.auto_reference ? !path && (view.film.preparation.image_prompt ?? "") === imagePrompt.trim() : view.film.image_path === path));
+  const matchesImage = Boolean(view &&
+    (view.film.preparation?.auto_reference ? !path : view.film.image_path === path) &&
+    (!(view.film.preparation?.auto_reference || view.film.preparation?.image_policy === "independent") ||
+      (view.film.preparation?.image_prompt ?? "") === imagePrompt.trim()));
 
   async function createVideo(prepareOnly = false) {
     const sameContent = matchesBrief;
@@ -373,12 +376,13 @@ function Builder({ owner,simple }: { owner: string; simple:boolean }) {
   const running = view ? ["preparing", "running", "assembling"].includes(view.film.state) : false;
   const draft = view?.film.state === "draft";
   const estimate = plan_ ? plan_.shotCount * ESTIMATED_COST : 0;
-  const allowance=simple ? style === "mixed" ? mixedBudget(seconds) : schedule==="quality" ? frameChainBudget(seconds,true) : automaticBudget(seconds,"paired") : automaticBudget(seconds,"paired");
+  const independentArt = simple && style === "animated" && schedule === "speed";
+  const allowance=simple ? style === "mixed" ? mixedBudget(seconds) : schedule==="quality" ? frameChainBudget(seconds,true) : automaticBudget(seconds,"independent") : automaticBudget(seconds,"paired");
   const suggestedCap = 50 + allowance.max_video_clips * 40;
   const capCents = cap ? Math.round(Number(cap)*100) : suggestedCap;
   const invalidLimits = style!=="talking" && (capCents<4 || capCents>1000000 ||
     Boolean(parallel && (!Number.isSafeInteger(Number(parallel)) || Number(parallel)<1)));
-  const imageCount = simple ? (style==="talking" ? 0 : allowance.max_image_calls) + Number(!path || (style==="animated" && schedule==="quality")) : allowance.max_image_calls;
+  const imageCount = simple ? (style==="talking" ? 0 : allowance.max_image_calls) + Number(!independentArt && (!path || (style==="animated" && schedule==="quality"))) : allowance.max_image_calls;
   const imageEstimate=imageCount*0.05;
   const animatedShots=view?.shots.filter(item=>!item.direction?.still_motion) ?? [];
   const timelineSeconds=(item:Shot)=>(item.direction?.narration_frames ?? item.duration*NARRATION_FPS)/NARRATION_FPS;
@@ -445,7 +449,7 @@ function Builder({ owner,simple }: { owner: string; simple:boolean }) {
         <Button variant="outline" disabled={running||!!busy} onClick={() => fileInput.current?.click()}><Upload className="mr-2 h-4 w-4" />Import image</Button>
         {path && <Button variant="ghost" disabled={running||!!busy} onClick={()=>{setPath("");setImage("");}}>Generate from script instead</Button>}
       </div>
-      <p className="text-xs text-muted-foreground">{style==="talking" ? "Use one front-facing person with their mouth visible. Narration drives the lip movements." : "Images are optional. If you skip this step, Genvast creates an opening image for your story and cast."}</p>
+      <p className="text-xs text-muted-foreground">{style==="talking" ? "Use one front-facing person with their mouth visible. Narration drives the lip movements." : independentArt ? "Speed generates a fresh opening image for each shot. An uploaded image can guide the character and setting." : "Images are optional. If you skip this step, Genvast creates an opening image for your story and cast."}</p>
       {image && view?.film.final_video_url && <img alt="Selected film image" src={image} className="aspect-video w-full rounded-xl bg-muted object-contain"/>}
       {!!imageAssets.length && <FilmImages assets={imageAssets} selected={path||savedReference} onSelect={selectImage} disabled={running||!!busy}/>}
     </div>
