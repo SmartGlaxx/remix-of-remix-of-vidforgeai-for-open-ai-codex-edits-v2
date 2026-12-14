@@ -12,10 +12,11 @@ import { drawFrame, storyboardDigest } from "./shotBoard.ts";
 import { directedChapterSchema, movementLocationSchema, frameCheckSchema, sceneObservationSchema, normalizeObservedScene } from "./automaticDirectionSchema.ts";
 import { createLovableAiGatewayRunIdFetch } from "./run-id.ts";
 import type { PreparationServices } from "./filmPreparation.ts";
-import type { Shot } from "./filmEngine.ts";
+import type { Film, Shot } from "./filmEngine.ts";
 import { independentShot } from "./automaticDirection.ts";
 import { ownsImage } from "./prunaContract.ts";
 import type { SceneRecord } from "./automaticDirection.ts";
+import { characterStyleReference } from "./characterStyleReference.ts";
 
 const plannerConnectionError = /error reading a body from connection|fetch failed|econnreset|socket hang up|connection reset|error sending request|connection closed|unexpected eof/i;
 
@@ -102,8 +103,10 @@ export async function reviewFrames(shot: Shot, scene: SceneRecord, signal?: Abor
   catch (error) { throw new Error(error instanceof Error ? error.message.slice(0, 300) : "Continuity review returned no valid result."); }
 }
 
-export function preparationServices(id: string, owner: string, signal?: AbortSignal, token?:string): PreparationServices {
+export function preparationServices(id: string, owner: string, signal?: AbortSignal, token?:string, input?: Pick<Film, "image_path" | "preparation">): PreparationServices {
   const persisted = filmServices(id, owner, token);
+  const styleId = input?.preparation?.image_style;
+  const imageStyle = styleId ? characterStyleReference(styleId) : undefined;
   // Never treat storage timeouts or access failures as proof an asset is missing.
   async function stored(bucket: string, path: string) {
     const {data,error} = await admin.storage.from(bucket).info(path);
@@ -188,7 +191,7 @@ export function preparationServices(id: string, owner: string, signal?: AbortSig
     },
     async generateReference(path, prompt) {
       await reserve("image");
-      const result = await generateAndStore(prompt,"16:9","character-inputs",owner,"medium",undefined,path);
+      const result = await generateAndStore(prompt,"16:9","character-inputs",owner,"medium",undefined,path,imageStyle);
       if (!result.ok) throw new Error(result.error);
     },
     async illustrate(source, target, prompt, quality) {
@@ -198,7 +201,7 @@ export function preparationServices(id: string, owner: string, signal?: AbortSig
       const reference = await bucket.download(source);
       if (reference.error || !reference.data) throw new Error("The scene art reference is unavailable.");
       await reserve("image");
-      const result = await generateAndStore(prompt, "16:9", "character-inputs", owner, quality, reference.data, target);
+      const result = await generateAndStore(prompt, "16:9", "character-inputs", owner, quality, reference.data, target, source === input?.image_path ? imageStyle : undefined);
       if (!result.ok) throw new Error(result.error);
     },
     boardLimit: persisted.limits?.boards,
@@ -245,7 +248,11 @@ export function preparationServices(id: string, owner: string, signal?: AbortSig
       if (error) throw error;
     },
     async locate(opening, shot) { await reserve("check"); return locateMovement(opening, shot, signal); },
-    async draw(source, target, prompt, region, spatial) { await reserve("image"); return drawFrame(owner, source, target, prompt, region, spatial); },
+    async draw(source, target, prompt, region, spatial) {
+      await reserve("image");
+      const style = source === input?.image_path && !input?.preparation?.auto_reference ? imageStyle : undefined;
+      return drawFrame(owner, source, target, prompt, region, spatial, style);
+    },
     frameDigest: storyboardDigest,
     exists: path => stored("character-inputs",path),
     async review(shot, scene) {

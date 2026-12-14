@@ -7,6 +7,7 @@ import { Buffer } from "node:buffer";
 import type { FrameEditReceipt } from "./automaticDirection.ts";
 import { validRegion, type EditRegion } from "./frameMask.ts";
 import { requirePng } from "./pngSignature.ts";
+import { addImageReferences, imageStyleInstructions, type ImageStyleReference } from "./imageStyleReference.ts";
 
 // pngjs exposes sync at runtime, but its Deno-inferred class type omits it.
 const pngDecoder = PNG as unknown as { sync: { read(bytes: Uint8Array): { width: number; height: number; data: Uint8Array } } };
@@ -26,7 +27,7 @@ export async function storyboardDigest(path: string, encoded = false) {
   return `${raster.width}x${raster.height}:` + Array.from(new Uint8Array(digest), value => value.toString(16).padStart(2, "0")).join("");
 }
 
-export async function drawFrame(owner:string, source:string, target:string, prompt:string, region?: EditRegion | null, spatial = false) {
+export async function drawFrame(owner:string, source:string, target:string, prompt:string, region?: EditRegion | null, spatial = false, style?: ImageStyleReference) {
   if (!ownsImage(owner,source) || !ownsImage(owner,target)) throw new Error("Invalid storyboard image");
   const bucket=admin.storage.from("character-inputs");
   if ((await bucket.info(target)).data) return;
@@ -35,7 +36,7 @@ export async function drawFrame(owner:string, source:string, target:string, prom
   const reference=await bucket.download(source);
   if(reference.error || !reference.data) throw new Error("Reference frame is unavailable");
   const form=new FormData();
-  form.set("image",reference.data,source.split("/").pop() ?? "reference.png");
+  addImageReferences(form, reference.data, source.split("/").pop(), style);
   // The provider uses a full-size canvas even for a tiny movement. Pass the
   // existing image directly and use the region as guidance instead of rasterizing a mask.
   if (validRegion(region)) {
@@ -46,10 +47,13 @@ Focus the change in the box starting ${percent(region.x)} from the left and ${pe
   }
   const startedAt = Date.now();
   form.set("model",IMAGE_MODEL); form.set("quality",IMAGE_QUALITY); form.set("size","1536x1024");
-  const cast = spatial
+  const cast = style
+    ? "Preserve each participant's identity, position and clothing from the content reference as directed. Render them in the selected visual style. Show a single widescreen frame at the directed instant. "
+    : spatial
     ? "Preserve every distinct cast member's face, proportions, wardrobe, palette and style. Show exactly one instance of each visible participant, all together in the same space. No duplicate bodies, inset poses, panels, text or captions. "
     : "Preserve the reference character's exact face, clothing, palette, proportions and art style. Create exactly ONE continuous widescreen animation keyframe showing ONE moment and exactly ONE instance of the reference character. Never show before-and-after poses together, duplicate people, split screens, panels, montages, words or letters. The action describes timing context, not multiple poses to include in this image. ";
-  form.set("prompt", singleFramePrompt(cast + prompt));
+  const brief = style ? imageStyleInstructions(style, true) + "\n\n" + cast + prompt : cast + prompt;
+  form.set("prompt", singleFramePrompt(brief));
   const response=await fetch("https://api.openai.com/v1/images/edits",{method:"POST",headers:{Authorization:"Bearer "+key},body:form});
   // Return exact edit provenance for private preparation records, without credentials or signed URLs.
   const digest = await crypto.subtle.digest("SHA-256", await reference.data.arrayBuffer());

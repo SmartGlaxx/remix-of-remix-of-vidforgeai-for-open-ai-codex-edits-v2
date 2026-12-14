@@ -227,6 +227,7 @@ it("uses a generated presenter asset in a Talking Person draft", async () => {
   }));
   render(<CharacterFilm simple />);
   fireEvent.change(screen.getByLabelText("Video style"),{target:{value:"talking"}});
+  expect(screen.queryByLabelText("Image style")).not.toBeInTheDocument();
   fireEvent.change(screen.getByLabelText("Image prompt"),{target:{value:"A presenter at a microphone"}});
   fireEvent.click(screen.getByRole("button",{name:"Generate image with OpenAI"}));
   await screen.findByRole("heading",{name:"Film image assets"});
@@ -237,6 +238,27 @@ it("uses a generated presenter asset in a Talking Person draft", async () => {
   await waitFor(()=>expect(invoke).toHaveBeenCalledWith("character-film",{body:expect.objectContaining({
     action:"create",style:"talking",image_path:asset.path,asset_paths:[asset.path],
   })}));
+});
+
+it("sends a selected Character Animation style with image generation and storyboard creation", async () => {
+  const asset = { path: "owner/styled-art.png", url: "https://private.test/styled-art.png" };
+  invoke.mockImplementation(async (_name, { body }) => ({ data: body.action === "generate_image" ? { asset } : view, error: null }));
+  render(<CharacterFilm simple />);
+  fireEvent.click(screen.getByLabelText("Image style"));
+  const watercolor = await screen.findByRole("button", { name: "Watercolor storybook" });
+  expect(screen.getAllByRole("button", { pressed: false })).toHaveLength(30);
+  fireEvent.click(watercolor);
+  fireEvent.change(screen.getByLabelText("Image prompt"), { target: { value: "A dancing fox" } });
+  fireEvent.click(screen.getByRole("button", { name: "Generate image with OpenAI" }));
+  await screen.findByRole("heading", { name: "Film image assets" });
+  expect(invoke).toHaveBeenCalledWith("character-film", { body: expect.objectContaining({
+    action: "generate_image", prompt: "A dancing fox", image_style: "watercolor",
+  }) });
+  fireEvent.change(screen.getByLabelText("Script"), { target: { value: "A fox dances through the forest." } });
+  fireEvent.click(screen.getByRole("button", { name: "Prepare storyboard" }));
+  await waitFor(() => expect(invoke).toHaveBeenCalledWith("character-film", { body: expect.objectContaining({
+    action: "create", schedule: "speed", image_path: asset.path, image_style: "watercolor",
+  }) }));
 });
 
 it("shows an adjusted non-preset runtime and enables rendering after polling completes",async()=>{

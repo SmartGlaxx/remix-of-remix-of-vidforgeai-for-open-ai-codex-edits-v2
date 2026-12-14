@@ -2,13 +2,15 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it, vi, afterEach } from "vitest";
 import ts from "typescript";
 import { singleFramePrompt, verifyVideoFrame } from "../../supabase/functions/_shared/videoFrameComposition";
+import { addImageReferences, imageStyleInstructions } from "../../supabase/functions/_shared/imageStyleReference";
+import { characterStyleReference } from "../../supabase/functions/_shared/characterStyleReference";
 
 const source = readFileSync("supabase/functions/_shared/openai-image.ts", "utf8")
   .replace(/^import .*;\n/gm, "").replace(/^export /gm, "");
 const code = ts.transpile(source, { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.None });
 function loadImageGenerator(createClient = vi.fn(() => { throw new Error("No storage expected for rejected requests"); })) {
-  return new Function("createClient", "singleFramePrompt", "verifyVideoFrame", code + "\nreturn { generateAndStore, IMAGE_MODELS, IMAGE_QUALITY };")(
-    createClient, singleFramePrompt, verifyVideoFrame,
+  return new Function("createClient", "singleFramePrompt", "verifyVideoFrame", "addImageReferences", "imageStyleInstructions", code + "\nreturn { generateAndStore, IMAGE_MODELS, IMAGE_QUALITY };")(
+    createClient, singleFramePrompt, verifyVideoFrame, addImageReferences, imageStyleInstructions,
   );
 }
 
@@ -42,6 +44,28 @@ describe("OpenAI image model repair", () => {
 
 describe("video artwork composition", () => {
   const encoded = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jM3sAAAAASUVORK5CYII=";
+
+  it.each([false, true])("attaches the chosen style separately from subject artwork=%s", async withSubject => {
+    vi.stubGlobal("Deno", { env: { get: () => "test-only-key" } });
+    const fetcher = vi.fn()
+      .mockResolvedValueOnce(Response.json({ data: [{ b64_json: encoded }] }))
+      .mockResolvedValueOnce(Response.json({ choices: [{ message: { content: "GRID" } }] }));
+    vi.stubGlobal("fetch", fetcher);
+    const content = withSubject ? new Blob(["shot input"], { type: "image/png" }) : undefined;
+    const style = characterStyleReference("watercolor");
+    const result = await generateAndStore("A dancing fox in a clearing", "16:9", "character-inputs", "owner",
+      "medium", content, "owner/shot.png", style);
+    const [url, { body }] = fetcher.mock.calls[0];
+    expect(url).toMatch(/\/images\/edits$/);
+    expect(body.get("prompt")).toContain("Watercolor storybook");
+    expect(body.get("prompt")).toContain("A dancing fox in a clearing");
+    expect(body.get("prompt")).toContain("Do not copy the style sample");
+    const files = body.getAll(withSubject ? "image[]" : "image");
+    expect(files.map((file: File) => file.name)).toEqual(withSubject ? ["film-reference.png", "visual-style.webp"] : ["visual-style.webp"]);
+    expect(files.at(-1).type).toBe("image/webp");
+    expect(files.at(-1).size).toBe(style!.image.size);
+    expect(result).toMatchObject({ ok: false, status: 422 });
+  });
 
   it.each([
     ["2×2 grid", "Generate a 2×2 grid of four moments", "GRID", false],

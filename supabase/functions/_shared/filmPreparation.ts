@@ -256,7 +256,7 @@ export async function prepareFilm(s: PreparationServices) {
           if (!(await s.exists(target))) {
             const budget = reservePreparationCall(p.budget, "image");
             await persist({ ...p, budget, task: "opening frame " + shot.id });
-            await s.illustrate(film.image_path ?? "", target, mixedScenePrompt(scene, shot, "start", p.image_prompt), shot.direction.still_motion ? "low" : "medium");
+            await s.illustrate(film.image_path ?? "", target, mixedScenePrompt(scene, shot, "start", p.image_prompt, p.image_style), shot.direction.still_motion ? "low" : "medium");
             await persist({ ...p, budget, task: null });
           }
           await s.shot(shot.id, { image_path: target, board_start_path: target });
@@ -267,7 +267,7 @@ export async function prepareFilm(s: PreparationServices) {
           if (!(await s.exists(target))) {
             const budget = reservePreparationCall(p.budget, "image");
             await persist({ ...p, budget, task: "ending frame " + shot.id });
-            await s.illustrate(shot.board_start_path, target, mixedScenePrompt(scene, shot, "end", p.image_prompt), "medium");
+            await s.illustrate(shot.board_start_path, target, mixedScenePrompt(scene, shot, "end", p.image_prompt, p.image_style), "medium");
             await persist({ ...p, budget, task: null });
           }
           await s.shot(shot.id, { board_end_path: target });

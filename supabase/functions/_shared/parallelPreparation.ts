@@ -6,6 +6,7 @@ import { settleWork, type filmLimits } from "./filmLimits.ts";
 import { NARRATION_FPS, spokenBeats } from "./narratedCuts.ts";
 import { checkedScript } from "./spokenScript.ts";
 import { normalizeNarrationEmotion } from "./narrationEmotion.ts";
+import { characterImageStyle } from "./characterImageStyles.ts";
 
 type Work = { name: string; run(): Promise<void> };
 
@@ -17,7 +18,8 @@ export async function prepareIndependent(s: PreparationServices, film: Film, sho
   if (p.task) throw new Error("Interrupted work needs confirmation before retry. Saved assets are retained.");
   const mixed = p.style === "mixed";
   const independentArt = p.image_policy === "independent";
-  const visualBrief = independentArt ? [p.topic, p.prompt, p.image_prompt].filter(Boolean).join("\n").slice(0, 9500) : undefined;
+  const imageStyle = characterImageStyle(p.image_style);
+  const visualBrief = independentArt ? [imageStyle?.direction, p.topic, p.prompt, p.image_prompt].filter(Boolean).join("\n").slice(0, 9500) : undefined;
   const work: Work[] = [];
   const lines = spokenBeats(checkedScript(film.script ?? ""), film.chapters.length);
   const groups = film.chapters.map((_, index) => shots.filter(shot => shot.chapter === index));
@@ -96,7 +98,7 @@ export async function prepareIndependent(s: PreparationServices, film: Film, sho
     p.boardsStartedAt ??= Date.now();
     work.push({name:side+" "+shot.id, async run() {
       if (draw) {
-        if (mixed) await s.illustrate!(source,target,mixedScenePrompt(scene,shot,side,p.image_prompt),shot.direction!.still_motion ? "low" : "medium");
+        if (mixed) await s.illustrate!(source,target,mixedScenePrompt(scene,shot,side,p.image_prompt,p.image_style),shot.direction!.still_motion ? "low" : "medium");
         else if (freshOpening) {
           if (!s.generateReference) throw new Error("Scene artwork generation is unavailable.");
           await s.generateReference(target, independentOpeningPrompt(scene,shot,p.image_prompt));
