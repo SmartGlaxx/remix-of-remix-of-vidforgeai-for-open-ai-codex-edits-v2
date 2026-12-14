@@ -40,3 +40,4 @@
 - Legacy static endings fall back to a whole-frame edit; saved null regions prevent buying the vision check twice.
 - Functions use _shared/formatArt.mjs, a test-guarded copy of the src file, since functions can't import src/.
 - New Character Animation drafts (incl. Mixed) use single-opening cuts with coverage planning; chaining stays only for old drafts, as ending frames exhausted CPU.
+- Character worker waits 12s between checks on in-flight external jobs (rate-limit cooldowns stay exact), and preparation reuses a saved scene inspection whose reference_path matches the current opening image, to cut function, database and vision-call spend.

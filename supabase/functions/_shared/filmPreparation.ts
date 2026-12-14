@@ -124,6 +124,9 @@ export async function prepareFilm(s: PreparationServices) {
       await persist({ ...p, phase:"direction", task:null });
       return;
     }
+    // Reuse a saved inspection of this exact opening image instead of paying for it again.
+    const saved = film.image_path && (film.scenes ?? []).find((scene: { reference_path?: string }) => scene.reference_path === film.image_path);
+    if (saved) { await persist({ ...p, phase: "direction", task: null }); return; }
     const budget = reservePreparationCall(p.budget, "check");
     await persist({ ...p, budget, task: "reference scene inspection" });
     const scene = await s.observe(film.image_path ?? "", film.script ?? "", !!p.spatial_version);

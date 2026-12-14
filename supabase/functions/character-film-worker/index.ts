@@ -12,6 +12,9 @@ import { rateLimitDelay } from "../_shared/filmRateLimit.ts";
 import { advanceFilmTakes } from "../_shared/filmTakeRuntime.ts";
 import { ACTIVE_TAKE_STATES } from "../_shared/filmEditing.ts";
 
+// Waiting on external GPU jobs: poll less often to cut self-invocations and database reads.
+const WAIT_POLL_MS = 12000;
+
 Deno.serve(async request => {
   if (request.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
   const cronFailure = authenticateCronRequest(request);
@@ -79,7 +82,7 @@ Deno.serve(async request => {
         || film.state === "running" && (film.stitch_sections?.some(c=>c.state==="queued") || inFlight || extracting || shots.some(shot =>
           shot.frame_job_id && !shot.frame_path || shot.direction?.scene_render?.state==="queued"))
         || activeTakes?.length;
-      if (cooldown || waiting) await new Promise(resolve => setTimeout(resolve,Math.max(4000,cooldown)));
+      if (cooldown || waiting) await new Promise(resolve => setTimeout(resolve,cooldown ? Math.max(4000,cooldown) : WAIT_POLL_MS));
       kick(id);
     }
   }
