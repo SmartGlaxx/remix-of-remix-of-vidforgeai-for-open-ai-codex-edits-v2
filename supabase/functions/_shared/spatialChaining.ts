@@ -109,7 +109,7 @@ First analyze the ENTIRE story and observed setting. On the first window list ev
 Separate identity, mobility and interaction. A character has mobility free. A portable or held object is a prop with mobility free, even if initially resting on a desk or wall. A hinged door, drawer or calendar with pages has mobility anchored: its mount stays at the same x, y and depth while its posture or facing changes. Fixed walls and immovable room anchors have mobility fixed. Do not freeze every room object just because it is a landmark. For every movement, component_id identifies what actually changes pose. actor_id names the character performing the action, or null for autonomous motion. interaction_target_id names another component being pointed at, touched or approached, or null. When a person points at a calendar, component_id is the PERSON and interaction_target_id is the calendar; leave the calendar unchanged. When opening a door, component_id is the anchored door and actor_id is the person. When grasping a key, component_id is the free prop and actor_id is the person. Never move a fixed landmark, and never make it an actor.
 Return one shot per numbered narration slot in order. Show the meaning of that line. Use an establishing cut only at film start. Continue ongoing actions across windows. Cut for a motivated new angle on the same side of the 180-degree line. Preserve screen order and physical positions. Keep camera framing continuous on continue. Camera mode: ${mode}. Static locks the lens but allows full physical action. In automatic mode choose static when the camera holds its view. Moving allows smooth subject tracking with the same lens and framing, or a described camera path to a different view. Matching camera descriptions do not mean matching subject poses. Do not invent a new camera angle just to make the descriptions differ.
 Coordinates are normalized on the master stage (left 0 to right 1, top 0 to floor 1), feet for people, mount positions for anchored parts, centers for free props. Keep fixed structural landmarks unchanged; anchored parts articulate at their mounts. Every shot starts from the previous end. Write 1–5 ordered visible actions; one deliberate action is sufficient for a short shot. Omit idle observers from the movement list. Specify the affected component and its resulting placement. Unchanged components persist. Show strides, weight transfer, contact and directional gestures. Held objects follow the holder.
-Only a prop's grasp, pass or release changes its grip. Use grasp when picking up an unheld prop, pass when transferring a held prop to another hand or character, and release when setting down a held prop. For grasp or pass set grip to the receiving character ID and hand. Use grip:null for release and every other verb. A lift or lower of an already-held prop preserves its current grip. Sequence changes in order, using the initial roster or previous chapter as the source of truth for who already holds each prop. Describe the contact in the action. Keep movements compact, physical, and achievable. Never use grids or duplicate poses. ${defaultDeliveryBrief(emotion)}` },
+Only a prop's grasp, pass or release changes its grip. Use grasp when picking up an unheld prop, pass when transferring a held prop to another hand or character, and release when setting down a held prop. Always name the acting character in actor_id for these three verbs. For grasp or pass set grip to the receiving character ID and hand. Use grip:null for release and every other verb. A lift or lower of an already-held prop preserves its current grip. To reposition an unheld prop on a surface and leave it unheld in the same beat, use slide, push, or pull with the actor and describe the contact. Sequence changes in order, using the initial roster or previous chapter as the source of truth for who already holds each prop. Keep movements compact, physical, and achievable. Never use grids or duplicate poses. ${defaultDeliveryBrief(emotion)}` },
     { role: "user", content: JSON.stringify({ ...context, scene, slots: slots.map((line, i) => ({ number: i + 1, line })) }) },
   ];
 }
@@ -132,6 +132,8 @@ const legacy = (state: MapState): FrameState => Object.fromEntries(Object.entrie
 const summary = (state: MapState) => Object.entries(state).filter(([,p]) => p.visibility === "visible")
   .map(([key,p]) => key + " " + describe(p)).join("; ").slice(0, 1700) || "Offscreen";
 const side = (x: number) => x < .34 ? "left" : x > .66 ? "right" : "center";
+const withinPropReach = (prop: SpatialPose, holder: SpatialPose) =>
+  Math.abs(prop.x - holder.x) <= .32 && (holder.visibility !== "offscreen" || prop.visibility !== "visible");
 
 export function spatialSlots(script: string, seconds: number) {
   // Favor short clips, balancing the remainder so a one-second tail is impossible.
@@ -255,7 +257,7 @@ export function compileSpatial(raw: unknown, context: SpatialContext, scene: Sce
     const movementError=(message:string)=>new Error(`Shot ${index+1}: ${message}`);
     const movements = shot.kinematic_movements.flatMap((move) => {
       let { component_id: key } = move;
-      const { verb, action } = move;
+      let { verb, action } = move;
       let item = registry.get(key);
       if (!item) throw movementError("Unknown movement component " + key);
       if (/^(?:stands? thoughtfully|stands? watching|waits?|holds? still|remains? still|pauses?|stays? still)\b/i.test(action)) return [];
@@ -288,12 +290,23 @@ export function compileSpatial(raw: unknown, context: SpatialContext, scene: Sce
         } else throw movementError(`Fixed component ${key} (${item.name}) cannot ${verb}; specify the acting character or an articulated part.`);
       }
       const from = state[key];
-      if (sameSpatialPose(from, target) && !gripVerbs.has(verb)) return [];
+      const gripStateUnchanged = from.holder === target.holder && from.hand === target.hand;
+      if (sameSpatialPose(from, target) && ("grip" in move || !gripVerbs.has(verb))) return [];
+
+      if ("grip" in move && verb === "release" && gripStateUnchanged && !from.holder &&
+          item.kind === "prop" && mobilityOf(item) === "free" && actor &&
+          from.visibility !== "offscreen" && target.visibility !== "offscreen" &&
+          withinPropReach(from, state[actor.id]) && withinPropReach(target, state[actor.id])) {
+        // A single beat can move an object between two resting poses without
+        // assigning persistent ownership. Put the missing contact in the action.
+        verb = "lower";
+        action = `Picks up ${item.name} and sets it down`;
+      }
 
       if (mobilityOf(item) === "anchored" && (!anchoredVerbs.has(verb) ||
           target.x !== from.x || target.y !== from.y || target.depth !== from.depth || target.holder || target.hand))
         throw movementError(`Anchored component ${key} (${item.name}) must keep its mount position and cannot be carried.`);
-      const transfer = from.holder !== target.holder || from.hand !== target.hand;
+      const transfer = !gripStateUnchanged;
       const expectedGripVerb = !from.holder ? "grasp" : !target.holder ? "release" : "pass";
       if ((!transfer && gripVerbs.has(verb) && item.kind === "prop") || (transfer && verb !== expectedGripVerb)) {
         const startGrip = from.holder ? `${from.holder} ${from.hand} hand` : "unheld";
@@ -302,8 +315,7 @@ export function compileSpatial(raw: unknown, context: SpatialContext, scene: Sce
           : `The prop is already ${endGrip}; use a movement that preserves that grip or specify an actual transfer.`;
         throw movementError(`Undocumented holder or hand change for ${key} (${item.name}). ${instruction}`);
       }
-      if (target.holder && (Math.abs(target.x - state[target.holder]?.x) > .32 ||
-          state[target.holder]?.visibility === "offscreen" && target.visibility === "visible"))
+      if (target.holder && (!state[target.holder] || !withinPropReach(target, state[target.holder])))
         throw movementError("Prop out of reach of " + target.holder);
       state[key] = target;
       changes[key] = [changes[key], action].filter(Boolean).join("; ");
