@@ -72,8 +72,10 @@ const wireId = { type: "string", pattern: "^comp_[0-9]{2,}$" };
 const choices = (values: readonly string[]) => ({ type: "string", enum: values });
 const nullable = (value: unknown) => ({ anyOf: [value, { type: "null" }] });
 const coordinate = { type: "number", minimum: 0, maximum: 1 };
-const pose = obj({ x: coordinate, y: coordinate, depth: choices(planes), facing: choices(facing), posture: str,
-  visibility: choices(visibility), holder: nullable(wireId), hand: nullable(choices(hands)) });
+const placement = { x: coordinate, y: coordinate, depth: choices(planes), facing: choices(facing), posture: str,
+  visibility: choices(visibility) };
+const pose = obj({ ...placement, holder: nullable(wireId), hand: nullable(choices(hands)) });
+const gripVerbs = new Set<string>(["grasp", "pass", "release"]);
 
 // A sparse change log avoids re-generating two full world snapshots per shot.
 // Only the first window declares identities. Later windows cannot rewrite the sheet.
@@ -93,7 +95,9 @@ export function spatialWire(count: number, first: boolean, mode: CameraMode, she
       kinematic_movements: { type: "array", minItems: 1, maxItems: 5,
         items: obj({ component_id: affected, actor_id: actor,
           interaction_target_id: nullable(sheet ? choices(sheet.map(c => c.id)) : wireId),
-          verb: choices(verbs), action: str, target: pose }) },
+          verb: choices(verbs), action: str, target: obj(placement),
+          grip: actors?.length === 0 ? { type: "null" } :
+            nullable(obj({ holder: actors ? choices(actors) : wireId, hand: choices(hands) })) }) },
     }) },
   });
 }
@@ -104,7 +108,8 @@ export function spatialMessages(context: SpatialContext, scene: SceneRecord, slo
 First analyze the ENTIRE story and observed setting. On the first window list every distinct character, landmark and interactive prop once, comp_01, comp_02, ... in order of first appearance. Include later arrivals offscreen. Typical complex films have 10–35 elements; never pad or truncate. Specify height, hair, face, wardrobe and color for people, material and size for objects. Preserve these identities forever. Stage the cast together in the opening when possible. Later windows inherit this sheet.
 Separate identity, mobility and interaction. A character has mobility free. A portable or held object is a prop with mobility free, even if initially resting on a desk or wall. A hinged door, drawer or calendar with pages has mobility anchored: its mount stays at the same x, y and depth while its posture or facing changes. Fixed walls and immovable room anchors have mobility fixed. Do not freeze every room object just because it is a landmark. For every movement, component_id identifies what actually changes pose. actor_id names the character performing the action, or null for autonomous motion. interaction_target_id names another component being pointed at, touched or approached, or null. When a person points at a calendar, component_id is the PERSON and interaction_target_id is the calendar; leave the calendar unchanged. When opening a door, component_id is the anchored door and actor_id is the person. When grasping a key, component_id is the free prop and actor_id is the person. Never move a fixed landmark, and never make it an actor.
 Return one shot per numbered narration slot in order. Show the meaning of that line. Use an establishing cut only at film start. Continue ongoing actions across windows. Cut for a motivated new angle on the same side of the 180-degree line. Preserve screen order and physical positions. Keep camera framing continuous on continue. Camera mode: ${mode}. Static locks the lens but allows full physical action. In automatic mode choose static when the camera holds its view. Moving allows smooth subject tracking with the same lens and framing, or a described camera path to a different view. Matching camera descriptions do not mean matching subject poses. Do not invent a new camera angle just to make the descriptions differ.
-Coordinates are normalized on the master stage (left 0 to right 1, top 0 to floor 1), feet for people, mount positions for anchored parts, centers for free props. Keep fixed structural landmarks unchanged; anchored parts articulate at their mounts. Every shot starts from the previous end. Write 1–5 ordered visible actions; one deliberate action is sufficient for a short shot. Omit idle observers from the movement list. Each action specifies the affected component and its resulting FULL pose. Move only that component per step; unchanged components persist. Show strides, weight transfer, contact, directional gestures, not thoughts, stillness or micro-holds. Vary the ending visibly. Held objects follow the holder. To grasp, pass or release, move the PROP explicitly with that verb and new holder ID + hand (both null for unheld and all non-props). Describe contact and hand in action. A pass requires distinct owners or a change of hand. Keep actions compact, physical, and achievable. Never use grids or duplicate poses. ${defaultDeliveryBrief(emotion)}` },
+Coordinates are normalized on the master stage (left 0 to right 1, top 0 to floor 1), feet for people, mount positions for anchored parts, centers for free props. Keep fixed structural landmarks unchanged; anchored parts articulate at their mounts. Every shot starts from the previous end. Write 1–5 ordered visible actions; one deliberate action is sufficient for a short shot. Omit idle observers from the movement list. Specify the affected component and its resulting placement. Unchanged components persist. Show strides, weight transfer, contact and directional gestures. Held objects follow the holder.
+Only a prop's grasp, pass or release changes its grip. Use grasp when picking up an unheld prop, pass when transferring a held prop to another hand or character, and release when setting down a held prop. For grasp or pass set grip to the receiving character ID and hand. Use grip:null for release and every other verb. A lift or lower of an already-held prop preserves its current grip. Sequence changes in order, using the initial roster or previous chapter as the source of truth for who already holds each prop. Describe the contact in the action. Keep movements compact, physical, and achievable. Never use grids or duplicate poses. ${defaultDeliveryBrief(emotion)}` },
     { role: "user", content: JSON.stringify({ ...context, scene, slots: slots.map((line, i) => ({ number: i + 1, line })) }) },
   ];
 }
@@ -137,9 +142,15 @@ export function spatialSlots(script: string, seconds: number) {
 // schema checks them, and resolve every reference through that same map.
 // Subsequent chapters must keep the saved roster's IDs and order unchanged.
 const sourcePose = spatialPoseSchema.extend({ holder: text.nullable() });
-const sourceMovement = movement.extend({ component_id: text, target: sourcePose,
-  actor_id: text.nullish(), interaction_target_id: text.nullish(),
+const sourcePlacement = sourcePose.omit({ holder: true, hand: true });
+const sourceGrip = z.object({ holder: text, hand: z.enum(hands) }).strict();
+const movementSource = movement.omit({ target: true }).extend({
+  component_id: text, actor_id: text.nullish(), interaction_target_id: text.nullish(),
 });
+const sourceMovement = z.union([
+  movementSource.extend({ target: sourcePlacement, grip: sourceGrip.nullable() }),
+  movementSource.extend({ target: sourcePose }),
+]);
 const sourceChapter = spatialChapterSchema.extend({
   master_components: z.array(component.extend({ id: text, initial: sourcePose })).min(1),
   shots: z.array(spatialChapterSchema.shape.shots.element.extend({
@@ -169,23 +180,29 @@ export function normalizeSpatialIds(raw: unknown, saved?: MasterComponentSheet) 
       id: resolve(entry.id), initial: remapPose(entry.initial),
     })),
     shots: source.shots.map(shot => ({ ...shot,
-      kinematic_movements: shot.kinematic_movements.map(move => ({ ...move,
-        component_id: resolve(move.component_id), target: remapPose(move.target),
-        ...(move.actor_id != null ? { actor_id: resolve(move.actor_id) } : {}),
-        ...(move.interaction_target_id != null ? { interaction_target_id: resolve(move.interaction_target_id) } : {}),
-      })),
+      kinematic_movements: shot.kinematic_movements.map(move => {
+        const refs = {
+          component_id: resolve(move.component_id),
+          actor_id: move.actor_id == null ? move.actor_id : resolve(move.actor_id),
+          interaction_target_id: move.interaction_target_id == null ? move.interaction_target_id : resolve(move.interaction_target_id),
+        };
+        if ("grip" in move) return { ...move, ...refs,
+          grip: move.grip && { ...move.grip, holder: resolve(move.grip.holder) },
+        };
+        return { ...move, ...refs, target: remapPose(move.target) };
+      }),
     })),
   };
 }
 
-function classifySpatialRoster(plan: z.infer<typeof spatialChapterSchema>): MasterComponentSheet {
+function classifySpatialRoster(plan: ReturnType<typeof normalizeSpatialIds>): MasterComponentSheet {
   // Only the initial roster can be reconciled. A held object is necessarily
   // movable. A mounted part can articulate without translating its anchor.
   const allActions = plan.shots.flatMap(shot => shot.kinematic_movements);
   const performers = new Set(allActions.flatMap(m => m.actor_id ? [m.actor_id] : []));
   return plan.master_components.map(entry => {
     const actions = allActions.filter(m => m.component_id === entry.id);
-    const held = entry.initial.holder || actions.some(m => m.target.holder);
+    const held = entry.initial.holder || actions.some(m => "grip" in m ? m.grip?.holder : m.target.holder);
     // Capability is independent of the current pose. A standing character
     // remains free to move even if the provider marked that pose as fixed.
     if (entry.kind === "character") return { ...entry, mobility: "free" };
@@ -209,9 +226,9 @@ function classifySpatialRoster(plan: z.infer<typeof spatialChapterSchema>): Mast
 
 export function compileSpatial(raw: unknown, context: SpatialContext, scene: SceneRecord, lines: string[],
   seconds: number, mode: CameraMode): DirectedChapter & { master_components: MasterComponentSheet } {
-  const input = spatialChapterSchema.parse(normalizeSpatialIds(raw, context.master_components));
-  const sheet = context.master_components ? input.master_components : classifySpatialRoster(input);
-  if (input.shots.length !== lines.length) throw new Error("Expected one shot per narration beat.");
+  const input = normalizeSpatialIds(raw, context.master_components);
+  const sheet = masterComponentSheet.parse(context.master_components ? input.master_components : classifySpatialRoster(input));
+  if (!input.shots.length || input.shots.length !== lines.length) throw new Error("Expected one shot per narration beat.");
   if ((context.previous_end && !context.master_components) || !!context.previous_end !== !!context.previous_camera)
     throw new Error("Incomplete chapter handoff.");
   let state: MapState = context.previous_end ?? Object.fromEntries(sheet.map(c => [c.id, c.initial]));
@@ -237,11 +254,25 @@ export function compileSpatial(raw: unknown, context: SpatialContext, scene: Sce
     const resolvedMovements: z.infer<typeof movement>[] = [];
     const movementError=(message:string)=>new Error(`Shot ${index+1}: ${message}`);
     const movements = shot.kinematic_movements.flatMap((move) => {
-      let { component_id: key, target } = move;
+      let { component_id: key } = move;
       const { verb, action } = move;
       let item = registry.get(key);
       if (!item) throw movementError("Unknown movement component " + key);
       if (/^(?:stands? thoughtfully|stands? watching|waits?|holds? still|remains? still|pauses?|stays? still)\b/i.test(action)) return [];
+      let target: SpatialPose;
+      if ("grip" in move) {
+        const from = state[key];
+        if (move.grip && (item.kind !== "prop" || (verb !== "grasp" && verb !== "pass")))
+          throw movementError(`Grip on ${key} (${item.name}) requires a prop grasp or pass.`);
+        if (gripVerbs.has(verb) && item.kind !== "prop")
+          throw movementError(`A ${verb} must target the prop instead of ${key} (${item.name}).`);
+        if ((verb === "grasp" || verb === "pass") && !move.grip)
+          throw movementError(`The ${verb} for ${key} (${item.name}) needs a receiving holder and hand.`);
+        const grip = gripVerbs.has(verb) ? move.grip : from;
+        target = { ...move.target, holder: grip?.holder ?? null, hand: grip?.hand ?? null };
+      } else {
+        target = move.target;
+      }
       const actorId = move.actor_id ?? (item.kind === "character" ? key : state[key].holder ?? target.holder);
       const actor = actorId ? registry.get(actorId) : undefined;
       if (actorId && actor?.kind !== "character") throw movementError("Movement actor must be a character: " + actorId);
@@ -257,15 +288,20 @@ export function compileSpatial(raw: unknown, context: SpatialContext, scene: Sce
         } else throw movementError(`Fixed component ${key} (${item.name}) cannot ${verb}; specify the acting character or an articulated part.`);
       }
       const from = state[key];
-      if (sameSpatialPose(from, target)) return [];
+      if (sameSpatialPose(from, target) && !gripVerbs.has(verb)) return [];
 
       if (mobilityOf(item) === "anchored" && (!anchoredVerbs.has(verb) ||
           target.x !== from.x || target.y !== from.y || target.depth !== from.depth || target.holder || target.hand))
         throw movementError(`Anchored component ${key} (${item.name}) must keep its mount position and cannot be carried.`);
       const transfer = from.holder !== target.holder || from.hand !== target.hand;
-      if ((!transfer && ["pass","grasp","release"].includes(verb) && item.kind === "prop") ||
-          transfer && verb !== (!from.holder ? "grasp" : !target.holder ? "release" : "pass"))
-        throw movementError("Undocumented holder or hand change for " + key);
+      const expectedGripVerb = !from.holder ? "grasp" : !target.holder ? "release" : "pass";
+      if ((!transfer && gripVerbs.has(verb) && item.kind === "prop") || (transfer && verb !== expectedGripVerb)) {
+        const startGrip = from.holder ? `${from.holder} ${from.hand} hand` : "unheld";
+        const endGrip = target.holder ? `${target.holder} ${target.hand} hand` : "unheld";
+        const instruction = transfer ? `Use ${expectedGripVerb} if changing the grip from ${startGrip} to ${endGrip}.`
+          : `The prop is already ${endGrip}; use a movement that preserves that grip or specify an actual transfer.`;
+        throw movementError(`Undocumented holder or hand change for ${key} (${item.name}). ${instruction}`);
+      }
       if (target.holder && (Math.abs(target.x - state[target.holder]?.x) > .32 ||
           state[target.holder]?.visibility === "offscreen" && target.visibility === "visible"))
         throw movementError("Prop out of reach of " + target.holder);
@@ -279,7 +315,7 @@ export function compileSpatial(raw: unknown, context: SpatialContext, scene: Sce
         }
       }
       validateMap(sheet, state);
-      resolvedMovements.push({ ...move, component_id: key, target, actor_id: actorId ?? null,
+      resolvedMovements.push({ verb, action, component_id: key, target, actor_id: actorId ?? null,
         interaction_target_id: interactionId ?? null });
       const contact = transfer ? ` (${from.holder ?? "surface"} ${from.hand ?? ""} to ${target.holder ?? "surface"} ${target.hand ?? ""})` : "";
       const subject = actor && actor.id !== key ? `${actor.name}: ${verb} ${item.name}` : `${item.name}: ${verb}`;
@@ -319,7 +355,7 @@ export function prepareSpatialRoster(raw: unknown): MasterComponentSheet {
   if (input.master_components.length < 3 || input.master_components.length > 40)
     throw new Error("The asset roster must contain 3–40 components.");
   const normalized = normalizeSpatialIds({...input,shots:[]});
-  const sheet = classifySpatialRoster(normalized);
+  const sheet = masterComponentSheet.parse(classifySpatialRoster(normalized));
   validateMap(sheet,Object.fromEntries(sheet.map(c=>[c.id,c.initial])));
   return sheet;
 }
