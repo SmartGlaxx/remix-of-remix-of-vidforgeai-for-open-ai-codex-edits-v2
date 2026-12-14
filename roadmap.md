@@ -407,4 +407,4 @@
 - [x] Run 51 targeted mocked tests and full regressions (512 passed, 8 live-only skipped). Correct a voice-catalog test to await its callback rather than racing its effect.
 - [x] Browser: preserved owner draft opens at 60 seconds; mocked 115-second saved runtime displays adjusted duration and unchanged spending-limit notice after reload. No Retry or generation submitted.
 - [x] Verify identical row checksums for all 69 films, 519 shots and zero takes after migration/deployment; retain existing drafts and media.
-- [ ] Request frontend publication after final checks; no paid generation or real runtime resize during verification.
+- [x] Request frontend publication for https://framebound-story-forge.lovable.app after final checks; scheduling confirmed, deployment completion not independently verified. No paid generation or real runtime resize during verification.
