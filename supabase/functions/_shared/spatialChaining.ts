@@ -410,11 +410,11 @@ export function compileSpatial(raw: unknown, context: SpatialContext, scene: Sce
   const shots = input.shots.map((shot, index) => {
     let opening = { ...state };
     const restaged = new Set<string>();
-    for (const entry of shot.opening) {
-      const { component_id: id, pose } = entry;
+    // Opening entries are snapshots, so the final entry for an ID wins.
+    const requestedOpening = new Map(shot.opening.map(entry => [entry.component_id, entry.pose]));
+    for (const [id, pose] of requestedOpening) {
       const item = registry.get(id)!;
       const from = state[id];
-      if (restaged.has(id)) throw Error(`Shot ${index + 1}: Duplicate opening pose for ${id}.`);
       if (sameSpatialPose(from, pose)) continue;
       if (mobilityOf(item) === "fixed" ||
           (mobilityOf(item) === "anchored" && (pose.x !== from.x || pose.y !== from.y || pose.depth !== from.depth || pose.holder))) {
