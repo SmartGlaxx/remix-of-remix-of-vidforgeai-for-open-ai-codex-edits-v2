@@ -38,6 +38,8 @@ export type FrameCheck = {
 };
 export type FrameEditReceipt = { source: string; target: string; model: string; quality: string; prompt: string; edit_region: FrameCheck["edit_region"]; source_sha256: string; provider_request_id: string | null; status: number };
 export type Preparation = {
+  requested_seconds?: number;
+  auto_adjusted_seconds?: number;
   spatial_version?: 1;
   master_components?: MasterComponentSheet;
   master_path?: string;

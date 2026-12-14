@@ -510,16 +510,26 @@ Each section text should be a punchy paragraph. Respect the requested total spok
     }
     if (characterScript === true) {
       const schema = characterScriptPlan(characterWordLimit);
-      let result = schema.safeParse(parsed);
+      let candidate = parsed;
+      let result = schema.safeParse(candidate);
       if (!result.success) {
         messages.push({ role: "assistant", content: JSON.stringify(parsed).slice(0, 32000) }, { role: "user", content:
           `Rewrite the complete script to fit the ${characterSeconds}-second runtime with at most ${characterWordLimit} spoken words. Keep spoken narration and any requested performance cues in each section's text string, preserve the story and requested language, and return the entire JSON. Errors: ` + JSON.stringify(result.error.issues.slice(0, 6)) });
         response = await completion();
-        if (response instanceof Response) return response;
-        result = schema.safeParse(response.parsed);
+        if (response instanceof Response) {
+          if (!characterScriptPlan(Infinity).safeParse(candidate).success) return response;
+        } else candidate = characterScriptPlan(Infinity).safeParse(response.parsed).success ||
+          !characterScriptPlan(Infinity).safeParse(candidate).success ? response.parsed : candidate;
+        result = schema.safeParse(candidate);
       }
-      if (!result.success) return json({ error: `The writer could not fit the script within ${characterWordLimit} spoken words. Shorten the brief or retry before planning scenes. No video was submitted.` }, 502);
-      return json(result.data);
+      const structural = characterScriptPlan(Infinity).safeParse(candidate);
+      if (!structural.success) return json({error:"The writer returned malformed script sections. No video was submitted."},502);
+      const wordCount = structural.data.sections.reduce((total, section) => total + countSpokenWords(section.text), 0);
+      const characters = structural.data.sections.map(s => s.text).join(" ").length;
+      const neededSeconds = result.success ? characterSeconds! : Math.ceil(wordCount / 2 / 5) * 5;
+      if (characters > 20000 || neededSeconds > 1800) return json({error:"The written story exceeds the 30-minute or 20,000-character limit. Shorten the brief. No video was submitted."},502);
+      const adjustedSeconds = Math.max(characterSeconds!, neededSeconds);
+      return json({sections:structural.data.sections,adjustedSeconds,wordCount,autoAdjusted:adjustedSeconds > characterSeconds!});
     }
     return json(parsed);
   } catch (e) {

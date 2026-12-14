@@ -1,4 +1,6 @@
 import { prepareSpatialBoards } from "./spatialBoards.ts";
+import { runtimeScriptUpdate } from "./filmScriptRuntime.ts";
+import type { draftDirections } from "./filmWorkflow.ts";
 import type { MasterComponentSheet, SpatialContext } from "./spatialChaining.ts";
 import { narrationTokens } from "./narrationPerformance.ts";
 import { normalizeNarrationEmotion, type NarrationEmotion } from "./narrationEmotion.ts";
@@ -11,12 +13,13 @@ import type { Film, Shot } from "./filmEngine.ts";
 import { anchorDirectedChapter, cutDirectedChapter, performanceChapter, singleOpening, retiredReviewPhase, assertPreparedShot, reservePreparationCall, sceneFramePrompt, validateDirectedChapter, type DirectedChapter, type FrameEditReceipt, type FrameCheck, type Preparation, type SceneRecord } from "./automaticDirection.ts";
 
 export interface PreparationServices {
+  commitScript?(values: Partial<Film>, directions: ReturnType<typeof draftDirections>): Promise<void>;
   boardLimit?: number;
   spatialPlan?(context: SpatialContext, lines: string[], seconds: number, scene: SceneRecord, mode: CameraMode, emotion?: NarrationEmotion): Promise<DirectedChapter & { master_components: MasterComponentSheet }>;
   load(): Promise<{ film: Film; shots: Shot[] }>;
   film(values: Partial<Film>): Promise<void>;
   shot(id: string, values: Partial<Shot>): Promise<void>;
-  script(topic: string, seconds: number): Promise<string>;
+  script(topic: string, seconds: number): Promise<{script:string;adjustedSeconds:number}>;
   narrate?(text: string, path: string, recoverOnly: boolean, emotion?: NarrationEmotion, silentSeconds?: number, voice?: string): Promise<number>;
   narrationSegment?(source: string, target: string, start: number, end: number): Promise<number>;
   generateReference?(path: string, prompt: string): Promise<void>;
@@ -86,8 +89,12 @@ export async function prepareFilm(s: PreparationServices) {
   if (p.phase === "script") {
     await persist({ ...p, task: "script" });
     const brief = [p.topic,p.prompt].filter(Boolean).join("\nCreative direction: ");
-    const script = await s.script(brief + (p.style === "talking" ? "\nWrite spoken lines for one on-camera speaker. Follow the requested news, microphone or podium format." : ""), film.seconds);
-    await s.film({ script, preparation: { ...p, phase: "scene", task: null } });
+    const written = await s.script(brief + (p.style === "talking" ? "\nWrite spoken lines for one on-camera speaker. Follow the requested news, microphone or podium format." : ""), film.seconds);
+    const update = runtimeScriptUpdate(film, shots, written);
+    if (update.directions) {
+      if (!s.commitScript) throw new Error("Runtime resizing is unavailable. The written script has not been installed.");
+      await s.commitScript(update.values, update.directions);
+    } else await s.film(update.values);
     return;
   }
   if (p.phase === "scene") {

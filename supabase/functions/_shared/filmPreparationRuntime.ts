@@ -112,7 +112,16 @@ export function preparationServices(id: string, owner: string, signal?: AbortSig
       const data = await planner({ characterScript:true, title: topic, duration: `${seconds} seconds`, tone: "Warm and clear", hook: "Plain opening", language: "English" },()=>reserve("plan"));
       const text = assembleScript(data.sections);
       if (!text || text.length > 20000) throw new Error("The writer returned an invalid script.");
-      return text;
+      const adjustedSeconds = data.adjustedSeconds === undefined ? seconds : data.adjustedSeconds;
+      if (!Number.isInteger(adjustedSeconds) || adjustedSeconds < seconds || adjustedSeconds > 1800)
+        throw new Error("The writer returned an invalid adjusted runtime.");
+      return {script:text,adjustedSeconds};
+    },
+    async commitScript(values, directions) {
+      const {error} = await admin.rpc("resize_character_script", {p_id:id,p_owner:owner,p_token:token,
+        p_script:values.script,p_seconds:values.seconds,p_preparation:values.preparation,
+        p_chapters:values.chapters,p_shots:directions,p_estimated:values.estimated_usd});
+      if (error) throw error;
     },
     async narrate(text, path, recoverOnly, emotion, silentSeconds, voice = "eleven_default") {
       const bucket = admin.storage.from("film-media");

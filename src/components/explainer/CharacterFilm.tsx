@@ -82,10 +82,17 @@ function Builder({ owner,simple }: { owner: string; simple:boolean }) {
   const narrationInput = useRef<HTMLInputElement>(null);
   const polling = useRef<number>();
 
+  const adjustedFilm = useRef<string>();
   const deletedFilm = useRef<string>();
   const load = useCallback(async (id: string) => {
     const next = await call({ action: "status", id });
-    if (deletedFilm.current !== id) setView(next);
+    if (deletedFilm.current !== id) {
+      setView(next);
+      if (next.film.preparation?.auto_adjusted_seconds && adjustedFilm.current !== id) {
+        adjustedFilm.current = id;
+        setSeconds(current => current === next.film.preparation?.requested_seconds ? next.film.seconds : current);
+      }
+    }
   }, []);
 
   function historyChanged(id: string, action: "retry" | "delete") {
@@ -222,6 +229,8 @@ function Builder({ owner,simple }: { owner: string; simple:boolean }) {
       const text = assembleScript(data.sections);
       if (!text.trim()) throw new Error("The writer returned no script.");
       setScript(text.trim());
+      if (Number.isInteger(data.adjustedSeconds) && data.adjustedSeconds >= seconds && data.adjustedSeconds <= 1800)
+        setSeconds(data.adjustedSeconds);
     } catch (e) { setError(e instanceof Error ? e.message : "Could not write a script."); }
     finally { setBusy(""); }
   }
@@ -383,7 +392,7 @@ function Builder({ owner,simple }: { owner: string; simple:boolean }) {
   if(simple) return <section className="grid items-start gap-5 lg:grid-cols-2"><div className="explainer-panel space-y-4">
     <label className="block">Topic<Input value={topic} maxLength={300} disabled={running} onChange={e=>{setTopic(e.target.value);setScript("");}} placeholder="What should the video explain?"/></label>
     <label className="block">Prompt<Textarea value={prompt} rows={5} maxLength={4500} disabled={running} onChange={e=>{setPrompt(e.target.value);setScript("");}} placeholder="Describe the story, visual style, host actions and what viewers should learn…"/></label>
-    <label className="block">Target length<select className="block w-full rounded border bg-background p-2" value={seconds} disabled={running} onChange={e=>{setCap("");setSeconds(Number(e.target.value));}}>{presets.map(([label,n])=><option key={n} value={n}>{label}</option>)}</select></label>
+    <label className="block">Target length<select className="block w-full rounded border bg-background p-2" value={seconds} disabled={running} onChange={e=>{setCap("");setSeconds(Number(e.target.value));}}>{!presets.some(([,n])=>n===seconds) && <option value={seconds}>{seconds} seconds · adjusted</option>}{presets.map(([label,n])=><option key={n} value={n}>{label}</option>)}</select></label>
     <label className="block">Video style<select className="block w-full rounded border bg-background p-2" value={style} disabled={running||!!busy} onChange={e=>{setCap("");setStyle(e.target.value as FilmStyle);}}>
       <option value="animated">Fully animated</option><option value="mixed">Mixed animation and stills</option><option value="talking">Talking person</option>
     </select></label>
@@ -444,6 +453,7 @@ function Builder({ owner,simple }: { owner: string; simple:boolean }) {
       {running && (view.progress.completed ?? 0) < view.progress.clips && <p>{view.progress.eta ? `Estimated clip time left · ${Math.ceil(view.progress.eta/60)} min` : "Waiting for measured clip times"}</p>}
       {!!view.film.cap_cents && <p>Reserved US${((view.film.reserved_cents ?? 0)/100).toFixed(2)} of US${(view.film.cap_cents/100).toFixed(2)}</p>}
     </div>}
+    {view?.film.preparation?.auto_adjusted_seconds && <p className="text-sm text-muted-foreground">Target length extended from {view.film.preparation.requested_seconds}s to {view.film.seconds}s to fit the written story. A longer film may cost more. Your spending limit remains in place.</p>}
     <p role="status">{busy||view?.film.error||view?.progress.phase}</p>{view?.film.preparation?.phase==="ready" && <p className="text-sm text-muted-foreground">Planned runtime · {view.film.planned_seconds ?? view.shots.reduce((total, shot) => total + shot.duration, 0)} seconds</p>}{error&&<p role="alert">{error}</p>}
     {view?.film.final_video_url&&<><video controls src={view.film.final_video_url} className="w-full"/><div className="flex flex-wrap gap-2"><Button onClick={download}>Download MP4</Button>{editToggle}</div></>}
     {!view?.film.final_video_url && editToggle}{editor}

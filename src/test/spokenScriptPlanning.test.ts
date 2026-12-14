@@ -19,7 +19,7 @@ function harness(script: string, phase: "script" | "direction") {
     load: async () => ({ film, shots }),
     film: async (values: any) => { film = { ...film, ...values }; },
     shot: vi.fn(), observe: vi.fn(), replan: vi.fn(), install: vi.fn(), draw: vi.fn(), locate: vi.fn(), exists: vi.fn(), review: vi.fn(),
-    script: async () => assembleScript(nestedSections),
+    script: async () => ({script:assembleScript(nestedSections),adjustedSeconds:20}),
     plan: async (lines: string[]) => { planned.push(lines); throw new Error("stop after planning input"); },
   } as unknown as PreparationServices;
   return { services, planned, current: () => film };

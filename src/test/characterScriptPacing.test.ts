@@ -62,14 +62,14 @@ it("repairs a 229-word farm script to the 132-word ceiling for 60 seconds", asyn
   expect(repairRequest.messages.at(-1).content).toContain("at most 132 spoken words");
 });
 
-it("rejects a script still above the 132-word ceiling after one repair", async () => {
+it("extends the runtime when the script still exceeds the word ceiling after one repair", async () => {
   const provider = providerOutputs([script(229), script(133)]);
   const handler = installPlanner(provider);
   const response = await handler(requestBody({
     characterScript: true, title: "A family farm", duration: "60 seconds", language: "English",
   }));
-  expect(response.status).toBe(502);
-  expect((await response.json()).error).toContain("within 132 spoken words");
+  expect(response.status).toBe(200);
+  expect(await response.json()).toMatchObject({adjustedSeconds:70,wordCount:133,autoAdjusted:true});
   expect(provider).toHaveBeenCalledTimes(2);
 });
 
@@ -315,4 +315,29 @@ it("plans 20-second narration with a 44-word ceiling", async () => {
   expect((await response.json()).sections[0].text).toBe(words(44));
   expect(JSON.parse(provider.mock.calls[0][1].body).messages[1].content).toContain("hard maximum of 44 spoken words");
   expect(provider).toHaveBeenCalledTimes(1);
+});
+
+it.each([
+  {first:229,second:229,expected:115},
+  {first:133,second:132,expected:60},
+  {first:133,second:null,expected:70},
+])("returns a complete script with runtime metadata (%j)",async ({first,second,expected})=>{
+  const provider=providerOutputs([script(first),second===null ? {sections:[]} : script(second)]);
+  const response=await installPlanner(provider)(requestBody({characterScript:true,title:"Detailed story",duration:"60 seconds"}));
+  expect(response.status).toBe(200);
+  expect(await response.json()).toMatchObject({adjustedSeconds:expected,autoAdjusted:expected>60});
+  expect(provider).toHaveBeenCalledTimes(2);
+});
+it("rejects a story requiring more than 30 minutes instead of clipping its runtime",async()=>{
+  const sections=Array.from({length:4},()=>({section:"Act",text:words(1000)}));
+  const provider=providerOutputs([{sections},{sections}]);
+  const response=await installPlanner(provider)(requestBody({characterScript:true,title:"Long story",duration:"60 seconds"}));
+  expect(response.status).toBe(502);
+  expect((await response.json()).error).toContain("30-minute");
+});
+it("counts spoken words without performance cues when extending runtime",async()=>{
+  const output={sections:[{section:"Story",text:"[sighs] <break time=\"0.8s\" /> "+words(133)}]};
+  const provider=providerOutputs([output,output]);
+  const response=await installPlanner(provider)(requestBody({characterScript:true,title:"Performance",duration:"60 seconds"}));
+  expect(await response.json()).toMatchObject({wordCount:133,adjustedSeconds:70});
 });
