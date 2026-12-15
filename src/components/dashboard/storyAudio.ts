@@ -1,4 +1,5 @@
-export type StoryAudioMode = "narration" | "in_video" | "mixed";
+import type { StoryAudioMode } from "../../../supabase/functions/_shared/visualDirector";
+export type { StoryAudioMode };
 
 /** Narration-only clips are silent; native and mixed clips keep LTX speech and sound effects. */
 export function clipAudioEnabled(mode: StoryAudioMode) {

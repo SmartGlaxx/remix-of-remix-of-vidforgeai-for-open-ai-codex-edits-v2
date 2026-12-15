@@ -14,7 +14,7 @@ it("accepts plain narration and sends it unchanged to the picture planner", asyn
   render(<StoryFramesPage />);
   fireEvent.change(screen.getByLabelText("Narration"), { target: { value: "He walks in. He opens the book." } });
   fireEvent.click(screen.getByRole("button", { name: "Plan the pictures" }));
-  await waitFor(() => expect(db.invoke).toHaveBeenCalledWith("visual-director", { body: { action: "plan", narration: "He walks in. He opens the book.", style: "Cinematic photorealism. Live-action feature-film lighting, natural anatomy, lens depth and rich tonal contrast." } }));
+  await waitFor(() => expect(db.invoke).toHaveBeenCalledWith("visual-director", { body: { action: "plan", narration: "He walks in. He opens the book.", style: "Cinematic photorealism. Live-action feature-film lighting, natural anatomy, lens depth and rich tonal contrast.", audio_mode: "narration" } }));
   expect(db.invoke).toHaveBeenCalledTimes(1);
 });
 

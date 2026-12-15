@@ -62,7 +62,7 @@ export default function StoryFramesPage() {
   });
   const makePlan = () => run("Planning the story…", async () => {
     const style = `${selectedStyle.name}. ${selectedStyle.direction}`;
-    const data = await call("visual-director", { action: "plan", narration, style });
+    const data = await call("visual-director", { action: "plan", narration, style, audio_mode: audioMode });
     setPlan(data.plan); setFrames({}); setClips([]); setFilm("");
   });
   const generateNarration = () => run("Generating narration audio…", async () => {
@@ -157,7 +157,7 @@ export default function StoryFramesPage() {
               ["in_video", "In-video sound", "LTX speech and effects, with no added narration."],
               ["mixed", "Narration + in-video sound", "Keep LTX sound beneath the ElevenLabs voiceover."],
             ] as const).map(([mode, label, description]) => <label key={mode} className={`flex cursor-pointer gap-3 rounded-lg border p-3 text-sm ${audioMode === mode ? "border-primary bg-primary/5" : "border-border"}`}>
-              <input type="radio" name="story-audio" className="mt-1" value={mode} checked={audioMode === mode} onChange={() => { setAudioMode(mode); setClips([]); setFilm(""); }} />
+              <input type="radio" name="story-audio" className="mt-1" value={mode} checked={audioMode === mode} onChange={() => { if (mode === audioMode) return; setAudioMode(mode); clearPlannedWork(); }} />
               <span><span className="block font-medium">{label}</span><span className="mt-1 block text-xs text-muted-foreground">{description}</span></span>
             </label>)}
           </div>
@@ -168,6 +168,7 @@ export default function StoryFramesPage() {
               {voiceoverUrl && <audio aria-label="Generated narration" src={voiceoverUrl} controls className="h-10 min-w-0 flex-1" />}
             </div>
           </div>}
+          <p className="text-xs text-muted-foreground">The picture plan is written for the audio you choose, so changing it clears the plan.</p>
           {audioMode !== "narration" && <p className="text-xs text-muted-foreground">LTX creates sound inside each clip. Character voices may vary between clips until voice consistency is added.</p>}
         </fieldset>
         <div className="flex flex-wrap items-center gap-3">
@@ -186,6 +187,7 @@ export default function StoryFramesPage() {
           <p className="text-muted-foreground">“{s.narration_line}”</p>
           <p><span className="font-medium">Motion:</span> {s.motion_direction}</p>
           <p><span className="font-medium">Position:</span> {s.delta_action.relative_distance}</p>
+          {audioMode !== "narration" && s.sound_cue && <p><span className="font-medium">Sound:</span> {s.sound_cue}</p>}
         </article>)}</div>
       </section>}
       {allFrames && <section className="workspace-card space-y-3">

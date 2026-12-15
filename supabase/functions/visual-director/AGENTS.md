@@ -1,2 +1,3 @@
 - Same-location shots edit the previous image; each scene has ≥2 keyframes and clips animate consecutive pairs (keyframeClips); render one image per request to avoid timeouts.
 - The selected gallery style is server-authoritative in plan.visual_style; executionSteps applies it to fresh images and every edit so chained pictures cannot drift to another style.
+- The chosen audio method is sent to the planner and recorded server-side in plan.audio_mode; sound cues reach clip prompts only when clips keep their own audio, and changing the method clears the plan.

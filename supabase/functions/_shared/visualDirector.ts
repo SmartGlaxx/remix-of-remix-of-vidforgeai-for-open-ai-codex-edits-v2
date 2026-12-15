@@ -2,6 +2,8 @@
 // Pure module (no imports) so plan validation and edit/generate routing are testable without paid calls.
 
 export type GenerationMode = "new_canvas" | "edit_previous";
+/** narration: silent clips under a voiceover; in_video: the video model makes all sound; mixed: both. */
+export type StoryAudioMode = "narration" | "in_video" | "mixed";
 export type ShotGuide = {
   shot_index: number;
   narration_line: string;
@@ -14,8 +16,10 @@ export type ShotGuide = {
   motion_direction: string;
   needs_motion: boolean;
   image_prompt: string;
+  /** What is heard while the clip ending on this keyframe plays; absent on plans made before audio planning. */
+  sound_cue?: string;
 };
-export type VisualDirectorPlan = { title: string; visual_style: string; shots: ShotGuide[] };
+export type VisualDirectorPlan = { title: string; visual_style: string; audio_mode?: StoryAudioMode; shots: ShotGuide[] };
 
 export const VISUAL_DIRECTOR_SYSTEM = `You are an expert film director and visual continuity supervisor.
 Translate finished narration into a sequence of picture guides. Each guide is one keyframe image; the video model animates the motion between consecutive keyframes.
@@ -34,6 +38,13 @@ Continuity rules:
 6. TWO IMAGES PER SCENE: every scene (run of shots in one location) has at least two keyframes. The video model animates each clip from one keyframe (start) to the next keyframe in the same scene (end), so the next clip starts exactly where the last one ended. A new_canvas opens a scene and must be followed by at least one edit_previous shot.
 7. Every narration line is covered by at least one shot, in order. Copy each line exactly into narration_line; a line may span several shots.`;
 
+/** Tells the planner how the film will be heard, so blocking, framing and sound cues suit the chosen audio. */
+export function audioDirection(mode: StoryAudioMode) {
+  if (mode === "in_video") return `Audio: IN-VIDEO SOUND ONLY. There is no narrator; the video model creates all sound inside each clip. Treat the narration lines as the story's spoken words and events. When a line is speech, the character says it on screen: frame the speaker so the face and mouth are clearly visible and keep the speaker the same from start to end keyframe. For every shot write sound_cue: who speaks and the exact words in quotes (taken from the line, short enough for one five-second clip), plus the physical sounds of the action (footsteps, chair scrape, pages, door) and the room's ambience. Plan actions that make their sound visibly on screen.`;
+  if (mode === "mixed") return `Audio: NARRATION PLUS IN-VIDEO SOUND. A narrator reads every narration line over the film, and the video model also creates sound inside each clip, played quietly beneath the narrator. Characters must not speak or move their lips as if talking, so nothing competes with the narrator. For every shot write sound_cue: only the physical sounds of the action (footsteps, chair scrape, pen on paper, book closing) and the room's ambience, ending with "No speech." Plan actions that make their sound visibly on screen.`;
+  return `Audio: NARRATION ONLY. A narrator reads every narration line over silent clips. Characters do not speak or move their lips as if talking; pace the visible action to the narrator's sentences. Set sound_cue to an empty string for every shot.`;
+}
+
 const str = { type: "string" };
 export const visualDirectorWire = {
   type: "object", additionalProperties: false, required: ["title", "visual_style", "shots"],
@@ -41,7 +52,7 @@ export const visualDirectorWire = {
     title: str, visual_style: str,
     shots: { type: "array", minItems: 1, maxItems: 48, items: {
       type: "object", additionalProperties: false,
-      required: ["shot_index","narration_line","location_id","generation_mode","source_shot_index","camera","locked_invariants","delta_action","motion_direction","needs_motion","image_prompt"],
+      required: ["shot_index","narration_line","location_id","generation_mode","source_shot_index","camera","locked_invariants","delta_action","motion_direction","needs_motion","image_prompt","sound_cue"],
       properties: {
         shot_index: { type: "integer" }, narration_line: str, location_id: str,
         generation_mode: { type: "string", enum: ["new_canvas", "edit_previous"] },
@@ -53,13 +64,13 @@ export const visualDirectorWire = {
         locked_invariants: { type: "array", items: str },
         delta_action: { type: "object", additionalProperties: false, required: ["subject_pose_change","relative_distance","prop_states"], properties: {
           subject_pose_change: str, relative_distance: str, prop_states: { type: "array", items: str } } },
-        motion_direction: str, needs_motion: { type: "boolean" }, image_prompt: str,
+        motion_direction: str, needs_motion: { type: "boolean" }, image_prompt: str, sound_cue: str,
       } } },
   },
 };
 
 /** Returns a list of continuity problems; empty means the plan is executable. */
-export function validateVisualPlan(plan: VisualDirectorPlan, lines: string[]): string[] {
+export function validateVisualPlan(plan: VisualDirectorPlan, lines: string[], audioMode: StoryAudioMode = "narration"): string[] {
   const issues: string[] = [];
   const shots = plan?.shots ?? [];
   if (!shots.length) return ["The plan has no shots."];
@@ -76,6 +87,7 @@ export function validateVisualPlan(plan: VisualDirectorPlan, lines: string[]): s
     if (s.location_id !== shots[i - 1].location_id) issues.push(`Shot ${n} edits a different location; use new_canvas.`);
     if (!/^edit this exact image/i.test(s.image_prompt.trim())) issues.push(`Shot ${n} edit prompt must begin "Edit this exact image."`);
     if (!s.locked_invariants.length) issues.push(`Shot ${n} edit must list what stays identical.`);
+    if (audioMode !== "narration" && !s.sound_cue?.trim()) issues.push(`Shot ${n} needs a sound cue for its clip.`);
   });
   // Same location as the previous shot without an edit breaks spatial permanence.
   shots.slice(1).forEach((s, i) => {
@@ -111,7 +123,9 @@ export function narrationLines(text: string) {
 
 /** Clips to animate: each consecutive keyframe pair inside a scene, start = previous image, end = edited image. */
 export function keyframeClips(plan: VisualDirectorPlan) {
+  // Sound cues reach the video model only when the clip keeps its own audio.
+  const heard = !!plan.audio_mode && plan.audio_mode !== "narration";
   return plan.shots.slice(1).flatMap((end, i) => end.generation_mode === "edit_previous"
-    ? [{ start: i + 1, end: end.shot_index, prompt: `${end.motion_direction}. Camera ${end.camera.camera_motion.replace(/_/g, " ")}. Keep the room, lighting and character identical.`.slice(0, 3900) }]
+    ? [{ start: i + 1, end: end.shot_index, prompt: `${end.motion_direction}. Camera ${end.camera.camera_motion.replace(/_/g, " ")}. Keep the room, lighting and character identical.${heard && end.sound_cue?.trim() ? ` Sound: ${end.sound_cue.trim()}` : ""}`.slice(0, 3900) }]
     : []);
 }

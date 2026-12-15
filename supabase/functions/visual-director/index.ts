@@ -1,7 +1,7 @@
 import { corsHeaders } from "npm:@supabase/supabase-js@2/cors";
 import { createClient } from "npm:@supabase/supabase-js@2";
 import { z } from "npm:zod@3";
-import { VISUAL_DIRECTOR_SYSTEM, visualDirectorWire, validateVisualPlan, executionSteps, narrationLines, type VisualDirectorPlan } from "../_shared/visualDirector.ts";
+import { VISUAL_DIRECTOR_SYSTEM, audioDirection, visualDirectorWire, validateVisualPlan, executionSteps, narrationLines, type StoryAudioMode, type VisualDirectorPlan } from "../_shared/visualDirector.ts";
 import { generateAndStore } from "../_shared/openai-image.ts";
 import { ownsImage } from "../_shared/prunaContract.ts";
 import { countSpokenWords } from "../_shared/narrationPerformance.ts";
@@ -13,16 +13,16 @@ const NarrationTargetWire = z.discriminatedUnion("mode", [
   z.object({ mode: z.literal("seconds"), value: z.number().int().min(MIN_NARRATION_SECONDS).max(MAX_NARRATION_SECONDS) }),
 ]);
 const Body = z.discriminatedUnion("action", [
-  z.object({ action: z.literal("plan"), narration: z.string().trim().min(1).max(12000), style: z.string().max(400).optional() }),
+  z.object({ action: z.literal("plan"), narration: z.string().trim().min(1).max(12000), style: z.string().max(400).optional(), audio_mode: z.enum(["narration", "in_video", "mixed"]).default("narration") }),
   z.object({ action: z.literal("write_narration"), prompt: z.string().trim().min(1).max(4000), target: NarrationTargetWire }),
   z.object({ action: z.literal("render_step"), plan: z.any(), shot: z.number().int().min(1).max(48), source_path: z.string().max(250).optional(), aspectRatio: z.enum(["16:9", "9:16", "1:1"]).default("16:9") }),
 ]);
 
-async function plan(key: string, narration: string, style?: string) {
+async function plan(key: string, narration: string, audioMode: StoryAudioMode, style?: string) {
   const lines = narrationLines(narration);
   const messages: { role: string; content: string }[] = [
     { role: "system", content: VISUAL_DIRECTOR_SYSTEM },
-    { role: "user", content: `Visual style: ${style ?? "Flat 2D cartoon illustration, clean line art, warm light"}\nNarration lines:\n${lines.map((l, i) => `${i + 1}. ${l}`).join("\n")}` },
+    { role: "user", content: `Visual style: ${style ?? "Flat 2D cartoon illustration, clean line art, warm light"}\n${audioDirection(audioMode)}\nNarration lines:\n${lines.map((l, i) => `${i + 1}. ${l}`).join("\n")}` },
   ];
   let last: string[] = [];
   for (let attempt = 0; attempt < 2; attempt++) {
@@ -35,7 +35,10 @@ async function plan(key: string, narration: string, style?: string) {
     const p = JSON.parse(content) as VisualDirectorPlan;
     // The selected gallery style is authoritative throughout the image-to-image chain.
     if (style) p.visual_style = style;
-    last = validateVisualPlan(p, lines);
+    // The selected audio method decides whether clips carry sound, so it is recorded by the server, not the planner.
+    p.audio_mode = audioMode;
+    if (audioMode === "narration") p.shots?.forEach((s) => { s.sound_cue = ""; });
+    last = validateVisualPlan(p, lines, audioMode);
     if (!last.length) return { plan: p, steps: executionSteps(p) };
     messages.push({ role: "assistant", content }, { role: "user", content: `Fix these continuity problems and return the full plan:\n- ${last.join("\n- ")}` });
   }
@@ -83,7 +86,7 @@ Deno.serve(async (req) => {
     const body = parsed.data;
 
     if (body.action === "plan") {
-      const { status, ...result } = await plan(key, body.narration, body.style) as any;
+      const { status, ...result } = await plan(key, body.narration, body.audio_mode, body.style) as any;
       return json(result, status ?? 200);
     }
     if (body.action === "write_narration") {

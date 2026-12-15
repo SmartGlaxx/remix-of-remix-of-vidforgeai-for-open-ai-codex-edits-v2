@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { validateVisualPlan, executionSteps, narrationLines, keyframeClips, type ShotGuide, type VisualDirectorPlan } from "../../supabase/functions/_shared/visualDirector";
+import { audioDirection, validateVisualPlan, executionSteps, narrationLines, keyframeClips, type ShotGuide, type VisualDirectorPlan } from "../../supabase/functions/_shared/visualDirector";
 
 const shot = (n: number, mode: "new_canvas" | "edit_previous", line: string, loc = "study"): ShotGuide => ({
   shot_index: n, narration_line: line, location_id: loc, generation_mode: mode,
@@ -43,6 +43,23 @@ describe("visual director continuity", () => {
     const p = plan([shot(1, "new_canvas", lines[0]), shot(2, "edit_previous", lines[1]), shot(3, "edit_previous", lines[2]),
       shot(4, "new_canvas", "x", "street"), shot(5, "edit_previous", "y", "street")]);
     expect(keyframeClips(p).map((c) => [c.start, c.end])).toEqual([[1, 2], [2, 3], [4, 5]]);
+  });
+  it("requires a sound cue on every clip only when clips keep their own sound", () => {
+    const silent = plan([shot(1, "new_canvas", lines[0]), shot(2, "edit_previous", lines[1]), shot(3, "edit_previous", lines[2])]);
+    expect(validateVisualPlan(silent, lines, "narration")).toEqual([]);
+    expect(validateVisualPlan(silent, lines, "mixed").join()).toMatch(/Shot 2 needs a sound cue/);
+    expect(validateVisualPlan(silent, lines, "in_video").join()).toMatch(/Shot 3 needs a sound cue/);
+  });
+  it("sends sound cues to the video model only for in-video and mixed audio", () => {
+    const cued = (mode: "narration" | "in_video" | "mixed") => ({ ...plan([shot(1, "new_canvas", lines[0]), { ...shot(2, "edit_previous", lines[1]), sound_cue: "Pen scratching on paper." }]), audio_mode: mode });
+    expect(keyframeClips(cued("narration"))[0].prompt).not.toContain("Sound:");
+    expect(keyframeClips(cued("in_video"))[0].prompt).toContain("Sound: Pen scratching on paper.");
+    expect(keyframeClips(cued("mixed"))[0].prompt).toContain("Sound: Pen scratching on paper.");
+  });
+  it("tells the planner who is heard in each audio method", () => {
+    expect(audioDirection("narration")).toMatch(/silent clips/);
+    expect(audioDirection("in_video")).toMatch(/no narrator/);
+    expect(audioDirection("mixed")).toMatch(/must not speak/);
   });
   it("splits narration into sentences", () => {
     expect(narrationLines(lines.join(" "))).toEqual(lines);
