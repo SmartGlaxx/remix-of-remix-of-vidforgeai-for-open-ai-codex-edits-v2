@@ -2,9 +2,12 @@ import { useRef, useState } from "react";
 import { Loader2 } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { useProject } from "@/contexts/ProjectContext";
 import { keyframeClips, type VisualDirectorPlan } from "../../../supabase/functions/_shared/visualDirector";
+import { countSpokenWords } from "../../../supabase/functions/_shared/narrationPerformance";
+import { estimatedNarrationSeconds, formatNarrationDuration, MAX_NARRATION_SECONDS, MAX_NARRATION_WORDS, MIN_NARRATION_SECONDS, MIN_NARRATION_WORDS, targetWordCount } from "../../../supabase/functions/_shared/narrationDraft";
 import { sequenceVideoUrl } from "./studioSequenceUtils";
 
 type Frame = { path: string; url: string };
@@ -16,6 +19,10 @@ const done = (s: string) => ["ready", "failed", "save_failed"].includes(s);
 export default function StoryFramesPage() {
   const { scriptSections } = useProject();
   const [narration, setNarration] = useState(() => scriptSections.map((s) => s.text).join(" "));
+  const [inputMode, setInputMode] = useState<"write" | "paste">("paste");
+  const [storyPrompt, setStoryPrompt] = useState("");
+  const [targetMode, setTargetMode] = useState<"words" | "seconds">("words");
+  const [targetValue, setTargetValue] = useState(90);
   const [plan, setPlan] = useState<VisualDirectorPlan | null>(null);
   const [frames, setFrames] = useState<Record<number, Frame>>({});
   const [clips, setClips] = useState<Clip[]>([]);
@@ -38,6 +45,12 @@ export default function StoryFramesPage() {
     try { await task(); } catch (e) { setError(e instanceof Error ? e.message : String(e)); } finally { setBusy(""); }
   }
 
+  const writeNarration = () => run("Writing your narration…", async () => {
+    const data = await call("visual-director", { action: "write_narration", prompt: storyPrompt, target: { mode: targetMode, value: targetValue } });
+    setNarration(data.narration);
+    setInputMode("paste");
+    setPlan(null); setFrames({}); setClips([]); setFilm("");
+  });
   const makePlan = () => run("Planning the story…", async () => {
     const data = await call("visual-director", { action: "plan", narration });
     setPlan(data.plan); setFrames({}); setClips([]); setFilm("");
@@ -87,13 +100,38 @@ export default function StoryFramesPage() {
 
   const allFrames = plan && plan.shots.every((s) => frames[s.shot_index]);
   const readyClips = clips.filter((c) => c.video).length;
+  const wordCount = countSpokenWords(narration);
+  const validTarget = targetMode === "words"
+    ? targetValue >= MIN_NARRATION_WORDS && targetValue <= MAX_NARRATION_WORDS
+    : targetValue >= MIN_NARRATION_SECONDS && targetValue <= MAX_NARRATION_SECONDS;
   return (
     <div className="space-y-5">
       <div className="workspace-page-head"><div><h2>Story Frames</h2><p>The director plans every picture, each next picture is an edit of the one before, and every clip moves from one picture to the next.</p></div></div>
-      <section className="workspace-card space-y-3">
-        <h3 className="font-bold">1 · Narration</h3>
-        <Textarea aria-label="Narration" rows={5} value={narration} onChange={(e) => setNarration(e.target.value)} placeholder="A man walks to a table with a book. He sits and writes in it. He gets up and closes the book." />
-        <Button onClick={makePlan} disabled={!!busy || !narration.trim()}>Plan the pictures</Button>
+      <section className="workspace-card space-y-4">
+        <div><h3 className="font-bold">1 · Narration</h3><p className="text-sm text-muted-foreground">Start with a short idea, or paste narration you have already written.</p></div>
+        <div className="flex w-fit rounded-lg bg-muted p-1" role="group" aria-label="Narration input method">
+          <Button type="button" size="sm" variant={inputMode === "write" ? "default" : "ghost"} onClick={() => setInputMode("write")}>Write from a prompt</Button>
+          <Button type="button" size="sm" variant={inputMode === "paste" ? "default" : "ghost"} onClick={() => setInputMode("paste")}>Use my narration</Button>
+        </div>
+        {inputMode === "write" ? <div className="space-y-4 rounded-xl border border-border p-4">
+          <Textarea aria-label="Story prompt" rows={4} value={storyPrompt} onChange={(e) => setStoryPrompt(e.target.value)} placeholder="For example: Explain why saving a little money every month builds confidence and freedom." />
+          <div className="flex flex-wrap items-end gap-3">
+            <label className="space-y-1 text-sm"><span className="block font-medium">Length by</span>
+              <select aria-label="Narration length type" className="h-10 rounded-md border border-input bg-background px-3" value={targetMode} onChange={(e) => { const mode = e.target.value as "words" | "seconds"; setTargetMode(mode); setTargetValue(mode === "words" ? 90 : 45); }}>
+                <option value="words">Word count</option><option value="seconds">Video length</option>
+              </select>
+            </label>
+            <label className="space-y-1 text-sm"><span className="block font-medium">{targetMode === "words" ? "Words" : "Seconds"}</span>
+              <Input className="w-32" type="number" aria-label={targetMode === "words" ? "Word count" : "Video length in seconds"} min={targetMode === "words" ? MIN_NARRATION_WORDS : MIN_NARRATION_SECONDS} max={targetMode === "words" ? MAX_NARRATION_WORDS : MAX_NARRATION_SECONDS} value={targetValue} onChange={(e) => setTargetValue(e.target.valueAsNumber)} />
+            </label>
+            {validTarget && <p className="pb-2 text-sm text-muted-foreground">About {targetWordCount({ mode: targetMode, value: targetValue })} words · {formatNarrationDuration(estimatedNarrationSeconds(targetWordCount({ mode: targetMode, value: targetValue })))}</p>}
+          </div>
+          <Button onClick={writeNarration} disabled={!!busy || !storyPrompt.trim() || !validTarget}>Write narration</Button>
+        </div> : <Textarea aria-label="Narration" rows={6} value={narration} onChange={(e) => { setNarration(e.target.value); setPlan(null); }} placeholder="Paste your finished narration here, or write it in your own words." />}
+        <div className="flex flex-wrap items-center gap-3">
+          <Button onClick={makePlan} disabled={!!busy || !narration.trim()}>Plan the pictures</Button>
+          {narration.trim() && <p className="text-sm text-muted-foreground">{wordCount} words · about {formatNarrationDuration(estimatedNarrationSeconds(wordCount))} at a natural pace</p>}
+        </div>
       </section>
       {busy && <p role="status" className="flex items-center gap-2 text-sm"><Loader2 className="h-4 w-4 animate-spin" />{busy}</p>}
       {error && <p role="alert" className="text-sm text-destructive">{error}</p>}

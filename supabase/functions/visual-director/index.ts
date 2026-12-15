@@ -4,10 +4,17 @@ import { z } from "npm:zod@3";
 import { VISUAL_DIRECTOR_SYSTEM, visualDirectorWire, validateVisualPlan, executionSteps, narrationLines, type VisualDirectorPlan } from "../_shared/visualDirector.ts";
 import { generateAndStore } from "../_shared/openai-image.ts";
 import { ownsImage } from "../_shared/prunaContract.ts";
+import { countSpokenWords } from "../_shared/narrationPerformance.ts";
+import { estimatedNarrationSeconds, MAX_NARRATION_SECONDS, MAX_NARRATION_WORDS, MIN_NARRATION_SECONDS, MIN_NARRATION_WORDS, targetWordCount, type NarrationTarget } from "../_shared/narrationDraft.ts";
 
 const json = (b: unknown, status = 200) => new Response(JSON.stringify(b), { status, headers: { ...corsHeaders, "Content-Type": "application/json" } });
+const NarrationTargetWire = z.discriminatedUnion("mode", [
+  z.object({ mode: z.literal("words"), value: z.number().int().min(MIN_NARRATION_WORDS).max(MAX_NARRATION_WORDS) }),
+  z.object({ mode: z.literal("seconds"), value: z.number().int().min(MIN_NARRATION_SECONDS).max(MAX_NARRATION_SECONDS) }),
+]);
 const Body = z.discriminatedUnion("action", [
   z.object({ action: z.literal("plan"), narration: z.string().trim().min(1).max(12000), style: z.string().max(400).optional() }),
+  z.object({ action: z.literal("write_narration"), prompt: z.string().trim().min(1).max(4000), target: NarrationTargetWire }),
   z.object({ action: z.literal("render_step"), plan: z.any(), shot: z.number().int().min(1).max(48), source_path: z.string().max(250).optional(), aspectRatio: z.enum(["16:9", "9:16", "1:1"]).default("16:9") }),
 ]);
 
@@ -33,6 +40,32 @@ async function plan(key: string, narration: string, style?: string) {
   return { error: "The director plan failed continuity checks.", issues: last, status: 422 };
 }
 
+async function writeNarration(key: string, prompt: string, target: NarrationTarget) {
+  const words = targetWordCount(target);
+  const lengthRequest = target.mode === "words"
+    ? `Write exactly ${words} spoken words.`
+    : `Write exactly ${words} spoken words, which is approximately ${target.value} seconds at 140 words per minute.`;
+  const messages: { role: string; content: string }[] = [
+    { role: "system", content: `You write engaging, natural narration for an animated explainer. Turn the user's idea into a complete spoken script with a clear beginning, development and ending. Use concrete visual events and plain spoken sentences. Return only JSON with one narration string. Do not include a title, headings, speaker labels, production notes, performance tags or image directions. ${lengthRequest} Count every word carefully.` },
+    { role: "user", content: prompt },
+  ];
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const r = await fetch("https://api.openai.com/v1/chat/completions", {
+      method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${key}` },
+      body: JSON.stringify({ model: "gpt-4.1", messages, response_format: { type: "json_schema", json_schema: { name: "narration_draft", strict: true, schema: { type: "object", additionalProperties: false, required: ["narration"], properties: { narration: { type: "string" } } } } } }),
+    });
+    if (!r.ok) return { error: `Narration request failed (${r.status})`, status: r.status === 429 ? 429 : 502 };
+    const content = (await r.json())?.choices?.[0]?.message?.content ?? "{}";
+    let draft: { narration?: string };
+    try { draft = JSON.parse(content); } catch { draft = {}; }
+    const narration = draft.narration?.trim() ?? "";
+    const actualWords = countSpokenWords(narration);
+    if (narration && actualWords === words) return { narration, word_count: actualWords, estimated_seconds: estimatedNarrationSeconds(actualWords) };
+    messages.push({ role: "assistant", content }, { role: "user", content: `The draft has ${actualWords} spoken words, but exactly ${words} are required. Rewrite the complete narration to exactly ${words} words without adding labels or notes.` });
+  }
+  return { error: `The narration did not meet the requested ${words}-word length. Please try again.`, status: 422 };
+}
+
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
   try {
@@ -48,6 +81,10 @@ Deno.serve(async (req) => {
 
     if (body.action === "plan") {
       const { status, ...result } = await plan(key, body.narration, body.style) as any;
+      return json(result, status ?? 200);
+    }
+    if (body.action === "write_narration") {
+      const { status, ...result } = await writeNarration(key, body.prompt, body.target) as any;
       return json(result, status ?? 200);
     }
 
