@@ -1,1 +1,2 @@
 - Same-location shots edit the previous image; each scene has ≥2 keyframes and clips animate consecutive pairs (keyframeClips); render one image per request to avoid timeouts.
+- The selected gallery style is server-authoritative in plan.visual_style; executionSteps applies it to fresh images and every edit so chained pictures cannot drift to another style.

@@ -33,6 +33,8 @@ async function plan(key: string, narration: string, style?: string) {
     if (!r.ok) return { error: `Planner request failed (${r.status})`, status: r.status === 429 ? 429 : 502 };
     const content = (await r.json())?.choices?.[0]?.message?.content ?? "{}";
     const p = JSON.parse(content) as VisualDirectorPlan;
+    // The selected gallery style is authoritative throughout the image-to-image chain.
+    if (style) p.visual_style = style;
     last = validateVisualPlan(p, lines);
     if (!last.length) return { plan: p, steps: executionSteps(p) };
     messages.push({ role: "assistant", content }, { role: "user", content: `Fix these continuity problems and return the full plan:\n- ${last.join("\n- ")}` });

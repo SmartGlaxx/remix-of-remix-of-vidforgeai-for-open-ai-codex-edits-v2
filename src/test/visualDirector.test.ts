@@ -17,7 +17,11 @@ describe("visual director continuity", () => {
   it("accepts a chained same-room plan and routes later shots to edits", () => {
     const p = plan([shot(1, "new_canvas", lines[0]), shot(2, "edit_previous", lines[1]), shot(3, "edit_previous", lines[2])]);
     expect(validateVisualPlan(p, lines)).toEqual([]);
-    expect(executionSteps(p).map((s) => s.kind)).toEqual(["generate", "edit", "edit"]);
+    const steps = executionSteps(p);
+    expect(steps.map((s) => s.kind)).toEqual(["generate", "edit", "edit"]);
+    expect(steps[0].prompt).toContain("flat");
+    expect(steps[1].prompt).toContain("Preserve this exact visual style: flat");
+    expect(steps[2].prompt).toContain("Preserve this exact visual style: flat");
   });
   it("rejects a fresh canvas in the same room", () => {
     const p = plan([shot(1, "new_canvas", lines[0]), shot(2, "new_canvas", lines[1]), shot(3, "edit_previous", lines[2])]);

@@ -100,7 +100,7 @@ export function validateVisualPlan(plan: VisualDirectorPlan, lines: string[]): s
 /** Decides how each keyframe is produced: a fresh generation or an edit of the previous image. */
 export function executionSteps(plan: VisualDirectorPlan) {
   return plan.shots.map((s) => s.generation_mode === "edit_previous"
-    ? { shot: s.shot_index, kind: "edit" as const, source: s.source_shot_index!, prompt: s.image_prompt }
+    ? { shot: s.shot_index, kind: "edit" as const, source: s.source_shot_index!, prompt: `${s.image_prompt} Preserve this exact visual style: ${plan.visual_style}.` }
     : { shot: s.shot_index, kind: "generate" as const, source: null, prompt: `${plan.visual_style}. ${s.image_prompt}` });
 }
 

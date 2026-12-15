@@ -9,6 +9,10 @@ import { keyframeClips, type VisualDirectorPlan } from "../../../supabase/functi
 import { countSpokenWords } from "../../../supabase/functions/_shared/narrationPerformance";
 import { estimatedNarrationSeconds, formatNarrationDuration, MAX_NARRATION_SECONDS, MAX_NARRATION_WORDS, MIN_NARRATION_SECONDS, MIN_NARRATION_WORDS, targetWordCount } from "../../../supabase/functions/_shared/narrationDraft";
 import { sequenceVideoUrl } from "./studioSequenceUtils";
+import CharacterImageStylePicker from "@/components/explainer/CharacterImageStylePicker";
+import { VoiceSettings } from "@/components/explainer/VoiceSettings";
+import { characterImageStyle, type CharacterImageStyleId } from "../../../supabase/functions/_shared/characterImageStyles";
+import { clipAudioEnabled, needsNarration, type StoryAudioMode } from "./storyAudio";
 
 type Frame = { path: string; url: string };
 type Clip = { start: number; end: number; prompt: string; state: string; video?: string; error?: string };
@@ -17,8 +21,11 @@ const done = (s: string) => ["ready", "failed", "save_failed"].includes(s);
 
 /** Visual Director flow: plan → chained keyframes → one clip per start/end pair → joined film. */
 export default function StoryFramesPage() {
-  const { scriptSections } = useProject();
+  const { scriptSections, voice, setVoice, voiceEmotion, setVoiceEmotion } = useProject();
   const [narration, setNarration] = useState(() => scriptSections.map((s) => s.text).join(" "));
+  const [imageStyle, setImageStyle] = useState<CharacterImageStyleId>("cinematic");
+  const [audioMode, setAudioMode] = useState<StoryAudioMode>("narration");
+  const [voiceoverUrl, setVoiceoverUrl] = useState("");
   const [inputMode, setInputMode] = useState<"write" | "paste">("paste");
   const [storyPrompt, setStoryPrompt] = useState("");
   const [targetMode, setTargetMode] = useState<"words" | "seconds">("words");
@@ -45,15 +52,23 @@ export default function StoryFramesPage() {
     try { await task(); } catch (e) { setError(e instanceof Error ? e.message : String(e)); } finally { setBusy(""); }
   }
 
+  const clearPlannedWork = () => { setPlan(null); setFrames({}); setClips([]); setFilm(""); };
+  const selectedStyle = characterImageStyle(imageStyle)!;
   const writeNarration = () => run("Writing your narration…", async () => {
     const data = await call("visual-director", { action: "write_narration", prompt: storyPrompt, target: { mode: targetMode, value: targetValue } });
     setNarration(data.narration);
     setInputMode("paste");
-    setPlan(null); setFrames({}); setClips([]); setFilm("");
+    clearPlannedWork(); setVoiceoverUrl("");
   });
   const makePlan = () => run("Planning the story…", async () => {
-    const data = await call("visual-director", { action: "plan", narration });
+    const style = `${selectedStyle.name}. ${selectedStyle.direction}`;
+    const data = await call("visual-director", { action: "plan", narration, style });
     setPlan(data.plan); setFrames({}); setClips([]); setFilm("");
+  });
+  const generateNarration = () => run("Generating narration audio…", async () => {
+    const data = await call("generate-speech", { text: narration.trim(), voice, emotion: voiceEmotion, response_format: "mp3" });
+    if (!data.audio_url) throw new Error("No narration audio was returned.");
+    setVoiceoverUrl(data.audio_url);
   });
   const makeFrames = () => run("Drawing pictures…", async () => {
     for (const shot of plan!.shots) {
@@ -72,7 +87,7 @@ export default function StoryFramesPage() {
     const jobs = await Promise.all(list.map(async (c, i) => {
       try {
         const data = await call("character-animation", { action: "submit", request_id: crypto.randomUUID(), image_path: frames[c.start].path,
-          end_image_path: frames[c.end].path, prompt: c.prompt, duration: 5, audio_enabled: false });
+          end_image_path: frames[c.end].path, prompt: c.prompt, duration: 5, audio_enabled: clipAudioEnabled(audioMode) });
         return data.job;
       } catch (e) { list[i] = { ...c, state: "failed", error: String(e) }; return null; }
     }));
@@ -88,8 +103,10 @@ export default function StoryFramesPage() {
     }
   });
   const join = () => run("Joining clips…", async () => {
+    if (needsNarration(audioMode) && !voiceoverUrl) throw new Error("Generate the narration audio before joining the film.");
     const ready = clips.filter((c) => c.video);
-    const { job_id } = await call("studio-stitch", { action: "submit", video_clips: ready.map((c, i) => ({ url: c.video, shot_index: i })) });
+    const { job_id } = await call("studio-stitch", { action: "submit", video_clips: ready.map((c, i) => ({ url: c.video, shot_index: i })),
+      ...(needsNarration(audioMode) ? { voiceover_url: voiceoverUrl } : {}) });
     for (;;) {
       await wait(8000);
       const r = await call("studio-stitch", { action: "status", job_id });
@@ -127,7 +144,32 @@ export default function StoryFramesPage() {
             {validTarget && <p className="pb-2 text-sm text-muted-foreground">About {targetWordCount({ mode: targetMode, value: targetValue })} words · {formatNarrationDuration(estimatedNarrationSeconds(targetWordCount({ mode: targetMode, value: targetValue })))}</p>}
           </div>
           <Button onClick={writeNarration} disabled={!!busy || !storyPrompt.trim() || !validTarget}>Write narration</Button>
-        </div> : <Textarea aria-label="Narration" rows={6} value={narration} onChange={(e) => { setNarration(e.target.value); setPlan(null); }} placeholder="Paste your finished narration here, or write it in your own words." />}
+        </div> : <Textarea aria-label="Narration" rows={6} value={narration} onChange={(e) => { setNarration(e.target.value); clearPlannedWork(); setVoiceoverUrl(""); }} placeholder="Paste your finished narration here, or write it in your own words." />}
+        <div className="space-y-2 rounded-xl border border-border p-4">
+          <div><h4 className="text-sm font-semibold">Visual style · 24 presets</h4><p className="text-sm text-muted-foreground">The sample guides the first picture, and the same style stays anchored through every later edit.</p></div>
+          <CharacterImageStylePicker value={imageStyle} allowAuto={false} disabled={!!busy} onChange={(next) => { if (!next || next === imageStyle) return; setImageStyle(next); clearPlannedWork(); }} />
+        </div>
+        <fieldset className="space-y-3 rounded-xl border border-border p-4" disabled={!!busy}>
+          <legend className="px-1 text-sm font-semibold">Audio</legend>
+          <div className="grid gap-2 md:grid-cols-3">
+            {([
+              ["narration", "Narration", "Silent clips with an ElevenLabs voiceover."],
+              ["in_video", "In-video sound", "LTX speech and effects, with no added narration."],
+              ["mixed", "Narration + in-video sound", "Keep LTX sound beneath the ElevenLabs voiceover."],
+            ] as const).map(([mode, label, description]) => <label key={mode} className={`flex cursor-pointer gap-3 rounded-lg border p-3 text-sm ${audioMode === mode ? "border-primary bg-primary/5" : "border-border"}`}>
+              <input type="radio" name="story-audio" className="mt-1" value={mode} checked={audioMode === mode} onChange={() => { setAudioMode(mode); setClips([]); setFilm(""); }} />
+              <span><span className="block font-medium">{label}</span><span className="mt-1 block text-xs text-muted-foreground">{description}</span></span>
+            </label>)}
+          </div>
+          {needsNarration(audioMode) && <div className="space-y-3 rounded-lg bg-muted/40 p-3">
+            <VoiceSettings value={voice} onChange={(next) => { setVoice(next); setVoiceoverUrl(""); }} emotion={voiceEmotion} onEmotionChange={(next) => { setVoiceEmotion(next); setVoiceoverUrl(""); }} disabled={!!busy} />
+            <div className="flex flex-wrap items-center gap-3">
+              <Button type="button" variant="outline" onClick={generateNarration} disabled={!!busy || !narration.trim()}>{voiceoverUrl ? "Regenerate narration" : "Generate narration"}</Button>
+              {voiceoverUrl && <audio aria-label="Generated narration" src={voiceoverUrl} controls className="h-10 min-w-0 flex-1" />}
+            </div>
+          </div>}
+          {audioMode !== "narration" && <p className="text-xs text-muted-foreground">LTX creates sound inside each clip. Character voices may vary between clips until voice consistency is added.</p>}
+        </fieldset>
         <div className="flex flex-wrap items-center gap-3">
           <Button onClick={makePlan} disabled={!!busy || !narration.trim()}>Plan the pictures</Button>
           {narration.trim() && <p className="text-sm text-muted-foreground">{wordCount} words · about {formatNarrationDuration(estimatedNarrationSeconds(wordCount))} at a natural pace</p>}
@@ -136,7 +178,7 @@ export default function StoryFramesPage() {
       {busy && <p role="status" className="flex items-center gap-2 text-sm"><Loader2 className="h-4 w-4 animate-spin" />{busy}</p>}
       {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
       {plan && <section className="workspace-card space-y-3">
-        <div className="flex items-center justify-between gap-3"><h3 className="font-bold">2 · Picture plan · {plan.shots.length} pictures</h3>
+        <div className="flex items-center justify-between gap-3"><h3 className="font-bold">2 · Picture plan · {plan.shots.length} pictures · {selectedStyle.name}</h3>
           <Button onClick={makeFrames} disabled={!!busy || !!allFrames}>{Object.keys(frames).length ? "Continue drawing" : "Draw the pictures"}</Button></div>
         <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">{plan.shots.map((s) => <article key={s.shot_index} className="rounded-xl border border-border p-3 text-sm space-y-2">
           <div className="aspect-video overflow-hidden rounded-lg bg-muted">{frames[s.shot_index] && <img src={frames[s.shot_index].url} alt={`Picture ${s.shot_index}`} className="h-full w-full object-cover" />}</div>
@@ -154,7 +196,10 @@ export default function StoryFramesPage() {
           {c.video ? <video src={c.video} controls className="w-full rounded-lg" /> : <div className="grid grid-cols-2 gap-2"><img src={frames[c.start].url} alt="Start" className="rounded" /><img src={frames[c.end].url} alt="End" className="rounded" /></div>}
           {c.error && <p className="text-destructive text-xs">{c.error}</p>}
         </article>)}</div>
-        {readyClips >= 2 && <Button onClick={join} disabled={!!busy}>Join {readyClips} clips into a film</Button>}
+        {readyClips >= 2 && <div className="flex flex-wrap items-center gap-3">
+          <Button onClick={join} disabled={!!busy || (needsNarration(audioMode) && !voiceoverUrl)}>Join {readyClips} clips into a film</Button>
+          {needsNarration(audioMode) && !voiceoverUrl && <p className="text-sm text-muted-foreground">Generate the narration audio above before joining.</p>}
+        </div>}
       </section>}
       {film && <section className="workspace-card"><h3 className="font-bold mb-3">4 · Film</h3><video src={film} controls className="w-full rounded-lg" /></section>}
     </div>

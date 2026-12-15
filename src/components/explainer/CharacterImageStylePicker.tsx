@@ -6,9 +6,10 @@ import { characterImageStyle, type CharacterImageStyleId } from "../../../supaba
 
 const CharacterImageStyleGallery = lazy(() => import("./CharacterImageStyleGallery"));
 
-export default function CharacterImageStylePicker({ value, disabled, onChange }: {
+export default function CharacterImageStylePicker({ value, disabled, allowAuto = true, onChange }: {
   value?: CharacterImageStyleId;
   disabled?: boolean;
+  allowAuto?: boolean;
   onChange: (value?: CharacterImageStyleId) => void;
 }) {
   const id = useId();
@@ -28,11 +29,11 @@ export default function CharacterImageStylePicker({ value, disabled, onChange }:
         <DialogTitle>Character image styles</DialogTitle>
         <DialogDescription>The sample guides how each shot is drawn. Your prompt determines the characters, setting, and action.</DialogDescription>
       </DialogHeader>
-      <DialogClose asChild>
+      {allowAuto && <DialogClose asChild>
         <Button type="button" variant="outline" size="sm" aria-pressed={!value} onClick={() => onChange(undefined)} className="justify-self-start">
           Auto · Follow the prompt
         </Button>
-      </DialogClose>
+      </DialogClose>}
       <Suspense fallback={<p role="status" className="text-sm text-muted-foreground">Loading style previews…</p>}>
         <CharacterImageStyleGallery value={value} onChange={onChange} />
       </Suspense>

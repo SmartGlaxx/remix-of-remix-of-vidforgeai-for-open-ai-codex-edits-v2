@@ -246,7 +246,7 @@ it("sends a selected Character Animation style with image generation and storybo
   render(<CharacterFilm simple />);
   fireEvent.click(screen.getByLabelText("Image style"));
   const watercolor = await screen.findByRole("button", { name: "Watercolor storybook" });
-  expect(screen.getAllByRole("button", { pressed: false })).toHaveLength(30);
+  expect(screen.getAllByRole("button", { pressed: false })).toHaveLength(24);
   fireEvent.click(watercolor);
   fireEvent.change(screen.getByLabelText("Image prompt"), { target: { value: "A dancing fox" } });
   fireEvent.click(screen.getByRole("button", { name: "Generate image with OpenAI" }));

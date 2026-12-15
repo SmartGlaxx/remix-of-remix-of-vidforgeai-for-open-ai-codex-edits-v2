@@ -1,3 +1,9 @@
+# Story Frames style and audio choices
+
+- [x] Curate the visual picker to the owner's 24 styles while keeping retired preset IDs compatible with saved drafts.
+- [x] Apply the selected style to the first image and every chained edit, and support narration-only, native-audio, and mixed-audio films.
+- [x] Verify the signed-in 24-image gallery and mixed-audio controls without paid generation; deploy visual-director.
+
 # Permanent ElevenLabs concurrency guard
 
 - [x] Coordinate all speech-service instances with two account-wide database leases; queue excess narration without reducing video-render parallelism.

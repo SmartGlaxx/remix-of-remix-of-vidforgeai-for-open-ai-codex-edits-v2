@@ -15,7 +15,10 @@ HTMLElement.prototype.scrollIntoView ??= () => {};
 vi.mock("@/contexts/AuthContext",()=>({useAuth:()=>({user:{id:"viewer"}})}));
 const insert=vi.hoisted(()=>vi.fn(async()=>({error:null})));
 vi.mock("@/integrations/supabase/client",()=>({supabase:{from:()=>({
-  insert, select:()=>({eq:()=>({eq:()=>({order:()=>({range:async()=>({data:[],count:0})})})})})
+  insert, select:()=>({eq:()=>({
+    eq:()=>({order:()=>({range:async()=>({data:[],count:0})})}),
+    neq:()=>({order:()=>({order:()=>({range:async()=>({data:[],count:0})})})}),
+  })})
 }),functions:{invoke:async()=>({data:{voices:[]}})}}}));
 afterEach(cleanup);
 it("queues the chosen type, topic and runtime without collecting artwork or opening an editor",async()=>{

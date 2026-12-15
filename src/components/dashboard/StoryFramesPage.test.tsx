@@ -4,7 +4,8 @@ import StoryFramesPage from "./StoryFramesPage";
 
 const db = vi.hoisted(() => ({ invoke: vi.fn() }));
 vi.mock("@/integrations/supabase/client", () => ({ supabase: { functions: { invoke: db.invoke } } }));
-vi.mock("@/contexts/ProjectContext", () => ({ useProject: () => ({ scriptSections: [{ text: "My exact finished narration." }] }) }));
+vi.mock("@/contexts/ProjectContext", () => ({ useProject: () => ({ scriptSections: [{ text: "My exact finished narration." }], voice: "eleven_test_voice", setVoice: vi.fn(), voiceEmotion: "neutral", setVoiceEmotion: vi.fn() }) }));
+vi.mock("@/components/explainer/VoiceSettings", () => ({ VoiceSettings: () => <div>Voice settings</div> }));
 
 afterEach(() => { cleanup(); vi.clearAllMocks(); });
 
@@ -13,7 +14,7 @@ it("accepts plain narration and sends it unchanged to the picture planner", asyn
   render(<StoryFramesPage />);
   fireEvent.change(screen.getByLabelText("Narration"), { target: { value: "He walks in. He opens the book." } });
   fireEvent.click(screen.getByRole("button", { name: "Plan the pictures" }));
-  await waitFor(() => expect(db.invoke).toHaveBeenCalledWith("visual-director", { body: { action: "plan", narration: "He walks in. He opens the book." } }));
+  await waitFor(() => expect(db.invoke).toHaveBeenCalledWith("visual-director", { body: { action: "plan", narration: "He walks in. He opens the book.", style: "Cinematic photorealism. Live-action feature-film lighting, natural anatomy, lens depth and rich tonal contrast." } }));
   expect(db.invoke).toHaveBeenCalledTimes(1);
 });
 
@@ -27,6 +28,15 @@ it("expands a prompt to the exact requested word count and leaves the result edi
   await waitFor(() => expect(db.invoke).toHaveBeenCalledWith("visual-director", { body: { action: "write_narration", prompt: "A story about learning to save money", target: { mode: "words", value: 90 } } }));
   expect(screen.getByLabelText("Narration")).toHaveValue("A finished story with exactly ninety words.");
   expect(db.invoke).toHaveBeenCalledTimes(1);
+});
+
+it("generates editable narration audio for narration and mixed audio modes", async () => {
+  db.invoke.mockResolvedValue({ data: { audio_url: "https://audio.test/narration.mp3" } });
+  render(<StoryFramesPage />);
+  fireEvent.click(screen.getByRole("radio", { name: /Narration \+ in-video sound/ }));
+  fireEvent.click(screen.getByRole("button", { name: "Generate narration" }));
+  await waitFor(() => expect(db.invoke).toHaveBeenCalledWith("generate-speech", { body: { text: "My exact finished narration.", voice: "eleven_test_voice", emotion: "neutral", response_format: "mp3" } }));
+  expect(screen.getByLabelText("Generated narration")).toHaveAttribute("src", "https://audio.test/narration.mp3");
 });
 
 it("expands a prompt using the requested video length", async () => {
