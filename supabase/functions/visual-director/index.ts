@@ -5,7 +5,7 @@ import { VISUAL_DIRECTOR_SYSTEM, visualDirectorWire, validateVisualPlan, executi
 import { generateAndStore } from "../_shared/openai-image.ts";
 import { ownsImage } from "../_shared/prunaContract.ts";
 import { countSpokenWords } from "../_shared/narrationPerformance.ts";
-import { estimatedNarrationSeconds, MAX_NARRATION_SECONDS, MAX_NARRATION_WORDS, MIN_NARRATION_SECONDS, MIN_NARRATION_WORDS, targetWordCount, type NarrationTarget } from "../_shared/narrationDraft.ts";
+import { estimatedNarrationSeconds, MAX_NARRATION_SECONDS, MAX_NARRATION_WORDS, MIN_NARRATION_SECONDS, MIN_NARRATION_WORDS, narrationWordBounds, targetWordCount, withinNarrationTolerance, type NarrationTarget } from "../_shared/narrationDraft.ts";
 
 const json = (b: unknown, status = 200) => new Response(JSON.stringify(b), { status, headers: { ...corsHeaders, "Content-Type": "application/json" } });
 const NarrationTargetWire = z.discriminatedUnion("mode", [
@@ -44,9 +44,10 @@ async function plan(key: string, narration: string, style?: string) {
 
 async function writeNarration(key: string, prompt: string, target: NarrationTarget) {
   const words = targetWordCount(target);
+  const { min, max } = narrationWordBounds(words);
   const lengthRequest = target.mode === "words"
-    ? `Write exactly ${words} spoken words.`
-    : `Write exactly ${words} spoken words, which is approximately ${target.value} seconds at 140 words per minute.`;
+    ? `Write about ${words} spoken words; anywhere from ${min} to ${max} is acceptable.`
+    : `Write about ${words} spoken words, which is approximately ${target.value} seconds at 140 words per minute; anywhere from ${min} to ${max} is acceptable.`;
   const messages: { role: string; content: string }[] = [
     { role: "system", content: `You write engaging, natural narration for an animated explainer. Turn the user's idea into a complete spoken script with a clear beginning, development and ending. Use concrete visual events and plain spoken sentences. Return only JSON with one narration string. Do not include a title, headings, speaker labels, production notes, performance tags or image directions. ${lengthRequest} Count every word carefully.` },
     { role: "user", content: prompt },
@@ -62,10 +63,10 @@ async function writeNarration(key: string, prompt: string, target: NarrationTarg
     try { draft = JSON.parse(content); } catch { draft = {}; }
     const narration = draft.narration?.trim() ?? "";
     const actualWords = countSpokenWords(narration);
-    if (narration && actualWords === words) return { narration, word_count: actualWords, estimated_seconds: estimatedNarrationSeconds(actualWords) };
-    messages.push({ role: "assistant", content }, { role: "user", content: `The draft has ${actualWords} spoken words, but exactly ${words} are required. Rewrite the complete narration to exactly ${words} words without adding labels or notes.` });
+    if (narration && withinNarrationTolerance(actualWords, words)) return { narration, word_count: actualWords, estimated_seconds: estimatedNarrationSeconds(actualWords) };
+    messages.push({ role: "assistant", content }, { role: "user", content: `The draft has ${actualWords} spoken words, but the target is ${words} — anywhere from ${min} to ${max} is acceptable. Rewrite the complete narration to land inside that range without adding labels or notes.` });
   }
-  return { error: `The narration did not meet the requested ${words}-word length. Please try again.`, status: 422 };
+  return { error: `The narration did not land in the ${min}-${max} word range for the requested ${words}. Please try again.`, status: 422 };
 }
 
 Deno.serve(async (req) => {

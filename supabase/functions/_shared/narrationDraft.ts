@@ -24,3 +24,18 @@ export function formatNarrationDuration(seconds: number) {
   const remainder = seconds % 60;
   return minutes ? `${minutes}m ${remainder}s` : `${remainder}s`;
 }
+
+// A narration draft is accepted when it lands within 10% of the requested length, either way.
+export const NARRATION_TOLERANCE = 0.1;
+
+export function narrationWordBounds(words: number) {
+  return {
+    min: Math.round(words * (1 - NARRATION_TOLERANCE)),
+    max: Math.round(words * (1 + NARRATION_TOLERANCE)),
+  };
+}
+
+export function withinNarrationTolerance(actual: number, words: number) {
+  const { min, max } = narrationWordBounds(words);
+  return actual >= min && actual <= max;
+}
