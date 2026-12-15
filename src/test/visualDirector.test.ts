@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { audioDirection, insertEndKeyframes, loneSceneShots, validateVisualPlan, executionSteps, narrationLines, keyframeClips, type ShotGuide, type VisualDirectorPlan } from "../../supabase/functions/_shared/visualDirector";
+import { audioDirection, insertEndKeyframes, loneSceneShots, validateVisualPlan, executionSteps, narrationLines, keyframeClips, trackObjects, type ShotGuide, type VisualDirectorPlan } from "../../supabase/functions/_shared/visualDirector";
 
 const shot = (n: number, mode: "new_canvas" | "edit_previous", line: string, loc = "study"): ShotGuide => ({
   shot_index: n, narration_line: line, location_id: loc, generation_mode: mode,
@@ -74,5 +74,35 @@ describe("visual director continuity", () => {
   });
   it("splits narration into sentences", () => {
     expect(narrationLines(lines.join(" "))).toEqual(lines);
+  });
+});
+
+
+describe("object tracking", () => {
+  const tracked = () => trackObjects(plan([
+    { ...shot(1, "new_canvas", lines[0]), object_ledger: { stationary: [{ object: "The man", position: "doorway, left of frame" }, { object: "red book", position: "closed, centre of the table" }, { object: "lamp", position: "right edge of the table" }], moving: [] } },
+    { ...shot(2, "edit_previous", lines[1]), object_ledger: { stationary: [{ object: "lamp", position: "left edge of the table" }], moving: [{ object: "man", from: "somewhere", to: "seated at the table", path: "walks four paces and sits" }] } },
+    { ...shot(3, "edit_previous", lines[2]), object_ledger: { stationary: [], moving: [{ object: "red book", from: "", to: "closed, held in his right hand", path: "lifted off the table" }] } },
+  ]));
+  it("keeps what did not move where it started and starts each move where the object last was", () => {
+    const [, two, three] = tracked().shots.map((s) => s.object_ledger!);
+    expect(two.moving[0].from).toBe("doorway, left of frame");
+    expect(two.stationary).toEqual([{ object: "lamp", position: "right edge of the table" }, { object: "red book", position: "closed, centre of the table" }]);
+    expect(three.moving[0].from).toBe("closed, centre of the table");
+    expect(three.stationary).toContainEqual({ object: "man", position: "seated at the table" });
+    expect(three.stationary.map((o) => o.object)).not.toContain("red book");
+  });
+  it("tells the picture and the clip what moves and what stays planted", () => {
+    const p = tracked();
+    const steps = executionSteps(p);
+    expect(steps[0].prompt).toContain("Exact placement: The man (doorway, left of frame)");
+    expect(steps[1].prompt).toContain("Only these change place: man moves from doorway, left of frame to seated at the table.");
+    expect(steps[1].prompt).toContain("These stay exactly where they are, same size and position: lamp (right edge of the table); red book (closed, centre of the table).");
+    expect(keyframeClips(p)[0].prompt).toContain("Moving: man goes from doorway, left of frame to seated at the table: walks four paces and sits. Everything else stays planted in place.");
+  });
+  it("leaves plans made before object tracking unchanged", () => {
+    const old = plan([shot(1, "new_canvas", lines[0]), shot(2, "edit_previous", lines[1])]);
+    expect(trackObjects(old)).toEqual(old);
+    expect(executionSteps(old)[1].prompt).toBe("Edit this exact image. He sits. Preserve this exact visual style: flat.");
   });
 });

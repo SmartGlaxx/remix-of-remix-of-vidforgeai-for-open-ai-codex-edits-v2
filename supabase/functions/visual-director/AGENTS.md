@@ -3,3 +3,5 @@
 - The chosen audio method is sent to the planner and recorded server-side in plan.audio_mode; sound cues reach clip prompts only when clips keep their own audio, and changing the method clears the plan.
 - A scene the planner leaves with one picture is repaired by a small follow-up request for only the missing end keyframes (insertEndKeyframes), because rewriting a long plan in full re-broke other scenes.
 - Image revisions edit an owner-scoped current keyframe into a new asset; acceptance invalidates only its dependent images/clips, because silently keeping old descendants breaks continuity.
+- Each shot carries an object_ledger (stationary/moving); trackObjects carries positions forward in code after planning and executionSteps/keyframeClips state them, because the planner alone forgets planted objects over long chains. The ledger is not a validation gate, so it cannot fail a plan.
+- A picture correction may carry one highlighted region (fractions of the picture); it reaches the image model as words and percentages in imageRevisionPrompt, never as a drawn overlay.

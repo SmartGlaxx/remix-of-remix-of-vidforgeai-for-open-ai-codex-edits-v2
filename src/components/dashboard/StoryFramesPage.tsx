@@ -5,7 +5,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from "@/components/ui/dialog";
-import { affectedPictureIds } from "../../../supabase/functions/visual-director/imageRevision";
+import { affectedPictureIds, regionFromDrag, type PictureRegion } from "../../../supabase/functions/visual-director/imageRevision";
 import { useProject } from "@/contexts/ProjectContext";
 import { keyframeClips, type VisualDirectorPlan } from "../../../supabase/functions/_shared/visualDirector";
 import { countSpokenWords } from "../../../supabase/functions/_shared/narrationPerformance";
@@ -41,6 +41,16 @@ export default function StoryFramesPage() {
   const [editingPicture, setEditingPicture] = useState<number | null>(null);
   const [imageChanges, setImageChanges] = useState("");
   const [candidate, setCandidate] = useState<Frame | null>(null);
+  const [region, setRegion] = useState<PictureRegion | null>(null);
+  const [viewing, setViewing] = useState<{ url: string; label: string } | null>(null);
+  const drag = useRef<{ x: number; y: number } | null>(null);
+  const closeEditor = () => { setEditingPicture(null); setCandidate(null); setImageChanges(""); setRegion(null); };
+  const highlight = (e: React.PointerEvent<HTMLDivElement>, finish: boolean) => {
+    if (!drag.current) return;
+    const next = regionFromDrag(drag.current, { x: e.clientX, y: e.clientY }, e.currentTarget.getBoundingClientRect());
+    if (next || finish) setRegion(next);
+    if (finish) drag.current = null;
+  };
   const framesRef = useRef(frames); framesRef.current = frames;
 
   async function call(name: string, body: unknown) {
@@ -87,7 +97,7 @@ export default function StoryFramesPage() {
   });
   const reviseImage = () => run(`Changing picture ${editingPicture}…`, async () => {
     const data = await call("visual-director", { action: "revise_image", plan, shot: editingPicture,
-      source_path: frames[editingPicture!].path, changes: imageChanges.trim() });
+      source_path: frames[editingPicture!].path, changes: imageChanges.trim(), ...(region ? { region } : {}) });
     if (!data.path || !data.url) throw new Error("No revised picture was returned. Your current picture is kept.");
     setCandidate({ path: data.path, url: data.url });
   });
@@ -99,7 +109,7 @@ export default function StoryFramesPage() {
     next[editingPicture] = candidate;
     framesRef.current = next; setFrames(next);
     setClips((current) => current.filter((c) => !affected.includes(c.start) && !affected.includes(c.end)));
-    setFilm(""); setCandidate(null); setEditingPicture(null); setImageChanges("");
+    setFilm(""); closeEditor();
   };
   const animate = () => run("Animating clips…", async () => {
     // Every clip has its own start and end picture, so all clips can render at once.
@@ -203,12 +213,20 @@ export default function StoryFramesPage() {
         <div className="flex items-center justify-between gap-3"><h3 className="font-bold">2 · Picture plan · {plan.shots.length} pictures · {selectedStyle.name}</h3>
           <Button onClick={makeFrames} disabled={!!busy || !!allFrames}>{Object.keys(frames).length ? "Continue drawing" : "Draw the pictures"}</Button></div>
         <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">{plan.shots.map((s) => <article key={s.shot_index} className="rounded-xl border border-border p-3 text-sm space-y-2">
-          <div className="aspect-video overflow-hidden rounded-lg bg-muted">{frames[s.shot_index] && <img src={frames[s.shot_index].url} alt={`Picture ${s.shot_index}`} className="h-full w-full object-cover" />}</div>
+          {frames[s.shot_index]
+            ? <button type="button" className="block w-full overflow-hidden rounded-lg bg-muted" aria-label={`View picture ${s.shot_index} full size`} onClick={() => setViewing({ url: frames[s.shot_index].url, label: `Picture ${s.shot_index}` })}>
+              <img src={frames[s.shot_index].url} alt={`Picture ${s.shot_index}`} className="h-auto w-full" /></button>
+            : <div className="aspect-[3/2] rounded-lg bg-muted" />}
           <p className="font-semibold">Picture {s.shot_index} · {s.generation_mode === "edit_previous" ? `edit of picture ${s.source_shot_index}` : "new scene"}</p>
-          {frames[s.shot_index] && <Button type="button" size="sm" variant="outline" disabled={!!busy} aria-label={`Change picture ${s.shot_index}`} onClick={() => { setEditingPicture(s.shot_index); setImageChanges(""); setCandidate(null); setError(""); }}>Change picture</Button>}
+          {frames[s.shot_index] && <Button type="button" size="sm" variant="outline" disabled={!!busy} aria-label={`Change picture ${s.shot_index}`} onClick={() => { setEditingPicture(s.shot_index); setImageChanges(""); setCandidate(null); setRegion(null); setError(""); }}>Change picture</Button>}
           <p className="text-muted-foreground">“{s.narration_line}”</p>
           <p><span className="font-medium">Motion:</span> {s.motion_direction}</p>
           <p><span className="font-medium">Position:</span> {s.delta_action.relative_distance}</p>
+          {s.object_ledger && <>
+            <p><span className="font-medium">Moves:</span> {s.object_ledger.moving.length ? s.object_ledger.moving.map((m) => `${m.object}: ${m.from} → ${m.to}`).join("; ") : s.generation_mode === "new_canvas" ? "Starting positions" : "Nothing"}</p>
+            {s.object_ledger.stationary.length > 0 && <details><summary className="cursor-pointer font-medium">Stays in place · {s.object_ledger.stationary.length}</summary>
+              <ul className="mt-1 list-disc space-y-0.5 pl-5 text-muted-foreground">{s.object_ledger.stationary.map((o) => <li key={o.object}>{o.object}: {o.position}</li>)}</ul></details>}
+          </>}
           {audioMode !== "narration" && s.sound_cue && <p><span className="font-medium">Sound:</span> {s.sound_cue}</p>}
         </article>)}</div>
       </section>}
@@ -217,7 +235,7 @@ export default function StoryFramesPage() {
           <Button onClick={animate} disabled={!!busy}>Animate clips</Button></div>
         <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">{clips.map((c) => <article key={`${c.start}-${c.end}`} className="rounded-xl border border-border p-3 text-sm space-y-2">
           <p className="font-semibold">Picture {c.start} → {c.end} · {c.state}</p>
-          {c.video ? <video src={c.video} controls className="w-full rounded-lg" /> : <div className="grid grid-cols-2 gap-2"><img src={frames[c.start].url} alt="Start" className="rounded" /><img src={frames[c.end].url} alt="End" className="rounded" /></div>}
+          {c.video ? <video src={c.video} controls className="w-full rounded-lg" /> : <div className="grid grid-cols-2 gap-2"><img src={frames[c.start].url} alt="Start" className="h-auto w-full rounded" /><img src={frames[c.end].url} alt="End" className="h-auto w-full rounded" /></div>}
           {c.error && <p className="text-destructive text-xs">{c.error}</p>}
         </article>)}</div>
         {readyClips >= 2 && <div className="flex flex-wrap items-center gap-3">
@@ -226,13 +244,22 @@ export default function StoryFramesPage() {
         </div>}
       </section>}
       {film && <section className="workspace-card"><h3 className="font-bold mb-3">4 · Film</h3><video src={film} controls className="w-full rounded-lg" /></section>}
-      <Dialog open={editingPicture != null} onOpenChange={(open) => { if (!open && !busy) { setEditingPicture(null); setCandidate(null); setImageChanges(""); } }}>
-        <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-2xl">
+      <Dialog open={editingPicture != null} onOpenChange={(open) => { if (!open && !busy) closeEditor(); }}>
+        <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-4xl">
           <DialogHeader><DialogTitle>Change picture {editingPicture}</DialogTitle>
-            <DialogDescription>Describe what should change. The current picture stays in place until you accept the revision.</DialogDescription></DialogHeader>
+            <DialogDescription>Drag across the picture to highlight what you mean, then describe what should change. The current picture stays in place until you accept the revision.</DialogDescription></DialogHeader>
           {editingPicture != null && <div className={candidate ? "grid grid-cols-2 gap-3" : "space-y-2"}>
-            <div><p className="mb-1 text-sm font-medium">Current picture</p><img src={frames[editingPicture]?.url} alt={`Current picture ${editingPicture}`} className="w-full rounded-lg" /></div>
-            {candidate && <div><p className="mb-1 text-sm font-medium">Revised picture</p><img src={candidate.url} alt={`Revised picture ${editingPicture}`} className="w-full rounded-lg" /></div>}
+            <div><div className="mb-1 flex items-center justify-between gap-2"><p className="text-sm font-medium">Current picture</p>
+              {region && !candidate && <Button type="button" size="sm" variant="ghost" disabled={!!busy} onClick={() => setRegion(null)}>Clear highlight</Button>}</div>
+              <div data-testid="highlight-surface" className={`relative select-none overflow-hidden rounded-lg ${candidate || busy ? "" : "cursor-crosshair touch-none"}`}
+                onPointerDown={(e) => { if (candidate || busy) return; e.currentTarget.setPointerCapture?.(e.pointerId); drag.current = { x: e.clientX, y: e.clientY }; setRegion(null); }}
+                onPointerMove={(e) => highlight(e, false)} onPointerUp={(e) => highlight(e, true)} onPointerCancel={() => { drag.current = null; }}>
+                <img src={frames[editingPicture]?.url} alt={`Current picture ${editingPicture}`} draggable={false} className="pointer-events-none h-auto w-full" />
+                {region && <div data-testid="highlight-box" className="pointer-events-none absolute rounded-sm border-2 border-primary bg-primary/25 shadow-[0_0_0_9999px_hsl(var(--background)/0.45)]"
+                  style={{ left: `${region.x * 100}%`, top: `${region.y * 100}%`, width: `${region.w * 100}%`, height: `${region.h * 100}%` }} />}
+              </div>
+              {!candidate && <p className="mt-1 text-xs text-muted-foreground">{region ? "Your changes will be applied to the highlighted area." : "No highlight: your changes apply to the whole picture."}</p>}</div>
+            {candidate && <div><p className="mb-1 text-sm font-medium">Revised picture</p><img src={candidate.url} alt={`Revised picture ${editingPicture}`} className="h-auto w-full rounded-lg" /></div>}
           </div>}
           {!candidate && <label className="space-y-2 text-sm font-medium">What should change?
             <Textarea aria-label="Picture changes" rows={4} maxLength={2000} value={imageChanges} disabled={!!busy} onChange={(e) => setImageChanges(e.target.value)} placeholder="For example: Move the person closer to the table and put the pen in their right hand. Keep everything else the same." />
@@ -241,10 +268,16 @@ export default function StoryFramesPage() {
           {busy && <p role="status" className="text-sm">{busy}</p>}
           {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
           <DialogFooter>
-            <Button type="button" variant="outline" disabled={!!busy} onClick={() => { setEditingPicture(null); setCandidate(null); setImageChanges(""); }}>Keep current picture</Button>
+            <Button type="button" variant="outline" disabled={!!busy} onClick={closeEditor}>Keep current picture</Button>
             {candidate ? <Button type="button" disabled={!!busy} onClick={acceptImage}>Use revised picture</Button>
               : <Button type="button" disabled={!!busy || !imageChanges.trim()} onClick={reviseImage}>Generate revision</Button>}
           </DialogFooter>
+        </DialogContent>
+      </Dialog>
+      <Dialog open={!!viewing} onOpenChange={(open) => { if (!open) setViewing(null); }}>
+        <DialogContent className="max-h-[95vh] w-[96vw] max-w-[96vw] overflow-auto p-4">
+          <DialogHeader><DialogTitle>{viewing?.label}</DialogTitle><DialogDescription className="sr-only">Full-size view of the picture.</DialogDescription></DialogHeader>
+          {viewing && <img src={viewing.url} alt={`${viewing.label} full size`} className="mx-auto h-auto max-h-[82vh] w-auto max-w-full rounded-lg" />}
         </DialogContent>
       </Dialog>
     </div>

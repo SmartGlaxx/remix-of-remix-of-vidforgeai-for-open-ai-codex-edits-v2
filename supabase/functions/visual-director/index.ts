@@ -1,7 +1,7 @@
 import { corsHeaders } from "npm:@supabase/supabase-js@2/cors";
 import { createClient } from "npm:@supabase/supabase-js@2";
 import { z } from "npm:zod@3";
-import { VISUAL_DIRECTOR_SYSTEM, audioDirection, endKeyframesWire, insertEndKeyframes, loneSceneShots, visualDirectorWire, validateVisualPlan, executionSteps, narrationLines, type StoryAudioMode, type VisualDirectorPlan } from "../_shared/visualDirector.ts";
+import { VISUAL_DIRECTOR_SYSTEM, audioDirection, endKeyframesWire, insertEndKeyframes, loneSceneShots, visualDirectorWire, validateVisualPlan, executionSteps, narrationLines, trackObjects, type StoryAudioMode, type VisualDirectorPlan } from "../_shared/visualDirector.ts";
 import { generateAndStore } from "../_shared/openai-image.ts";
 import { ownsImage } from "../_shared/prunaContract.ts";
 import { imageRevisionPrompt } from "./imageRevision.ts";
@@ -13,11 +13,13 @@ const NarrationTargetWire = z.discriminatedUnion("mode", [
   z.object({ mode: z.literal("words"), value: z.number().int().min(MIN_NARRATION_WORDS).max(MAX_NARRATION_WORDS) }),
   z.object({ mode: z.literal("seconds"), value: z.number().int().min(MIN_NARRATION_SECONDS).max(MAX_NARRATION_SECONDS) }),
 ]);
+const unit = z.number().min(0).max(1);
+const Region = z.object({ x: unit, y: unit, w: unit, h: unit }).refine((r) => r.w >= 0.01 && r.h >= 0.01 && r.x + r.w <= 1.001 && r.y + r.h <= 1.001, "The highlighted area must lie inside the picture.");
 const Body = z.discriminatedUnion("action", [
   z.object({ action: z.literal("plan"), narration: z.string().trim().min(1).max(12000), style: z.string().max(400).optional(), audio_mode: z.enum(["narration", "in_video", "mixed"]).default("narration") }),
   z.object({ action: z.literal("write_narration"), prompt: z.string().trim().min(1).max(4000), target: NarrationTargetWire }),
   z.object({ action: z.literal("render_step"), plan: z.any(), shot: z.number().int().min(1).max(96), source_path: z.string().max(250).optional(), aspectRatio: z.enum(["16:9", "9:16", "1:1"]).default("16:9") }),
-  z.object({ action: z.literal("revise_image"), plan: z.any(), shot: z.number().int().min(1).max(96), source_path: z.string().min(1).max(250), changes: z.string().trim().min(1).max(2000), aspectRatio: z.enum(["16:9", "9:16", "1:1"]).default("16:9") }),
+  z.object({ action: z.literal("revise_image"), plan: z.any(), shot: z.number().int().min(1).max(96), source_path: z.string().min(1).max(250), changes: z.string().trim().min(1).max(2000), region: Region.optional(), aspectRatio: z.enum(["16:9", "9:16", "1:1"]).default("16:9") }),
 ]);
 
 /** Small follow-up request: writes only the missing end keyframes, so a long plan is not rewritten (and re-broken) in full. */
@@ -29,7 +31,7 @@ async function addEndKeyframes(key: string, p: VisualDirectorPlan, audioMode: St
     method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${key}` },
     body: JSON.stringify({ model: "gpt-4.1", messages: [
       { role: "system", content: VISUAL_DIRECTOR_SYSTEM },
-      { role: "user", content: `Visual style: ${p.visual_style}\n${audioDirection(audioMode)}\nEach picture guide below opens a scene but has no end keyframe, so its clip has nowhere to move to. For each one, write exactly one END keyframe guide: an edit_previous of that exact image a few seconds later in the same location and camera, showing where the action on its narration line naturally ends (a step taken, a hand reaching, a head turning, an object moved). Set after_shot_index to the opener's shot_index. Follow the DELTA-FIRST rule and give a physical motion_direction.\n${JSON.stringify(openers)}` },
+      { role: "user", content: `Visual style: ${p.visual_style}\n${audioDirection(audioMode)}\nEach picture guide below opens a scene but has no end keyframe, so its clip has nowhere to move to. For each one, write exactly one END keyframe guide: an edit_previous of that exact image a few seconds later in the same location and camera, showing where the action on its narration line naturally ends (a step taken, a hand reaching, a head turning, an object moved). Set after_shot_index to the opener's shot_index. Follow the DELTA-FIRST rule, give a physical motion_direction and fill object_ledger against the ledger of the opener.\n${JSON.stringify(openers)}` },
     ], response_format: { type: "json_schema", json_schema: { name: "end_keyframes", strict: true, schema: endKeyframesWire } } }),
   });
   if (!r.ok) return p;
@@ -51,7 +53,7 @@ async function plan(key: string, narration: string, audioMode: StoryAudioMode, s
     if (!r.ok) return { error: `Planner request failed (${r.status})`, status: r.status === 429 ? 429 : 502 };
     const content = (await r.json())?.choices?.[0]?.message?.content ?? "{}";
     let p = JSON.parse(content) as VisualDirectorPlan;
-    p = await addEndKeyframes(key, p, audioMode);
+    p = trackObjects(await addEndKeyframes(key, p, audioMode));
     // The selected gallery style is authoritative throughout the image-to-image chain.
     if (style) p.visual_style = style;
     // The selected audio method decides whether clips carry sound, so it is recorded by the server, not the planner.
@@ -127,7 +129,7 @@ Deno.serve(async (req) => {
       reference = data;
     }
     const path = `${user.id}/director/${crypto.randomUUID()}.png`;
-    const prompt = body.action === "revise_image" ? imageRevisionPrompt(p.visual_style, body.changes) : step.prompt;
+    const prompt = body.action === "revise_image" ? imageRevisionPrompt(p.visual_style, body.changes, body.region) : step.prompt;
     const res = await generateAndStore(prompt, body.aspectRatio, "character-inputs", "", "medium", reference, path);
     if (!res.ok) return json({ error: `Shot ${step.shot}: ${res.error}` }, res.status);
     return json({ shot: step.shot, kind: step.kind, path, url: res.url });
