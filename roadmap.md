@@ -1,3 +1,8 @@
+# Story picture corrections
+
+- [ ] Add per-picture prompted revisions with candidate review and continuity-safe acceptance.
+- [ ] Verify with mocked tests and the signed-in screen; deploy visual-director without paid generation.
+
 # Story Frames style and audio choices
 
 - [x] Curate the visual picker to the owner's 24 styles while keeping retired preset IDs compatible with saved drafts.

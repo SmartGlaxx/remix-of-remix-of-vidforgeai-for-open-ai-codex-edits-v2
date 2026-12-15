@@ -2,3 +2,4 @@
 - The selected gallery style is server-authoritative in plan.visual_style; executionSteps applies it to fresh images and every edit so chained pictures cannot drift to another style.
 - The chosen audio method is sent to the planner and recorded server-side in plan.audio_mode; sound cues reach clip prompts only when clips keep their own audio, and changing the method clears the plan.
 - A scene the planner leaves with one picture is repaired by a small follow-up request for only the missing end keyframes (insertEndKeyframes), because rewriting a long plan in full re-broke other scenes.
+- Image revisions edit an owner-scoped current keyframe into a new asset; acceptance invalidates only its dependent images/clips, because silently keeping old descendants breaks continuity.

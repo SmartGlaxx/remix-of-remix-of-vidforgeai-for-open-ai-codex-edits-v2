@@ -4,6 +4,8 @@ import { supabase } from "@/integrations/supabase/client";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from "@/components/ui/dialog";
+import { affectedPictureIds } from "../../../supabase/functions/visual-director/imageRevision";
 import { useProject } from "@/contexts/ProjectContext";
 import { keyframeClips, type VisualDirectorPlan } from "../../../supabase/functions/_shared/visualDirector";
 import { countSpokenWords } from "../../../supabase/functions/_shared/narrationPerformance";
@@ -36,6 +38,9 @@ export default function StoryFramesPage() {
   const [film, setFilm] = useState("");
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
+  const [editingPicture, setEditingPicture] = useState<number | null>(null);
+  const [imageChanges, setImageChanges] = useState("");
+  const [candidate, setCandidate] = useState<Frame | null>(null);
   const framesRef = useRef(frames); framesRef.current = frames;
 
   async function call(name: string, body: unknown) {
@@ -80,6 +85,22 @@ export default function StoryFramesPage() {
       framesRef.current = next; setFrames(next);
     }
   });
+  const reviseImage = () => run(`Changing picture ${editingPicture}…`, async () => {
+    const data = await call("visual-director", { action: "revise_image", plan, shot: editingPicture,
+      source_path: frames[editingPicture!].path, changes: imageChanges.trim() });
+    if (!data.path || !data.url) throw new Error("No revised picture was returned. Your current picture is kept.");
+    setCandidate({ path: data.path, url: data.url });
+  });
+  const acceptImage = () => {
+    if (!candidate || editingPicture == null || !plan) return;
+    const affected = affectedPictureIds(plan, editingPicture);
+    const next = { ...framesRef.current };
+    affected.forEach((id) => { delete next[id]; });
+    next[editingPicture] = candidate;
+    framesRef.current = next; setFrames(next);
+    setClips((current) => current.filter((c) => !affected.includes(c.start) && !affected.includes(c.end)));
+    setFilm(""); setCandidate(null); setEditingPicture(null); setImageChanges("");
+  };
   const animate = () => run("Animating clips…", async () => {
     // Every clip has its own start and end picture, so all clips can render at once.
     const list: Clip[] = keyframeClips(plan!).map((c) => ({ ...c, state: "submitting" }));
@@ -184,6 +205,7 @@ export default function StoryFramesPage() {
         <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">{plan.shots.map((s) => <article key={s.shot_index} className="rounded-xl border border-border p-3 text-sm space-y-2">
           <div className="aspect-video overflow-hidden rounded-lg bg-muted">{frames[s.shot_index] && <img src={frames[s.shot_index].url} alt={`Picture ${s.shot_index}`} className="h-full w-full object-cover" />}</div>
           <p className="font-semibold">Picture {s.shot_index} · {s.generation_mode === "edit_previous" ? `edit of picture ${s.source_shot_index}` : "new scene"}</p>
+          {frames[s.shot_index] && <Button type="button" size="sm" variant="outline" disabled={!!busy} aria-label={`Change picture ${s.shot_index}`} onClick={() => { setEditingPicture(s.shot_index); setImageChanges(""); setCandidate(null); setError(""); }}>Change picture</Button>}
           <p className="text-muted-foreground">“{s.narration_line}”</p>
           <p><span className="font-medium">Motion:</span> {s.motion_direction}</p>
           <p><span className="font-medium">Position:</span> {s.delta_action.relative_distance}</p>
@@ -204,6 +226,27 @@ export default function StoryFramesPage() {
         </div>}
       </section>}
       {film && <section className="workspace-card"><h3 className="font-bold mb-3">4 · Film</h3><video src={film} controls className="w-full rounded-lg" /></section>}
+      <Dialog open={editingPicture != null} onOpenChange={(open) => { if (!open && !busy) { setEditingPicture(null); setCandidate(null); setImageChanges(""); } }}>
+        <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-2xl">
+          <DialogHeader><DialogTitle>Change picture {editingPicture}</DialogTitle>
+            <DialogDescription>Describe what should change. The current picture stays in place until you accept the revision.</DialogDescription></DialogHeader>
+          {editingPicture != null && <div className={candidate ? "grid grid-cols-2 gap-3" : "space-y-2"}>
+            <div><p className="mb-1 text-sm font-medium">Current picture</p><img src={frames[editingPicture]?.url} alt={`Current picture ${editingPicture}`} className="w-full rounded-lg" /></div>
+            {candidate && <div><p className="mb-1 text-sm font-medium">Revised picture</p><img src={candidate.url} alt={`Revised picture ${editingPicture}`} className="w-full rounded-lg" /></div>}
+          </div>}
+          {!candidate && <label className="space-y-2 text-sm font-medium">What should change?
+            <Textarea aria-label="Picture changes" rows={4} maxLength={2000} value={imageChanges} disabled={!!busy} onChange={(e) => setImageChanges(e.target.value)} placeholder="For example: Move the person closer to the table and put the pen in their right hand. Keep everything else the same." />
+          </label>}
+          <p className="text-sm text-muted-foreground">Generating a revision uses image credits. Accepting it clears later pictures that depend on it and their clips, so they can be redrawn from the corrected image. Other scenes stay unchanged; the joined film will need rebuilding.</p>
+          {busy && <p role="status" className="text-sm">{busy}</p>}
+          {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
+          <DialogFooter>
+            <Button type="button" variant="outline" disabled={!!busy} onClick={() => { setEditingPicture(null); setCandidate(null); setImageChanges(""); }}>Keep current picture</Button>
+            {candidate ? <Button type="button" disabled={!!busy} onClick={acceptImage}>Use revised picture</Button>
+              : <Button type="button" disabled={!!busy || !imageChanges.trim()} onClick={reviseImage}>Generate revision</Button>}
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

@@ -9,6 +9,60 @@ vi.mock("@/components/explainer/VoiceSettings", () => ({ VoiceSettings: () => <d
 
 afterEach(() => { cleanup(); vi.clearAllMocks(); });
 
+const picturePlan = { title: "Study", visual_style: "Watercolor storybook", shots: [1, 2, 3].map((n) => ({
+  shot_index: n, generation_mode: n === 1 ? "new_canvas" : "edit_previous", source_shot_index: n === 1 ? null : n - 1,
+  location_id: "study", narration_line: "He writes.", motion_direction: "He reaches for the book.",
+  camera: { framing: "medium", angle: "eye_level", camera_motion: "static" }, locked_invariants: ["room"], needs_motion: true,
+  delta_action: { relative_distance: "At the table" }, image_prompt: "A study.",
+})) };
+
+async function openPictureEditor() {
+  db.invoke.mockImplementation(async (_name, { body }) => ({ data: body.action === "plan" ? { plan: picturePlan }
+    : body.action === "revise_image" ? { path: "revised.png", url: "https://image.test/revised.png" }
+    : { path: `picture-${body.shot}.png`, url: `https://image.test/${body.shot}.png` } }));
+  render(<StoryFramesPage />);
+  fireEvent.click(screen.getByRole("button", { name: "Plan the pictures" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Draw the pictures" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Change picture 2" }));
+}
+
+it("edits the displayed image and keeps the original until the candidate is accepted", async () => {
+  await openPictureEditor();
+  expect(screen.getByRole("button", { name: "Generate revision" })).toBeDisabled();
+  fireEvent.change(screen.getByLabelText("Picture changes"), { target: { value: "Put the pen in his right hand." } });
+  fireEvent.click(screen.getByRole("button", { name: "Generate revision" }));
+  await screen.findByRole("button", { name: "Use revised picture" });
+  expect(db.invoke).toHaveBeenLastCalledWith("visual-director", { body: { action: "revise_image", plan: picturePlan, shot: 2, source_path: "picture-2.png", changes: "Put the pen in his right hand." } });
+  expect(screen.getByAltText("Picture 2")).toHaveAttribute("src", "https://image.test/2.png");
+  fireEvent.click(screen.getByRole("button", { name: "Use revised picture" }));
+  expect(screen.getByAltText("Picture 2")).toHaveAttribute("src", "https://image.test/revised.png");
+  expect(screen.getByAltText("Picture 1")).toBeInTheDocument();
+  expect(screen.queryByAltText("Picture 3")).not.toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Continue drawing" })).toBeEnabled();
+});
+
+it("discards a candidate without altering the current chain", async () => {
+  await openPictureEditor();
+  fireEvent.change(screen.getByLabelText("Picture changes"), { target: { value: "Change the pen." } });
+  fireEvent.click(screen.getByRole("button", { name: "Generate revision" }));
+  await screen.findByRole("button", { name: "Use revised picture" });
+  fireEvent.click(screen.getByRole("button", { name: "Keep current picture" }));
+  expect(screen.getByAltText("Picture 2")).toHaveAttribute("src", "https://image.test/2.png");
+  expect(screen.getByAltText("Picture 3")).toBeInTheDocument();
+});
+
+it("keeps existing pictures and makes no automatic paid retry after a revision fails", async () => {
+  await openPictureEditor();
+  db.invoke.mockResolvedValue({ data: { error: "Revision failed" } });
+  const before = db.invoke.mock.calls.length;
+  fireEvent.change(screen.getByLabelText("Picture changes"), { target: { value: "Change the pen." } });
+  fireEvent.click(screen.getByRole("button", { name: "Generate revision" }));
+  await waitFor(() => expect(screen.getByRole("dialog")).toHaveTextContent("Revision failed"));
+  expect(db.invoke).toHaveBeenCalledTimes(before + 1);
+  expect(screen.getByAltText("Picture 2")).toHaveAttribute("src", "https://image.test/2.png");
+  expect(screen.getByAltText("Picture 3")).toBeInTheDocument();
+});
+
 it("accepts plain narration and sends it unchanged to the picture planner", async () => {
   db.invoke.mockResolvedValue({ data: { plan: null } });
   render(<StoryFramesPage />);

@@ -4,6 +4,7 @@ import { z } from "npm:zod@3";
 import { VISUAL_DIRECTOR_SYSTEM, audioDirection, endKeyframesWire, insertEndKeyframes, loneSceneShots, visualDirectorWire, validateVisualPlan, executionSteps, narrationLines, type StoryAudioMode, type VisualDirectorPlan } from "../_shared/visualDirector.ts";
 import { generateAndStore } from "../_shared/openai-image.ts";
 import { ownsImage } from "../_shared/prunaContract.ts";
+import { imageRevisionPrompt } from "./imageRevision.ts";
 import { countSpokenWords } from "../_shared/narrationPerformance.ts";
 import { estimatedNarrationSeconds, MAX_NARRATION_SECONDS, MAX_NARRATION_WORDS, MIN_NARRATION_SECONDS, MIN_NARRATION_WORDS, narrationWordBounds, targetWordCount, withinNarrationTolerance, type NarrationTarget } from "../_shared/narrationDraft.ts";
 
@@ -16,6 +17,7 @@ const Body = z.discriminatedUnion("action", [
   z.object({ action: z.literal("plan"), narration: z.string().trim().min(1).max(12000), style: z.string().max(400).optional(), audio_mode: z.enum(["narration", "in_video", "mixed"]).default("narration") }),
   z.object({ action: z.literal("write_narration"), prompt: z.string().trim().min(1).max(4000), target: NarrationTargetWire }),
   z.object({ action: z.literal("render_step"), plan: z.any(), shot: z.number().int().min(1).max(96), source_path: z.string().max(250).optional(), aspectRatio: z.enum(["16:9", "9:16", "1:1"]).default("16:9") }),
+  z.object({ action: z.literal("revise_image"), plan: z.any(), shot: z.number().int().min(1).max(96), source_path: z.string().min(1).max(250), changes: z.string().trim().min(1).max(2000), aspectRatio: z.enum(["16:9", "9:16", "1:1"]).default("16:9") }),
 ]);
 
 /** Small follow-up request: writes only the missing end keyframes, so a long plan is not rewritten (and re-broken) in full. */
@@ -118,14 +120,15 @@ Deno.serve(async (req) => {
     const step = executionSteps(p).find((s) => s.shot === body.shot);
     if (!step) return json({ error: "Unknown shot" }, 400);
     let reference: Blob | undefined;
-    if (step.kind === "edit") {
+    if (body.action === "revise_image" || step.kind === "edit") {
       if (!body.source_path || !ownsImage(user.id, body.source_path)) return json({ error: "Edits need your previous keyframe" }, 400);
       const { data, error } = await admin.storage.from("character-inputs").download(body.source_path);
       if (error || !data) return json({ error: "Previous keyframe is missing" }, 400);
       reference = data;
     }
     const path = `${user.id}/director/${crypto.randomUUID()}.png`;
-    const res = await generateAndStore(step.prompt, body.aspectRatio, "character-inputs", "", "medium", reference, path);
+    const prompt = body.action === "revise_image" ? imageRevisionPrompt(p.visual_style, body.changes) : step.prompt;
+    const res = await generateAndStore(prompt, body.aspectRatio, "character-inputs", "", "medium", reference, path);
     if (!res.ok) return json({ error: `Shot ${step.shot}: ${res.error}` }, res.status);
     return json({ shot: step.shot, kind: step.kind, path, url: res.url });
   } catch (e) {
