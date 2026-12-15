@@ -1,7 +1,7 @@
 # Story picture corrections
 
-- [ ] Add per-picture prompted revisions with candidate review and continuity-safe acceptance.
-- [ ] Verify with mocked tests and the signed-in screen; deploy visual-director without paid generation.
+- [x] Add per-picture prompted revisions with candidate review and continuity-safe acceptance.
+- [x] Twenty focused tests pass; signed-in dialog and acceptance verified with mocked pictures. Deployed visual-director without paid generation.
 
 # Story Frames style and audio choices
 
