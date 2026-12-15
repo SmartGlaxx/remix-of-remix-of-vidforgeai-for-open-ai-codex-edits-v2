@@ -1,5 +1,5 @@
 import { useRef, useState } from "react";
-import { Loader2 } from "lucide-react";
+import { Loader2, Shuffle } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -20,6 +20,15 @@ type Frame = { path: string; url: string };
 type Clip = { start: number; end: number; prompt: string; state: string; video?: string; error?: string };
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const done = (s: string) => ["ready", "failed", "save_failed"].includes(s);
+
+const STORY_PROMPT_SUGGESTIONS = [
+  { label: "The savings habit", prompt: "Follow a young woman who receives her first pay cheque, puts a small amount into a savings jar, and builds an emergency fund over several months." },
+  { label: "A morning reset", prompt: "Follow a man through a calm morning routine: opening the curtains, making coffee, watering a plant, and leaving home feeling ready for the day." },
+  { label: "The lost notebook", prompt: "A student finds a forgotten notebook in a library, searches for its owner, and returns it to a grateful classmate." },
+  { label: "From seed to table", prompt: "A grandmother and child plant tomatoes, care for them as they grow, harvest them, and cook a meal together." },
+  { label: "Learning to ride", prompt: "A father teaches his daughter to ride a bicycle, from the first wobbly attempt to a confident ride along the park path." },
+  { label: "The first customer", prompt: "A baker prepares a tiny shop before dawn, kneads dough, lights the oven, and welcomes the very first customer." },
+];
 
 /** Visual Director flow: plan → chained keyframes → one clip per start/end pair → joined film. */
 export default function StoryFramesPage() {
@@ -162,6 +171,18 @@ export default function StoryFramesPage() {
           <Button type="button" size="sm" variant={inputMode === "paste" ? "default" : "ghost"} onClick={() => setInputMode("paste")}>Use my narration</Button>
         </div>
         {inputMode === "write" ? <div className="space-y-4 rounded-xl border border-border p-4">
+          <div className="space-y-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="text-sm font-medium">Need an idea?</p>
+              <Button type="button" size="sm" variant="outline" disabled={!!busy} onClick={() => {
+                const choices = STORY_PROMPT_SUGGESTIONS.filter((s) => s.prompt !== storyPrompt);
+                setStoryPrompt(choices[Math.floor(Math.random() * choices.length)].prompt);
+              }}><Shuffle className="mr-2 h-4 w-4" />Surprise me</Button>
+            </div>
+            <div className="flex flex-wrap gap-2" aria-label="Prompt suggestions">
+              {STORY_PROMPT_SUGGESTIONS.map((suggestion) => <Button key={suggestion.label} type="button" size="sm" variant="secondary" className="h-auto whitespace-normal text-left" disabled={!!busy} onClick={() => setStoryPrompt(suggestion.prompt)}>{suggestion.label}</Button>)}
+            </div>
+          </div>
           <Textarea aria-label="Story prompt" rows={4} value={storyPrompt} onChange={(e) => setStoryPrompt(e.target.value)} placeholder="For example: Explain why saving a little money every month builds confidence and freedom." />
           <div className="flex flex-wrap items-end gap-3">
             <label className="space-y-1 text-sm"><span className="block font-medium">Length by</span>

@@ -72,6 +72,22 @@ it("accepts plain narration and sends it unchanged to the picture planner", asyn
   expect(db.invoke).toHaveBeenCalledTimes(1);
 });
 
+it("fills the prompt from a suggestion and surprises the user with a different editable idea", () => {
+  render(<StoryFramesPage />);
+  fireEvent.click(screen.getByRole("button", { name: "Write from a prompt" }));
+  fireEvent.click(screen.getByRole("button", { name: "The savings habit" }));
+  const suggested = (screen.getByLabelText("Story prompt") as HTMLTextAreaElement).value;
+  expect(suggested).not.toBe("");
+  expect(db.invoke).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "Surprise me" }));
+  const surprise = (screen.getByLabelText("Story prompt") as HTMLTextAreaElement).value;
+  expect(surprise).not.toBe("");
+  expect(surprise).not.toBe(suggested);
+  fireEvent.change(screen.getByLabelText("Story prompt"), { target: { value: "My own version of the idea" } });
+  expect(screen.getByLabelText("Story prompt")).toHaveValue("My own version of the idea");
+  expect(db.invoke).not.toHaveBeenCalled();
+});
+
 it("expands a prompt to the exact requested word count and leaves the result editable", async () => {
   db.invoke.mockResolvedValue({ data: { narration: "A finished story with exactly ninety words.", word_count: 90 } });
   render(<StoryFramesPage />);
