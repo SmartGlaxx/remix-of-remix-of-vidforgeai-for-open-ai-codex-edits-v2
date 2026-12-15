@@ -50,7 +50,11 @@ export const visualDirectorWire = {
   type: "object", additionalProperties: false, required: ["title", "visual_style", "shots"],
   properties: {
     title: str, visual_style: str,
-    shots: { type: "array", minItems: 1, maxItems: 48, items: {
+    shots: { type: "array", minItems: 1, maxItems: 48, items: shotWire() },
+  },
+};
+function shotWire() {
+  return {
       type: "object", additionalProperties: false,
       required: ["shot_index","narration_line","location_id","generation_mode","source_shot_index","camera","locked_invariants","delta_action","motion_direction","needs_motion","image_prompt","sound_cue"],
       properties: {
@@ -65,9 +69,34 @@ export const visualDirectorWire = {
         delta_action: { type: "object", additionalProperties: false, required: ["subject_pose_change","relative_distance","prop_states"], properties: {
           subject_pose_change: str, relative_distance: str, prop_states: { type: "array", items: str } } },
         motion_direction: str, needs_motion: { type: "boolean" }, image_prompt: str, sound_cue: str,
-      } } },
-  },
+      } };
+}
+/** Wire for the targeted repair: one end keyframe for each scene the planner left with a single image. */
+export const endKeyframesWire = {
+  type: "object", additionalProperties: false, required: ["keyframes"],
+  properties: { keyframes: { type: "array", items: { type: "object", additionalProperties: false, required: ["after_shot_index", "guide"],
+    properties: { after_shot_index: { type: "integer" }, guide: shotWire() } } } },
 };
+
+/** Shots that open a scene with no end keyframe after them. */
+export function loneSceneShots(plan: VisualDirectorPlan) {
+  return (plan?.shots ?? []).filter((s, i, all) => s.generation_mode === "new_canvas" && all[i + 1]?.generation_mode !== "edit_previous").map((s) => s.shot_index);
+}
+
+/** Inserts an end keyframe after each named scene opener and renumbers the chain; the scene facts come from the opener, not the model. */
+export function insertEndKeyframes(plan: VisualDirectorPlan, ends: { after_shot_index: number; guide: ShotGuide }[]): VisualDirectorPlan {
+  const lone = new Set(loneSceneShots(plan));
+  const shots = plan.shots.flatMap((opener) => {
+    const end = lone.has(opener.shot_index) ? ends.find((e) => e.after_shot_index === opener.shot_index)?.guide : undefined;
+    if (!end) return [opener];
+    const prompt = end.image_prompt?.trim() ?? "";
+    return [opener, { ...end, generation_mode: "edit_previous" as const, location_id: opener.location_id, narration_line: opener.narration_line,
+      locked_invariants: end.locked_invariants?.length ? end.locked_invariants : ["location", "camera", "lighting", "art style", "character appearance"],
+      image_prompt: /^edit this exact image/i.test(prompt) ? prompt : `Edit this exact image. ${prompt}`,
+      sound_cue: end.sound_cue?.trim() || opener.sound_cue || "" }];
+  }).map((s, i) => ({ ...s, shot_index: i + 1, source_shot_index: s.generation_mode === "edit_previous" ? i : null }));
+  return { ...plan, shots };
+}
 
 /** Returns a list of continuity problems; empty means the plan is executable. */
 export function validateVisualPlan(plan: VisualDirectorPlan, lines: string[], audioMode: StoryAudioMode = "narration"): string[] {

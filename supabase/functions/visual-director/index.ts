@@ -1,7 +1,7 @@
 import { corsHeaders } from "npm:@supabase/supabase-js@2/cors";
 import { createClient } from "npm:@supabase/supabase-js@2";
 import { z } from "npm:zod@3";
-import { VISUAL_DIRECTOR_SYSTEM, audioDirection, visualDirectorWire, validateVisualPlan, executionSteps, narrationLines, type StoryAudioMode, type VisualDirectorPlan } from "../_shared/visualDirector.ts";
+import { VISUAL_DIRECTOR_SYSTEM, audioDirection, endKeyframesWire, insertEndKeyframes, loneSceneShots, visualDirectorWire, validateVisualPlan, executionSteps, narrationLines, type StoryAudioMode, type VisualDirectorPlan } from "../_shared/visualDirector.ts";
 import { generateAndStore } from "../_shared/openai-image.ts";
 import { ownsImage } from "../_shared/prunaContract.ts";
 import { countSpokenWords } from "../_shared/narrationPerformance.ts";
@@ -15,8 +15,24 @@ const NarrationTargetWire = z.discriminatedUnion("mode", [
 const Body = z.discriminatedUnion("action", [
   z.object({ action: z.literal("plan"), narration: z.string().trim().min(1).max(12000), style: z.string().max(400).optional(), audio_mode: z.enum(["narration", "in_video", "mixed"]).default("narration") }),
   z.object({ action: z.literal("write_narration"), prompt: z.string().trim().min(1).max(4000), target: NarrationTargetWire }),
-  z.object({ action: z.literal("render_step"), plan: z.any(), shot: z.number().int().min(1).max(48), source_path: z.string().max(250).optional(), aspectRatio: z.enum(["16:9", "9:16", "1:1"]).default("16:9") }),
+  z.object({ action: z.literal("render_step"), plan: z.any(), shot: z.number().int().min(1).max(96), source_path: z.string().max(250).optional(), aspectRatio: z.enum(["16:9", "9:16", "1:1"]).default("16:9") }),
 ]);
+
+/** Small follow-up request: writes only the missing end keyframes, so a long plan is not rewritten (and re-broken) in full. */
+async function addEndKeyframes(key: string, p: VisualDirectorPlan, audioMode: StoryAudioMode) {
+  const lone = loneSceneShots(p);
+  if (!lone.length) return p;
+  const openers = p.shots.filter((s) => lone.includes(s.shot_index));
+  const r = await fetch("https://api.openai.com/v1/chat/completions", {
+    method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${key}` },
+    body: JSON.stringify({ model: "gpt-4.1", messages: [
+      { role: "system", content: VISUAL_DIRECTOR_SYSTEM },
+      { role: "user", content: `Visual style: ${p.visual_style}\n${audioDirection(audioMode)}\nEach picture guide below opens a scene but has no end keyframe, so its clip has nowhere to move to. For each one, write exactly one END keyframe guide: an edit_previous of that exact image a few seconds later in the same location and camera, showing where the action on its narration line naturally ends (a step taken, a hand reaching, a head turning, an object moved). Set after_shot_index to the opener's shot_index. Follow the DELTA-FIRST rule and give a physical motion_direction.\n${JSON.stringify(openers)}` },
+    ], response_format: { type: "json_schema", json_schema: { name: "end_keyframes", strict: true, schema: endKeyframesWire } } }),
+  });
+  if (!r.ok) return p;
+  try { return insertEndKeyframes(p, JSON.parse((await r.json())?.choices?.[0]?.message?.content ?? "{}").keyframes ?? []); } catch { return p; }
+}
 
 async function plan(key: string, narration: string, audioMode: StoryAudioMode, style?: string) {
   const lines = narrationLines(narration);
@@ -32,7 +48,8 @@ async function plan(key: string, narration: string, audioMode: StoryAudioMode, s
     });
     if (!r.ok) return { error: `Planner request failed (${r.status})`, status: r.status === 429 ? 429 : 502 };
     const content = (await r.json())?.choices?.[0]?.message?.content ?? "{}";
-    const p = JSON.parse(content) as VisualDirectorPlan;
+    let p = JSON.parse(content) as VisualDirectorPlan;
+    p = await addEndKeyframes(key, p, audioMode);
     // The selected gallery style is authoritative throughout the image-to-image chain.
     if (style) p.visual_style = style;
     // The selected audio method decides whether clips carry sound, so it is recorded by the server, not the planner.

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { audioDirection, validateVisualPlan, executionSteps, narrationLines, keyframeClips, type ShotGuide, type VisualDirectorPlan } from "../../supabase/functions/_shared/visualDirector";
+import { audioDirection, insertEndKeyframes, loneSceneShots, validateVisualPlan, executionSteps, narrationLines, keyframeClips, type ShotGuide, type VisualDirectorPlan } from "../../supabase/functions/_shared/visualDirector";
 
 const shot = (n: number, mode: "new_canvas" | "edit_previous", line: string, loc = "study"): ShotGuide => ({
   shot_index: n, narration_line: line, location_id: loc, generation_mode: mode,
@@ -60,6 +60,17 @@ describe("visual director continuity", () => {
     expect(audioDirection("narration")).toMatch(/silent clips/);
     expect(audioDirection("in_video")).toMatch(/no narrator/);
     expect(audioDirection("mixed")).toMatch(/must not speak/);
+  });
+  it("repairs a one-picture scene by inserting its end keyframe and renumbering the chain", () => {
+    const p = plan([shot(1, "new_canvas", lines[0]), shot(2, "new_canvas", lines[1], "street"), shot(3, "new_canvas", lines[2], "bank"), shot(4, "edit_previous", lines[2], "bank")]);
+    expect(loneSceneShots(p)).toEqual([1, 2]);
+    const end = { ...shot(9, "new_canvas", "wrong line", "wrong place"), image_prompt: "He reaches the table.", locked_invariants: [] };
+    const fixed = insertEndKeyframes(p, [{ after_shot_index: 1, guide: end }, { after_shot_index: 2, guide: end }, { after_shot_index: 3, guide: end }]);
+    expect(fixed.shots.map((s) => [s.shot_index, s.generation_mode, s.source_shot_index, s.location_id])).toEqual([
+      [1, "new_canvas", null, "study"], [2, "edit_previous", 1, "study"], [3, "new_canvas", null, "street"], [4, "edit_previous", 3, "street"], [5, "new_canvas", null, "bank"], [6, "edit_previous", 5, "bank"]]);
+    expect(fixed.shots[1].image_prompt).toBe("Edit this exact image. He reaches the table.");
+    expect(validateVisualPlan(fixed, lines)).toEqual([]);
+    expect(keyframeClips(fixed).map((c) => [c.start, c.end])).toEqual([[1, 2], [3, 4], [5, 6]]);
   });
   it("splits narration into sentences", () => {
     expect(narrationLines(lines.join(" "))).toEqual(lines);
