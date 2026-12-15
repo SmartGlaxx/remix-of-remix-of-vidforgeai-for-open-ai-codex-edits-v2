@@ -2,6 +2,7 @@ import {render,screen,fireEvent,cleanup} from "@testing-library/react";
 import {MemoryRouter} from "react-router-dom";
 import {afterEach,expect,it,vi} from "vitest";
 import FormatStudio from "./FormatStudio";
+vi.mock("@/components/dashboard/StoryFramesPage", () => ({ default: () => null }));
 
 function chooseVideoType(name: string) {
   fireEvent.keyDown(screen.getByRole("combobox", { name: "Video type" }), { key: "ArrowDown" });

@@ -2,6 +2,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-libra
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, expect, it, vi } from "vitest";
 import FormatStudio from "./FormatStudio";
+vi.mock("@/components/dashboard/StoryFramesPage", () => ({ default: () => null }));
 
 function chooseVideoType(name: string) {
   fireEvent.keyDown(screen.getByRole("combobox", { name: "Video type" }), { key: "ArrowDown" });
@@ -32,7 +33,7 @@ it.each([
   db.range.mockResolvedValue({ data: [], count: 0 });
   db.invoke.mockResolvedValue({data:{voices:[]}});
   db.insert.mockResolvedValue({ error: null });
-  render(<MemoryRouter><FormatStudio /></MemoryRouter>);
+  render(<MemoryRouter initialEntries={["/?format=illustrated"]}><FormatStudio/></MemoryRouter>);
   chooseVideoType(label);
   fireEvent.change(screen.getByLabelText("Title"), { target: { value: "  " + topic + "  " } });
   fireEvent.change(screen.getByLabelText("Prompt"),{target:{value:"Explain with concrete examples"}});
@@ -93,7 +94,7 @@ it("switches the whiteboard hand artwork when a male narrator is selected", asyn
 it("offers three ideas for a title before submitting",async()=>{
  db.range.mockResolvedValue({data:[],count:0});
  db.invoke.mockImplementation(async (name:string)=>name==="generate-speech"?{data:{voices:[]}}:{data:{title:"Oceans",ideas:["Explore tides","Follow a reef","Meet the deep ocean"]}});
- render(<MemoryRouter><FormatStudio/></MemoryRouter>);
+ render(<MemoryRouter initialEntries={["/?format=illustrated"]}><FormatStudio/></MemoryRouter>);
  fireEvent.change(screen.getByLabelText("Title"),{target:{value:"Oceans"}});
  fireEvent.click(screen.getByRole("button",{name:"Generate video"}));
  fireEvent.click(await screen.findByRole("button",{name:"Explore tides"}));
@@ -103,7 +104,7 @@ it("offers three ideas for a title before submitting",async()=>{
 it("chooses a title from the prompt and persists the music-off choice",async()=>{
  db.range.mockResolvedValue({data:[],count:0});db.insert.mockResolvedValue({error:null});
  db.invoke.mockImplementation(async (name:string)=>name==="generate-speech"?{data:{voices:[]}}:{data:{title:"Life beneath the waves",ideas:[]}});
- render(<MemoryRouter><FormatStudio/></MemoryRouter>);
+ render(<MemoryRouter initialEntries={["/?format=illustrated"]}><FormatStudio/></MemoryRouter>);
  fireEvent.change(screen.getByLabelText("Prompt"),{target:{value:"Explain coral reefs to children"}});
  fireEvent.click(screen.getByLabelText("Generate background music"));
  fireEvent.click(screen.getByRole("button",{name:"Generate video"}));

@@ -15,12 +15,13 @@ import { useAuth } from "@/contexts/AuthContext";
 import { supabase } from "@/integrations/supabase/client";
 import { Image, PenTool, Drama, PanelsTopLeft, Film, Eclipse, Layers, Shapes, ChartColumn, Type, MapPinned, Microscope, Mountain } from "lucide-react";
 import CharacterFilm from "./CharacterFilm";
+import StoryFramesPage from "@/components/dashboard/StoryFramesPage";
 import ExplainerEditPanel, { type EditableExport } from "./ExplainerEditPanel";
 
 const formats = {
+  character: [Drama,"Character Animation","Bring a recurring host to life."],
   illustrated: [Image,"Illustrated Stories","Narrate a sequence of illustrations."],
   whiteboard: [PenTool,"Whiteboard / Hand Reveal","Reveal each idea stroke by stroke."],
-  character: [Drama,"Character Animation","Bring a recurring host to life."],
   comic: [PanelsTopLeft,"Motion Comics","Tell your story in moving panels."],
   silhouette: [Eclipse,"Silhouette Animation","Stage shadow figures against a vivid sky."],
   papercut: [Layers,"Paper Cutout","Build scenes from layers of textured paper."],
@@ -37,7 +38,7 @@ const field = "w-full rounded-md border bg-background px-3 py-2";
 export default function FormatStudio() {
   const [params,setParams] = useSearchParams();
   const selected = params.get("format");
-  const format:Format = selected && Object.prototype.hasOwnProperty.call(formats,selected) ? selected as Format : "illustrated";
+  const format:Format = selected && Object.prototype.hasOwnProperty.call(formats,selected) ? selected as Format : "character";
   const [SelectedIcon, selectedName] = formats[format];
   const {user} = useAuth();
   return <section className="mx-auto w-full max-w-7xl space-y-6 p-3 sm:p-6">
@@ -63,7 +64,7 @@ export default function FormatStudio() {
         </SelectContent>
       </Select>
     </div>
-    {format==="character" ? <CharacterFilm simple/> : user && <ExportForm key={user.id+format} owner={user.id} format={format}/>}
+    {format==="character" ? <div className="space-y-8"><section className="rounded-lg border p-4"><h3 className="mb-2 text-xl font-semibold">Story pictures (director plan)</h3><StoryFramesPage /></section><details><summary className="cursor-pointer font-medium">Classic Character Animation</summary><CharacterFilm simple/></details></div> : user && <ExportForm key={user.id+format} owner={user.id} format={format}/>}
   </section>;
 }
 function ExportForm({owner,format}:{owner:string;format:Exclude<Format,"character">}) {
