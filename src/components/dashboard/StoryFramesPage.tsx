@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Loader2, Shuffle } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
 import { Button } from "@/components/ui/button";
@@ -15,9 +15,15 @@ import CharacterImageStylePicker from "@/components/explainer/CharacterImageStyl
 import { VoiceSettings } from "@/components/explainer/VoiceSettings";
 import { characterImageStyle, type CharacterImageStyleId } from "../../../supabase/functions/_shared/characterImageStyles";
 import { clipAudioEnabled, needsNarration, type StoryAudioMode } from "./storyAudio";
+import { CaptionDownload, CaptionTrack, ClosedCaptionToggle } from "@/components/explainer/ClosedCaptions";
+import { spreadCues } from "@/components/explainer/closedCaptions";
+import type { ProjectSlot } from "@/components/projects/storyProjects";
 
 type Frame = { path: string; url: string };
-type Clip = { start: number; end: number; prompt: string; state: string; video?: string; error?: string };
+type Clip = { start: number; end: number; prompt: string; state: string; video?: string; error?: string; jobId?: string; requestId?: string };
+type SavedStory = { narration: string; storyPrompt: string; inputMode: "write" | "paste"; targetMode: "words" | "seconds"; targetValue: number; imageStyle: CharacterImageStyleId;
+  audioMode: StoryAudioMode; voiceoverUrl: string; plan: VisualDirectorPlan | null; frames: Record<number, Frame>; clips: Clip[]; film: string };
+const CLIP_SECONDS = 5;
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const done = (s: string) => ["ready", "failed", "save_failed"].includes(s);
 
@@ -31,20 +37,24 @@ const STORY_PROMPT_SUGGESTIONS = [
 ];
 
 /** Visual Director flow: plan → chained keyframes → one clip per start/end pair → joined film. */
-export default function StoryFramesPage() {
+export default function StoryFramesPage({ project }: { project?: ProjectSlot } = {}) {
   const { scriptSections, voice, setVoice, voiceEmotion, setVoiceEmotion } = useProject();
-  const [narration, setNarration] = useState(() => scriptSections.map((s) => s.text).join(" "));
-  const [imageStyle, setImageStyle] = useState<CharacterImageStyleId>("cinematic");
-  const [audioMode, setAudioMode] = useState<StoryAudioMode>("narration");
-  const [voiceoverUrl, setVoiceoverUrl] = useState("");
-  const [inputMode, setInputMode] = useState<"write" | "paste">("paste");
-  const [storyPrompt, setStoryPrompt] = useState("");
-  const [targetMode, setTargetMode] = useState<"words" | "seconds">("words");
-  const [targetValue, setTargetValue] = useState(90);
-  const [plan, setPlan] = useState<VisualDirectorPlan | null>(null);
-  const [frames, setFrames] = useState<Record<number, Frame>>({});
-  const [clips, setClips] = useState<Clip[]>([]);
-  const [film, setFilm] = useState("");
+  // Inside a project the page starts from what was saved; without one it works as a scratch pad.
+  const [saved] = useState<Partial<SavedStory>>(() => project?.state?.story ?? {});
+  const [narration, setNarration] = useState(() => saved.narration ?? (project ? "" : scriptSections.map((s) => s.text).join(" ")));
+  const [imageStyle, setImageStyle] = useState<CharacterImageStyleId>(saved.imageStyle && characterImageStyle(saved.imageStyle) ? saved.imageStyle : "cinematic");
+  const [audioMode, setAudioMode] = useState<StoryAudioMode>(saved.audioMode ?? "narration");
+  const [voiceoverUrl, setVoiceoverUrl] = useState(saved.voiceoverUrl ?? "");
+  const [voiceoverSeconds, setVoiceoverSeconds] = useState(0);
+  const [captions, setCaptions] = useState(!!project?.caption_config?.enabled);
+  const [inputMode, setInputMode] = useState<"write" | "paste">(saved.inputMode ?? "paste");
+  const [storyPrompt, setStoryPrompt] = useState(saved.storyPrompt ?? "");
+  const [targetMode, setTargetMode] = useState<"words" | "seconds">(saved.targetMode ?? "words");
+  const [targetValue, setTargetValue] = useState(saved.targetValue ?? 90);
+  const [plan, setPlan] = useState<VisualDirectorPlan | null>(saved.plan ?? null);
+  const [frames, setFrames] = useState<Record<number, Frame>>(saved.frames ?? {});
+  const [clips, setClips] = useState<Clip[]>(saved.clips ?? []);
+  const [film, setFilm] = useState(saved.film ?? "");
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
   const [editingPicture, setEditingPicture] = useState<number | null>(null);
@@ -61,6 +71,18 @@ export default function StoryFramesPage() {
     if (finish) drag.current = null;
   };
   const framesRef = useRef(frames); framesRef.current = frames;
+  // Saved pictures are private files: their viewing links expire, so reopen them with fresh ones.
+  useEffect(() => {
+    const entries = Object.entries(saved.frames ?? {});
+    if (!project || !entries.length) return;
+    let active = true;
+    void supabase.storage.from("character-inputs").createSignedUrls(entries.map(([, frame]) => frame.path), 86400).then(({ data }) => {
+      if (!active || !data) return;
+      const fresh = new Map(data.filter((item) => item.signedUrl).map((item) => [item.path, item.signedUrl]));
+      setFrames((current) => Object.fromEntries(Object.entries(current).map(([id, frame]) => [id, { ...frame, url: fresh.get(frame.path) ?? frame.url }])));
+    });
+    return () => { active = false; };
+  }, [project, saved]);
 
   async function call(name: string, body: unknown) {
     const { data, error } = await supabase.functions.invoke(name, { body });
@@ -122,15 +144,19 @@ export default function StoryFramesPage() {
   };
   const animate = () => run("Animating clips…", async () => {
     // Image acceptance already removes affected clips; keep every remaining completed pair.
-    const list: Clip[] = keyframeClips(plan!).map((c) =>
-      clips.find((saved) => saved.start === c.start && saved.end === c.end && saved.video)
-      ?? { ...c, state: "submitting" });
+    // A clip still being made when the page was left is picked up again, never paid for twice.
+    const list: Clip[] = keyframeClips(plan!).map((c) => {
+      const kept = clips.find((item) => item.start === c.start && item.end === c.end);
+      return kept && (kept.video || (!done(kept.state) && (kept.jobId || kept.requestId))) ? kept : { ...c, state: "submitting", requestId: crypto.randomUUID() };
+    });
     setClips(list);
     const jobs = await Promise.all(list.map(async (c, i) => {
       if (c.video) return null;
+      if (c.jobId) return { id: c.jobId };
       try {
-        const data = await call("character-animation", { action: "submit", request_id: crypto.randomUUID(), image_path: frames[c.start].path,
-          end_image_path: frames[c.end].path, prompt: c.prompt, duration: 5, audio_enabled: clipAudioEnabled(audioMode) });
+        const data = await call("character-animation", { action: "submit", request_id: c.requestId ?? crypto.randomUUID(), image_path: frames[c.start].path,
+          end_image_path: frames[c.end].path, prompt: c.prompt, duration: CLIP_SECONDS, audio_enabled: clipAudioEnabled(audioMode) });
+        list[i] = { ...c, jobId: data.job?.id };
         return data.job;
       } catch (e) { list[i] = { ...c, state: "failed", error: String(e) }; return null; }
     }));
@@ -163,6 +189,19 @@ export default function StoryFramesPage() {
     clips.some((c) => c.start === pair.start && c.end === pair.end && c.video));
   const readyClips = clips.filter((c) => c.video).length;
   const wordCount = countSpokenWords(narration);
+  const captionSeconds = needsNarration(audioMode) ? voiceoverSeconds || estimatedNarrationSeconds(wordCount) : readyClips * CLIP_SECONDS;
+  const cues = captions && plan ? spreadCues(plan.shots.map((s) => s.narration_line), captionSeconds) : [];
+  const drawn = Object.keys(frames).length;
+  const progress = film ? "Film ready" : readyClips ? `${readyClips} clips animated` : plan ? `${drawn} of ${plan.shots.length} pictures drawn` : narration.trim() ? "Narration written" : "Not started";
+  const story: SavedStory = { narration, storyPrompt, inputMode, targetMode, targetValue, imageStyle, audioMode, voiceoverUrl, plan, frames, clips, film };
+  const snapshot = JSON.stringify([story, captions, progress]);
+  const loadedSnapshot = useRef(snapshot);
+  useEffect(() => {
+    if (!project || snapshot === loadedSnapshot.current) return;
+    loadedSnapshot.current = snapshot;
+    project.save("story", story, { caption_config: { enabled: captions }, progress });
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- the snapshot covers every saved value
+  }, [snapshot]);
   const validTarget = targetMode === "words"
     ? targetValue >= MIN_NARRATION_WORDS && targetValue <= MAX_NARRATION_WORDS
     : targetValue >= MIN_NARRATION_SECONDS && targetValue <= MAX_NARRATION_SECONDS;
@@ -222,12 +261,14 @@ export default function StoryFramesPage() {
             <VoiceSettings value={voice} onChange={(next) => { setVoice(next); setVoiceoverUrl(""); }} emotion={voiceEmotion} onEmotionChange={(next) => { setVoiceEmotion(next); setVoiceoverUrl(""); }} disabled={!!busy} />
             <div className="flex flex-wrap items-center gap-3">
               <Button type="button" variant="outline" onClick={generateNarration} disabled={!!busy || !narration.trim()}>{voiceoverUrl ? "Regenerate narration" : "Generate narration"}</Button>
-              {voiceoverUrl && <audio aria-label="Generated narration" src={voiceoverUrl} controls className="h-10 min-w-0 flex-1" />}
+              {voiceoverUrl && <audio aria-label="Generated narration" src={voiceoverUrl} controls className="h-10 min-w-0 flex-1" onLoadedMetadata={(e) => setVoiceoverSeconds(Number.isFinite(e.currentTarget.duration) ? e.currentTarget.duration : 0)} />}
             </div>
           </div>}
           <p className="text-xs text-muted-foreground">The picture plan is written for the audio you choose, so changing it clears the plan.</p>
           {audioMode !== "narration" && <p className="text-xs text-muted-foreground">LTX creates sound inside each clip. Character voices may vary between clips until voice consistency is added.</p>}
         </fieldset>
+        <ClosedCaptionToggle checked={captions} onChange={setCaptions} disabled={!!busy}
+          note={audioMode === "in_video" ? "Captions follow your story text, which may differ from what the characters say in the clips. Viewers can switch them on or off, and you can download them as an SRT file." : undefined} />
         <div className="flex flex-wrap items-center gap-3">
           <Button onClick={makePlan} disabled={!!busy || !narration.trim()}>Plan the pictures</Button>
           {narration.trim() && <p className="text-sm text-muted-foreground">{wordCount} words · about {formatNarrationDuration(estimatedNarrationSeconds(wordCount))} at a natural pace</p>}
@@ -258,7 +299,7 @@ export default function StoryFramesPage() {
       </section>}
       {allFrames && <section className="workspace-card space-y-3">
         <div className="flex items-center justify-between gap-3"><h3 className="font-bold">3 · Clips · {keyframeClips(plan!).length}</h3>
-          <Button onClick={animate} disabled={!!busy || !!allClipsReady}>Animate clips</Button></div>
+          <Button onClick={animate} disabled={!!busy || !!allClipsReady}>{clips.some((c) => !c.video && c.jobId && !done(c.state)) ? "Continue animating" : "Animate clips"}</Button></div>
         <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">{clips.map((c) => <article key={`${c.start}-${c.end}`} className="rounded-xl border border-border p-3 text-sm space-y-2">
           <p className="font-semibold">Picture {c.start} → {c.end} · {c.state}</p>
           {c.video ? <video src={c.video} controls className="w-full rounded-lg" /> : <div className="grid grid-cols-2 gap-2"><img src={frames[c.start].url} alt="Start" className="h-auto w-full rounded" /><img src={frames[c.end].url} alt="End" className="h-auto w-full rounded" /></div>}
@@ -269,7 +310,9 @@ export default function StoryFramesPage() {
           {needsNarration(audioMode) && !voiceoverUrl && <p className="text-sm text-muted-foreground">Generate the narration audio above before joining.</p>}
         </div>}
       </section>}
-      {film && <section className="workspace-card"><h3 className="font-bold mb-3">4 · Film</h3><video src={film} controls className="w-full rounded-lg" /></section>}
+      {film && <section className="workspace-card space-y-3"><h3 className="font-bold">4 · Film</h3>
+        <video src={film} controls className="w-full rounded-lg">{cues.length > 0 && <CaptionTrack cues={cues} />}</video>
+        {cues.length > 0 && <CaptionDownload cues={cues} />}</section>}
       <Dialog open={editingPicture != null} onOpenChange={(open) => { if (!open && !busy) closeEditor(); }}>
         <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-4xl">
           <DialogHeader><DialogTitle>Change picture {editingPicture}</DialogTitle>

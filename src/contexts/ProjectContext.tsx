@@ -179,6 +179,7 @@ export type ProjectState = {
 };
 
 const STORAGE_KEY = "vidforge_project_state_v1";
+export const PROJECT_STORAGE_KEY = STORAGE_KEY;
 
 const readSavedProject = (): Partial<ProjectState> => {
   if (typeof window === "undefined") return {};
@@ -189,8 +190,9 @@ const readSavedProject = (): Partial<ProjectState> => {
   }
 };
 
-export const ProjectProvider = ({ children }: { children: ReactNode }) => {
+export const ProjectProvider = ({ children, onPersist }: { children: ReactNode; onPersist?: (state: Record<string, unknown>) => void }) => {
   const saved = useMemo(readSavedProject, []);
+  const loaded = useRef(false);
   const [studioDraft, setStudioDraft] = useState({ ...DEFAULT_STUDIO_DRAFT, ...saved.studioDraft });
   const [scriptDraft, setScriptDraft] = useState({ ...DEFAULT_SCRIPT_DRAFT, ...saved.scriptDraft });
   const [musicDraft, setMusicDraft] = useState({ ...DEFAULT_MUSIC_DRAFT, ...saved.musicDraft });
@@ -271,14 +273,17 @@ export const ProjectProvider = ({ children }: { children: ReactNode }) => {
   };
 
   useEffect(() => {
-    window.localStorage.setItem(STORAGE_KEY, JSON.stringify({
+    const snapshot = {
       studioDraft, scriptDraft, musicDraft, poolRate, sequenceSoundtrack, sequenceVoiceover, voiceoverTracks,
       topic, customTitle, titles, seo, selectedTitle, scriptSections, scriptMeta,
       visualScenes, visualBible, visualCount, visualStyle, visualAspectRatio, visualQuality, visualMotion,
       visualAmbiance, visualCamera, visualEngine, visualPalette,
       imagePrompt, musicPrompt, voice, voiceEmotion, videoUrl, soundtrackTracks,
       audioDuration, studioClips, studioSequence,
-    }));
+    };
+    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(snapshot));
+    // What was just loaded is already saved; only later changes go to the open project.
+    if (loaded.current) onPersist?.(snapshot); else loaded.current = true;
   }, [studioDraft, scriptDraft, musicDraft, poolRate, sequenceSoundtrack, sequenceVoiceover, voiceoverTracks, topic, customTitle, titles, seo, selectedTitle, scriptSections, scriptMeta, visualScenes, visualBible, visualCount, visualStyle, visualAspectRatio, visualQuality, visualMotion, visualAmbiance, visualCamera, visualEngine, visualPalette, imagePrompt, musicPrompt, voice, voiceEmotion, videoUrl, soundtrackTracks, audioDuration, studioClips, studioSequence]);
 
   return (

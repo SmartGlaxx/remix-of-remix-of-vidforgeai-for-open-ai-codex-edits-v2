@@ -13,8 +13,12 @@ import ScriptStep from "@/components/dashboard/steps/ScriptStep";
 import VisualsStep from "@/components/dashboard/steps/VisualsStep";
 import StudioClipPanel from "@/components/dashboard/StudioClipPanel";
 import StudioSequencePanel from "@/components/dashboard/StudioSequencePanel";
-import { ProjectProvider, useProject } from "@/contexts/ProjectContext";
-import { ProjectsPage, MusicStudioPage, StoryCanvasPage, ShotLabPage, AssetsPage, ProductionPage, SettingsPage } from "@/components/dashboard/WorkflowPages";
+import { useProject } from "@/contexts/ProjectContext";
+import ProjectsPage from "@/components/projects/ProjectsPage";
+import NewProjectButton from "@/components/projects/NewProjectButton";
+import { DirectorProjects, useDirectorProjects } from "@/components/projects/DirectorProjects";
+import { saveStatusLabel } from "@/components/projects/useProjectAutosave";
+import { MusicStudioPage, StoryCanvasPage, ShotLabPage, AssetsPage, ProductionPage, SettingsPage } from "@/components/dashboard/WorkflowPages";
 
 export const workspacePages = [
   { id: "projects", label: "Projects", icon: FolderKanban, group: "01 · STORY" },
@@ -47,6 +51,7 @@ function DashboardInner() {
   const scroll = useRef<HTMLDivElement>(null);
   const { topic, selectedTitle, studioClips, studioSequence, scriptSections, visualScenes, setStudioDraft } = useProject();
   const navigate = useNavigate();
+  const director = useDirectorProjects();
   useEffect(() => {
     if (page) setVisited((items) => items.includes(page.id) ? items : [...items, page.id]);
     scroll.current?.scrollTo({ top: 0, behavior: "auto" });
@@ -54,17 +59,20 @@ function DashboardInner() {
   if (pathname === "/dashboard" || pathname === "/dashboard/" || ["sequence", "timeline"].includes(currentPath)) return <Navigate to={["sequence", "timeline"].includes(currentPath) ? "/dashboard/final-cut" : "/dashboard/projects"} replace />;
   if (!page) return <Navigate to="/dashboard/script" replace />;
   const title = topic || selectedTitle || "Untitled project";
+  // Explainer projects and the project list name themselves; the header names the open Director film elsewhere.
+  const filmPage = !["explainer", "projects"].includes(page.id);
   return (
     <div data-accent={accent} className="director-shell flex h-screen overflow-hidden bg-background">
       <Sidebar collapsed={collapsed} onMouseEnter={() => setCollapsed(false)} onMouseLeave={() => setCollapsed(true)} />
       <main className="flex min-w-0 flex-1 flex-col overflow-hidden">
         <header className="director-header flex flex-wrap items-center justify-between gap-4 border-b border-border px-5 py-4 md:px-8">
           <div className="min-w-0 flex items-center gap-5">
-            <NavLink to="/dashboard/projects" className="text-sm text-muted-foreground hidden sm:block">Projects <span className="ml-3">›</span></NavLink>
-            <h1 className="text-lg font-extrabold tracking-tight truncate">{title}</h1>
-            <span className="header-project-status flex items-center gap-2 border-l border-border pl-5 text-xs text-muted-foreground"><Check className="text-primary h-5 w-5" /> Saved on this device</span>
+            {page.id !== "projects" && <NavLink to="/dashboard/projects" className="text-sm text-muted-foreground hidden sm:block">Projects <span className="ml-3">›</span></NavLink>}
+            <h1 className="text-lg font-extrabold tracking-tight truncate">{filmPage ? title : page.id === "projects" ? "Your projects" : page.label}</h1>
+            {filmPage && <span role="status" className="header-project-status flex items-center gap-2 border-l border-border pl-5 text-xs text-muted-foreground"><Check className="text-primary h-5 w-5" /> {director.activeId ? saveStatusLabel[director.status] : "Saved on this device"}</span>}
           </div>
           <div className="flex items-center gap-3">
+            {page.id !== "projects" && <NewProjectButton compact />}
             <WorkspaceThemeDots />
             <Button variant="outline" size="icon" aria-label="Toggle light and dark mode" onClick={() => setTheme(resolvedTheme === "light" ? "dark" : "light")}>{resolvedTheme === "light" ? <Moon size={18} /> : <Sun size={18} />}</Button>
 
@@ -117,5 +125,5 @@ function DashboardInner() {
   );
 }
 export default function Dashboard() {
-  return <ThemeProvider attribute="class" defaultTheme="dark"><WorkspaceAppearanceProvider><ProjectProvider><DashboardInner /></ProjectProvider></WorkspaceAppearanceProvider></ThemeProvider>;
+  return <ThemeProvider attribute="class" defaultTheme="dark"><WorkspaceAppearanceProvider><DirectorProjects><DashboardInner /></DirectorProjects></WorkspaceAppearanceProvider></ThemeProvider>;
 }

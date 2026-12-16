@@ -451,6 +451,46 @@ export type Database = {
         }
         Relationships: []
       }
+      story_projects: {
+        Row: {
+          caption_config: Json | null
+          category: string
+          created_at: string
+          id: string
+          owner_id: string
+          progress: string
+          project_type: string | null
+          state: NonNullable<Json>
+          title: string
+          updated_at: string
+        }
+        ComputedFields: never
+        Insert: {
+          caption_config?: Json | null
+          category: string
+          created_at?: string
+          id?: string
+          owner_id?: string
+          progress?: string
+          project_type?: string | null
+          state?: NonNullable<Json>
+          title: string
+          updated_at?: string
+        }
+        Update: {
+          caption_config?: Json | null
+          category?: string
+          created_at?: string
+          id?: string
+          owner_id?: string
+          progress?: string
+          project_type?: string | null
+          state?: NonNullable<Json>
+          title?: string
+          updated_at?: string
+        }
+        Relationships: []
+      }
     }
     Views: {
       [_ in never]: never

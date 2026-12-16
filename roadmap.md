@@ -419,3 +419,10 @@
 - [x] Browser: preserved owner draft opens at 60 seconds; mocked 115-second saved runtime displays adjusted duration and unchanged spending-limit notice after reload. No Retry or generation submitted.
 - [x] Verify identical row checksums for all 69 films, 519 shots and zero takes after migration/deployment; retain existing drafts and media.
 - [x] Request frontend publication for https://framebound-story-forge.lovable.app after final checks; scheduling confirmed, deployment completion not independently verified. No paid generation or real runtime resize during verification.
+
+# Projects and closed captions
+
+- [x] Saved projects: New project → Director or Explainer, explainer type chosen inside, progress saved and resumable; old device film adopted as a project.
+- [x] Closed captions for Story pictures and classic Character Animation (player track + SRT); other explainer types keep their existing caption settings, now saved with the project.
+- [x] Signed-in browser checks with sample data and stubbed clip status (no paid generation): create, type choice, reload, resume without resubmitting, captions in player, phone-size Director project, delete.
+- [ ] Link finished videos of the other explainer types to their project (waits on the owner: needs a change to the paid export records).

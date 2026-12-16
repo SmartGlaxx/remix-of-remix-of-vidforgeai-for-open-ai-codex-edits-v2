@@ -8,6 +8,8 @@ import { assembleScript } from "../../../supabase/functions/_shared/spokenScript
 import { NARRATION_FPS } from "../../../supabase/functions/_shared/narratedCuts";
 import CharacterVideoHistory from "./CharacterVideoHistory";
 import CharacterFilmEditor, { type EditableTake } from "./CharacterFilmEditor";
+import { CaptionDownload, CaptionTrack, ClosedCaptionToggle } from "./ClosedCaptions";
+import { timedCues } from "./closedCaptions";
 import CharacterImageStylePicker from "./CharacterImageStylePicker";
 import { characterImageStyle, type CharacterImageStyleId } from "../../../supabase/functions/_shared/characterImageStyles";
 import FallbackNotice from "./FallbackNotice";
@@ -80,6 +82,7 @@ function Builder({ owner,simple }: { owner: string; simple:boolean }) {
   const [emotion,setEmotion] = useState<NarrationEmotion>("neutral");
   const [audioMode, setAudioMode] = useState<"native" | "uploaded">("native");
   const [busy, setBusy] = useState("");
+  const [captions,setCaptions]=useState(false);
   const [error, setError] = useState("");
   const [selected, setSelected] = useState(0);
   const [downloading, setDownloading] = useState(false);
@@ -393,6 +396,8 @@ function Builder({ owner,simple }: { owner: string; simple:boolean }) {
   const imageEstimate=imageCount*0.05;
   const animatedShots=view?.shots.filter(item=>!item.direction?.still_motion) ?? [];
   const timelineSeconds=(item:Shot)=>(item.direction?.narration_frames ?? item.duration*NARRATION_FPS)/NARRATION_FPS;
+  const captionCues=captions&&view?timedCues([...view.shots].sort((a,b)=>a.index-b.index).map(item=>({text:item.line,seconds:timelineSeconds(item)}))):[];
+  const captionControls=view?.film.final_video_url?<div className="space-y-2"><ClosedCaptionToggle checked={captions} onChange={setCaptions} note="Show this film's spoken lines as captions viewers can switch on or off, and download them as an SRT file."/>{captions&&captionCues.length>0&&<CaptionDownload cues={captionCues}/>}</div>:null;
   const plannedAnimation=animatedShots.reduce((total,shot)=>total+timelineSeconds(shot),0);
   const plannedIllustrated=(view?.shots ?? []).filter(item=>item.direction?.still_motion).reduce((total,shot)=>total+timelineSeconds(shot),0);
   const displaySeconds=(value:number)=>Number(value.toFixed(1));
@@ -476,7 +481,7 @@ function Builder({ owner,simple }: { owner: string; simple:boolean }) {
     </div>}
     {view?.film.preparation?.auto_adjusted_seconds && <p className="text-sm text-muted-foreground">Target length extended from {view.film.preparation.requested_seconds}s to {view.film.seconds}s to fit the written story. A longer film may cost more. Your spending limit remains in place.</p>}
     <p role="status">{busy||view?.film.error||view?.progress.phase}</p>{view?.film.preparation?.phase==="ready" && <p className="text-sm text-muted-foreground">Planned runtime · {view.film.planned_seconds ?? view.shots.reduce((total, shot) => total + shot.duration, 0)} seconds</p>}{error&&<p role="alert">{error}</p>}
-    {view?.film.final_video_url&&<><video controls src={view.film.final_video_url} className="w-full"/><div className="flex flex-wrap gap-2"><Button onClick={download}>Download MP4</Button>{editToggle}</div></>}
+    {view?.film.final_video_url&&<><video controls src={view.film.final_video_url} className="w-full">{captionCues.length>0&&<CaptionTrack cues={captionCues}/>}</video><div className="flex flex-wrap gap-2"><Button onClick={download}>Download MP4</Button>{editToggle}</div>{captionControls}</>}
     {!view?.film.final_video_url && editToggle}{editor}
     {view?.film.preparation?.style === "mixed" && view.film.preparation.phase === "ready" && <p className="text-sm text-muted-foreground">Planned mix · {displaySeconds(plannedAnimation)}s animated · {displaySeconds(plannedIllustrated)}s illustrated</p>}
     {view?.film.preparation?.master_components && <details className="rounded-xl border p-3 text-sm">
@@ -587,8 +592,9 @@ function Builder({ owner,simple }: { owner: string; simple:boolean }) {
 
         {view?.film.final_video_url
           ? <div className="space-y-2">
-            <video key={view.film.final_video_url} controls playsInline preload="metadata" src={view.film.final_video_url} className="max-h-96 w-full rounded-lg bg-muted object-contain" aria-label="Finished film" onError={() => setError("The finished film could not play. Try downloading it.")} />
+            <video key={view.film.final_video_url} controls playsInline preload="metadata" src={view.film.final_video_url} className="max-h-96 w-full rounded-lg bg-muted object-contain" aria-label="Finished film" onError={() => setError("The finished film could not play. Try downloading it.")}>{captionCues.length>0&&<CaptionTrack cues={captionCues}/>}</video>
             <div className="flex flex-wrap items-center gap-3"><Button variant="outline" disabled={downloading} onClick={download}><Download className="mr-2 h-4 w-4" />{downloading ? "Downloading…" : "Download film"}</Button>{editToggle}<span className="text-xs text-muted-foreground">{view.film.planned_seconds ?? view.film.seconds}s planned · US${Number(view.film.estimated_usd).toFixed(2)} video generation</span></div>
+            {captionControls}
           </div>
           : <div className="grid aspect-video place-items-center overflow-hidden rounded-xl border bg-muted text-muted-foreground">{image?<img src={image} alt="Film reference preview" className="h-full w-full object-contain"/>:<span className="flex items-center gap-2 text-sm"><Film className="h-5 w-5"/>Film preview</span>}</div>}
 

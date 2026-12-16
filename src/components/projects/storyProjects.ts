@@ -1,0 +1,57 @@
+import { supabase } from "@/integrations/supabase/client";
+import type { Json } from "@/integrations/supabase/types";
+
+export type ProjectCategory = "director" | "explainer";
+export type StoryProjectSummary = { id: string; title: string; category: ProjectCategory; project_type: string | null; progress: string; updated_at: string };
+export type StoryProject = StoryProjectSummary & { state: Record<string, any>; caption_config: Record<string, any> | null };
+
+export const PROJECT_CATEGORIES: { id: ProjectCategory; label: string; description: string }[] = [
+  { id: "director", label: "Director", description: "Script, storyboard and direct every shot of a film yourself." },
+  { id: "explainer", label: "Explainer", description: "Pick an explainer type, such as Character Animation or Whiteboard, and let the studio build it." },
+];
+
+/** Where a project opens: Director films start at the script, explainers open their own studio page. */
+export function projectPath(project: Pick<StoryProjectSummary, "id" | "category">) {
+  return project.category === "director" ? "/dashboard/script" : `/dashboard/explainer?project=${project.id}`;
+}
+
+const SUMMARY = "id,title,category,project_type,progress,updated_at";
+
+export async function listProjects(limit: number) {
+  const { data, error, count } = await supabase.from("story_projects").select(SUMMARY, { count: "exact" })
+    .order("updated_at", { ascending: false }).order("id").range(0, limit - 1);
+  if (error) throw new Error(error.message);
+  return { projects: (data ?? []) as StoryProjectSummary[], total: count ?? 0 };
+}
+
+export async function fetchProject(id: string) {
+  const { data, error } = await supabase.from("story_projects").select(`${SUMMARY},state,caption_config`).eq("id", id).maybeSingle();
+  if (error) throw new Error(error.message);
+  return data as StoryProject | null;
+}
+
+export async function createProject(input: { title: string; category: ProjectCategory; state?: Record<string, unknown>; progress?: string }) {
+  const { data, error } = await supabase.from("story_projects")
+    .insert({ title: input.title.trim().slice(0, 200), category: input.category, state: (input.state ?? {}) as Json, progress: input.progress ?? "" })
+    .select(`${SUMMARY},state,caption_config`).single();
+  if (error) throw new Error(error.message);
+  return data as StoryProject;
+}
+
+export async function updateProject(id: string, patch: { project_type?: string; progress?: string; state?: unknown; caption_config?: unknown }) {
+  const { error } = await supabase.from("story_projects").update(patch as { state?: Json }).eq("id", id);
+  if (error) throw new Error(error.message);
+}
+
+export async function deleteProject(id: string) {
+  const { error } = await supabase.from("story_projects").delete().eq("id", id);
+  if (error) throw new Error(error.message);
+}
+
+/** What a page inside a project receives: the saved state it starts from, and a way to save its own slice of it. */
+export type ProjectSlot = {
+  id: string;
+  state: Record<string, any>;
+  caption_config: Record<string, any> | null;
+  save: (slice: string, value: unknown, extra?: { caption_config?: unknown; progress?: string }) => void;
+};

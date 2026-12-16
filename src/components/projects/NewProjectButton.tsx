@@ -1,0 +1,61 @@
+import { useState } from "react";
+import { useNavigate } from "react-router-dom";
+import { Clapperboard, Film, FolderPlus, Loader2 } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { useProject } from "@/contexts/ProjectContext";
+import { useDirectorProjects } from "./DirectorProjects";
+import { createProject, projectPath, PROJECT_CATEGORIES, type ProjectCategory } from "./storyProjects";
+
+const icons = { director: Clapperboard, explainer: Film };
+
+/** Names a project, then creates it in the chosen category and opens it. */
+export default function NewProjectButton({ className, compact = false }: { className?: string; compact?: boolean }) {
+  const [open, setOpen] = useState(false);
+  const [title, setTitle] = useState("");
+  const [creating, setCreating] = useState<ProjectCategory | null>(null);
+  const [error, setError] = useState("");
+  const { studioBusy, sequenceBusy } = useProject();
+  const director = useDirectorProjects();
+  const navigate = useNavigate();
+  const rendering = studioBusy || sequenceBusy;
+
+  async function create(category: ProjectCategory) {
+    setCreating(category); setError("");
+    try {
+      const project = await createProject({ title: title.trim() || "Untitled project", category });
+      setOpen(false); setTitle("");
+      navigate(projectPath(project));
+      if (category === "director") director.open(project);
+    } catch {
+      setError("The project could not be created. Check your connection and try again.");
+    } finally { setCreating(null); }
+  }
+
+  return <>
+    <Button className={className} size={compact ? "sm" : "default"} onClick={() => { setError(""); setOpen(true); }}><FolderPlus size={16} />New project</Button>
+    <Dialog open={open} onOpenChange={(next) => { if (!creating) setOpen(next); }}>
+      <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-xl">
+        <DialogHeader><DialogTitle>New project</DialogTitle>
+          <DialogDescription>Name it, then choose where it belongs. The project is created straight away and saved as you work.</DialogDescription></DialogHeader>
+        <label className="space-y-1 text-sm font-medium">Project name
+          <Input aria-label="Project name" maxLength={200} value={title} disabled={!!creating} onChange={(e) => setTitle(e.target.value)} placeholder="Untitled project" />
+        </label>
+        <div className="grid gap-3 sm:grid-cols-2">
+          {PROJECT_CATEGORIES.map(({ id, label, description }) => {
+            const Icon = icons[id];
+            const blocked = id === "director" && rendering;
+            return <button key={id} type="button" disabled={!!creating || blocked} onClick={() => void create(id)}
+              className="flex flex-col items-start gap-2 rounded-2xl border border-border bg-card p-4 text-left transition-colors hover:border-primary/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-60">
+              {creating === id ? <Loader2 className="size-6 animate-spin text-primary" /> : <Icon aria-hidden className="size-6 text-primary" />}
+              <strong>{label}</strong>
+              <span className="text-xs text-muted-foreground">{blocked ? "Wait for the current render to finish before starting another film." : description}</span>
+            </button>;
+          })}
+        </div>
+        {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
+      </DialogContent>
+    </Dialog>
+  </>;
+}

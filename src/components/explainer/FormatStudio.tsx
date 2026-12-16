@@ -5,47 +5,73 @@ import type { HandTone } from "./drawingHand";
 import { VoiceSettings, defaultVoice } from "./VoiceSettings";
 import { CaptionSettings } from "./CaptionSettings";
 import { defaultCaptions } from "./captions";
-import { useEffect, useRef, useState } from "react";
-import { useSearchParams } from "react-router-dom";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { Link, useSearchParams } from "react-router-dom";
+import { useQuery } from "@tanstack/react-query";
+import { fetchProject, updateProject, type ProjectSlot, type StoryProject } from "@/components/projects/storyProjects";
+import { saveStatusLabel, useProjectAutosave, type SaveStatus } from "@/components/projects/useProjectAutosave";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger } from "@/components/ui/select";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { useAuth } from "@/contexts/AuthContext";
 import { supabase } from "@/integrations/supabase/client";
-import { Image, PenTool, Drama, PanelsTopLeft, Film, Eclipse, Layers, Shapes, ChartColumn, Type, MapPinned, Microscope, Mountain } from "lucide-react";
+import { Film } from "lucide-react";
+import { formats } from "./explainerTypes";
 import CharacterFilm from "./CharacterFilm";
 import StoryFramesPage from "@/components/dashboard/StoryFramesPage";
 import ExplainerEditPanel, { type EditableExport } from "./ExplainerEditPanel";
 
-const formats = {
-  character: [Drama,"Character Animation","Bring a recurring host to life."],
-  illustrated: [Image,"Illustrated Stories","Narrate a sequence of illustrations."],
-  whiteboard: [PenTool,"Whiteboard / Hand Reveal","Reveal each idea stroke by stroke."],
-  comic: [PanelsTopLeft,"Motion Comics","Tell your story in moving panels."],
-  silhouette: [Eclipse,"Silhouette Animation","Stage shadow figures against a vivid sky."],
-  papercut: [Layers,"Paper Cutout","Build scenes from layers of textured paper."],
-  motiongraphics: [Shapes,"Motion Graphics","Animate icons and diagrams around one idea."],
-  data: [ChartColumn,"Data Animation","Bring narrated numbers into view."],
-  kinetic: [Type,"Kinetic Typography","Choreograph words to the voice."],
-  maps: [MapPinned,"Maps and Timelines","Trace places, journeys, and dated events."],
-  scientific: [Microscope,"Scientific and Technical","Reveal how a system works, part by part."],
-  parallax: [Mountain,"2.5D Parallax","Move through layered illustrated scenes."],
-} as const;
+
 type Format = keyof typeof formats;
 type Job = EditableExport & { topic:string; progress:string; error:string|null; operation?:string|null; created_at:string; caption_config?: {enabled?:boolean} | null };
 const field = "w-full rounded-md border bg-background px-3 py-2";
 export default function FormatStudio() {
+  const [params] = useSearchParams();
+  const projectId = params.get("project");
+  return projectId ? <ProjectStudio key={projectId} id={projectId}/> : <Studio/>;
+}
+type Draft = Pick<StoryProject,"state"|"caption_config"|"progress">;
+/** An explainer project: its type is chosen inside it, and every change is saved back to it. */
+function ProjectStudio({id}:{id:string}) {
+  const query = useQuery({queryKey:["story-project",id],queryFn:()=>fetchProject(id),gcTime:0,refetchOnWindowFocus:false,retry:false});
+  const [type,setType]=useState<string|null>(null);
+  const [typeError,setTypeError]=useState("");
+  const [draft,setDraft]=useState<Draft|null>(null);
+  const status=useProjectAutosave(id,draft);
+  const loaded=query.data;
+  const save=useCallback<ProjectSlot["save"]>((slice,value,extra)=>setDraft(current=>{
+    const base=current ?? (loaded ? {state:loaded.state,caption_config:loaded.caption_config,progress:loaded.progress} : null);
+    return base && {...base,...extra as Partial<Draft>,state:{...base.state,[slice]:value}};
+  }),[loaded]);
+  if(query.isPending)return <p role="status" className="p-6 text-sm text-muted-foreground">Opening your project…</p>;
+  if(!loaded || loaded.category!=="explainer")return <section className="space-y-3 p-6"><p role="alert">{query.isError?"This project could not be opened. Check your connection and try again.":"This explainer project could not be found."}</p><Button asChild variant="outline"><Link to="/dashboard/projects">Back to Projects</Link></Button></section>;
+  async function choose(next:string){
+    const previous=type;setTypeError("");setType(next);
+    try{await updateProject(id,{project_type:next});}catch{setType(previous);setTypeError("The type could not be saved. Check your connection and try again.");}
+  }
+  const current=draft ?? loaded;
+  return <Studio project={{id,title:loaded.title,type:type ?? loaded.project_type,slot:{id,state:current.state,caption_config:current.caption_config,save}}} onType={choose} typeError={typeError} status={status}/>;
+}
+function Studio({project,onType,typeError,status}:{project?:{id:string;title:string;type:string|null;slot:ProjectSlot};onType?:(id:string)=>void;typeError?:string;status?:SaveStatus}) {
   const [params,setParams] = useSearchParams();
-  const selected = params.get("format");
-  const format:Format = selected && Object.prototype.hasOwnProperty.call(formats,selected) ? selected as Format : "character";
+  const selected = project ? project.type : params.get("format");
+  const known = !!selected && Object.prototype.hasOwnProperty.call(formats,selected);
+  const format:Format = known ? selected as Format : "character";
+  const pick = (id:string) => project ? onType?.(id) : setParams({format:id});
   const [SelectedIcon, selectedName] = formats[format];
   const {user} = useAuth();
+  const heading = project ? <div className="space-y-1"><Link to="/dashboard/projects" className="text-sm text-muted-foreground hover:text-foreground">‹ Projects</Link><h2 className="text-3xl font-semibold tracking-tight">{project.title}</h2><p className="text-xs text-muted-foreground" role="status">Explainer project · {saveStatusLabel[status ?? "idle"]}</p>{typeError && <p role="alert" className="text-sm text-destructive">{typeError}</p>}</div>
+    : <><h2 className="text-3xl font-semibold tracking-tight">Explainer Studio</h2><p className="rounded-xl border border-border bg-muted/30 p-3 text-sm text-muted-foreground">Work here is not kept after you leave. <Link to="/dashboard/projects" className="font-medium text-primary underline">Start a project</Link> to save it and continue later.</p></>;
+  if(project && !known)return <section className="mx-auto w-full max-w-7xl space-y-6 p-3 sm:p-6">{heading}
+    <div className="space-y-3"><h3 className="text-xl font-semibold">Choose the explainer type</h3><p className="text-sm text-muted-foreground">This decides which studio page the project opens. You can change it later.</p>
+      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">{Object.entries(formats).map(([id,[Icon,name,description]])=><button key={id} type="button" onClick={()=>pick(id)} className="flex items-start gap-3 rounded-2xl border border-border bg-card p-4 text-left transition-colors hover:border-primary/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"><Icon aria-hidden className="mt-0.5 size-5 shrink-0 text-primary"/><span><strong className="block">{name}</strong><span className="block text-xs text-muted-foreground">{description}</span></span></button>)}</div></div>
+  </section>;
   return <section className="mx-auto w-full max-w-7xl space-y-6 p-3 sm:p-6">
-    <h2 className="text-3xl font-semibold tracking-tight">Explainer Studio</h2>
+    {heading}
     <div className="max-w-md space-y-2">
       <label htmlFor="explainer-video-type" className="block font-medium">Video type</label>
-      <Select value={format} onValueChange={id=>setParams({format:id})}>
+      <Select value={format} onValueChange={pick}>
         <SelectTrigger id="explainer-video-type" className="rounded-2xl bg-card text-left hover:border-primary/50">
           <div className="flex items-center gap-3">
             <SelectedIcon aria-hidden className="size-5 shrink-0 text-primary"/>
@@ -64,13 +90,13 @@ export default function FormatStudio() {
         </SelectContent>
       </Select>
     </div>
-    {format==="character" ? <div className="space-y-8"><section className="rounded-lg border p-4"><h3 className="mb-2 text-xl font-semibold">Story pictures (director plan)</h3><StoryFramesPage /></section><details><summary className="cursor-pointer font-medium">Classic Character Animation</summary><CharacterFilm simple/></details></div> : user && <ExportForm key={user.id+format} owner={user.id} format={format}/>}
+    {format==="character" ? <div className="space-y-8"><section className="rounded-lg border p-4"><h3 className="mb-2 text-xl font-semibold">Story pictures (director plan)</h3><StoryFramesPage key={project?.id} project={project?.slot} /></section><details><summary className="cursor-pointer font-medium">Classic Character Animation</summary><CharacterFilm simple/></details></div> : user && <ExportForm key={user.id+format} owner={user.id} format={format} project={project?.slot}/>}
   </section>;
 }
-function ExportForm({owner,format}:{owner:string;format:Exclude<Format,"character">}) {
+function ExportForm({owner,format,project}:{owner:string;format:Exclude<Format,"character">;project?:ProjectSlot}) {
   const [mode,setMode]=useState(format==="whiteboard"?"voice_only":"illustrated_host");
-  const [topic,setTopic]=useState("");
-  const [prompt,setPrompt]=useState("");
+  const [topic,setTopic]=useState<string>(project?.state?.form?.topic ?? "");
+  const [prompt,setPrompt]=useState<string>(project?.state?.form?.prompt ?? "");
   const [ideas,setIdeas]=useState<string[]>([]);
   const [music,setMusic]=useState(true);
   const [pacing,setPacing]=useState("adaptive");
@@ -88,7 +114,15 @@ function ExportForm({owner,format}:{owner:string;format:Exclude<Format,"characte
   const [refreshKey,setRefreshKey]=useState(0);
   const [error,setError]=useState("");
   const [loading,setLoading]=useState(true);
-  const [captions,setCaptions]=useState(defaultCaptions);
+  const [captions,setCaptions]=useState({...defaultCaptions,...project?.caption_config});
+  const formSnapshot=JSON.stringify([topic,prompt,captions]);
+  const savedForm=useRef(formSnapshot);
+  useEffect(()=>{
+    if(!project || formSnapshot===savedForm.current)return;
+    savedForm.current=formSnapshot;
+    project.save("form",{topic,prompt},{caption_config:captions,progress:topic.trim()||prompt.trim()?"Draft in progress":"Not started"});
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- the snapshot covers every saved value
+  },[formSnapshot]);
   const [hand,setHand]=useState<HandTone>("white");
   const [voice,setVoice]=useState(defaultVoice);
   const [emotion,setEmotion]=useState<NarrationEmotion>("neutral");

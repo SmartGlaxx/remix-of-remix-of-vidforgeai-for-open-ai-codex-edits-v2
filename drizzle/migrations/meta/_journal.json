@@ -260,6 +260,13 @@
       "when": 1797209303809,
       "tag": "0036_character_script_runtime_service_permissions",
       "breakpoints": true
+    },
+    {
+      "idx": 37,
+      "version": "7",
+      "when": 1797425057782,
+      "tag": "0037_create_story_projects",
+      "breakpoints": true
     }
   ]
 }

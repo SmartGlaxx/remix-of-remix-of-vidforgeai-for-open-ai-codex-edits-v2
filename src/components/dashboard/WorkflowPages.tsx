@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { NavLink, useNavigate, useSearchParams } from "react-router-dom";
-import { ArrowRight, Film, FolderPlus, Check, X, RotateCcw, Clapperboard, Image as ImageIcon } from "lucide-react";
+import { ArrowRight, Film, Check, X, RotateCcw, Clapperboard, Image as ImageIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { workspaceAccents, useWorkspaceAppearance } from "@/contexts/WorkspaceAppearance";
@@ -9,24 +9,7 @@ import { useProject } from "@/contexts/ProjectContext";
 import { activeTake, approveTake, rejectTake, sequenceSummary, takeCost } from "./studioClipUtils";
 import StudioClipPlayer from "./StudioClipPlayer";
 import AccountSecuritySettings from "./AccountSecuritySettings";
-import ProjectComponentsInspector from "./ProjectComponentsInspector";
 import SoundtrackStep from "./steps/SoundtrackStep";
-
-export function ProjectsPage() {
-  const { topic, selectedTitle, setTopic, setSelectedTitle, resetProject, studioClips, visualScenes } = useProject();
-  const navigate = useNavigate();
-  const [draft, setDraft] = useState("");
-  const title = topic || selectedTitle || "Untitled film";
-  const create = () => { if (!draft.trim()) return; resetProject(); setTopic(draft.trim()); setSelectedTitle(draft.trim()); setDraft(""); navigate("/dashboard/script"); };
-  const runtime = studioClips.reduce((total, shot) => total + shot.durationSeconds, 0);
-  const cover = studioClips[0]?.firstFrame || visualScenes.find((scene) => scene.imageUrl)?.imageUrl;
-  return <div className="space-y-6">
-    <div className="workspace-page-head"><div><h2>Projects</h2><p>Where every film starts. Open your film to pick it up where you left off, or name a new project to begin its story.</p></div><div className="flex gap-2"><Input aria-label="New film title" placeholder="Name your new film" value={draft} onChange={(e) => setDraft(e.target.value)} /><Button className="workspace-export" onClick={create} disabled={!draft.trim()}><FolderPlus size={16} />New project</Button></div></div>
-    <div className="workspace-stats"><Stat title="Current project" value="1" /><Stat title="Total shots" value={String(studioClips.length)} /><Stat title="Combined runtime" value={`${runtime}s`} /><Stat title="Storyboard frames" value={String(visualScenes.filter((s) => s.imageUrl).length)} /></div>
-    <div className="project-grid"><NavLink to="/dashboard/script" className="project-tile">{cover ? <img src={cover} alt={title} /> : <div className="project-cover"><Film size={48} strokeWidth={1} /></div>}<div className="project-tile-copy"><h3>{title}</h3><p>{studioClips.length} shots · {runtime}s · Saved on this device</p><div className="project-progress"><i style={{ width: studioClips.length ? "60%" : visualScenes.length ? "40%" : "20%" }} /></div><p>{studioClips.length ? "Shoot — takes being generated" : visualScenes.length ? "Plan — shots being boarded" : "Story — script in draft"}</p></div></NavLink></div>
-    <ProjectComponentsInspector title={title} />
-  </div>;
-}
 
 export function MusicStudioPage() {
   return (

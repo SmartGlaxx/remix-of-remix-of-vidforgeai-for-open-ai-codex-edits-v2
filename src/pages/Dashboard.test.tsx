@@ -1,6 +1,7 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { MemoryRouter } from "react-router-dom";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import Dashboard from "./Dashboard";
 import { supabase } from "@/integrations/supabase/client";
 
@@ -13,6 +14,13 @@ vi.mock("@/integrations/supabase/client", () => ({ supabase: {
     updateUser: vi.fn(),
   },
 } }));
+// Saved projects live in the backend; these tests cover the workspace around them.
+vi.mock("@/components/projects/storyProjects", async (original) => ({
+  ...await original<typeof import("@/components/projects/storyProjects")>(),
+  listProjects: vi.fn().mockResolvedValue({ projects: [], total: 0 }),
+  createProject: vi.fn(async (input: { title: string; state?: object }) => ({ id: "saved-project", title: input.title, category: "director", project_type: null, progress: "", updated_at: new Date().toISOString(), state: input.state ?? {}, caption_config: null })),
+  updateProject: vi.fn().mockResolvedValue(undefined),
+}));
 beforeEach(() => {
   localStorage.clear();
   vi.mocked(supabase.functions.invoke).mockReset();
@@ -21,7 +29,7 @@ beforeEach(() => {
 afterEach(cleanup);
 
 it("retains the Director draft through navigation and a fresh page load", async () => {
-  const first = render(<MemoryRouter initialEntries={["/dashboard/director"]}><Dashboard /></MemoryRouter>);
+  const first = render(<QueryClientProvider client={new QueryClient()}><MemoryRouter initialEntries={["/dashboard/director"]}><Dashboard /></MemoryRouter></QueryClientProvider>);
   fireEvent.change(await screen.findByLabelText("Shot description"), { target: { value: "Astronaut crossing Mars" } });
   fireEvent.change(screen.getByLabelText("Start frame (required)"), { target: { value: "https://example.com/start.png" } });
   fireEvent.change(screen.getByLabelText("End frame (required)"), { target: { value: "https://example.com/end.png" } });
@@ -33,7 +41,7 @@ it("retains the Director draft through navigation and a fresh page load", async 
   expect(screen.getByLabelText("Shot description")).toHaveValue("Astronaut crossing Mars");
   await waitFor(() => expect(JSON.parse(localStorage.getItem("vidforge_project_state_v1") || "{}").poolRate).toBe(3.75));
   first.unmount();
-  render(<MemoryRouter initialEntries={["/dashboard/director"]}><Dashboard /></MemoryRouter>);
+  render(<QueryClientProvider client={new QueryClient()}><MemoryRouter initialEntries={["/dashboard/director"]}><Dashboard /></MemoryRouter></QueryClientProvider>);
   expect(await screen.findByLabelText("Shot description")).toHaveValue("Astronaut crossing Mars");
   expect(screen.getByLabelText("Start frame (required)")).toHaveValue("https://example.com/start.png");
   expect(screen.getByLabelText("End frame (required)")).toHaveValue("https://example.com/end.png");
@@ -42,11 +50,11 @@ it("retains the Director draft through navigation and a fresh page load", async 
 
 it("opens Script without the retired Title step and persists script edits", async () => {
   localStorage.setItem("vidforge_project_state_v1", JSON.stringify({ scriptSections: [{ section: "Opening", text: "Old scene" }] }));
-  const first = render(<MemoryRouter initialEntries={["/dashboard/script"]}><Dashboard /></MemoryRouter>);
+  const first = render(<QueryClientProvider client={new QueryClient()}><MemoryRouter initialEntries={["/dashboard/script"]}><Dashboard /></MemoryRouter></QueryClientProvider>);
   fireEvent.change(await screen.findByLabelText("Title / topic"), { target: { value: "A journey home" } });
   fireEvent.change(screen.getByLabelText("Script section 1"), { target: { value: "The traveler arrives at dawn." } });
   first.unmount();
-  render(<MemoryRouter initialEntries={["/dashboard/script"]}><Dashboard /></MemoryRouter>);
+  render(<QueryClientProvider client={new QueryClient()}><MemoryRouter initialEntries={["/dashboard/script"]}><Dashboard /></MemoryRouter></QueryClientProvider>);
   expect(await screen.findByLabelText("Title / topic")).toHaveValue("A journey home");
   expect(screen.getByLabelText("Script section 1")).toHaveValue("The traveler arrives at dawn.");
 });
@@ -56,7 +64,7 @@ it.each([
   ["storyboard", "Storyboard"], ["shot-lab", "Shot Lab"], ["final-cut", "Final cut"],
   ["music", "Music"], ["export", "Export"], ["assets", "Assets"], ["production", "Production"], ["settings", "Settings"],
 ])("renders the %s page without duplicate top navigation", async (path, title) => {
-  render(<MemoryRouter initialEntries={[`/dashboard/${path}`]}><Dashboard /></MemoryRouter>);
+  render(<QueryClientProvider client={new QueryClient()}><MemoryRouter initialEntries={[`/dashboard/${path}`]}><Dashboard /></MemoryRouter></QueryClientProvider>);
   expect(await screen.findByRole("heading", { name: title })).toBeInTheDocument();
   expect(screen.queryByRole("navigation", { name: "Production steps" })).not.toBeInTheDocument();
   expect(screen.getByRole("navigation", { name: "Director sidebar" })).toBeInTheDocument();
@@ -64,14 +72,14 @@ it.each([
 });
 
 it("applies the selected accent across pages and retains it on reload", async () => {
-  const first = render(<MemoryRouter initialEntries={["/dashboard/settings"]}><Dashboard /></MemoryRouter>);
+  const first = render(<QueryClientProvider client={new QueryClient()}><MemoryRouter initialEntries={["/dashboard/settings"]}><Dashboard /></MemoryRouter></QueryClientProvider>);
   fireEvent.click(await screen.findByRole("button", { name: "Cyan Ocean blue" }));
   expect(document.querySelector(".director-shell")).toHaveAttribute("data-accent", "cyan");
   fireEvent.click(screen.getAllByRole("link", { name: "Projects" })[0]);
   expect(await screen.findByRole("heading", { name: "Projects" })).toBeInTheDocument();
   expect(document.querySelector(".director-shell")).toHaveAttribute("data-accent", "cyan");
   first.unmount();
-  render(<MemoryRouter initialEntries={["/dashboard/director"]}><Dashboard /></MemoryRouter>);
+  render(<QueryClientProvider client={new QueryClient()}><MemoryRouter initialEntries={["/dashboard/director"]}><Dashboard /></MemoryRouter></QueryClientProvider>);
   expect(document.querySelector(".director-shell")).toHaveAttribute("data-accent", "cyan");
 });
 
@@ -85,7 +93,7 @@ it("generates one custom soundtrack and shares the selection with Final cut", as
     } } }, error: null })
     .mockResolvedValueOnce({ data: { url: "https://example.com/saved.wav", rehosted: true, storage_path: "saved.wav" }, error: null });
 
-  const page = render(<MemoryRouter initialEntries={["/dashboard/projects"]}><Dashboard /></MemoryRouter>);
+  const page = render(<QueryClientProvider client={new QueryClient()}><MemoryRouter initialEntries={["/dashboard/projects"]}><Dashboard /></MemoryRouter></QueryClientProvider>);
   fireEvent.click(within(screen.getByRole("navigation", { name: "Director sidebar" })).getByRole("link", { name: "Music" }));
   fireEvent.change(await screen.findByLabelText("Music prompt"), { target: { value: "Soft strings and brushed cymbals" } });
   fireEvent.change(screen.getByLabelText("Duration (seconds)"), { target: { value: "18" } });
@@ -111,7 +119,7 @@ it("generates one custom soundtrack and shares the selection with Final cut", as
   expect(project.soundtrackTracks[1]).toEqual(previous);
   page.unmount();
 
-  render(<MemoryRouter initialEntries={["/dashboard/music"]}><Dashboard /></MemoryRouter>);
+  render(<QueryClientProvider client={new QueryClient()}><MemoryRouter initialEntries={["/dashboard/music"]}><Dashboard /></MemoryRouter></QueryClientProvider>);
   fireEvent.click(await screen.findByRole("button", { name: "Remove from Final cut" }));
   expect(JSON.parse(localStorage.getItem("vidforge_project_state_v1")!).sequenceSoundtrack).toBe("");
 });
@@ -134,7 +142,7 @@ it("filters saved project components, previews frames, and opens the shot in Sho
     studioSequence: { videoUrl: "https://example.com/final.mp4", saved: true, soundtrack, durationSeconds: 8 },
     voiceoverTracks: [{ id: "voice", segment: "Narration", status: "done", url: "https://example.com/voice.mp3" }],
   }));
-  render(<MemoryRouter initialEntries={["/dashboard/projects"]}><Dashboard /></MemoryRouter>);
+  render(<QueryClientProvider client={new QueryClient()}><MemoryRouter initialEntries={["/dashboard/projects"]}><Dashboard /></MemoryRouter></QueryClientProvider>);
 
   const inspector = within(screen.getByRole("region", { name: "Project Components Breakdown" }));
   expect(inspector.getByText("Export ready")).toBeInTheDocument();
@@ -167,7 +175,7 @@ it("filters saved project components, previews frames, and opens the shot in Sho
 });
 
 it("offers next steps when the project has no media", () => {
-  render(<MemoryRouter initialEntries={["/dashboard/projects"]}><Dashboard /></MemoryRouter>);
+  render(<QueryClientProvider client={new QueryClient()}><MemoryRouter initialEntries={["/dashboard/projects"]}><Dashboard /></MemoryRouter></QueryClientProvider>);
   expect(screen.getByRole("link", { name: "Generate music for this project" })).toHaveAttribute("href", "/dashboard/music");
   expect(screen.getByRole("link", { name: "Generate shots in Director" })).toHaveAttribute("href", "/dashboard/director");
 });
