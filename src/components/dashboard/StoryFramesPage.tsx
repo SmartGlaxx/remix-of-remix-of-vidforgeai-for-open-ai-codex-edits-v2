@@ -121,10 +121,13 @@ export default function StoryFramesPage() {
     setFilm(""); closeEditor();
   };
   const animate = () => run("Animating clips…", async () => {
-    // Every clip has its own start and end picture, so all clips can render at once.
-    const list: Clip[] = keyframeClips(plan!).map((c) => ({ ...c, state: "submitting" }));
+    // Image acceptance already removes affected clips; keep every remaining completed pair.
+    const list: Clip[] = keyframeClips(plan!).map((c) =>
+      clips.find((saved) => saved.start === c.start && saved.end === c.end && saved.video)
+      ?? { ...c, state: "submitting" });
     setClips(list);
     const jobs = await Promise.all(list.map(async (c, i) => {
+      if (c.video) return null;
       try {
         const data = await call("character-animation", { action: "submit", request_id: crypto.randomUUID(), image_path: frames[c.start].path,
           end_image_path: frames[c.end].path, prompt: c.prompt, duration: 5, audio_enabled: clipAudioEnabled(audioMode) });
@@ -156,6 +159,8 @@ export default function StoryFramesPage() {
   });
 
   const allFrames = plan && plan.shots.every((s) => frames[s.shot_index]);
+  const allClipsReady = plan && keyframeClips(plan).every((pair) =>
+    clips.some((c) => c.start === pair.start && c.end === pair.end && c.video));
   const readyClips = clips.filter((c) => c.video).length;
   const wordCount = countSpokenWords(narration);
   const validTarget = targetMode === "words"
@@ -253,7 +258,7 @@ export default function StoryFramesPage() {
       </section>}
       {allFrames && <section className="workspace-card space-y-3">
         <div className="flex items-center justify-between gap-3"><h3 className="font-bold">3 · Clips · {keyframeClips(plan!).length}</h3>
-          <Button onClick={animate} disabled={!!busy}>Animate clips</Button></div>
+          <Button onClick={animate} disabled={!!busy || !!allClipsReady}>Animate clips</Button></div>
         <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">{clips.map((c) => <article key={`${c.start}-${c.end}`} className="rounded-xl border border-border p-3 text-sm space-y-2">
           <p className="font-semibold">Picture {c.start} → {c.end} · {c.state}</p>
           {c.video ? <video src={c.video} controls className="w-full rounded-lg" /> : <div className="grid grid-cols-2 gap-2"><img src={frames[c.start].url} alt="Start" className="h-auto w-full rounded" /><img src={frames[c.end].url} alt="End" className="h-auto w-full rounded" /></div>}

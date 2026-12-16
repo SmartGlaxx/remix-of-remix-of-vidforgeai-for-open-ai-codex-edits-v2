@@ -51,6 +51,48 @@ it("discards a candidate without altering the current chain", async () => {
   expect(screen.getByAltText("Picture 3")).toBeInTheDocument();
 });
 
+it("rebuilds only clips affected by a picture revision and keeps the other scene's video", async () => {
+  const plan = { ...picturePlan, shots: [...picturePlan.shots, ...picturePlan.shots.slice(0, 2).map((shot, i) => ({
+    ...shot, shot_index: i + 4, source_shot_index: i === 0 ? null : 4, location_id: "garden",
+  }))] };
+  const nativeTimeout = globalThis.setTimeout;
+  const timer = vi.spyOn(globalThis, "setTimeout").mockImplementation(((callback, delay, ...args) =>
+    nativeTimeout(callback, delay === 10000 ? 0 : delay, ...args)) as typeof setTimeout);
+  try {
+    db.invoke.mockImplementation(async (name, { body }) => {
+      if (body.action === "plan") return { data: { plan } };
+      if (body.action === "revise_image") return { data: { path: "revised.png", url: "https://image.test/revised.png" } };
+      if (name === "character-animation") return { data: { job: body.action === "submit"
+        ? { id: body.image_path } : { state: "ready", video_url: `https://video.test/${body.id}.mp4` } } };
+      return { data: { path: `picture-${body.shot}.png`, url: `https://image.test/${body.shot}.png` } };
+    });
+    const { container } = render(<StoryFramesPage />);
+    fireEvent.click(screen.getByRole("button", { name: "Plan the pictures" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Draw the pictures" }));
+    const animate = await screen.findByRole("button", { name: "Animate clips" });
+    await waitFor(() => expect(animate).toBeEnabled());
+    fireEvent.click(animate);
+    await waitFor(() => expect(screen.getByRole("button", { name: "Join 3 clips into a film" })).toBeInTheDocument());
+    expect(animate).toBeDisabled();
+    const submissions = () => db.invoke.mock.calls.filter(([name, { body }]) => name === "character-animation" && body.action === "submit");
+    expect(submissions()).toHaveLength(3);
+    fireEvent.click(screen.getByRole("button", { name: "Change picture 2" }));
+    fireEvent.change(screen.getByLabelText("Picture changes"), { target: { value: "Move the pen." } });
+    fireEvent.click(screen.getByRole("button", { name: "Generate revision" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Use revised picture" }));
+    fireEvent.click(screen.getByRole("button", { name: "Continue drawing" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Animate clips" })).toBeEnabled());
+    fireEvent.click(screen.getByRole("button", { name: "Animate clips" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Join 3 clips into a film" })).toBeInTheDocument());
+    expect(submissions()).toHaveLength(5);
+    expect(submissions().slice(3).map(([, { body }]) => [body.image_path, body.end_image_path])).toEqual([
+      ["picture-1.png", "revised.png"], ["revised.png", "picture-3.png"],
+    ]);
+    expect(container.querySelector('video[src="https://video.test/picture-4.png.mp4"]')).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Animate clips" })).toBeDisabled();
+  } finally { timer.mockRestore(); }
+});
+
 it("keeps existing pictures and makes no automatic paid retry after a revision fails", async () => {
   await openPictureEditor();
   db.invoke.mockResolvedValue({ data: { error: "Revision failed" } });
