@@ -8,13 +8,13 @@ export function elevenLabsText(text: string, model: string) {
 }
 
 export function requestElevenLabsSpeech(
-  key: string, text: string, voiceId: string, model: string, wav: boolean, send = fetch, emotion?: unknown, sampleRate = 44100,
+  key: string, text: string, voiceId: string, model: string, wav: boolean, send = fetch, emotion?: unknown, sampleRate = 44100, withTimestamps = false,
 ) {
   const format = wav ? `pcm_${sampleRate}` : "mp3_44100_128";
   const delivery = normalizeNarrationEmotion(emotion);
   const performance = taggedModel.test(model) && delivery !== "neutral" && !/\[[^\]]*\]/.test(text)
     ? `[${delivery}] ${text}` : text;
-  return send(`https://api.elevenlabs.io/v1/text-to-speech/${encodeURIComponent(voiceId)}?output_format=${format}`, {
+  return send(`https://api.elevenlabs.io/v1/text-to-speech/${encodeURIComponent(voiceId)}${withTimestamps ? "/with-timestamps" : ""}?output_format=${format}`, {
     method: "POST",
     headers: { "xi-api-key": key, "Content-Type": "application/json" },
     body: JSON.stringify({

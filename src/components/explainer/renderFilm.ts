@@ -1,14 +1,22 @@
 import { stripPerformanceTags } from "../../../supabase/functions/_shared/narrationPerformance";
 import { silhouettePlate } from "./silhouettePlate";
 import type { BeatDirection } from "../../../supabase/functions/_shared/explainerDirection";
-import { drawKinetic, drawMap, drawTechnical, drawParallax, paintDirected, revealOrder } from "./directedScene";
+import { drawKinetic, drawMap, drawTechnical, drawParallax, paintDirected, planBoard } from "./directedScene";
 import { dataCueSeconds } from "./dataCue";
 import { drawCaption, defaultCaptions, type CaptionConfig } from "./captions";
 import { drawChart, drawOperations, type DataOperation, type DataBeat, type Chart } from "./drawChart";
 import { boardStrokes, drawBoard, drawComic, type StoryFormat } from "./sceneStyles";
 import { handForVoice, loadDrawingHand } from "./drawingHand";
+import { boardCueWindows } from "./boardTimeline";
+import { drawBoardTransition, finishedBoard, markerFoley } from "./boardRenderer";
+import type { BoardCue, NarrationWord } from "../../../supabase/functions/_shared/whiteboardCues";
 export interface FilmScene {
   timelineSeconds?: number;
+  boardCues?: BoardCue[];
+  boardTransition?: "cut" | "board_erase" | "board_pan";
+  boardFoley?: boolean;
+  wordTimings?: NarrationWord[];
+  wordTimingScale?: number;
   legacyDrawingHold?: boolean;
   cameraRange?: {source:number;from:number;to:number;direction:BeatDirection};
   boardRange?: {source:number;from:number;to:number};
@@ -101,12 +109,27 @@ export async function renderFilm(scenes: FilmScene[], progress: (seconds: number
       const priorPlate = format==="silhouette" && prior ? silhouettePlate(prior) : prior;
       const handModel = handForVoice(scene.drawingVoice ?? scene.direction?.voice,scene.drawingGender);
       const hand = format === "whiteboard" ? {model:handModel,art:await loadDrawingHand(handModel,scene.drawingHand ?? "white")} : undefined;
-      return {priorPlate,image, shadow, shadowEnd, audio, last, cueSeconds, hand, strokes: format === "whiteboard" && image ? revealOrder(boardStrokes(image),scene.boardRange ? undefined : scene.direction) : []};
+      return {prior,priorPlate,image, shadow, shadowEnd, audio, last, cueSeconds, hand, strokes: format === "whiteboard" && image ? boardStrokes(image) : []};
     }));
     signal.throwIfAborted();
     const sceneDurations = assets.map((asset, i) => format === "whiteboard"
       ? scenes[i].timelineSeconds ?? asset.audio.duration * (scenes[i].legacyDrawingHold && asset.strokes.length ? 2 : 1)
       : asset.audio.duration);
+    const boards = format === "whiteboard" ? assets.map((asset, i) => {
+      const scene = scenes[i], duration = sceneDurations[i];
+      const effect = scene.edit?.effect;
+      const firstCue = asset.prior && scene.boardCues
+        ? boardCueWindows(scene.boardCues, scene.wordTimings, scene.srt, scene.wordTimingScale).find(Boolean)?.start : undefined;
+      const transition = asset.prior && (effect === "board_erase" || effect === "board_pan")
+        ? Math.min(scene.edit?.seconds ?? 0, duration / 3, firstCue ?? duration) : 0;
+      const timeline = planBoard(asset.strokes, { duration, speechDuration: asset.audio.duration, transition,
+        range: scene.boardRange, cues: scene.boardCues, words: scene.wordTimings, srt: scene.srt,
+        timingScale: scene.wordTimingScale });
+      const previous = transition && asset.prior ? finishedBoard(asset.prior, planBoard(boardStrokes(asset.prior), {
+        duration: 1, speechDuration: 1,
+      }), canvas.width, canvas.height) : undefined;
+      return { timeline, transition, previous };
+    }) : [];
     const duration = sceneDurations.reduce((sum, seconds) => sum + seconds, 0);
     if (!(duration > 0)) throw new Error("Narration has no playable duration.");
     onNarrationTiming?.(assets.map(asset => asset.audio.duration));
@@ -172,13 +195,12 @@ export async function renderFilm(scenes: FilmScene[], progress: (seconds: number
       if(format==="maps" && scenes[i].map) { drawMap(pen,image,scenes[i].map!,p); return; }
       if (!image) return;
       if(format === "whiteboard"){
-        const range = scenes[i].boardRange;
-        const drawing = Math.min(1, p / .85);
-        const eased = drawing - Math.sin(2 * Math.PI * drawing) / (4 * Math.PI);
-        const inkProgress = range
-          ? .85 * (range.from + (range.to - range.from) * (range.to === 1 ? drawing : p))
-          : .85 * eased;
-        drawBoard(pen, image, assets[i].strokes, inkProgress, assets[i].hand);
+        const time = t - starts[i], board = boards[i];
+        drawBoard(pen, image, assets[i].strokes, p, assets[i].hand, { timeline: board.timeline, time });
+        if (board.previous && time < board.transition) {
+          const effect = scenes[i].edit?.effect === "board_pan" ? "board_pan" : "board_erase";
+          drawBoardTransition(pen, board.previous, time / board.transition, effect);
+        }
         return;
       }
       if(format === "comic"){ drawComic(pen,image,assets[i].last ?? image,p,scenes[i].line,scenes[i].direction?.treatment); return; }
@@ -215,7 +237,7 @@ export async function renderFilm(scenes: FilmScene[], progress: (seconds: number
       const prior=assets[i].priorPlate, edit=scenes[i].edit;
       const span=Math.min(edit?.seconds ?? 0,assets[i].audio.duration/3);
       const elapsed=t-starts[i];
-      if(prior && span>0 && elapsed<span){
+      if(format !== "whiteboard" && prior && span>0 && elapsed<span){
         const t=elapsed/span, ease=t*t*(3-2*t);
         pen.save();
         if(edit?.effect==="paper_wipe"){
@@ -230,6 +252,8 @@ export async function renderFilm(scenes: FilmScene[], progress: (seconds: number
         if(scenes[i].line && elapsed<=assets[i].audio.duration)drawCaption(pen,scenes[i].line,elapsed/assets[i].audio.duration,captionConfig);
       }
     }
+    const foley = boards.map(({ timeline }, i) => scenes[i].boardFoley !== false && typeof ctx.createBuffer === "function"
+      ? markerFoley(ctx, timeline) : undefined);
     draw(0);
     return await new Promise<Blob>((resolve, reject) => {
       const abort = () => { if (recorder.state !== "inactive") recorder.stop(); reject(new Error("Render interrupted. Your scenes are saved.")); };
@@ -248,6 +272,12 @@ export async function renderFilm(scenes: FilmScene[], progress: (seconds: number
         source.buffer = audio;
         source.connect(output);
         source.start(start + starts[i]);
+        if (foley[i]) {
+          const marker = ctx.createBufferSource();
+          marker.buffer = foley[i]!;
+          marker.connect(output);
+          marker.start(start + starts[i]);
+        }
       });
       function tick() {
         const t = ctx.currentTime - start;

@@ -16,7 +16,12 @@ import { renderFilm, type FilmScene } from "./renderFilm";
 
 import { artDirections, type StoryFormat } from "./sceneStyles";
 
+const wordTimingSchema = z.array(z.object({ word:z.string(), start:z.number().nonnegative(), end:z.number().nonnegative() }));
 const sceneSchema = z.object({
+  boardCues:z.array(z.object({ phrase:z.string(), subject:z.string(), focus:z.tuple([z.number(),z.number()]) })).max(5).optional(),
+  boardTransition:z.enum(["cut","board_erase","board_pan"]).optional(),
+  wordTimings:wordTimingSchema.optional(),
+  srt:z.string().optional(),
   direction:z.object({boundary:z.enum(["same_shot","camera_cut","new_scene","time_passage"]).optional(),purpose:z.string(),subject:z.string(),location:z.string(),before:z.string(),after:z.string(),treatment:z.string(),focus:z.tuple([z.number(),z.number()]),destination:z.tuple([z.number(),z.number()]),seconds:z.number().positive(),voice:z.string().optional(),sound:z.enum(["speech","silence"]),emotion:z.enum(narrationEmotions).optional()}).optional(),
   cameraRange:z.object({source:z.number(),from:z.number(),to:z.number(),direction:z.any()}).optional(),
   technical:z.object({title:z.string(),parts:z.array(z.object({id:z.string(),label:z.string(),x:z.number(),y:z.number(),shape:z.enum(["circle","box","blade","gear","pipe","vessel"])})),links:z.array(z.object({from:z.string(),to:z.string()}))}).optional(),
@@ -32,7 +37,7 @@ const sceneSchema = z.object({
 });
 const draftSchema = z.object({brief: z.string(), production:z.object({style:z.string(),world:z.string()}).optional(), scenes: z.array(sceneSchema).length(6)});
 const scenePlanSchema = z.object({
-  scenes: z.array(sceneSchema.pick({direction:true,technical:true,depth:true,typography:true,map:true,line: true, prompt: true, label: true, chart:true, diagram: true,endPrompt:true,transitionText:true})).length(6),
+  scenes: z.array(sceneSchema.pick({boardCues:true,boardTransition:true,direction:true,technical:true,depth:true,typography:true,map:true,line: true, prompt: true, label: true, chart:true, diagram: true,endPrompt:true,transitionText:true})).length(6),
 });
 const plannerDeploymentError = "The deployed script function needs the Explainer update. Deploy generate-script from the latest main branch, then retry.";
 type Draft = {brief: string; production?: {world?:string;style?:string}; scenes: FilmScene[]};
@@ -146,12 +151,17 @@ function Builder({storageKey,format: choice}: {storageKey: string;format:FormatC
           setStatus("Narrating scene " + (i+1) + " of 6…");
           const narrator = /^eleven_[A-Za-z0-9_-]+$/.test(scene.direction?.voice ?? "") ? scene.direction!.voice : voice;
           const speech = await invoke("generate-speech", {text:scene.line, voice:narrator,
-            emotion:scene.direction?.emotion ?? emotion, job_id:scene.job_id, endpoint_id:scene.endpoint_id}, signal);
+            emotion:scene.direction?.emotion ?? emotion, ...(format === "whiteboard" ? { word_timing:true } : {}), job_id:scene.job_id, endpoint_id:scene.endpoint_id}, signal);
           if (speech.status === "processing" && speech.job_id) {
             scene.job_id = speech.job_id;
             scene.endpoint_id = speech.endpoint_id;
           } else {
             scene.audio = z.string().url().parse(speech.audio_url);
+            if (format === "whiteboard") {
+              const timing = wordTimingSchema.safeParse(speech.wordTimings);
+              if (timing.success) scene.wordTimings = timing.data.map(({ word, start, end }) => ({ word, start, end }));
+              if (typeof speech.srt === "string") scene.srt = speech.srt;
+            }
             delete scene.job_id;
           }
           save();

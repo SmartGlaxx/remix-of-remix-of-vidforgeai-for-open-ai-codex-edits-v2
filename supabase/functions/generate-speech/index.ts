@@ -1,6 +1,7 @@
 import { elevenLabsError, requestElevenLabsSpeech, wavFromPcm } from "./elevenlabs.ts";
 import { ElevenLabsConcurrencyError, guardedElevenLabsSpeech } from "./elevenlabsConcurrency.ts";
 import { stripPerformanceTags } from "../_shared/narrationPerformance.ts";
+import { alignedWords, type NarrationWord } from "../_shared/whiteboardCues.ts";
 import { corsHeaders } from "npm:@supabase/supabase-js@2/cors";
 import { createClient } from "npm:@supabase/supabase-js@2";
 
@@ -57,10 +58,12 @@ async function elevenLabsSpeech(body: Record<string, unknown>, privateChapter: b
       if (!existing.data?.public) return errJson("Public narration storage is unavailable. Configure the speech bucket before generating audio.");
     }
   }
+  const withTimestamps = body.word_timing === true && !wav && !privateChapter;
+  let wordTimings: NarrationWord[] = [];
   let bytes: Uint8Array;
   try {
     const response = await guardedElevenLabsSpeech(
-      () => requestElevenLabsSpeech(key, text, voiceId, model, wav, fetch, body.emotion, privateChapter ? 24000 : 44100),
+      () => requestElevenLabsSpeech(key, text, voiceId, model, wav, fetch, body.emotion, privateChapter ? 24000 : 44100, withTimestamps),
       {
         claim: async token => {
           const { data, error } = await admin.rpc("claim_elevenlabs_speech_slot", { p_token: token });
@@ -74,7 +77,13 @@ async function elevenLabsSpeech(body: Record<string, unknown>, privateChapter: b
       },
     );
     if (!response.ok) return errJson(elevenLabsError(response.status));
-    const audio = new Uint8Array(await response.arrayBuffer());
+    let audio: Uint8Array;
+    if (withTimestamps) {
+      const data = await response.json();
+      audio = Uint8Array.from(atob(data.audio_base64 ?? ""), char => char.charCodeAt(0));
+      wordTimings = alignedWords(data.alignment);
+      if (!wordTimings.length) wordTimings = alignedWords(data.normalized_alignment);
+    } else audio = new Uint8Array(await response.arrayBuffer());
     if (!audio.length) return errJson("ElevenLabs returned empty audio.");
     bytes = wav ? wavFromPcm(audio, privateChapter ? 24000 : 44100) : audio;
   } catch (error) {
@@ -87,7 +96,7 @@ async function elevenLabsSpeech(body: Record<string, unknown>, privateChapter: b
   const { error } = await bucket.upload(path, bytes, { contentType, upsert: false });
   if (error) return errJson("ElevenLabs returned audio but it could not be saved to the speech bucket.");
   return json({ status: "completed", audio_url: bucket.getPublicUrl(path).data.publicUrl,
-    characters: text.length, voice: `eleven_${voiceId}`, format, provider: "elevenlabs" });
+    ...(wordTimings.length ? { wordTimings } : {}), characters: text.length, voice: `eleven_${voiceId}`, format, provider: "elevenlabs" });
 }
 
 async function listElevenLabsVoices() {
