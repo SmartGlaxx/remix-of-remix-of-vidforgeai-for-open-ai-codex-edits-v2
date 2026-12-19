@@ -60,15 +60,20 @@ Deno.serve(async request => {
     if (emotionRetake || scene.narration_takes) {
       const direction = scene.direction as Record<string, unknown> | undefined;
       const narration = (scene.narration_takes ?? {}) as Record<string, unknown>;
-      const original = { emotion: direction?.emotion ?? null, audio: scene.audio ?? null, voiceParts: scene.voiceParts ?? null };
+      const original = {
+        emotion: direction?.emotion ?? null, audio: scene.audio ?? null, voiceParts: scene.voiceParts ?? null,
+        wordTimings: scene.wordTimings ?? null, srt: scene.srt ?? null,
+      };
       for (const path of scene.previous_clips as string[]) narration[path] ??= original;
       narration[current.candidate_path] = emotionRetake
-        ? { emotion: current.emotion, audio: current.audio, voiceParts: null } : original;
+        ? { emotion: current.emotion, audio: current.audio, voiceParts: null, wordTimings: current.wordTimings ?? null, srt: current.srt ?? null } : original;
       scene.narration_takes = narration;
       if (emotionRetake) {
         scene.direction = { ...direction, emotion: current.emotion };
         scene.audio = current.audio;
         delete scene.voiceParts;
+        if (Array.isArray(current.wordTimings)) scene.wordTimings = current.wordTimings; else delete scene.wordTimings;
+        if (typeof current.srt === "string") scene.srt = current.srt; else delete scene.srt;
       }
     }
     const { data: updated, error: updateError } = await admin.from("explainer_exports")
@@ -89,11 +94,13 @@ Deno.serve(async request => {
       if(typeof scene.clip_path==="string")retained.push(scene.clip_path);
       scene.clip_path=b.path;
       const direction = scene.direction as Record<string, unknown> | undefined;
-      const saved = (scene.narration_takes as Record<string, { emotion?: string; audio?: string; voiceParts?: unknown[] }> | undefined)?.[b.path];
+      const saved = (scene.narration_takes as Record<string, { emotion?: string; audio?: string; voiceParts?: unknown[]; wordTimings?: unknown[]; srt?: string }> | undefined)?.[b.path];
       if (saved) {
         scene.direction = { ...direction, emotion: saved.emotion ?? "neutral" };
         if (saved.audio) scene.audio = saved.audio; else delete scene.audio;
         if (saved.voiceParts) scene.voiceParts = saved.voiceParts; else delete scene.voiceParts;
+        if (saved.wordTimings) scene.wordTimings = saved.wordTimings; else delete scene.wordTimings;
+        if (saved.srt) scene.srt = saved.srt; else delete scene.srt;
       }
     } else if (scene.narration_takes) {
       delete (scene.narration_takes as Record<string, unknown>)[b.path];

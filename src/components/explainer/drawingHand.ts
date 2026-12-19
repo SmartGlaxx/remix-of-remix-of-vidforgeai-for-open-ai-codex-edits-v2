@@ -86,13 +86,60 @@ export function loadDrawingHand(model: HandModel, tone: HandTone): Promise<HTMLC
   return image;
 }
 
-export function drawHand(ctx: CanvasRenderingContext2D, x: number, y: number, model: HandModel, art: HTMLCanvasElement) {
-  const width = Math.min(ctx.canvas.width * .41, 520);
+type HandPose = { tangent: number; lift: number };
+
+function contactShadow(ctx: CanvasRenderingContext2D, x: number, y: number, rx: number, ry: number, opacity: number) {
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.scale(rx, ry);
+  const shadow = ctx.createRadialGradient(0, 0, 0, 0, 0, 1);
+  shadow.addColorStop(0, `rgba(63,45,32,${opacity})`);
+  shadow.addColorStop(1, "rgba(63,45,32,0)");
+  ctx.fillStyle = shadow;
+  ctx.fillRect(-1, -1, 2, 2);
+  ctx.restore();
+}
+
+export function drawHand(ctx: CanvasRenderingContext2D, x: number, y: number, model: HandModel, art: HTMLCanvasElement, pose?: HandPose) {
+  const lift = Math.max(0, Math.min(1, pose?.lift ?? 0));
+  const width = Math.min(ctx.canvas.width * .41, 520) * (1 + .035 * lift);
   const height = width * art.height / art.width;
   const nib = handNib[model];
   ctx.save();
   ctx.imageSmoothingEnabled = true;
   ctx.imageSmoothingQuality = "high";
-  ctx.drawImage(art, x - nib.x * width / art.width, y - nib.y * height / art.height, width, height);
+  if (pose) {
+    const wrist = Math.atan2(Math.sin(2 * pose.tangent), Math.cos(2 * pose.tangent)) / 2;
+    const tilt = Math.min(Math.PI / 15, Math.max(-Math.PI / 15, wrist * .22));
+    contactShadow(ctx, x + width * .26, y + height * .31 + 5 * lift, width * .22, height * .14, .17 - .085 * lift);
+    contactShadow(ctx, x + 2, y + 3 + 3 * lift, 12 - 4 * lift, 6 - 2 * lift, .22 - .15 * lift);
+    ctx.translate(x, y);
+    ctx.rotate(tilt);
+    ctx.drawImage(art, -nib.x * width / art.width, -nib.y * height / art.height, width, height);
+  } else {
+    ctx.drawImage(art, x - nib.x * width / art.width, y - nib.y * height / art.height, width, height);
+  }
+  ctx.restore();
+}
+
+export function drawEraser(ctx: CanvasRenderingContext2D, x: number, y: number, band: number, direction: number, opacity: number) {
+  const width = band * .27, height = band * 1.015;
+  ctx.save();
+  ctx.globalAlpha = opacity;
+  contactShadow(ctx, x - 5 * direction, y + 5, width * .86, height * .54, .24);
+  ctx.translate(x - 9 * direction, y);
+  ctx.rotate(.12 * direction);
+  ctx.fillStyle = "#393532";
+  ctx.beginPath();
+  ctx.roundRect(-width / 2, -height / 2 + 4, width, height, 10);
+  ctx.fill();
+  const handle = ctx.createLinearGradient(-width / 2, 0, width / 2, 0);
+  handle.addColorStop(0, "#5b554f");
+  handle.addColorStop(.52, "#877a6e");
+  handle.addColorStop(1, "#524b45");
+  ctx.fillStyle = handle;
+  ctx.beginPath();
+  ctx.roundRect(-width * .43, -height / 2, width * .86, height, 11);
+  ctx.fill();
   ctx.restore();
 }

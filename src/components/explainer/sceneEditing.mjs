@@ -27,6 +27,10 @@ export function arrangeScenes(scenes,format) {
       effect=format==="papercut"?"paper_wipe":"dissolve";
       seconds=format==="illustrated"?.5:.4;
     }
+    if (i && format === "whiteboard" && kind !== "same_shot") {
+      effect = scene.boardTransition ?? (kind === "time_passage" ? "board_pan" : kind === "new_scene" ? "board_erase" : "cut");
+      seconds = effect === "board_erase" ? 1.1 : effect === "board_pan" ? .65 : 0;
+    }
     scene.edit={scene:sceneNumber,shot:shotNumber,clip:i+1,kind,effect,seconds};
   }
   finishGroup(scenes.length);
@@ -34,14 +38,23 @@ export function arrangeScenes(scenes,format) {
 
 export function boardDescription(scenes,index) {
   const range=scenes[index].boardRange;
-  if(!range || range.source!==index)return scenes[index].prompt;
+  if (range && range.source !== index) return scenes[index].prompt;
+  const layout = scene => (scene.boardCues ?? []).map(({ subject, focus: [x, y] }) => {
+    const r = scene.boardRange;
+    const horizontal = r ? r.from + x * (r.to - r.from) : x;
+    return `${subject.slice(0, 75)} at ${Math.round(horizontal * 100)}% across and ${Math.round(y * 100)}% down`;
+  });
+  const membersForLayout = range ? scenes.slice(index).filter(scene => scene.boardRange?.source === index) : [scenes[index]];
+  const islands = membersForLayout.flatMap(layout);
+  const placements = islands.length ? " Keep these independent ink islands separated by white space: " + islands.join("; ") + "." : "";
+  if (!range) return placements ? placements.trimStart() + " " + scenes[index].prompt : scenes[index].prompt;
   const members=scenes.slice(index).filter(s=>s.boardRange?.source===index);
   return "One coherent whiteboard. Draw these distinct components from left to right in this order: "+
-    members.map((s,i)=>(i+1)+". "+(s.direction?.after || s.label)).join("; ")+". "+scenes[index].prompt;
+    members.map((s,i)=>(i+1)+". "+(s.direction?.after || s.label)).join("; ")+"."+placements+" "+scenes[index].prompt;
 }
 
 export function previousPlate(scenes,index) {
   const scene=scenes[index],prev=scenes[index-1];
-  if(!prev?.image || !["paper_wipe","dissolve"].includes(scene.edit?.effect))return undefined;
+  if(!prev?.image || !["paper_wipe","dissolve","board_erase","board_pan"].includes(scene.edit?.effect))return undefined;
   return {image:prev.cameraRange ? prev.image : prev.endImage ?? prev.image,direction:prev.cameraRange?.direction ?? prev.direction};
 }

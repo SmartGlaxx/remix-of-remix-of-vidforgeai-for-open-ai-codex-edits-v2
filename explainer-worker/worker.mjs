@@ -49,7 +49,7 @@ async function renderClip(browser,scene,job,local,dir,length,savedVoice){
     const fitted = join(dir, "voice-fitted.wav");
     execFileSync("ffmpeg", ["-loglevel","error","-y","-i",voice.path,
       "-af",whiteboardVoiceFilter(voice.duration, scene.timelineSeconds),"-ac","1","-ar","48000",fitted]);
-    renderScene = {...scene,audio:"data:audio/wav;base64," + (await readFile(fitted)).toString("base64")};
+    renderScene = {...scene,wordTimingScale:mediaSeconds(fitted) / voice.duration,audio:"data:audio/wav;base64," + (await readFile(fitted)).toString("base64")};
   }
   const page=await browser.newPage();
   try{
@@ -226,6 +226,8 @@ async function work(job,token){
           }));
           if (!result.audio_url) throw new Error("Replacement narration was not returned.");
           edit.audio = result.audio_url;
+          if (Array.isArray(result.wordTimings)) edit.wordTimings = result.wordTimings;
+          if (typeof result.srt === "string") edit.srt = result.srt;
           await save({edit_request:edit,operation:null});
         }
         const source = join(dir,i+".mp4");
@@ -233,10 +235,20 @@ async function work(job,token){
         const duration = mediaSeconds(source);
         if (!Number.isFinite(duration) || duration <= 0) throw new Error("The original scene duration is unavailable.");
         const local = join(dir,"retake.mp4");
-        execFileSync("ffmpeg", ["-loglevel","error","-y","-i",source,"-i",voice.path,
-          "-map","0:v:0","-map","1:a:0","-c:v","copy","-c:a","aac","-ar","48000",
-          "-af",whiteboardVoiceFilter(voice.duration,duration)+",apad","-t",String(duration),"-movflags","+faststart",local]);
-        decodeClip(local);
+        if (job.format === "whiteboard" && original.image && original.boardCues?.length && (edit.wordTimings?.length || edit.srt)) {
+          const browser = await chromium.launch({ args:["--autoplay-policy=no-user-gesture-required","--disable-dev-shm-usage","--no-sandbox"] });
+          try {
+            await renderValidatedClip(() => renderClip(browser, {
+              ...original, audio:edit.audio, wordTimings:edit.wordTimings, srt:edit.srt, voiceParts:undefined,
+              timelineSeconds:duration, previousPlate:previousPlate(scenes,i),
+            }, job, local, dir, duration, voice), () => decodeClip(local));
+          } finally { await browser.close(); }
+        } else {
+          execFileSync("ffmpeg", ["-loglevel","error","-y","-i",source,"-i",voice.path,
+            "-map","0:v:0","-map","1:a:0","-c:v","copy","-c:a","aac","-ar","48000",
+            "-af",whiteboardVoiceFilter(voice.duration,duration)+",apad","-t",String(duration),"-movflags","+faststart",local]);
+          decodeClip(local);
+        }
         const path = `${job.owner_id}/${job.id}/scene-${i}-take-${edit.request_id}.mp4`;
         const uploaded = await bucket.upload(path,await readFile(local),{contentType:"video/mp4",upsert:true});
         if(uploaded.error)throw uploaded.error;

@@ -4,6 +4,7 @@ COPY package*.json ./
 RUN npm ci
 COPY src/components/explainer ./src/components/explainer
 COPY supabase/functions/_shared/narrationPerformance.ts ./supabase/functions/_shared/narrationPerformance.ts
+COPY supabase/functions/_shared/whiteboardCues.ts ./supabase/functions/_shared/whiteboardCues.ts
 RUN ./node_modules/.bin/esbuild src/components/explainer/renderFilm.ts --bundle --loader:.webp=dataurl --global-name=Studio --outfile=/bundle.js
 FROM mcr.microsoft.com/playwright:v1.56.1-noble
 WORKDIR /worker

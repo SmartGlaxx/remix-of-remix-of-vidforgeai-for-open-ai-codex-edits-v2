@@ -4,7 +4,7 @@ export function sceneVoice(job,scene) {
 
 export function speechRequest(job,part,scene=part) {
   if(part.job_id) throw Error("Saved speech request is paused. Confirm its status before replacing it with ElevenLabs.");
-  return {text:part.line,voice:sceneVoice(job,scene),emotion:scene.direction?.emotion ?? job.voice_emotion ?? undefined};
+  return {...(job.format === "whiteboard" ? {word_timing:true} : {}),text:part.line,voice:sceneVoice(job,scene),emotion:scene.direction?.emotion ?? job.voice_emotion ?? undefined};
 }
 
 // One durable operation field protects a bounded batch of billable submissions.
@@ -49,7 +49,11 @@ export async function prepareSceneAssets({ scenes, lockArtwork = false, data = f
       scene, billable: !scene.job_id, label: "Voice " + number,
       async request() {
         const result = parent ? await speech(scene, parent) : await speech(scene);
-        if (result.audio_url) return { audio: result.audio_url };
+        if (result.audio_url) return {
+          audio: result.audio_url,
+          ...(Array.isArray(result.wordTimings) ? { wordTimings:result.wordTimings } : {}),
+          ...(typeof result.srt === "string" ? { srt:result.srt } : {}),
+        };
         if (!result.job_id) throw new Error("Missing narration for scene " + number);
         return { job_id: result.job_id, endpoint_id: result.endpoint_id ?? scene.endpoint_id };
       },

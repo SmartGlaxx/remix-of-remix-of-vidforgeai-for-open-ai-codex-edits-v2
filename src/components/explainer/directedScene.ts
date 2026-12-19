@@ -1,5 +1,6 @@
 import type { BeatDirection } from "../../../supabase/functions/_shared/explainerDirection";
 import type { BoardStroke } from "./sceneStyles";
+export { planBoard } from "./boardTimeline";
 
 export function revealOrder(strokes:BoardStroke[],beat?:BeatDirection) {
   if(!strokes.length)return strokes;

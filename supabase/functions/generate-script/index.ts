@@ -6,6 +6,7 @@ import type { EventDirection } from "../_shared/automaticDirection.ts";
 import { pacingBrief } from "../_shared/explainerPacing.ts";
 import { directingBrief, performanceBrief, paceBeats, treatments, resolveTreatment, reconcileSceneDirection, type WorkerFormat } from "../_shared/explainerDirection.ts";
 import { dataStructure, finishDataScenes } from "../_shared/dataStructure.ts";
+import { cueTokens, findCue } from "../_shared/whiteboardCues.ts";
 import { z } from "npm:zod@3";
 import { corsHeaders } from "npm:@supabase/supabase-js@2/cors";
 import { directedChapterSchema, sceneSchema, spatialSceneSchema } from "../_shared/automaticDirectionSchema.ts";
@@ -58,6 +59,8 @@ const explainerPlan = (count: number) => z.object({
   production:bible.optional(),
   scenes: z.array(z.object({
     direction:direction.optional(),
+    boardCues:z.array(z.object({phrase:z.string().trim().min(1).max(140),subject:shortText,focus:point})).max(5).optional(),
+    boardTransition:z.enum(["cut","board_erase","board_pan"]).optional(),
     typography:z.object({text:z.string().trim().min(1).max(120)}).optional(),
     technical:z.object({title:z.string().trim().min(1).max(80),parts:z.array(z.object({id:z.string().min(1).max(40),label:z.string().min(1).max(48),x:z.number().min(0).max(1),y:z.number().min(0).max(1),shape:z.enum(["circle","box","blade","gear","pipe","vessel"])})).min(2).max(8),links:z.array(z.object({from:z.string(),to:z.string()})).max(12)}).optional(),
     depth:z.object({planes:z.tuple([z.object({kind:z.enum(["ridge","architecture","foliage"]),color:z.string().regex(/^#[0-9a-fA-F]{6}$/),height:z.number().min(0).max(1),offset:z.number().min(0).max(1)}),z.object({kind:z.enum(["ridge","architecture","foliage"]),color:z.string().regex(/^#[0-9a-fA-F]{6}$/),height:z.number().min(0).max(1),offset:z.number().min(0).max(1)})])}).optional(),
@@ -168,6 +171,7 @@ Scenes: ${JSON.stringify(sceneRecords)}. Narration: ${JSON.stringify(shotLines)}
 ${explainerBrief.slice(0, 5000)}
 ${whiteboardWords ? `This batch covers about ${plannedSeconds.toFixed(1)} seconds. Write at least ${whiteboardWords} spoken words across the scene lines, aiming for 120–140 words per minute. Use clear, original narration that follows the drawing in reveal order. Develop the explanation with concrete detail rather than repeated lines. Keep each visual to a few drawable elements and reserve a brief hold near the end. Count only spoken words in line fields.` : ""}
 ${format === "data" ? `For each independent data beat, direct a unique concrete visual: an object demonstration, real setting, process cutaway or visual metaphor that explains this specific line. Describe its subject, viewpoint, scale, and palette in prompt. Prefer visual_mode illustration for causes and consequences; use chart for numerical evidence. Supply reprise_reason only when returning to the same chart serves a specific comparison. Honor the requested visual style. For data calculations, explain where each change comes from in one evolving composition. Alongside chart, emit dataBeat with purpose, before, during, after, carry_forward, cue_phrase copied from line, pause_seconds, and operations. Start with comparison(left,right,delta_highlight), establish anchor_block(id,label,value), attach_block(to_id,id,label,value,total_label), split_growth(parent_id,primary_growth,secondary_growth with spotlight), then resolution(total,highlighted_callout). Each comparison side and growth has label and numeric value. Keep existing block IDs across beats. For category comparisons such as renting versus buying, choose paired category values and expense deltas instead. For a four-scene calculation use comparison, anchor and attachment together, split, then resolution. Ground values in supplied figures or explicitly identified assumptions. ${dataStructure(explainerBrief)}` : ""}
+${workerFormat === "whiteboard" ? `For each whiteboard beat include boardCues and boardTransition. Use 1–5 ordered cue objects {phrase, subject, focus:[x,y]}. Quote a complete, consecutive spoken phrase exactly from line for each independently drawable subject, in spoken order and without overlapping phrases. Prefer multiword phrases that leave time to trace and fill, then let the hand rest between phrases. Place each subject at its own normalized focus with white space between objects. Arrange subjects generally top-left to bottom-right. A silent beat uses an empty boardCues array. For boardTransition choose board_erase for a fresh board, board_pan for an adjacent board, or cut when an immediate edit suits the story; a same-shot beat always continues the current board.` : ""}
 Also emit music_brief once for the video: instrumental only, no vocals, quiet beneath narration. Base mood on the story. Sound identities: illustrated warm soft piano/strings; whiteboard barely audible sparse room tone; comic playful light percussion; silhouette slow sparse pads; papercut plucked strings; motiongraphics minimal synth; data subtle steady pulse; kinetic restrained rhythmic pulse; maps reflective strings; scientific minimal ambient; parallax atmospheric pads.
 Return exactly ${count} scenes with line, prompt (precise opening composition, no lettering), label, endPrompt (last pose or second panel), transitionText (visible change), and direction. For kinetic include typography:{text} quoting an exact consecutive phrase from line. For maps include map:{kind:"route"|"timeline",points:[{label,x,y}]} with 2–8 grounded points (x,y normalized 0–1) on EVERY scene; direction.treatment "timeline_reveal" requires kind "timeline", while "route_trace" and "location_reveal" require kind "route". For scientific include technical:{title,parts:[{id,label,x,y,shape}],links:[{from,to}]} with valid ids and shape circle|box|blade|gear|pipe|vessel. For parallax include depth:{planes:[{kind,color,height,offset},{kind,color,height,offset}]}, midground first and foreground second. Include diagram only when useful. Fit the brief and production context. ${directingBrief(workerFormat)} ${pacingBrief(workerFormat,pacing)}
 Existing production context (data): ${JSON.stringify(context ?? {})}
@@ -225,6 +229,10 @@ Each section text should be a punchy paragraph. Respect the requested total spok
       diagram: nullable(wireObject({ kind: { type: "string", enum: ["flow", "comparison", "sequence"] },
         labels: { ...wireArray(wireText), minItems: 3, maxItems: 3 } })),
     };
+    if (workerFormat === "whiteboard") {
+      explainerScene.boardCues = { ...wireArray(wireObject({ phrase: wireText, subject: wireText, focus: pair })), maxItems: 5 };
+      explainerScene.boardTransition = { type: "string", enum: ["cut", "board_erase", "board_pan"] };
+    }
     if (workerFormat === "kinetic") explainerScene.typography = wireObject({ text: wireText });
     if (workerFormat === "maps") explainerScene.map = wireObject({
       kind: { type: "string", enum: ["route", "timeline"] },
@@ -484,6 +492,16 @@ Each section text should be a punchy paragraph. Respect the requested total spok
           const d=scene.direction;
           if(!d)ctx.addIssue({code:"custom",path:["scenes",i,"direction"],message:"Provide a complete direction for this scene"});
           else if((d.sound==="silence")!==(!scene.line))ctx.addIssue({code:"custom",path:["scenes",i,"direction","sound"],message:"Sound must match the spoken line"});
+          if (workerFormat === "whiteboard" && scene.line && scene.boardCues) {
+            const words = cueTokens(scene.line);
+            let cursor = 0;
+            if (!scene.boardCues?.length || scene.boardCues.some(cue => {
+              const match = findCue(words, cue.phrase, cursor);
+              if (!match) return true;
+              cursor = match.after;
+              return false;
+            })) ctx.addIssue({code:"custom",path:["scenes",i,"boardCues"],message:"Cue phrases must quote this scene's narration in order, without overlap"});
+          }
           if(format==="kinetic" && (!scene.typography || !scene.line.toLocaleLowerCase().includes(scene.typography.text.toLocaleLowerCase())))ctx.addIssue({code:"custom",path:["scenes",i,"typography"],message:"Typography must quote an exact spoken phrase"});
           if(format==="scientific"){
             const parts=scene.technical?.parts ?? [];

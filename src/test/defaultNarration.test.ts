@@ -1,4 +1,5 @@
 import { stripPerformanceTags } from "../../supabase/functions/_shared/narrationPerformance";
+import { alignedWords } from "../../supabase/functions/_shared/whiteboardCues";
 import { defaultVoice, elevenVoicePattern } from "../../supabase/functions/_shared/narrationVoice";
 import { elevenLabsError, requestElevenLabsSpeech, wavFromPcm } from "../../supabase/functions/generate-speech/elevenlabs";
 import { ElevenLabsConcurrencyError, guardedElevenLabsSpeech } from "../../supabase/functions/generate-speech/elevenlabsConcurrency";
@@ -21,8 +22,8 @@ function install(send: typeof fetch, publicBucket = "speech", queueError = false
     from: vi.fn(() => ({ upload: async () => ({}), getPublicUrl: () => ({ data: { publicUrl: "https://saved.test/narration.mp3" } }) })),
   };
   new Function("elevenLabsError", "requestElevenLabsSpeech", "wavFromPcm", "stripPerformanceTags",
-    "defaultVoice", "elevenVoicePattern", "guardedElevenLabsSpeech", "ElevenLabsConcurrencyError", "Deno", "corsHeaders", "createClient", "fetch", compiled)(
-    elevenLabsError, requestElevenLabsSpeech, wavFromPcm, stripPerformanceTags, defaultVoice, elevenVoicePattern,
+    "alignedWords", "defaultVoice", "elevenVoicePattern", "guardedElevenLabsSpeech", "ElevenLabsConcurrencyError", "Deno", "corsHeaders", "createClient", "fetch", compiled)(
+    elevenLabsError, requestElevenLabsSpeech, wavFromPcm, stripPerformanceTags, alignedWords, defaultVoice, elevenVoicePattern,
     guardedElevenLabsSpeech, ElevenLabsConcurrencyError,
     { env: { get: (key: string) => ({ SUPABASE_SERVICE_ROLE_KEY: "service-test", ELEVENLABS_VOICE_ID: "Default123", ELEVENLABS_API_KEY: "mock" })[key] },
       serve: (fn: typeof handler) => { handler = fn; } },
@@ -134,4 +135,22 @@ it("uses the selected ElevenLabs voice for new scenes and reuses saved narration
   expect(send).toHaveBeenCalledOnce();
   expect(send.mock.calls[0][0]).toContain("/Voice123?");
   expect(() => speechRequest({}, { job_id: "old" })).toThrow(/paused/);
+});
+
+it("saves whiteboard audio and publishes word alignment from the same request", async () => {
+  const characters = [..."A pen"];
+  const send = vi.fn<typeof fetch>().mockResolvedValue(Response.json({
+    audio_base64: btoa("audio"), alignment: {
+      characters, character_start_times_seconds: characters.map((_, i) => i / 10),
+      character_end_times_seconds: characters.map((_, i) => (i + 1) / 10),
+    },
+  }));
+  const { speak } = install(send);
+  const reply = await (await speak(speechRequest({ format: "whiteboard" }, { line: "A pen" }))).json();
+  expect(send).toHaveBeenCalledOnce();
+  expect(send.mock.calls[0][0]).toContain("/with-timestamps");
+  expect(reply).toMatchObject({
+    audio_url: "https://saved.test/narration.mp3",
+    wordTimings: [{ word: "A", start: 0, end: .1 }, { word: "pen", start: .2, end: .5 }],
+  });
 });
