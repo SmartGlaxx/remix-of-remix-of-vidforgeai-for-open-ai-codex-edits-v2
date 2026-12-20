@@ -1,5 +1,6 @@
 import { type HandModel } from "./drawingHand";
 import { boardWidth, boardHeight, extractBoardStrokes, type BoardStroke } from "./boardGeometry";
+import { knockOutBoardBackground } from "./boardBackground";
 import { planBoard, type BoardTimeline } from "./boardTimeline";
 import { createBoardRenderer } from "./boardRenderer";
 export type { BoardStroke } from "./boardGeometry";
@@ -22,7 +23,9 @@ export function boardStrokes(image: HTMLImageElement) {
   ctx.fillStyle = "white";
   ctx.fillRect(0, 0, boardWidth, boardHeight);
   ctx.drawImage(image, 0, 0, boardWidth, boardHeight);
-  return extractBoardStrokes(ctx.getImageData(0, 0, boardWidth, boardHeight).data);
+  const { data } = ctx.getImageData(0, 0, boardWidth, boardHeight);
+  knockOutBoardBackground(data, boardWidth, boardHeight);
+  return extractBoardStrokes(data);
 }
 
 const boardRenderers = new WeakMap<BoardTimeline, ReturnType<typeof createBoardRenderer>>();

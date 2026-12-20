@@ -4,7 +4,7 @@ export function sceneVoice(job,scene) {
 
 export function speechRequest(job,part,scene=part) {
   if(part.job_id) throw Error("Saved speech request is paused. Confirm its status before replacing it with ElevenLabs.");
-  return {...(job.format === "whiteboard" ? {word_timing:true} : {}),text:part.line,voice:sceneVoice(job,scene),emotion:scene.direction?.emotion ?? job.voice_emotion ?? undefined};
+  return {...(["whiteboard","data"].includes(job.format) ? {word_timing:true} : {}),text:part.line,voice:sceneVoice(job,scene),emotion:scene.direction?.emotion ?? job.voice_emotion ?? undefined};
 }
 
 // One durable operation field protects a bounded batch of billable submissions.
@@ -59,19 +59,11 @@ export async function prepareSceneAssets({ scenes, lockArtwork = false, data = f
       },
     };
   }
-  // Keep separate receipts for narration on either side of a visual cue. The
-  // decoder measures the prefix duration, so no word-rate estimate is needed.
+  // New narration returns word timing in one recording. Resume older split
+  // receipts in place so an existing paid prefix is never synthesized again.
   function voices(scene, number) {
     if (scene.direction?.sound==="silence" || scene.audio || scene.saved) return [];
-    const phrase = scene.dataBeat?.cue_phrase;
-    const split = data && phrase ? scene.line.indexOf(phrase) : -1;
-    if (split > 0 && scene.line.slice(0,split).trim() && !scene.job_id) {
-      scene.voiceParts ??= [
-        {line:scene.line.slice(0,split).trim()},
-        {line:scene.line.slice(split).trim()},
-      ];
-    }
-    if (!scene.voiceParts) return [speechTask(scene, number)];
+    if (!scene.voiceParts?.length) return [speechTask(scene, number)];
     return scene.voiceParts.flatMap((part,i) =>
       part.audio ? [] : [speechTask(part, number + "." + (i+1), scene)]);
   }
@@ -108,7 +100,7 @@ export async function prepareSceneAssets({ scenes, lockArtwork = false, data = f
     if (!polls.length) {
       // The renderer consumes each part. audio remains the first URL for
       // compatibility with asset checks on resumed jobs.
-      const completed = scenes.filter(scene => !scene.audio && scene.voiceParts?.every(part=>part.audio));
+      const completed = scenes.filter(scene => !scene.audio && scene.voiceParts?.length && scene.voiceParts.every(part=>part.audio));
       for (const scene of completed) scene.audio = scene.voiceParts[0].audio;
       if (completed.length) await save({scenes, operation:null});
       return;

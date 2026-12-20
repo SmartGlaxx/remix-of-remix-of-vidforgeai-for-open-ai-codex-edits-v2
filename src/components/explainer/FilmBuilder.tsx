@@ -31,13 +31,15 @@ const sceneSchema = z.object({
   label: z.string().trim().min(1).max(100),
   diagram: z.object({kind:z.enum(["flow","comparison","sequence"]), labels:z.array(z.string().min(1).max(32)).length(3)}).optional(),
   endPrompt: z.string().optional(), transitionText: z.string().optional(), endImage:z.string().url().optional(),
-  chart:z.object({type:z.enum(["bar","line","comparison","metric_counter"]),title:z.string(),unit:z.string().optional(),highlight_metric:z.string().optional(),cue_phrase:z.string(),series:z.array(z.object({label:z.string(),value:z.number()})).min(1)}).optional(),
+  dataBeat:z.object({ carry_forward:z.boolean(), cue_phrase:z.string(), operations:z.array(z.any()),
+    purpose:z.string(), before:z.string(), during:z.string(), after:z.string(), pause_seconds:z.number().nonnegative() }).optional(),
+  chart:z.object({type:z.enum(["bar","line","comparison","metric_counter","donut"]),title:z.string(),unit:z.string().optional(),highlight_metric:z.string().optional(),focal_index:z.number().int().nonnegative().optional(),cue_phrase:z.string(),series:z.array(z.object({label:z.string(),value:z.number()})).min(1)}).optional(),
   image: z.string().url().optional(),
   audio: z.string().url().optional(), job_id: z.string().optional(), endpoint_id: z.string().optional(),
 });
 const draftSchema = z.object({brief: z.string(), production:z.object({style:z.string(),world:z.string()}).optional(), scenes: z.array(sceneSchema).length(6)});
 const scenePlanSchema = z.object({
-  scenes: z.array(sceneSchema.pick({boardCues:true,boardTransition:true,direction:true,technical:true,depth:true,typography:true,map:true,line: true, prompt: true, label: true, chart:true, diagram: true,endPrompt:true,transitionText:true})).length(6),
+  scenes: z.array(sceneSchema.pick({boardCues:true,boardTransition:true,direction:true,technical:true,depth:true,typography:true,map:true,line: true, prompt: true, label: true, chart:true,dataBeat:true, diagram: true,endPrompt:true,transitionText:true})).length(6),
 });
 const plannerDeploymentError = "The deployed script function needs the Explainer update. Deploy generate-script from the latest main branch, then retry.";
 type Draft = {brief: string; production?: {world?:string;style?:string}; scenes: FilmScene[]};
@@ -137,13 +139,13 @@ function Builder({storageKey,format: choice}: {storageKey: string;format:FormatC
         if(shared && shared.source<i && !scene.image) scene.image=film.scenes[shared.source].image;
         if (!scene.image && !(format==="data" && scene.chart) && !(format==="scientific" && scene.technical)) {
           setStatus("Illustrating scene " + (i+1) + " of 6…");
-          const image = await invoke("generate-visual", {...referenceOptions(format,film.scenes),image_quality:"low",index:i, use_prompt_as_is:true, aspect_ratio:"16:9", prompt:sceneArtPrompt(format,artDirections[format],"",film.production,format==="whiteboard"?boardDescription(film.scenes,i):scene.prompt)}, signal);
+          const image = await invoke("generate-visual", {format,...referenceOptions(format,film.scenes),image_quality:"low",index:i, use_prompt_as_is:true, aspect_ratio:"16:9", prompt:sceneArtPrompt(format,artDirections[format],"",film.production,format==="whiteboard"?boardDescription(film.scenes,i):scene.prompt)}, signal);
           scene.image = z.string().url().parse(image.image_url);
           save();
         }
         if(!scene.cameraRange && !(format==="data" && scene.chart) && !["whiteboard","scientific","parallax"].includes(format) && scene.endPrompt && !scene.endImage){
           setStatus("Illustrating the ending of scene " + (i+1) + "…");
-          const end=await invoke("generate-visual",{...referenceOptions(format,film.scenes),image_quality:"low",index:i,use_prompt_as_is:true,aspect_ratio:"16:9",prompt:sceneArtPrompt(format,artDirections[format],"",film.production,"Same scene and cast. Opening: "+scene.prompt+" Ending: "+scene.endPrompt)},signal);
+          const end=await invoke("generate-visual",{format,...referenceOptions(format,film.scenes),image_quality:"low",index:i,use_prompt_as_is:true,aspect_ratio:"16:9",prompt:sceneArtPrompt(format,artDirections[format],"",film.production,"Same scene and cast. Opening: "+scene.prompt+" Ending: "+scene.endPrompt)},signal);
           scene.endImage=z.string().url().parse(end.image_url); save();
         }
         for (let poll = 0; !scene.audio && scene.direction?.sound!=="silence"; poll++) {
@@ -151,13 +153,13 @@ function Builder({storageKey,format: choice}: {storageKey: string;format:FormatC
           setStatus("Narrating scene " + (i+1) + " of 6…");
           const narrator = /^eleven_[A-Za-z0-9_-]+$/.test(scene.direction?.voice ?? "") ? scene.direction!.voice : voice;
           const speech = await invoke("generate-speech", {text:scene.line, voice:narrator,
-            emotion:scene.direction?.emotion ?? emotion, ...(format === "whiteboard" ? { word_timing:true } : {}), job_id:scene.job_id, endpoint_id:scene.endpoint_id}, signal);
+            emotion:scene.direction?.emotion ?? emotion, ...(["whiteboard","data"].includes(format) ? { word_timing:true } : {}), job_id:scene.job_id, endpoint_id:scene.endpoint_id}, signal);
           if (speech.status === "processing" && speech.job_id) {
             scene.job_id = speech.job_id;
             scene.endpoint_id = speech.endpoint_id;
           } else {
             scene.audio = z.string().url().parse(speech.audio_url);
-            if (format === "whiteboard") {
+            if (format === "whiteboard" || format === "data") {
               const timing = wordTimingSchema.safeParse(speech.wordTimings);
               if (timing.success) scene.wordTimings = timing.data.map(({ word, start, end }) => ({ word, start, end }));
               if (typeof speech.srt === "string") scene.srt = speech.srt;

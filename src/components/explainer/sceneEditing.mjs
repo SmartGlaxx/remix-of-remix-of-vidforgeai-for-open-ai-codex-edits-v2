@@ -1,3 +1,5 @@
+import { whiteboardForeground } from "./formatArt.mjs";
+
 // Derive the edit once from all planned beats, independent of worker batch size.
 export function arrangeScenes(scenes,format) {
   let sceneNumber=0,shotNumber=0,groupStart=0;
@@ -38,7 +40,8 @@ export function arrangeScenes(scenes,format) {
 
 export function boardDescription(scenes,index) {
   const range=scenes[index].boardRange;
-  if (range && range.source !== index) return scenes[index].prompt;
+  const foreground = whiteboardForeground(scenes[index].prompt);
+  if (range && range.source !== index) return foreground;
   const layout = scene => (scene.boardCues ?? []).map(({ subject, focus: [x, y] }) => {
     const r = scene.boardRange;
     const horizontal = r ? r.from + x * (r.to - r.from) : x;
@@ -47,10 +50,9 @@ export function boardDescription(scenes,index) {
   const membersForLayout = range ? scenes.slice(index).filter(scene => scene.boardRange?.source === index) : [scenes[index]];
   const islands = membersForLayout.flatMap(layout);
   const placements = islands.length ? " Keep these independent ink islands separated by white space: " + islands.join("; ") + "." : "";
-  if (!range) return placements ? placements.trimStart() + " " + scenes[index].prompt : scenes[index].prompt;
-  const members=scenes.slice(index).filter(s=>s.boardRange?.source===index);
+  if (!range) return placements ? placements.trimStart() + " " + foreground : foreground;
   return "One coherent whiteboard. Draw these distinct components from left to right in this order: "+
-    members.map((s,i)=>(i+1)+". "+(s.direction?.after || s.label)).join("; ")+"."+placements+" "+scenes[index].prompt;
+    membersForLayout.map((s,i)=>(i+1)+". "+(s.boardCues?.map(cue => cue.subject).join(", ") || s.label)).join("; ")+"."+placements+" "+foreground;
 }
 
 export function previousPlate(scenes,index) {

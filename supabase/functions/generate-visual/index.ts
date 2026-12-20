@@ -79,8 +79,9 @@ Deno.serve(async (req) => {
       if (!response.ok) return json({ error: "Could not load saved artwork reference" }, 502);
       reference = await response.blob();
     }
-    const gen = await generateAndStore(`${finalPrompt}\nAbsolutely no text, letters, words, logos or watermarks. Avoid: ${negativePrompt}`, aspectRatio, "visuals", "generated", body.image_quality === "low" ? "low" : "medium", reference);
-    if (!gen.ok) return json({ error: gen.error }, gen.status === 402 || gen.status === 403 || gen.status === 429 ? gen.status : 502);
+    const format = body.format === "data" || body.format === "diagram" || body.format === "whiteboard" ? body.format : undefined;
+    const gen = await generateAndStore(`${finalPrompt}\nAbsolutely no text, letters, words, logos or watermarks. Avoid: ${negativePrompt}`, aspectRatio, "visuals", "generated", body.image_quality === "low" ? "low" : "medium", reference, undefined, undefined, { format });
+    if (!gen.ok) return json({ error: gen.error }, gen.status === 402 || gen.status === 403 || gen.status === 422 || gen.status === 429 ? gen.status : 502);
     const imageUrl = gen.url;
 
     return json({

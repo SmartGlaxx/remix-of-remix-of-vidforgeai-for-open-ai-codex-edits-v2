@@ -1,4 +1,4 @@
-import { singleFramePrompt, verifyVideoFrame } from "./videoFrameComposition.ts";
+import { singleFramePrompt, verifyVideoFrame, rerollRejectedFrame } from "./videoFrameComposition.ts";
 import { admin } from "./filmRuntime.ts";
 import { IMAGE_MODEL, IMAGE_QUALITY } from "./openai-image.ts";
 import { ownsImage } from "./prunaContract.ts";
@@ -27,7 +27,7 @@ export async function storyboardDigest(path: string, encoded = false) {
   return `${raster.width}x${raster.height}:` + Array.from(new Uint8Array(digest), value => value.toString(16).padStart(2, "0")).join("");
 }
 
-export async function drawFrame(owner:string, source:string, target:string, prompt:string, region?: EditRegion | null, spatial = false, style?: ImageStyleReference) {
+export async function drawFrame(owner:string, source:string, target:string, prompt:string, region?: EditRegion | null, spatial = false, style?: ImageStyleReference, beforeLayoutRetry?: () => Promise<unknown>) {
   if (!ownsImage(owner,source) || !ownsImage(owner,target)) throw new Error("Invalid storyboard image");
   const bucket=admin.storage.from("character-inputs");
   if ((await bucket.info(target)).data) return;
@@ -54,17 +54,26 @@ Focus the change in the box starting ${percent(region.x)} from the left and ${pe
     : "Preserve the reference character's exact face, clothing, palette, proportions and art style. Create exactly ONE continuous widescreen animation keyframe showing ONE moment and exactly ONE instance of the reference character. Never show before-and-after poses together, duplicate people, split screens, panels, montages, words or letters. The action describes timing context, not multiple poses to include in this image. ";
   const brief = style ? imageStyleInstructions(style, true) + "\n\n" + cast + prompt : cast + prompt;
   form.set("prompt", singleFramePrompt(brief));
-  const response=await fetch("https://api.openai.com/v1/images/edits",{method:"POST",headers:{Authorization:"Bearer "+key},body:form});
-  // Return exact edit provenance for private preparation records, without credentials or signed URLs.
+  let attempt = 1;
+  let response: Response;
+  let bytes: Buffer;
+  for (;;) {
+    response = await fetch("https://api.openai.com/v1/images/edits", { method: "POST", headers: { Authorization: "Bearer " + key }, body: form });
+    const result = await response.json();
+    const b64 = result.data?.[0]?.b64_json;
+    if (!response.ok || !b64) throw new Error(result.error?.message || "Could not generate storyboard frame");
+    bytes = Buffer.from(b64, "base64");
+    requirePng(bytes);
+    const layoutError = await verifyVideoFrame(key, "data:image/png;base64," + b64);
+    if (!layoutError) break;
+    if (!rerollRejectedFrame(layoutError, attempt)) throw new Error(layoutError);
+    await beforeLayoutRetry?.();
+    attempt++;
+  }
+  // Only the accepted edit supplies the provenance and bytes for this target.
   const digest = await crypto.subtle.digest("SHA-256", await reference.data.arrayBuffer());
   const source_sha256 = Array.from(new Uint8Array(digest), value => value.toString(16).padStart(2, "0")).join("");
   const receipt: FrameEditReceipt = { source, target, source_sha256, model: IMAGE_MODEL, quality: IMAGE_QUALITY, prompt: String(form.get("prompt")), edit_region: null, provider_request_id: response.headers.get("x-request-id"), status: response.status };
-  const result=await response.json();
-  if(!response.ok || !result.data?.[0]?.b64_json) throw new Error(result.error?.message || "Could not generate storyboard frame");
-  const bytes = Buffer.from(result.data[0].b64_json, "base64");
-  requirePng(bytes);
-  const layoutError = await verifyVideoFrame(key, "data:image/png;base64," + result.data[0].b64_json);
-  if (layoutError) throw new Error(layoutError);
   const upload = await bucket.upload(target, bytes, { contentType: "image/png" });
   if (upload.error && !(await bucket.info(target)).data) throw upload.error;
   console.info("Storyboard image saved", {

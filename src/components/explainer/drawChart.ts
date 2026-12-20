@@ -1,72 +1,333 @@
+import { barGeometry, barGrowth, barWindows, chartScale, clamp01, measureChartLine, monotoneCurves, smoothChart,
+  type ChartCurve } from "./chartMath";
+import type { dataFrame } from "./dataCue";
+
 export interface Chart {
   title: string;
-  type: "bar" | "line" | "comparison" | "metric_counter";
+  type: "bar" | "line" | "comparison" | "metric_counter" | "donut";
   series: { label: string; value: number }[];
   highlight_metric?: string;
+  focal_index?: number;
   unit?: string;
   cue_phrase: string;
 }
 
-export function drawChart(ctx: CanvasRenderingContext2D, chart: Chart, progress: number, variant=0) {
-  const {series, unit = ""} = chart;
-  const format = (value: number) => {
-    const number = value.toLocaleString("en-US", {maximumFractionDigits: 2});
-    return ["$", "€", "£"].includes(unit) ? unit + number : number + unit;
-  };
+type ChartFrame = ReturnType<typeof dataFrame>;
+const slate = "#121921", ink = "#f5f3ed", muted = "#b6c2c5", grid = "#303b43", zero = "#829496";
+const caution = "#f2a081";
+const accents = ["#76d9bd", "#83bcf1", "#eac482", "#cbaaed", "#f0a88b", "#97cca1", "#d299c2", "#a6b3ef"];
+const plot = { left: 135, right: 1190, top: 220, bottom: 546 };
+const numbers = new Intl.NumberFormat("en-US", { maximumFractionDigits: 15 });
+const ticks = new Intl.NumberFormat("en-US", { maximumSignificantDigits: 4 });
+const shareLabel = new Intl.NumberFormat("en-US", { style: "percent", maximumFractionDigits: 1 });
+const compact = new Intl.NumberFormat("en-US", { notation: "compact", maximumFractionDigits: 1 });
+const percent = new Intl.NumberFormat("en-US", { maximumFractionDigits: 1, signDisplay: "exceptZero" });
+const mono = "ui-monospace, Consolas, monospace";
+
+function amount(n: number, unit: string, abbr = false) {
+  const absolute = (abbr ? Math.abs(n) >= 1000 ? compact : ticks : numbers).format(Math.abs(n))
+    .replace(/([KMBT])$/, suffix => suffix.toLowerCase());
+  const sign = n < 0 ? "−" : "";
+  return /^[\p{Sc}]$/u.test(unit) ? sign + unit + absolute : sign + absolute + unit;
+}
+
+function editorialCanvas(ctx: CanvasRenderingContext2D) {
+  ctx.fillStyle = slate;
+  ctx.fillRect(0, 0, 1280, 720);
+  const light = ctx.createRadialGradient?.(630, 310, 140, 630, 310, 725);
+  if (light) {
+    light.addColorStop(0, "#1a2630");
+    light.addColorStop(1, slate);
+    ctx.fillStyle = light;
+    ctx.fillRect(0, 0, 1280, 720);
+  }
+}
+
+function text(ctx: CanvasRenderingContext2D, value: string, x: number, y: number, options: {
+  color?: string; size?: number; width?: number; align?: CanvasTextAlign; numeric?: boolean; bold?: boolean;
+} = {}) {
+  const { color = ink, size = 24, width = 1100, align = "left", numeric, bold } = options;
+  ctx.fillStyle = color;
+  ctx.textAlign = align;
+  ctx.font = `${bold ? "700 " : ""}${size}px ${numeric ? mono : "system-ui, sans-serif"}`;
+  ctx.fillText(value, x, y, width);
+}
+
+const numberWidth = (value: string, size: number) => [...value].length * size * .605;
+function drawMetricCounter(ctx: CanvasRenderingContext2D, value: string, x: number, y: number, size: number, progress: number) {
+  const fit = Math.min(size, 1080 / Math.max(1, value.length) / .605);
+  if (progress >= 1) {
+    text(ctx, value, x, y, { size: fit, numeric: true, bold: true });
+    return;
+  }
+  const cell = fit * .605;
+  const pitch = fit * 1.06;
+  const total = [...value].filter(slot => /^\d$/.test(slot)).length;
+  let digit = 0;
   ctx.save();
-  ctx.fillStyle="#08131f";ctx.fillRect(0,0,1280,720);
-  const accent=variant ? "hsl("+((160+variant*137.5)%360)+" 80% 64%)" : "#4de1b8";
-  if(variant){const scale=.8+.15*((variant*.618)%1);ctx.translate(640*(1-scale),360*(1-scale));ctx.scale(scale,scale);}
-  const bg = ctx.createLinearGradient(0,0,1280,720);
-  bg.addColorStop(0,"#102b41"); bg.addColorStop(1,"#050d19");
-  ctx.fillStyle=bg; ctx.fillRect(0,0,1280,720);
-  ctx.fillStyle="#b8cfdc"; ctx.font="28px sans-serif"; ctx.fillText(chart.title,64,65,880);
-  const phase=Math.min(1,progress*1.6);
-  ctx.fillStyle="white"; ctx.font="bold 62px sans-serif";
-  ctx.fillText(format(series[series.length-1].value*(chart.type==="metric_counter"?phase:1)),64,148,800);
-  if(chart.highlight_metric){
-    ctx.fillStyle="#164c49";ctx.beginPath();ctx.roundRect(895,40,320,54,27);ctx.fill();
-    ctx.fillStyle="#74ffd1";ctx.font="bold 24px sans-serif";ctx.fillText(chart.highlight_metric,922,75,266);
+  ctx.beginPath();
+  ctx.rect(x - 2, y - fit * .83, numberWidth(value, fit) + 4, fit * 1.01);
+  ctx.clip();
+  for (const [index, slot] of [...value].entries()) {
+    const center = x + (index + .5) * cell;
+    if (!/^\d$/.test(slot)) {
+      text(ctx, slot, center, y, { size: fit, numeric: true, align: "center", bold: true });
+      continue;
+    }
+    const last = digit === total - 1;
+    const settle = 1 - (total - 1 - digit) * Math.min(.045, .32 / Math.max(1, total - 1));
+    const t = clamp01(progress / settle);
+    digit++;
+    const turn = (last ? 20 : 10) + Number(slot);
+    const ease = (1 - 2 ** (-10 * t)) / (1 - 2 ** -10);
+    const position = turn * ease, whole = Math.floor(position + 1e-9), fraction = Math.max(0, position - whole);
+    const spring = last && t > .86 ? Math.sin((t - .86) / .14 * Math.PI * 2) * .02 * pitch : 0;
+    for (const offset of t === 1 ? [0] : [-1, 0, 1]) {
+      const shown = ((whole + offset) % 10 + 10) % 10;
+      text(ctx, String(shown), center, y + (offset - fraction) * pitch - spring,
+        { size: fit, numeric: true, align: "center", bold: true });
+    }
   }
-  if(chart.type==="metric_counter"){
-    ctx.fillStyle=accent;ctx.font="30px sans-serif";ctx.fillText(series.at(-1)!.label,66,216,1080);
-    ctx.restore();return;
+  ctx.restore();
+}
+
+function strokeLine(ctx: CanvasRenderingContext2D, x: number, y: number, endX: number, endY: number, color: string, width: number) {
+  ctx.strokeStyle = color; ctx.lineWidth = width;
+  ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(endX, endY); ctx.stroke();
+}
+
+function pill(ctx: CanvasRenderingContext2D, value: string, x: number, y: number, accent: string) {
+  const width = Math.min(390, Math.max(96, numberWidth(value, 18) + 28));
+  const left = Math.min(1210 - width, Math.max(74, x - width / 2));
+  ctx.save();
+  ctx.shadowColor = "#0009";
+  ctx.shadowBlur = 12;
+  ctx.shadowOffsetY = 3;
+  ctx.fillStyle = "#28363e";
+  ctx.beginPath(); ctx.roundRect(left, y - 32, width, 40, 13); ctx.fill();
+  ctx.restore();
+  text(ctx, value, left + width / 2, y - 6, { size: 18, width: width - 22, color: accent, numeric: true, bold: true, align: "center" });
+}
+
+function focalPoint(chart: Chart) {
+  if (Number.isInteger(chart.focal_index) && chart.focal_index! >= 0 && chart.focal_index! < chart.series.length) return chart.focal_index;
+  if (!chart.highlight_metric) return undefined;
+  const explicit = chart.series.findIndex(({ label }) => chart.highlight_metric?.toLowerCase().includes(label.toLowerCase()));
+  if (explicit >= 0) return explicit;
+  return chart.series.reduce((best, point, i) => point.value > chart.series[best].value ? i : best, 0);
+}
+
+function annotation(chart: Chart, index: number) {
+  const value = chart.series[index].value, prior = chart.series[index - 1]?.value;
+  const delta = prior ? (value - prior) / Math.abs(prior) * 100 : undefined;
+  const summary = delta !== undefined && Number.isFinite(delta) ? percent.format(delta) + "% vs prior" : "";
+  const note = chart.highlight_metric;
+  const detail = note?.includes("%") ? note : [summary, note].filter(Boolean).join("  ·  ");
+  const metric = amount(value, chart.unit ?? "");
+  return detail ? metric + "  ·  " + detail : metric;
+}
+
+function pin(ctx: CanvasRenderingContext2D, chart: Chart, index: number, x: number, y: number, accent: string) {
+  ctx.save();
+  ctx.setLineDash([4, 6]);
+  strokeLine(ctx, x, plot.bottom, x, y, "#abb9bb", 1.4);
+  ctx.restore();
+  ctx.fillStyle = accent;
+  ctx.beginPath(); ctx.arc(x, y, 4.5, 0, Math.PI * 2); ctx.fill();
+  pill(ctx, annotation(chart, index), x, Math.max(185, y - 18), accent);
+}
+
+function axes(ctx: CanvasRenderingContext2D, chart: Chart, scale: ReturnType<typeof chartScale>, positions: number[]) {
+  for (const tick of scale.ticks) {
+    const y = scale.y(tick);
+    strokeLine(ctx, plot.left, y, plot.right, y, grid, 1);
+    text(ctx, amount(tick, chart.unit ?? "", true), plot.left - 15, y + 5,
+      { numeric: true, align: "right", size: 18, color: muted, width: 96 });
   }
-  if(chart.type==="comparison"){
-    const max=Math.max(1,...series.map(s=>Math.abs(s.value)));
-    series.forEach((s,i)=>{
-      const row=224+i*330/series.length;
-      ctx.fillStyle="#e4eff3";ctx.font="24px sans-serif";ctx.fillText(s.label,66,row,220);
-      const dx=370*s.value/max*phase;
-      ctx.fillStyle=accent;ctx.fillRect(680+Math.min(0,dx),row-16,Math.abs(dx),18);
-      ctx.fillStyle="#fff";ctx.fillText(format(s.value),1100,row,140);
-    });
-    ctx.restore();return;
+  strokeLine(ctx, plot.left, scale.zero, plot.right, scale.zero, zero, 1.6);
+  const labelWidth = (plot.right - plot.left) / chart.series.length - 10;
+  chart.series.forEach(({ label }, i) => text(ctx, label, positions[i], plot.bottom + 34,
+    { align: "center", size: 21, color: muted, width: Math.min(220, labelWidth) }));
+}
+
+function drawBarChart(ctx: CanvasRenderingContext2D, chart: Chart, frame: ChartFrame, accent: string) {
+  const scale = chartScale(chart.series.map(point => point.value), plot.top, plot.bottom);
+  const step = (plot.right - plot.left) / chart.series.length, width = Math.min(96, step * .52);
+  const positions = chart.series.map((_, i) => plot.left + (i + .5) * step);
+  const windows = barWindows(chart.series.length, frame.seconds);
+  const focus = focalPoint(chart);
+  axes(ctx, chart, scale, positions);
+  chart.series.forEach(({ value }, i) => {
+    const x = positions[i];
+    const track = barGeometry(scale, value < 0 ? scale.min : scale.max, 1);
+    const slot = value === 0 && !track.height ? barGeometry(scale, scale.min, 1) : track;
+    if (slot.height) {
+      ctx.fillStyle = "#b6c2c513";
+      ctx.beginPath(); ctx.roundRect(x - width / 2, slot.top, width, slot.height, 8); ctx.fill();
+    }
+    const { start, end } = windows[i];
+    const t = frame.progress === 1 ? 1 : clamp01((frame.elapsed - start) / (end - start || 1));
+    const bar = barGeometry(scale, value, barGrowth(t));
+    const color = bar.negative ? caution : accent;
+    if (bar.height > 0) {
+      ctx.fillStyle = color;
+      const cap = Math.min(10, bar.height / 2, width / 2);
+      ctx.beginPath(); ctx.roundRect(x - width / 2, bar.top, width, bar.height,
+        bar.negative ? [0, 0, cap, cap] : [cap, cap, 0, 0]); ctx.fill();
+    }
+    if (value === 0 && t > 0) strokeLine(ctx, x - width / 2, scale.zero, x + width / 2, scale.zero, accent, 2);
+    if (t === 1 && (frame.progress !== 1 || i !== focus)) text(ctx, amount(value, chart.unit ?? ""), x,
+      bar.negative ? Math.min(plot.bottom - 8, bar.end + 23) : bar.end - 13, {
+        align: "center", size: 21, width: step - 6, numeric: true, bold: true,
+      });
+    if (frame.progress === 1 && i === focus) pin(ctx, chart, i, x, bar.end, color);
+  });
+  strokeLine(ctx, plot.left, scale.zero, plot.right, scale.zero, zero, 1.35);
+}
+
+function linePath(ctx: CanvasRenderingContext2D, curves: ChartCurve[]) {
+  ctx.moveTo(curves[0].from.x, curves[0].from.y);
+  for (const { c1, c2, to } of curves) ctx.bezierCurveTo(c1.x, c1.y, c2.x, c2.y, to.x, to.y);
+}
+
+const lineGeometry = new WeakMap<Chart, {
+  scale: ReturnType<typeof chartScale>; points: { x: number; y: number }[];
+  curves: ChartCurve[]; path: ReturnType<typeof measureChartLine>;
+}>();
+
+function drawLineChart(ctx: CanvasRenderingContext2D, chart: Chart, frame: ChartFrame, accent: string) {
+  let geometry = lineGeometry.get(chart);
+  if (!geometry) {
+    const scale = chartScale(chart.series.map(point => point.value), plot.top, plot.bottom);
+    const step = (plot.right - plot.left) / chart.series.length;
+    const points = chart.series.map(({ value }, i) => ({ x: plot.left + (i + .5) * step, y: scale.y(value) }));
+    const curves = monotoneCurves(points);
+    geometry = { scale, points, curves, path: measureChartLine(curves) };
+    lineGeometry.set(chart, geometry);
   }
-  const low=Math.min(0,...series.map(s=>s.value)), high=Math.max(0,...series.map(s=>s.value));
-  const y=(v:number)=>530-(v-low)/(high-low||1)*305;
-  const step=1080/series.length;
-  ctx.strokeStyle="#234253";
-  for(let j=0;j<=5;j++){ctx.beginPath();ctx.moveTo(84,225+j*61);ctx.lineTo(1196,225+j*61);ctx.stroke();}
-  const points=series.map((s,i)=>{
-    const x=90+step*(i+.5), shown=Math.max(0,Math.min(1,phase*series.length-i));
-    const top=y(s.value*shown);
-    const fill=ctx.createLinearGradient(0,225,0,530);
-    fill.addColorStop(0,accent);fill.addColorStop(1,"#167374");
-    if(chart.type!=="line"){ctx.fillStyle=fill;ctx.fillRect(x-step*.27,y(0),step*.54,top-y(0));}
-    ctx.fillStyle="#dae9ef";ctx.textAlign="center";ctx.font="22px sans-serif";
-    ctx.fillText(s.label,x,566,step*.95);
-    if(shown===1)ctx.fillText(format(s.value),x,top-15,step*.95);
-    return {x,y:top,shown};
-  }).filter(point=>point.shown>0);
-  if(chart.type!=="line"){ctx.restore();return;}
-  ctx.strokeStyle=accent;ctx.fillStyle=ctx.strokeStyle;ctx.lineWidth=3;
-  ctx.beginPath();points.forEach((pt,i)=>{
-    if(!i){ctx.moveTo(pt.x,pt.y);return;}
-    const prev=points[i-1], mid=(prev.x+pt.x)/2;
-    ctx.bezierCurveTo(mid,prev.y,mid,pt.y,pt.x,pt.y);
-  });ctx.stroke();
-  for(const pt of points){ctx.beginPath();ctx.arc(pt.x,pt.y,5,0,2*Math.PI);ctx.fill();}
+  const { scale, points, curves, path } = geometry;
+  axes(ctx, chart, scale, points.map(point => point.x));
+  if (frame.progress <= 0) return;
+  // Let the last node's beacon settle inside the cue, before the static hold.
+  const traceSeconds = frame.seconds - Math.min(.28, frame.seconds * .24);
+  const reveal = frame.progress === 1 ? 1 : clamp01(frame.elapsed / traceSeconds);
+  if (curves.length) {
+    const tip = path.tipX(reveal);
+    const baseline = clamp01((scale.zero - plot.top) / (plot.bottom - plot.top));
+    const shade = ctx.createLinearGradient(0, plot.top, 0, plot.bottom);
+    shade.addColorStop(0, baseline === 0 ? accent + "00" : accent + "40");
+    if (baseline > 0 && baseline < 1) shade.addColorStop(baseline, accent + "00");
+    shade.addColorStop(1, baseline === 1 ? accent + "00" : accent + "40");
+    ctx.save();
+    ctx.beginPath(); ctx.rect(plot.left, plot.top, Math.max(0, tip - plot.left), plot.bottom - plot.top); ctx.clip();
+    ctx.beginPath(); linePath(ctx, curves);
+    ctx.lineTo(points[points.length - 1].x, scale.zero); ctx.lineTo(points[0].x, scale.zero); ctx.closePath();
+    ctx.fillStyle = shade; ctx.fill();
+    ctx.restore();
+    ctx.save();
+    ctx.strokeStyle = accent; ctx.lineWidth = 4; ctx.lineJoin = "round";
+    if (reveal < 1) {
+      ctx.setLineDash([path.length, path.length]);
+      ctx.lineDashOffset = path.length * (1 - reveal);
+    }
+    ctx.beginPath(); linePath(ctx, curves); ctx.stroke();
+    ctx.restore();
+  }
+  const focus = focalPoint(chart);
+  points.forEach(({ x, y }, i) => {
+    const arrival = (path.nodes[i] ?? 0) / (path.length || 1) * traceSeconds;
+    if (frame.elapsed < arrival && frame.progress < 1) return;
+    const ping = frame.elapsed - arrival, pingDuration = Math.min(.28, frame.effectEnd - arrival);
+    ctx.fillStyle = accent; ctx.beginPath(); ctx.arc(x, y, 4.5, 0, Math.PI * 2); ctx.fill();
+    if (ping >= 0 && ping < pingDuration && frame.elapsed < frame.effectEnd) {
+      ctx.strokeStyle = accent + Math.round(110 * (1 - ping / pingDuration)).toString(16).padStart(2, "0");
+      ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.arc(x, y, 5 + 19 * smoothChart(ping / pingDuration), 0, Math.PI * 2); ctx.stroke();
+    }
+    if (i === focus && frame.progress === 1) pin(ctx, chart, i, x, y, accent);
+  });
+}
+
+function drawComparison(ctx: CanvasRenderingContext2D, chart: Chart, frame: ChartFrame, accent: string) {
+  const values = chart.series.map(point => point.value);
+  const scale = chartScale(values, 445, 1060);
+  // chartScale reverses y. Mirror its geometry into a horizontal value axis.
+  const x = (value: number) => 1505 - scale.y(value);
+  const baseline = x(0), row = 316 / chart.series.length;
+  const windows = barWindows(chart.series.length, frame.seconds);
+  chart.series.forEach(({ label, value }, i) => {
+    const y = 237 + row * (i + .5);
+    text(ctx, label, 65, y + 7, { size: 23, width: 340 });
+    strokeLine(ctx, 445, y, 1060, y, grid, 24);
+    const { start, end } = windows[i];
+    const t = frame.progress === 1 ? 1 : clamp01((frame.elapsed - start) / (end - start || 1));
+    const edge = x(value * barGrowth(t)), width = Math.abs(edge - baseline);
+    if (width > 0) {
+      ctx.fillStyle = value < 0 ? caution : accent;
+      const cap = Math.min(9, width);
+      ctx.beginPath(); ctx.roundRect(Math.min(edge, baseline), y - 12, width, 24,
+        value < 0 ? [cap, 0, 0, cap] : [0, cap, cap, 0]); ctx.fill();
+    }
+    if (t === 1) text(ctx, amount(value, chart.unit ?? ""), 1210, y + 7,
+      { size: 22, numeric: true, width: 136, align: "right" });
+  });
+  strokeLine(ctx, baseline, 231, baseline, 561, zero, 1.6);
+  for (const tick of scale.ticks) text(ctx, amount(tick, chart.unit ?? "", true), x(tick), 590,
+    { size: 16, numeric: true, color: muted, width: 96, align: "center" });
+  const focus = focalPoint(chart);
+  if (focus !== undefined && frame.progress === 1) pill(ctx, annotation(chart, focus), 977, 154, accent);
+}
+
+function drawDonut(ctx: CanvasRenderingContext2D, chart: Chart, frame: ChartFrame, variant: number) {
+  const values = chart.series.map(point => Math.max(0, point.value));
+  const total = values.reduce((sum, value) => sum + value, 0);
+  const x = 640, y = 330, radius = 140, arcStart = -Math.PI / 2, full = Math.PI * 2;
+  ctx.lineWidth = 36; ctx.strokeStyle = grid;
+  ctx.beginPath(); ctx.arc(x, y, radius, 0, full); ctx.stroke();
+  let angle = arcStart;
+  const sweep = arcStart + frame.progress * full;
+  chart.series.forEach(({ label, value }, i) => {
+    const share = total ? values[i] / total : 0, end = angle + share * full;
+    const color = accents[(variant + i) % accents.length];
+    const gap = Math.min(.017, share * .7);
+    if (sweep > angle + gap && end > angle + 2 * gap) {
+      ctx.strokeStyle = color;
+      ctx.beginPath(); ctx.arc(x, y, radius, angle + gap, Math.min(sweep, end - gap)); ctx.stroke();
+    }
+    angle = end;
+    const col = i % 4, row = Math.floor(i / 4), tx = 85 + col * 296, ty = 530 + row * 74;
+    ctx.fillStyle = color; ctx.beginPath(); ctx.roundRect(tx, ty - 13, 11, 11, 3); ctx.fill();
+    text(ctx, label, tx + 22, ty, { size: 20, bold: true, width: 244 });
+    if (frame.progress === 1) text(ctx, amount(value, chart.unit ?? "") + "  ·  " + shareLabel.format(share),
+      tx + 22, ty + 27, { size: 17, width: 244, color: muted, numeric: true });
+  });
+  if (frame.progress > 0) {
+    const value = amount(total, chart.unit ?? "");
+    const size = Math.min(55, 230 / Math.max(1, value.length) / .605);
+    drawMetricCounter(ctx, value, x - numberWidth(value, size) / 2, y + 12, size, frame.progress);
+  }
+}
+
+export function drawChart(ctx: CanvasRenderingContext2D, chart: Chart, timing: number | ChartFrame, variant = 0) {
+  const progress = typeof timing === "number" ? clamp01(timing) : timing.progress;
+  const frame = typeof timing === "number" ? { progress, setup: 1, elapsed: progress, seconds: 1, effectEnd: 1 } : timing;
+  const accent = accents[((variant % accents.length) + accents.length) % accents.length];
+  ctx.save();
+  editorialCanvas(ctx);
+  ctx.globalAlpha = smoothChart(frame.setup);
+  text(ctx, chart.title, 64, 86, { size: 39, width: 1145, bold: true });
+  strokeLine(ctx, 65, 118, 1212, 118, grid, 1);
+  if (chart.series.length) {
+    if (chart.type === "metric_counter") {
+      const metric = chart.series[chart.series.length - 1];
+      text(ctx, metric.label, 80, 292, { color: muted, size: 29 });
+      if (frame.progress > 0) drawMetricCounter(ctx, amount(metric.value, chart.unit ?? ""), 77, 457, 119, frame.progress);
+      if (chart.highlight_metric && frame.progress === 1) pill(ctx, chart.highlight_metric, 395, 520, accent);
+    } else if (chart.type === "line") drawLineChart(ctx, chart, frame, accent);
+    else if (chart.type === "comparison") drawComparison(ctx, chart, frame, accent);
+    else if (chart.type === "donut") drawDonut(ctx, chart, frame, ((variant % accents.length) + accents.length) % accents.length);
+    else drawBarChart(ctx, chart, frame, accent);
+  }
   ctx.restore();
 }
 
@@ -82,19 +343,22 @@ export interface DataBeat {
   purpose:string; before:string; during:string; after:string; pause_seconds:number;
 }
 
-export function drawOperations(ctx:CanvasRenderingContext2D, history:DataOperation[], current:DataOperation[], progress:number, unit:string, variant=0) {
+export function drawOperations(ctx:CanvasRenderingContext2D, history:DataOperation[], current:DataOperation[], progress:number, unit:string, variant=0, setup=1) {
   const positions = new Map<string,number>();
-  const fmt = (n:number) => ["$","£","€"].includes(unit) ? unit+n : n+unit;
+  const fmt = (n:number) => amount(n, unit);
   const hue=(160+variant*137.5)%360;
   ctx.save();
-  ctx.fillStyle=variant%2?"#171526":"#0b1928"; ctx.fillRect(0,0,1280,720);
+  editorialCanvas(ctx);
   const label=(value:string,x:number,y:number,size=32)=>{
     ctx.fillStyle="#fff"; ctx.font="bold "+size+"px sans-serif"; ctx.fillText(value,x,y,500);
   };
   function paint(op:DataOperation,t:number) {
     if(op.kind==="comparison"){
-      [op.left,op.right].forEach((side,i)=>{label(side.label,80+610*i,82);label(fmt(side.value),80+610*i,155,60)});
-      if(op.delta_highlight) label(op.delta_highlight,690,203,26);
+      [op.left,op.right].forEach((side,i)=>{
+        label(side.label,80+610*i,82);
+        if (t > 0) drawMetricCounter(ctx, fmt(side.value), 80+610*i, 155, 60, t);
+      });
+      if(op.delta_highlight && t === 1) label(op.delta_highlight,690,203,26);
     } else if(op.kind==="anchor_block" || op.kind==="attach_block"){
       const x=op.kind==="anchor_block"?80:(positions.get(op.to_id)??80)+425;
       positions.set(op.id,x);
@@ -111,9 +375,15 @@ export function drawOperations(ctx:CanvasRenderingContext2D, history:DataOperati
         if(t>.35)label(part.label+" "+fmt(part.value),x,y+72,28);
         if(i&&t>.7){ctx.strokeStyle="#ffd16d";ctx.strokeRect(x-5,y-5,42,42)}
       });
-    } else {label(fmt(op.total),930,345,58);label(op.highlighted_callout,930,405,27)}
+    } else {
+      drawMetricCounter(ctx, fmt(op.total), 930, 345, Math.min(58, 270 / Math.max(1, fmt(op.total).length) / .605), t);
+      if (t === 1) label(op.highlighted_callout,930,405,27);
+    }
   }
   history.forEach(op=>paint(op,1));
+  if (!history.length && progress === 0 && current[0]?.kind === "comparison") {
+    ctx.save(); ctx.globalAlpha = smoothChart(setup); paint(current[0], 0); ctx.restore();
+  }
   current.forEach((op,i)=>{const t=Math.min(1,Math.max(0,progress*current.length-i));if(t>0)paint(op,t*t*(3-2*t))});
   ctx.restore();
 }
