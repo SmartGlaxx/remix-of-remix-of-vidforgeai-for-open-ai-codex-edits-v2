@@ -274,6 +274,13 @@
       "when": 1797733040288,
       "tag": "0038_explainer_data_look",
       "breakpoints": true
+    },
+    {
+      "idx": 39,
+      "version": "7",
+      "when": 1797733040289,
+      "tag": "0039_explainer_manuscript",
+      "breakpoints": true
     }
   ]
 }

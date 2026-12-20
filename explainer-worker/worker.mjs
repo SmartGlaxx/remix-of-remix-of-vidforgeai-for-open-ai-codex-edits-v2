@@ -3,9 +3,9 @@ import { arrangeScenes, boardDescription, previousPlate } from "../src/component
 import { prepareMusic } from "./music.mjs";
 import { renderValidatedClip } from "./renderRetry.mjs";
 import { inspectExport, narrationAlignmentArgs, sceneTimingArgs, whiteboardTimeline, whiteboardVoiceFilter } from "./exportQuality.mjs";
-import { planContext } from "./planContext.mjs";
+import { isPlannedScene, planContext, plannedSceneCount } from "./planContext.mjs";
 import { choosePresentation } from "../src/components/explainer/dataPresentation.mjs";
-import { prepareSceneAssets, speechRequest, sceneVoice } from "./sceneAssets.mjs";
+import { prepareSceneAssets, speechRequest, sceneVoice, retakeNarrationScene } from "./sceneAssets.mjs";
 import { formatArt, sceneArtPrompt, referenceOptions, usesArtReference } from "../src/components/explainer/formatArt.mjs";
 import { whiteboardArt } from "../src/components/explainer/whiteboardArt.mjs";
 import { chromium } from "playwright";
@@ -53,7 +53,7 @@ async function renderClip(browser,scene,job,local,dir,length,savedVoice){
   let renderScene = job.format === "whiteboard" && job.scenes.some(saved => saved.saved) && !scene.timelineSeconds
     ? {...scene,legacyDrawingHold:true}
     : scene;
-  if (job.format === "whiteboard" && scene.timelineSeconds && scene.direction?.sound !== "silence") {
+  if (scene.timelineSeconds && scene.direction?.sound !== "silence" && (savedVoice || job.format === "whiteboard") && !usesDataChart(job, scene)) {
     const voice = savedVoice ?? await downloadNarration(scene, join(dir, "voice-source"));
     const fitted = join(dir, "voice-fitted.wav");
     execFileSync("ffmpeg", ["-loglevel","error","-y","-i",voice.path,
@@ -252,12 +252,9 @@ async function work(job,token){
       if(!Number.isInteger(i)||!scenes[i])throw new Error("Scene to regenerate is missing.");
       const original=scenes[i];
       if (edit.emotion) {
-        // Keep the existing picture, captions and scene length. Only the
-        // narration is synthesized, using the same selected voice.
+        const narration = retakeNarrationScene(original, edit);
         if (!edit.audio) {
-          const result = await operation("Recording replacement narration", () => sceneSpeech(original, {
-            ...original, direction: { ...original.direction, emotion:edit.emotion },
-          }));
+          const result = await operation("Recording replacement narration", () => sceneSpeech(narration));
           if (!result.audio_url) throw new Error("Replacement narration was not returned.");
           edit.audio = result.audio_url;
           if (Array.isArray(result.wordTimings)) edit.wordTimings = result.wordTimings;
@@ -271,16 +268,19 @@ async function work(job,token){
         const local = join(dir,"retake.mp4");
         const dataChart = usesDataChart(job, original);
         const timedBoard = job.format === "whiteboard" && original.image && original.boardCues?.length && (edit.wordTimings?.length || edit.srt);
-        if (timedBoard || dataChart) {
+        const changedLine = narration.line !== original.line;
+        const needsCaptionUpdate = changedLine && job.caption_config?.enabled && job.caption_config.burnIn;
+        if (timedBoard || dataChart || needsCaptionUpdate || (changedLine && job.format === "comic")) {
           const browser = await chromium.launch({ args:["--autoplay-policy=no-user-gesture-required","--disable-dev-shm-usage","--no-sandbox"] });
           try {
             await renderValidatedClip(async () => {
               const timing = await renderClip(browser, {
-                ...original, audio:edit.audio, wordTimings:edit.wordTimings, srt:edit.srt, voiceParts:undefined,
+                ...narration, audio:edit.audio, wordTimings:edit.wordTimings, srt:edit.srt, voiceParts:undefined,
                 timelineSeconds:duration, previousPlate:previousPlate(scenes,i),
                 ...(original.dataBeat ? {priorOperations:priorDataOperations(scenes,i)} : {}),
               }, job, local, dir, duration, voice);
               if (dataChart) edit.data_timing = timing;
+              edit.narration_seconds = timing?.narrationSeconds ?? duration;
             }, () => decodeClip(local));
           } finally { await browser.close(); }
         } else {
@@ -288,6 +288,7 @@ async function work(job,token){
             "-map","0:v:0","-map","1:a:0","-c:v","copy","-c:a","aac","-ar","48000",
             "-af",whiteboardVoiceFilter(voice.duration,duration)+",apad","-t",String(duration),"-movflags","+faststart",local]);
           decodeClip(local);
+          edit.narration_seconds = duration;
         }
         const path = `${job.owner_id}/${job.id}/scene-${i}-take-${edit.request_id}.mp4`;
         const uploaded = await bucket.upload(path,await readFile(local),{contentType:"video/mp4",upsert:true});
@@ -330,7 +331,7 @@ async function work(job,token){
     }
     if(edit.kind!=="assemble")throw new Error("Unknown edit request.");
     await save({progress:"Reassembling the approved scenes"});
-    if (job.format === "data") await saveSubtitles();
+    await saveSubtitles();
     const output=join(dir,"final.mp4");await assembleClips(dir,job,bucket,output);
     const path=`${job.owner_id}/${job.id}/final-${edit.request_id}.mp4`;
     const uploaded=await bucket.upload(path,await readFile(output),{contentType:"video/mp4"});if(uploaded.error)throw uploaded.error;
@@ -344,14 +345,15 @@ async function work(job,token){
     }
     if(job.operation)throw new Error("Interrupted during "+job.operation+". Check provider history before retrying.");
     if(job.edit_request){await editWork();return;}
-    const count=job.format==="data" && job.seconds===30 ? 4 : Math.ceil(job.seconds/10);
+    const count = plannedSceneCount(job.format, job.seconds);
+    if (scenes.some(scene => !scene?.saved && !isPlannedScene(scene))) throw new Error("The saved manuscript contains an incomplete scene.");
     while(scenes.length<count){
       const sceneCount=Math.min(6,count-scenes.length);
       const context=planContext(scenes,count,job.seconds);
       const plan=await operation("Planning scenes",()=>invoke("generate-script",{
         explainerBrief:[job.topic,job.prompt].filter(Boolean).join("\n"),format:job.format,pacing:job.pacing,sceneCount,productionContext:context,defaultEmotion:job.voice_emotion,...(job.data_look?{dataLook:job.data_look}:{}),
       }));
-      if(!Array.isArray(plan.scenes)||plan.scenes.length!==sceneCount||plan.scenes.some(s=>(!s.line && s.direction?.sound!=="silence")||!s.prompt||!s.label))throw new Error("Incomplete scene plan");
+      if(!Array.isArray(plan.scenes)||plan.scenes.length!==sceneCount||!plan.scenes.every(isPlannedScene))throw new Error("Incomplete scene plan");
       if(!context.production && plan.production)plan.scenes[0].production=plan.production;
       if(!job.music_brief && plan.music_brief){
         job.music_brief=plan.music_brief;await save({music_brief:job.music_brief});

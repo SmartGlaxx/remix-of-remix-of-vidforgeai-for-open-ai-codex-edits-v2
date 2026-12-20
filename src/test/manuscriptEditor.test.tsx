@@ -1,0 +1,63 @@
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { MemoryRouter } from "react-router-dom";
+import { afterEach, expect, it, vi } from "vitest";
+import FormatStudio from "@/components/explainer/FormatStudio";
+
+const db = vi.hoisted(() => ({
+  invoke: vi.fn(),
+  insert: vi.fn().mockResolvedValue({ error: null }),
+  select: vi.fn().mockReturnThis(),
+  eq: vi.fn().mockReturnThis(),
+  order: vi.fn().mockReturnThis(),
+  range: vi.fn().mockResolvedValue({ data: [], count: 0 }),
+}));
+vi.mock("@/contexts/AuthContext", () => ({ useAuth: () => ({ user: { id: "owner" } }) }));
+vi.mock("@/integrations/supabase/client", () => ({ supabase: { from: () => db, functions: { invoke: db.invoke } } }));
+vi.mock("@/components/dashboard/StoryFramesPage", () => ({ default: () => null }));
+vi.mock("@/components/explainer/CharacterFilm", () => ({ default: () => null }));
+vi.mock("@/components/explainer/DataLookPicker", () => ({ DataLookPicker: () => null }));
+
+afterEach(() => {
+  cleanup();
+  vi.clearAllMocks();
+});
+
+it("drafts in worker-sized batches, inserts at the cursor, and saves the edited scene plan only after approval", async () => {
+  db.invoke.mockImplementation(async (name, { body }) => {
+    if (name !== "generate-script") return { data: { voices: [] } };
+    return { data: {
+      production: { world: "Telephone network" },
+      music_brief: "Instrumental",
+      scenes: Array.from({ length: body.sceneCount }, () => ({ line: "Start here and end there.", prompt: "Draw a telephone", label: "Telephone" })),
+    } };
+  });
+  render(<MemoryRouter initialEntries={["/?format=illustrated"]}><FormatStudio /></MemoryRouter>);
+  fireEvent.change(screen.getByLabelText("Title"), { target: { value: "Telecom" } });
+  fireEvent.change(screen.getByLabelText("Prompt"), { target: { value: "Explain its growth." } });
+  fireEvent.change(screen.getByLabelText("Length"), { target: { value: "180" } });
+  fireEvent.click(screen.getByRole("button", { name: "Draft Manuscript" }));
+  const scene = await screen.findByText("Scene 1 · Telephone");
+  expect(db.insert).not.toHaveBeenCalled();
+  const plans = db.invoke.mock.calls.filter(([name]) => name === "generate-script");
+  expect(plans.map(([, { body }]) => body.productionContext.start)).toEqual([0, 6, 12]);
+  expect(plans[1][1].body.productionContext.production).toEqual({ world: "Telephone network" });
+  fireEvent.click(scene);
+  const card = within(scene.closest("details")!);
+  const textarea = card.getByLabelText("Scene 1 narration") as HTMLTextAreaElement;
+  textarea.focus();
+  textarea.setSelectionRange(6, 10);
+  fireEvent.click(card.getByRole("button", { name: "[sigh]" }));
+  expect(textarea).toHaveValue("Start [sigh] and end there.");
+  await waitFor(() => expect(textarea.selectionStart).toBe(12));
+  expect(screen.getByText(/89 spoken words/)).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Generate Video with Manuscript" }));
+  await waitFor(() => expect(db.insert).toHaveBeenCalledOnce());
+  const payload = db.insert.mock.calls[0][0];
+  expect(payload.music_brief).toBe("Instrumental");
+  expect(payload.scenes).toHaveLength(18);
+  expect(payload.scenes[0]).toMatchObject({
+    line: "Start [sigh] and end there.",
+    prompt: "Draw a telephone",
+    production: { world: "Telephone network" },
+  });
+});
