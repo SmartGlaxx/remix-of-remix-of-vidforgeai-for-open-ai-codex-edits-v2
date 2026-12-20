@@ -4,7 +4,10 @@ const taggedModel = /^(eleven_v3|eleven_v4(?:_turbo)?)$/;
 
 export function elevenLabsText(text: string, model: string) {
   if (taggedModel.test(model)) return text.replace(/<break\b[^>]*>/gi, " [pause] ");
-  return text.replace(/\[[^\]]*\]/g, " ").replace(/ {2,}/g, " ").trim();
+  // Legacy models use SSML pauses and may read bracketed performance cues aloud.
+  return text.replace(/\[pause(?::\s*(\d+(?:\.\d+)?)s)?\]/gi, (_, seconds) =>
+    ` <break time="${Math.min(3, Number(seconds ?? 1))}s" /> `)
+    .replace(/\[[^\]]*\]/g, " ").replace(/ {2,}/g, " ").trim();
 }
 
 export function requestElevenLabsSpeech(

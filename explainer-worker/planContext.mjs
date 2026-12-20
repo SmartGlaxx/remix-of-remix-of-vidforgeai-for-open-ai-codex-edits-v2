@@ -7,3 +7,13 @@ export function planContext(scenes,total,seconds) {
   const voices=Object.fromEntries(directions.filter(d=>d.speaker && d.voice).map(d=>[d.speaker,d.voice]));
   return {voices,production:scenes.find(s=>s.production)?.production,states:Object.fromEntries(Object.entries(states).slice(-48)),recent:directions.slice(first),start:scenes.length,total,seconds};
 }
+
+export function plannedSceneCount(format, seconds) {
+  return format === "data" && seconds === 30 ? 4 : Math.ceil(seconds / 10);
+}
+
+export function isPlannedScene(scene) {
+  return typeof scene?.line === "string" && (!!scene.line.trim() || scene.direction?.sound === "silence")
+    && typeof scene.prompt === "string" && !!scene.prompt.trim()
+    && typeof scene.label === "string" && !!scene.label.trim();
+}

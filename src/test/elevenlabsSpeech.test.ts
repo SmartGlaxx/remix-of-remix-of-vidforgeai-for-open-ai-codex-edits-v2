@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { countSpokenWords } from "../../supabase/functions/_shared/narrationPerformance";
-import { elevenLabsError, requestElevenLabsSpeech, wavFromPcm } from "../../supabase/functions/generate-speech/elevenlabs";
+import { elevenLabsText, elevenLabsError, requestElevenLabsSpeech, wavFromPcm } from "../../supabase/functions/generate-speech/elevenlabs";
 import { ELEVENLABS_MAX_CONCURRENCY, guardedElevenLabsSpeech } from "../../supabase/functions/generate-speech/elevenlabsConcurrency";
 
 describe("ElevenLabs performance narration", () => {
@@ -33,6 +33,14 @@ describe("ElevenLabs performance narration", () => {
     expect(payload.text).toContain("[pause]");
     expect(payload.text).not.toContain("<break");
     expect(payload.voice_settings.stability).toBe(0.5);
+  });
+
+  it("passes manuscript cues through for v3 and turns legacy pauses into SSML", () => {
+    const text = "Hello [sigh] [cough] [pause: 1s] again.";
+    expect(elevenLabsText(text, "eleven_v3")).toBe(text);
+    for (const model of ["eleven_multilingual_v2", "eleven_turbo_v2_5"]) {
+      expect(elevenLabsText(text, model)).toBe('Hello <break time="1s" /> again.');
+    }
   });
 
   it("returns provider-specific messages without retrying a rejected synthesis", async () => {

@@ -1,3 +1,5 @@
+import { ManuscriptLine } from "./ManuscriptTagBar";
+import { countSpokenWords } from "../../../supabase/functions/_shared/narrationPerformance";
 import { EmotionSelect } from "./VoiceSettings";
 import { normalizeNarrationEmotion, type NarrationEmotion } from "../../../supabase/functions/_shared/narrationEmotion";
 import { useEffect, useState } from "react";
@@ -16,6 +18,7 @@ export default function ExplainerEditPanel({job,onChanged}:{job:EditableExport;o
   const [selected,setSelected]=useState(0);
   const [instruction,setInstruction]=useState("");
   const [delivery,setDelivery]=useState<{index:number;emotion:NarrationEmotion}>();
+  const [script,setScript]=useState<{index:number;original:string;line:string}>();
   const [music,setMusic]=useState<File|null>(null);
   const [urls,setUrls]=useState<{active?:string;candidate?:string}>({});
   const [busy,setBusy]=useState(false);
@@ -23,6 +26,8 @@ export default function ExplainerEditPanel({job,onChanged}:{job:EditableExport;o
   const scenes=job.scenes??[];
   const scene=scenes[selected];
   const emotion=delivery?.index===selected ? delivery.emotion : normalizeNarrationEmotion(scene?.direction?.emotion);
+  const originalLine=scene?.line ?? "";
+  const line=script?.index===selected && script?.original===originalLine ? script.line : originalLine;
   const canRetakeNarration=!!scene?.line?.trim() && scene.direction?.sound!=="silence";
   const edit=job.edit_request;
   const candidate=edit?.kind==="retake"&&edit.index===selected&&edit.stage==="ready"?edit.candidate_path:undefined;
@@ -83,10 +88,13 @@ export default function ExplainerEditPanel({job,onChanged}:{job:EditableExport;o
       <Button variant="outline" disabled={!ready||busy||!!edit} onClick={()=>action("retake",{index:selected,request_id:crypto.randomUUID(),prompt:instruction.trim()||"Create a distinct visual take of this scene"})}>Regenerate this scene</Button>
       <p className="text-xs text-muted-foreground">Artwork retakes keep the saved narration and may use image credits.</p>
       {canRetakeNarration && <div className="space-y-2 border-t pt-3">
+        <ManuscriptLine label="Scene narration" line={line} disabled={!ready||busy||!!edit}
+          onChange={line=>setScript({index:selected,original:originalLine,line})} />
         <EmotionSelect value={emotion} onChange={emotion=>setDelivery({index:selected,emotion})} disabled={!ready||busy||!!edit} />
-        <Button variant="outline" disabled={!ready||busy||!!edit}
-          onClick={()=>action("retake",{index:selected,request_id:crypto.randomUUID(),prompt:"Keep the scene and replace its narration",emotion})}>Regenerate narration</Button>
-        <p className="text-xs text-muted-foreground">Keeps the same words, voice, and video. Uses narration credits.</p>
+        <Button variant="outline" disabled={!ready||busy||!!edit||!countSpokenWords(line)}
+          onClick={()=>action("retake",{index:selected,request_id:crypto.randomUUID(),prompt:"Keep the scene and replace its narration",emotion,
+            ...(line.trim()!==originalLine.trim()?{line:line.trim()}:{})})}>Regenerate narration</Button>
+        <p className="text-xs text-muted-foreground">Uses the same voice and saved scene artwork. Review the replacement before applying it. Uses narration credits.</p>
       </div>}
     </div>}
     {!!scene?.previous_clips?.length&&<details className="rounded-lg border p-3"><summary className="cursor-pointer text-sm">Previous takes ({scene.previous_clips.length})</summary><div className="mt-2 space-y-2">{scene.previous_clips.map(path=><div key={path} className="flex flex-wrap gap-2"><Button size="sm" variant="outline" onClick={()=>open(path)}>Download previous</Button><Button size="sm" variant="outline" disabled={!ready||busy||!!edit} onClick={()=>action("restore_previous",{index:selected,path,request_id:crypto.randomUUID()})}>Restore</Button><Button size="sm" variant="ghost" disabled={!ready||busy||!!edit} onClick={()=>action("discard_previous",{index:selected,path})}>Discard permanently</Button></div>)}</div></details>}

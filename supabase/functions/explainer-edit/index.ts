@@ -1,7 +1,8 @@
 // Owner-authorized edits. The browser cannot write worker-owned export columns.
 import { createClient } from "npm:@supabase/supabase-js@2";
 import { z } from "npm:zod@3";
-import { narrationEmotions } from "../_shared/narrationEmotion.ts";
+import { countSpokenWords } from "../_shared/narrationPerformance.ts";
+import { narrationEmotions, normalizeNarrationEmotion } from "../_shared/narrationEmotion.ts";
 
 const admin = createClient(Deno.env.get("SUPABASE_URL") ?? "", Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "", {
   auth: { persistSession: false },
@@ -10,7 +11,7 @@ const cors = { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Headers
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { ...cors, "Content-Type": "application/json" } });
 const uuid = z.string().uuid();
 const input = z.discriminatedUnion("action", [
-  z.object({ action: z.literal("retake"), export_id: uuid, request_id: uuid, index: z.number().int().min(0).max(179), prompt: z.string().trim().min(4).max(600), emotion: z.enum(narrationEmotions).optional() }),
+  z.object({ action: z.literal("retake"), export_id: uuid, request_id: uuid, index: z.number().int().min(0).max(179), prompt: z.string().trim().min(4).max(600), emotion: z.enum(narrationEmotions).optional(), line: z.string().trim().min(1).max(1000).optional() }),
   z.object({ action: z.literal("accept"), export_id: uuid, request_id: uuid }),
   z.object({ action: z.literal("discard"), export_id: uuid }),
   z.object({ action: z.literal("restore_previous"), export_id: uuid, request_id: uuid, index: z.number().int().min(0).max(179), path: z.string() }),
@@ -59,19 +60,27 @@ Deno.serve(async request => {
     const emotionRetake = typeof current.emotion === "string" && typeof current.audio === "string";
     if (emotionRetake || scene.narration_takes || current.data_timing) {
       const direction = scene.direction as Record<string, unknown> | undefined;
-      const narration = (scene.narration_takes ?? {}) as Record<string, unknown>;
+      const narration = (scene.narration_takes ?? {}) as Record<string, Record<string, unknown>>;
       const original = {
+        line: scene.line ?? null, narration_seconds: scene.narration_seconds ?? null,
         emotion: direction?.emotion ?? null, audio: scene.audio ?? null, voiceParts: scene.voiceParts ?? null,
         wordTimings: scene.wordTimings ?? null, srt: scene.srt ?? null, data_timing: scene.data_timing ?? null,
       };
-      for (const path of scene.previous_clips as string[]) narration[path] ??= original;
+      for (const path of scene.previous_clips as string[]) {
+        narration[path] ??= original;
+        // All takes made before text editing shared the same line.
+        narration[path].line ??= scene.line;
+      }
       narration[current.candidate_path] = emotionRetake
-        ? { emotion: current.emotion, audio: current.audio, voiceParts: null, wordTimings: current.wordTimings ?? null, srt: current.srt ?? null, data_timing: current.data_timing ?? null }
+        ? { line: current.line ?? scene.line, narration_seconds: current.narration_seconds ?? null, emotion: current.emotion, audio: current.audio, voiceParts: null, wordTimings: current.wordTimings ?? null, srt: current.srt ?? null, data_timing: current.data_timing ?? null }
         : { ...original, data_timing: current.data_timing ?? original.data_timing };
       scene.narration_takes = narration;
       if (emotionRetake) {
         scene.direction = { ...direction, emotion: current.emotion };
         scene.audio = current.audio;
+        if (typeof current.line === "string") scene.line = current.line;
+        if (typeof current.narration_seconds === "number") scene.narration_seconds = current.narration_seconds;
+        else delete scene.narration_seconds;
         delete scene.voiceParts;
         if (Array.isArray(current.wordTimings)) scene.wordTimings = current.wordTimings; else delete scene.wordTimings;
         if (typeof current.srt === "string") scene.srt = current.srt; else delete scene.srt;
@@ -96,8 +105,13 @@ Deno.serve(async request => {
       if(typeof scene.clip_path==="string")retained.push(scene.clip_path);
       scene.clip_path=b.path;
       const direction = scene.direction as Record<string, unknown> | undefined;
-      const saved = (scene.narration_takes as Record<string, { emotion?: string; audio?: string; voiceParts?: unknown[]; wordTimings?: unknown[]; srt?: string; data_timing?: unknown }> | undefined)?.[b.path];
+      const saved = (scene.narration_takes as Record<string, { line?: string; narration_seconds?: number; emotion?: string; audio?: string; voiceParts?: unknown[]; wordTimings?: unknown[]; srt?: string; data_timing?: unknown }> | undefined)?.[b.path];
       if (saved) {
+        if (typeof saved.line === "string") scene.line = saved.line;
+        if ("narration_seconds" in saved) {
+          if (typeof saved.narration_seconds === "number") scene.narration_seconds = saved.narration_seconds;
+          else delete scene.narration_seconds;
+        }
         scene.direction = { ...direction, emotion: saved.emotion ?? "neutral" };
         if (saved.audio) scene.audio = saved.audio; else delete scene.audio;
         if (saved.voiceParts) scene.voiceParts = saved.voiceParts; else delete scene.voiceParts;
@@ -120,13 +134,16 @@ Deno.serve(async request => {
   let patch: Record<string, unknown>;
   if (b.action === "retake") {
     if (!Array.isArray(job.scenes) || b.index >= job.scenes.length) return json({ error: "Scene not found." }, 404);
-    if (b.emotion) {
-      const scene = job.scenes[b.index];
+    const scene = job.scenes[b.index];
+    const emotion = b.emotion ?? (b.line !== undefined ? normalizeNarrationEmotion(scene?.direction?.emotion) : undefined);
+    if (emotion) {
       if (!scene?.line?.trim() || scene.direction?.sound === "silence") {
         return json({ error: "Choose a narrated scene." }, 400);
       }
+      if (b.line !== undefined && !countSpokenWords(b.line)) return json({ error: "Enter words for the narrator to speak." }, 400);
     }
-    patch = { edit_request: { kind: "retake", stage: "queued", index: b.index, prompt: b.prompt, emotion: b.emotion, request_id: b.request_id }, progress: `Preparing replacement for scene ${b.index + 1}` };
+    // Keep the approved line paired with the active clip until the candidate is accepted.
+    patch = { edit_request: { kind: "retake", stage: "queued", index: b.index, prompt: b.prompt, emotion, line: b.line, request_id: b.request_id }, progress: `Preparing replacement for scene ${b.index + 1}` };
   } else if (b.action === "music") {
     if (b.path !== null) {
       const prefix = `${user.id}/${job.id}/`;

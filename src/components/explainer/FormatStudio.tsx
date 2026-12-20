@@ -22,11 +22,22 @@ import { Film } from "lucide-react";
 import { formats } from "./explainerTypes";
 import CharacterFilm from "./CharacterFilm";
 import StoryFramesPage from "@/components/dashboard/StoryFramesPage";
+import { ManuscriptLine } from "./ManuscriptTagBar";
+import { countSpokenWords } from "../../../supabase/functions/_shared/narrationPerformance";
+import { isPlannedScene, planContext, plannedSceneCount } from "../../../explainer-worker/planContext.mjs";
 import ExplainerEditPanel, { type EditableExport } from "./ExplainerEditPanel";
 
 
 type Format = keyof typeof formats;
 type Job = EditableExport & { topic:string; progress:string; error:string|null; operation?:string|null; created_at:string; caption_config?: {enabled?:boolean} | null };
+type ManuscriptScene = {
+  line: string;
+  label: string;
+  prompt: string;
+  direction?: { sound?: string };
+  production?: TablesInsert<"explainer_exports">["scenes"];
+};
+type Manuscript = { signature: string; scenes: ManuscriptScene[]; musicBrief?: string };
 const field = "w-full rounded-md border bg-background px-3 py-2";
 export default function FormatStudio() {
   const [params] = useSearchParams();
@@ -101,8 +112,8 @@ function ExportForm({owner,format,project}:{owner:string;format:Exclude<Format,"
   const [prompt,setPrompt]=useState<string>(project?.state?.form?.prompt ?? "");
   const [ideas,setIdeas]=useState<string[]>([]);
   const [music,setMusic]=useState(true);
-  const [pacing,setPacing]=useState("adaptive");
-  const [seconds,setSeconds]=useState(60);
+  const [pacing,setPacing]=useState<string>(project?.state?.form?.pacing ?? "adaptive");
+  const [seconds,setSeconds]=useState<number>(project?.state?.form?.seconds ?? 60);
   const [host,setHost]=useState("auto");
   const [jobs,setJobs]=useState<Job[]>([]);
   const [page,setPage]=useState(0);
@@ -118,18 +129,20 @@ function ExportForm({owner,format,project}:{owner:string;format:Exclude<Format,"
   const [loading,setLoading]=useState(true);
   const [captions,setCaptions]=useState({...defaultCaptions,...project?.caption_config});
   const [look,setLook]=useState<DataLook>(dataLookId(project?.state?.form?.look) ?? "mixed");
-  const formSnapshot=JSON.stringify([topic,prompt,captions,look]);
+  const [manuscript,setManuscript]=useState<Manuscript | null>(project?.state?.form?.manuscript ?? null);
+  const [emotion,setEmotion]=useState<NarrationEmotion>(project?.state?.form?.emotion ?? "neutral");
+  const formSnapshot=JSON.stringify([topic,prompt,captions,look,manuscript,pacing,seconds,emotion]);
   const savedForm=useRef(formSnapshot);
   useEffect(()=>{
     if(!project || formSnapshot===savedForm.current)return;
     savedForm.current=formSnapshot;
-    project.save("form",{topic,prompt,...(format==="data"?{look}:{})},{caption_config:captions,progress:topic.trim()||prompt.trim()?"Draft in progress":"Not started"});
+    project.save("form",{topic,prompt,manuscript,pacing,seconds,emotion,...(format==="data"?{look}:{})},{caption_config:captions,progress:topic.trim()||prompt.trim()?"Draft in progress":"Not started"});
   // eslint-disable-next-line react-hooks/exhaustive-deps -- the snapshot covers every saved value
   },[formSnapshot]);
   const [hand,setHand]=useState<HandTone>("white");
   const [voice,setVoice]=useState(defaultVoice);
-  const [emotion,setEmotion]=useState<NarrationEmotion>("neutral");
   const [sending,setSending]=useState(false);
+  const [draftProgress,setDraftProgress]=useState("");
   const [file,setFile]=useState("");
   const pending=useRef({signature:"",id:""});
   const table=supabase.from("explainer_exports");
@@ -157,31 +170,79 @@ function ExportForm({owner,format,project}:{owner:string;format:Exclude<Format,"
       setIdeas(data.ideas);
     }catch(e){setError((e as Error).message);}finally{setSending(false);}
   }
+  const count = plannedSceneCount(format, seconds);
+  const planSignature = (title: string) => JSON.stringify([title, prompt.trim(), format, seconds, pacing, emotion, format === "data" ? look : null]);
+  const draftIsCurrent = manuscript?.signature === planSignature(topic.trim());
+  const manuscriptValid = manuscript?.scenes.length === count && manuscript.scenes.every(scene =>
+    isPlannedScene(scene) && scene.line.length <= 1000 && (scene.direction?.sound === "silence" || countSpokenWords(scene.line) > 0));
+  const words = manuscript?.scenes.reduce((total, scene) => total + (scene.direction?.sound === "silence" ? 0 : countSpokenWords(scene.line)), 0) ?? 0;
+
+  async function suggestTitle() {
+    const { data, error } = await supabase.functions.invoke("explainer-ideas", { body: { prompt, format } });
+    if (error || data?.error) throw new Error(data?.error || error?.message);
+    setTopic(data.title);
+    return data.title as string;
+  }
+
+  async function draftManuscript() {
+    if (sending || !(topic.trim() || prompt.trim())) return;
+    setSending(true);
+    setError("");
+    try {
+      const title = topic.trim() || await suggestTitle();
+      const scenes: ManuscriptScene[] = [];
+      let musicBrief: string | undefined;
+      while (scenes.length < count) {
+        setDraftProgress(`Drafting manuscript · ${scenes.length} of ${count} scenes`);
+        const sceneCount = Math.min(6, count - scenes.length);
+        const context = planContext(scenes, count, seconds);
+        const { data, error } = await supabase.functions.invoke("generate-script", { body: {
+          explainerBrief: [title, prompt.trim()].filter(Boolean).join("\n"), format, pacing, sceneCount,
+          productionContext: context, defaultEmotion: emotion, ...(format === "data" ? { dataLook: look } : {}),
+        } });
+        if (error || data?.error) {
+          const details = await error?.context?.json?.().catch(() => null);
+          throw new Error(data?.error || details?.error || error?.message || "The manuscript could not be drafted.");
+        }
+        if (!Array.isArray(data?.scenes) || data.scenes.length !== sceneCount || !data.scenes.every(isPlannedScene)) {
+          throw new Error("The planner returned an incomplete manuscript.");
+        }
+        if (!context.production && data.production) data.scenes[0].production = data.production;
+        musicBrief ??= data.music_brief;
+        scenes.push(...data.scenes);
+      }
+      setManuscript({ signature: planSignature(title), scenes, musicBrief });
+    } catch (error) {
+      setError((error as Error).message);
+    } finally {
+      setDraftProgress("");
+      setSending(false);
+    }
+  }
+
   async function create(){
-    if(sending||!(topic.trim()||prompt.trim()))return;
-    if(topic.trim()&&!prompt.trim()){await suggest();return;}
+    if(sending||!(topic.trim()||prompt.trim()) || (manuscript && (!draftIsCurrent || !manuscriptValid)))return;
+    if(!manuscript && topic.trim()&&!prompt.trim()){await suggest();return;}
     setSending(true);setError("");
     try{
-      let title=topic.trim();
-      if(!title){
-        const {data,error}=await supabase.functions.invoke("explainer-ideas",{body:{prompt,format}});
-        if(error||data?.error)throw new Error(data?.error||error?.message);
-        title=data.title;setTopic(title);
-      }
+      const title = topic.trim() || await suggestTitle();
       const chosen=host==="auto" ? format==="whiteboard"?"none":/money|financ|budget|interest|debt/i.test(topic)?"finance":"studio" :host;
       const input={...(pacing!=="adaptive"?{pacing}:{}),...(format==="whiteboard"?{drawing_hand:hand}:{}),voice,...(emotion !== "neutral" ? {voice_emotion:emotion} : {}),...(format==="data"?{data_look:look}:{}),format,topic:title,prompt:prompt.trim(),music_config:{enabled:music},seconds,host:mode==="illustrated_host"?chosen:"none",
         presenter_mode:mode};
-      const signature=JSON.stringify(input);
+      const draftedInput = manuscript ? {
+        scenes: manuscript.scenes.map(scene => ({ ...scene, line: scene.line.trim() })) as TablesInsert<"explainer_exports">["scenes"],
+        ...(manuscript.musicBrief ? { music_brief: manuscript.musicBrief } : {}),
+      } : {};
       const captionOptions=captions.enabled?{caption_config:{...captions}}:{};
-      const requestSignature=JSON.stringify([signature,captionOptions]);
+      const requestSignature=JSON.stringify([input,captionOptions,draftedInput]);
       if(requestSignature!==pending.current.signature)pending.current={signature:requestSignature,id:crypto.randomUUID()};
       const id=pending.current.id;
       // Keep application-owned narration fields compatible with generated types
       // that may not yet include the latest input-column migration.
-      const submission:TablesInsert<"explainer_exports">={...input,...captionOptions,id};
+      const submission:TablesInsert<"explainer_exports">={...input,...captionOptions,...draftedInput,id};
       const {error}=await table.insert(submission);
       if(error && error.code!=="23505")throw error;
-      pending.current={signature:"",id:""};setTopic("");setPrompt("");setIdeas([]);
+      pending.current={signature:"",id:""};setTopic("");setPrompt("");setIdeas([]);setManuscript(null);
       setPage(0);setRefreshKey(v=>v+1);
     }catch(e){setError((e as Error).message);}finally{setSending(false);}
   }
@@ -222,7 +283,29 @@ function ExportForm({owner,format,project}:{owner:string;format:Exclude<Format,"
     <label>Presenter mode<select className={field} value={mode} onChange={e=>setMode(e.target.value)}>
       <option value="voice_only">Voice only</option>{format!=="whiteboard" && <option value="illustrated_host">Illustrated host</option>}</select></label>
     {mode==="illustrated_host" && format!=="whiteboard" && <details><summary>Host preference</summary><select aria-label="Host" className={field} value={host} onChange={e=>setHost(e.target.value)}><option value="auto">Recommend a host</option><option value="studio">Studio presenter</option><option value="finance">Finance storyteller</option><option value="none">No host</option></select></details>}
-    <Button disabled={sending||!(topic.trim()||prompt.trim())} onClick={create}>{sending?"Submitting…":"Generate video"}</Button>
+    {manuscript && <section className="space-y-3 rounded-lg border p-3" aria-label="Manuscript review">
+      <div><h3 className="font-semibold">Review manuscript</h3>
+        <p className="text-sm text-muted-foreground">{words} spoken words · ~{Math.round(words * 60 / 135)}s of speech at 135 words/min</p>
+      </div>
+      {!draftIsCurrent && <p role="status" className="text-sm">The planning settings changed. Draft a new manuscript or restore the earlier settings.</p>}
+      <div className="max-h-[55vh] space-y-2 overflow-y-auto">
+        {manuscript.scenes.map((scene, index) => <details key={index} className="space-y-2 rounded-lg border p-2">
+          <summary className="cursor-pointer text-sm font-medium">Scene {index + 1} · {scene.label}</summary>
+          {scene.direction?.sound === "silence" ? <p className="text-sm text-muted-foreground">Silent visual beat</p> :
+            <ManuscriptLine label={`Scene ${index + 1} narration`} line={scene.line} disabled={sending}
+              onChange={line => setManuscript(current => current && ({ ...current, scenes: current.scenes.map((item, i) => i === index ? { ...item, line } : item) }))} />}
+        </details>)}
+      </div>
+    </section>}
+    {draftProgress && <p role="status" className="text-sm">{draftProgress}</p>}
+    <div className="flex flex-wrap gap-2">
+      <Button variant={manuscript ? "outline" : "default"} disabled={sending||!(topic.trim()||prompt.trim())} onClick={draftManuscript}>
+        {manuscript ? "Redraft manuscript" : "Draft Manuscript"}
+      </Button>
+      <Button variant={manuscript ? "default" : "outline"} disabled={sending||!(topic.trim()||prompt.trim())||!!manuscript&&(!draftIsCurrent||!manuscriptValid)} onClick={create}>
+        {manuscript ? "Generate Video with Manuscript" : "Generate video"}
+      </Button>
+    </div>
     {error&&<p role="alert">{error}</p>}
     </div><section className="explainer-panel space-y-4"><div className="flex items-center justify-between gap-3"><h3 className="text-xl font-semibold">Your videos</h3><label className="text-xs text-muted-foreground">Per page <select aria-label="Videos per page" className="ml-1 rounded-lg border bg-background p-2 text-foreground" value={pageSize} onChange={e=>{setPage(0);setPageSize(Number(e.target.value));}}>{[10,20,30,40,50].map(size=><option key={size} value={size}>{size}</option>)}</select></label></div>
     {file && <video src={file} controls className="aspect-video w-full rounded-xl bg-black"/>}

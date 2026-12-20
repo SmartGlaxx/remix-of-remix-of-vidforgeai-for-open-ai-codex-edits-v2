@@ -7,6 +7,14 @@ export function speechRequest(job,part,scene=part) {
   return {...(["whiteboard","data"].includes(job.format) ? {word_timing:true} : {}),text:part.line,voice:sceneVoice(job,scene),emotion:scene.direction?.emotion ?? job.voice_emotion ?? undefined};
 }
 
+export function retakeNarrationScene(scene, edit) {
+  return {
+    ...scene,
+    line: edit.line ?? scene.line,
+    direction: { ...scene.direction, emotion: edit.emotion },
+  };
+}
+
 // One durable operation field protects a bounded batch of billable submissions.
 // Save each receipt and its remaining ambiguous requests together, in completion order.
 async function runBatch(tasks, scenes, save, operation) {
