@@ -32,7 +32,8 @@ function Preview({ look, playing }: { look: DataLook; playing: boolean }) {
     if (!playing || window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) { paint(draw); return; }
     const began = performance.now();
     let frame = requestAnimationFrame(function tick(now) {
-      paint((now - began) / 1000);
+      // A frame can be stamped slightly before the effect started.
+      paint(Math.max(0, now - began) / 1000);
       frame = requestAnimationFrame(tick);
     });
     return () => cancelAnimationFrame(frame);

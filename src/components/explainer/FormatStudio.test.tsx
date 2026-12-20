@@ -22,6 +22,24 @@ vi.mock("@/integrations/supabase/client", () => ({ supabase: { from: () => db, f
 vi.mock("./CharacterFilm", () => ({ default: () => null }));
 
 afterEach(() => { cleanup(); vi.useRealTimers(); vi.clearAllMocks(); });
+// jsdom has no canvas; the look previews are not under test here.
+HTMLCanvasElement.prototype.getContext = (() => null) as typeof HTMLCanvasElement.prototype.getContext;
+
+it("offers animation looks only for Data Animation and saves the picked one on the video", async () => {
+  db.range.mockResolvedValue({ data: [], count: 0 });
+  db.invoke.mockResolvedValue({data:{voices:[]}});
+  db.insert.mockResolvedValue({ error: null });
+  render(<MemoryRouter initialEntries={["/?format=data"]}><FormatStudio/></MemoryRouter>);
+  expect(screen.getByRole("radio", { name: /Automatic mix/ })).toHaveAttribute("aria-checked", "true");
+  fireEvent.click(screen.getByRole("radio", { name: /Network/ }));
+  fireEvent.change(screen.getByLabelText("Title"), { target: { value: "Telecom" } });
+  fireEvent.change(screen.getByLabelText("Prompt"),{target:{value:"Growth of telecom"}});
+  fireEvent.click(screen.getByRole("button", { name: "Generate video" }));
+  await waitFor(() => expect(db.insert).toHaveBeenCalledWith(expect.objectContaining({ format: "data", data_look: "network" })));
+  cleanup();
+  render(<MemoryRouter initialEntries={["/?format=maps"]}><FormatStudio/></MemoryRouter>);
+  expect(screen.queryByRole("radiogroup", { name: "Animation look" })).toBeNull();
+});
 
 it.each([
   ["Silhouette Animation", "silhouette", "Sunlight", "studio"],
@@ -38,7 +56,7 @@ it.each([
   fireEvent.change(screen.getByLabelText("Title"), { target: { value: "  " + topic + "  " } });
   fireEvent.change(screen.getByLabelText("Prompt"),{target:{value:"Explain with concrete examples"}});
   fireEvent.click(screen.getByRole("button", { name: "Generate video" }));
-  await waitFor(() => expect(db.insert).toHaveBeenCalledWith({ ...(format==="whiteboard"?{drawing_hand:"white"}:{}), id: expect.any(String), prompt:"Explain with concrete examples", music_config:{enabled:true}, topic, format, host, voice:"eleven_default", presenter_mode:format==="whiteboard"?"voice_only":"illustrated_host", seconds: 60 }));
+  await waitFor(() => expect(db.insert).toHaveBeenCalledWith({ ...(format==="whiteboard"?{drawing_hand:"white"}:{}), ...(format==="data"?{data_look:"mixed"}:{}), id: expect.any(String), prompt:"Explain with concrete examples", music_config:{enabled:true}, topic, format, host, voice:"eleven_default", presenter_mode:format==="whiteboard"?"voice_only":"illustrated_host", seconds: 60 }));
 });
 
 it("refreshes the selected format every five seconds and displays each job state", async () => {

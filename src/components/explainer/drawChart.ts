@@ -310,6 +310,9 @@ function drawDonut(ctx: CanvasRenderingContext2D, chart: Chart, frame: ChartFram
   }
 }
 
+// A share beside a value already given in percent would say the same thing twice.
+const withShare = (chart: Chart, value: number, share: number) => amount(value, chart.unit ?? "") +
+  (chart.unit?.trim() === "%" ? "" : "  ·  " + shareLabel.format(share));
 const cueTime = (frame: ChartFrame) => frame.progress === 1 ? 1 : clamp01(frame.elapsed / (frame.seconds || 1));
 const alpha = (color: string, opacity: number) => color + Math.round(255 * clamp01(opacity)).toString(16).padStart(2, "0");
 function disc(ctx: CanvasRenderingContext2D, x: number, y: number, radius: number, color: string) {
@@ -323,7 +326,7 @@ function legend(ctx: CanvasRenderingContext2D, chart: Chart, frame: ChartFrame, 
     ctx.fillStyle = accents[(variant + i) % accents.length];
     ctx.beginPath(); ctx.roundRect(tx, ty - 13, 11, 11, 3); ctx.fill();
     text(ctx, label, tx + 22, ty, { size: 20, bold: true, width: 244 });
-    if (frame.progress === 1) text(ctx, amount(value, chart.unit ?? "") + "  ·  " + shareLabel.format(shares[i]),
+    if (frame.progress === 1) text(ctx, withShare(chart, value, shares[i]),
       tx + 22, ty + 27, { size: 17, width: 244, color: muted, numeric: true });
   });
 }
@@ -373,7 +376,7 @@ function drawNetwork(ctx: CanvasRenderingContext2D, chart: Chart, frame: ChartFr
       { size: 18, numeric: true, align: "center", color: muted, width: 230 });
     ctx.restore();
   });
-  if (chart.highlight_metric && frame.progress === 1) pill(ctx, chart.highlight_metric, 1040, 172, highlight);
+  if (chart.highlight_metric && frame.progress === 1) pill(ctx, chart.highlight_metric, 1090, 676, highlight);
 }
 
 // One total on the left streams out into its parts on the right.
@@ -414,11 +417,11 @@ function drawFlow(ctx: CanvasRenderingContext2D, chart: Chart, frame: ChartFrame
     }
     ctx.restore();
     const line = Math.max(to - 4, labelFloor);
-    labelFloor = line + 46;
+    labelFloor = line + 54;
     ctx.save();
     ctx.globalAlpha *= smoothChart((reach - .7) / .3);
     text(ctx, label, right + 44, line, { size: 22, bold: true, width: 330 });
-    text(ctx, amount(value, chart.unit ?? "") + "  ·  " + shareLabel.format(values[i] / total), right + 44, line + 24,
+    text(ctx, withShare(chart, value, values[i] / total), right + 44, line + 24,
       { size: 17, numeric: true, color: muted, width: 330 });
     ctx.restore();
   });
