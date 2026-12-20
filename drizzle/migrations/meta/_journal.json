@@ -288,6 +288,13 @@
       "when": 1797733040290,
       "tag": "0040_export_branding",
       "breakpoints": true
+    },
+    {
+      "idx": 41,
+      "version": "7",
+      "when": 1797746382479,
+      "tag": "0041_apply_manuscript_and_branding",
+      "breakpoints": true
     }
   ]
 }

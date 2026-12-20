@@ -353,6 +353,7 @@ export type Database = {
           drawing_hand: string
           edit_request: Json | null
           error: string | null
+          export_resolution: string | null
           format: string
           host: string
           id: string
@@ -380,6 +381,7 @@ export type Database = {
           topic: string
           voice: string
           voice_emotion: string | null
+          watermark_config: Json | null
         }
         ComputedFields: never
         Insert: {
@@ -389,6 +391,7 @@ export type Database = {
           drawing_hand?: string
           edit_request?: Json | null
           error?: string | null
+          export_resolution?: string | null
           format: string
           host: string
           id: string
@@ -416,6 +419,7 @@ export type Database = {
           topic: string
           voice?: string
           voice_emotion?: string | null
+          watermark_config?: Json | null
         }
         Update: {
           caption_config?: Json | null
@@ -424,6 +428,7 @@ export type Database = {
           drawing_hand?: string
           edit_request?: Json | null
           error?: string | null
+          export_resolution?: string | null
           format?: string
           host?: string
           id?: string
@@ -451,6 +456,7 @@ export type Database = {
           topic?: string
           voice?: string
           voice_emotion?: string | null
+          watermark_config?: Json | null
         }
         Relationships: []
       }
@@ -516,6 +522,7 @@ export type Database = {
           drawing_hand: string
           edit_request: Json | null
           error: string | null
+          export_resolution: string | null
           format: string
           host: string
           id: string
@@ -543,6 +550,7 @@ export type Database = {
           topic: string
           voice: string
           voice_emotion: string | null
+          watermark_config: Json | null
         }[]
         SetofOptions: {
           from: "*"
