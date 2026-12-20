@@ -1,3 +1,4 @@
+import { brandExport } from "./watermark.mjs";
 import { stripPerformanceTags } from "../supabase/functions/_shared/narrationPerformance.ts";
 import { arrangeScenes, boardDescription, previousPlate } from "../src/components/explainer/sceneEditing.mjs";
 import { prepareMusic } from "./music.mjs";
@@ -9,7 +10,7 @@ import { prepareSceneAssets, speechRequest, sceneVoice, retakeNarrationScene } f
 import { formatArt, sceneArtPrompt, referenceOptions, usesArtReference } from "../src/components/explainer/formatArt.mjs";
 import { whiteboardArt } from "../src/components/explainer/whiteboardArt.mjs";
 import { chromium } from "playwright";
-import { mkdtemp, writeFile, readFile, rm } from "node:fs/promises";
+import { mkdtemp, writeFile, readFile, rename, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { execFileSync } from "node:child_process";
@@ -172,6 +173,23 @@ async function work(job,token){
   const dir=await mkdtemp(join(tmpdir(),"explainer-"));
   const scenes=job.scenes;
   const artPrompt = (shot, style = art[job.format]) => sceneArtPrompt(job.format, style, hosts[job.host], scenes.find(scene => scene.production)?.production, shot);
+  async function deliver(output) {
+    const branding = await bridge({action:"branding",id:job.id,token});
+    await assembleClips(dir,job,bucket,output);
+    const branded = join(dir,"branded.mp4");
+    const progress = "Preparing final export";
+    await save({progress});
+    const heartbeat = setInterval(() => {
+      void save({progress}).catch(error => console.warn("Export lease refresh failed:", error.message));
+    }, 60_000);
+    try {
+      if (await brandExport(output,branded,dir,branding)) {
+        const metadata = JSON.parse(execFileSync("ffprobe", ["-v","error","-show_format","-show_streams","-of","json",branded], {encoding:"utf8"}));
+        inspectExport(metadata, ...(branding.resolution === "3840x2160" ? [3840,2160] : []));
+        await rename(branded,output);
+      }
+    } finally { clearInterval(heartbeat); }
+  }
   async function save(patch){
     await bridge({action:"save",id:job.id,token,patch});
   }
@@ -332,7 +350,7 @@ async function work(job,token){
     if(edit.kind!=="assemble")throw new Error("Unknown edit request.");
     await save({progress:"Reassembling the approved scenes"});
     await saveSubtitles();
-    const output=join(dir,"final.mp4");await assembleClips(dir,job,bucket,output);
+    const output=join(dir,"final.mp4");await deliver(output);
     const path=`${job.owner_id}/${job.id}/final-${edit.request_id}.mp4`;
     const uploaded=await bucket.upload(path,await readFile(output),{contentType:"video/mp4"});if(uploaded.error)throw uploaded.error;
     await save({output_path:path,output_history:[...(job.output_history??[]),job.output_path].filter(Boolean).slice(-100),edit_request:null,state:"done",progress:"Ready",error:""});
@@ -454,7 +472,7 @@ async function work(job,token){
     await save({progress:"Saving final MP4"});
     await saveSubtitles();
     const out=join(dir,"final.mp4");
-    await assembleClips(dir,job,bucket,out);
+    await deliver(out);
     const path=job.owner_id+"/"+job.id+"/final.mp4";
     const {error}=await bucket.upload(path,await readFile(out),{contentType:"video/mp4",upsert:true});if(error)throw error;
     await save({state:"done",progress:"Ready",output_path:path});

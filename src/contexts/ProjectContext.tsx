@@ -1,3 +1,4 @@
+import { defaultWatermark, type WatermarkConfig } from "@/types/watermark";
 import { defaultVoice, narrationVoice } from "../../supabase/functions/_shared/narrationVoice";
 import { normalizeNarrationEmotion, type NarrationEmotion } from "../../supabase/functions/_shared/narrationEmotion";
 import { useContext, useEffect, useMemo, useRef, useState, ReactNode, MutableRefObject, Dispatch, SetStateAction } from "react";
@@ -114,6 +115,10 @@ export type ProjectState = {
   sequenceBusy: boolean; setSequenceBusy: (busy: boolean) => void;
   studioClips: StudioShot[];
   setStudioClips: React.Dispatch<React.SetStateAction<StudioShot[]>>;
+  watermark: WatermarkConfig;
+  setWatermark: (value: WatermarkConfig) => void;
+  exportResolution: "720p" | "4k";
+  setExportResolution: (value: "720p" | "4k") => void;
   studioSequence: StudioSequence | null;
   setStudioSequence: (sequence: StudioSequence | null) => void;
   // Title step
@@ -228,6 +233,8 @@ export const ProjectProvider = ({ children, onPersist }: { children: ReactNode; 
   // Older single-clip records have no takes; drop them rather than crash.
   const [studioClips, setStudioClips] = useState<StudioShot[]>(
     (saved.studioClips ?? []).filter((s: Partial<StudioShot>) => Array.isArray(s?.takes)));
+  const [watermark, setWatermark] = useState<WatermarkConfig>(saved.watermark ?? defaultWatermark);
+  const [exportResolution, setExportResolution] = useState<"720p" | "4k">(saved.exportResolution === "4k" ? "4k" : "720p");
   const [studioSequence, setStudioSequence] = useState<StudioSequence | null>(saved.studioSequence ?? null);
   const [soundtrackTracks, setSoundtrackTracks] = useState<SoundtrackTrack[]>(() =>
     (saved.soundtrackTracks ?? []).map((track) => track.status === "generating"
@@ -266,6 +273,8 @@ export const ProjectProvider = ({ children, onPersist }: { children: ReactNode; 
     setVideoUrl(null);
     setStudioClips([]);
     setStudioSequence(null);
+    setWatermark(defaultWatermark);
+    setExportResolution("720p");
     setSoundtrackTracks([]); setVoiceoverTracks([]); setSequenceVoiceover("");
     setAudioDuration(0);
     try { window.localStorage.removeItem(STORAGE_KEY); } catch {}
@@ -279,18 +288,18 @@ export const ProjectProvider = ({ children, onPersist }: { children: ReactNode; 
       visualScenes, visualBible, visualCount, visualStyle, visualAspectRatio, visualQuality, visualMotion,
       visualAmbiance, visualCamera, visualEngine, visualPalette,
       imagePrompt, musicPrompt, voice, voiceEmotion, videoUrl, soundtrackTracks,
-      audioDuration, studioClips, studioSequence,
+      audioDuration, studioClips, studioSequence, watermark, exportResolution,
     };
     window.localStorage.setItem(STORAGE_KEY, JSON.stringify(snapshot));
     // What was just loaded is already saved; only later changes go to the open project.
     if (loaded.current) onPersist?.(snapshot); else loaded.current = true;
-  }, [studioDraft, scriptDraft, musicDraft, poolRate, sequenceSoundtrack, sequenceVoiceover, voiceoverTracks, topic, customTitle, titles, seo, selectedTitle, scriptSections, scriptMeta, visualScenes, visualBible, visualCount, visualStyle, visualAspectRatio, visualQuality, visualMotion, visualAmbiance, visualCamera, visualEngine, visualPalette, imagePrompt, musicPrompt, voice, voiceEmotion, videoUrl, soundtrackTracks, audioDuration, studioClips, studioSequence]);
+  }, [studioDraft, scriptDraft, musicDraft, poolRate, sequenceSoundtrack, sequenceVoiceover, voiceoverTracks, topic, customTitle, titles, seo, selectedTitle, scriptSections, scriptMeta, visualScenes, visualBible, visualCount, visualStyle, visualAspectRatio, visualQuality, visualMotion, visualAmbiance, visualCamera, visualEngine, visualPalette, imagePrompt, musicPrompt, voice, voiceEmotion, videoUrl, soundtrackTracks, audioDuration, studioClips, studioSequence, watermark, exportResolution]);
 
   return (
     <Ctx.Provider value={{
       studioDraft, setStudioDraft, scriptDraft, setScriptDraft, musicDraft, setMusicDraft, poolRate, setPoolRate,
       sequenceSoundtrack, setSequenceSoundtrack, studioBusy, setStudioBusy, sequenceBusy, setSequenceBusy,
-      studioClips, setStudioClips, studioSequence, setStudioSequence,
+      studioClips, setStudioClips, studioSequence, setStudioSequence, watermark, setWatermark, exportResolution, setExportResolution,
       topic, setTopic, customTitle, setCustomTitle, titles, setTitles, seo, setSeo,
       selectedTitle, setSelectedTitle,
       scriptSections, setScriptSections, scriptMeta, setScriptMeta,

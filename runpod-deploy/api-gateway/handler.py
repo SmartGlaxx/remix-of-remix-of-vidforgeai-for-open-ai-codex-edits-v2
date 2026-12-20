@@ -698,6 +698,50 @@ def illustrated_filter(width, height, frames, motion):
             f"zoompan=z='{zoom}':x='{x}':y='(ih-ih/zoom)/2':d={frames}:s={width}x{height}:fps=24")
 
 
+def apply_stitch_watermark(source, target, folder, width, height, config):
+    import base64
+    import subprocess
+
+    if not config or config.get("enabled") is not True:
+        return source
+
+    margin = round(width * 0.025)
+    position = config.get("position", "bottom_right")
+    right = position.endswith("right")
+    bottom = position.startswith("bottom")
+    opacity = max(0.1, min(1, float(config.get("opacity", 0.7))))
+    scale = max(0.05, min(0.25, float(config.get("scale", 0.2))))
+    args = ["ffmpeg", "-loglevel", "error", "-y", "-i", source]
+    if config.get("type") == "custom_logo" and config.get("logo_png"):
+        logo = base64.b64decode(config["logo_png"], validate=True)
+        if len(logo) > 512 * 1024 or not logo.startswith(b"\x89PNG\r\n\x1a\n"):
+            raise ValueError("Invalid watermark logo")
+        logo_path = os.path.join(folder, "brand.png")
+        with open(logo_path, "wb") as file:
+            file.write(logo)
+        x, y = (f"W-w-{margin}" if right else margin, f"H-h-{margin}" if bottom else margin)
+        graph = (f"[1:v]scale={round(width * scale)}:{round(height * .25)}:force_original_aspect_ratio=decrease,"
+                 f"format=rgba,colorchannelmixer=aa={opacity}[logo];[0:v][logo]overlay={x}:{y}:format=auto[v]")
+        args += ["-i", logo_path, "-filter_complex_threads", "1", "-filter_complex", graph, "-map", "[v]"]
+    else:
+        text = config.get("text") if config.get("type") == "custom_text" else "Made with VidForge AI"
+        with open(os.path.join(folder, "brand.txt"), "w", encoding="utf-8") as file:
+            file.write(text)
+        size = round(width * scale / max(4, len(text) * .58))
+        x, y = (f"w-tw-{margin}" if right else margin, f"h-th-{margin}" if bottom else margin)
+        graph = ("drawtext=fontfile=/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf:textfile=brand.txt:"
+                 f"expansion=none:fontsize={size}:fontcolor=white@{opacity}:box=1:"
+                 f"boxcolor=black@{opacity * .45}:boxborderw={round(width * .004)}:x={x}:y={y}")
+        args += ["-vf", graph, "-map", "0:v:0"]
+    result = subprocess.run(args + ["-map", "0:a?", "-map", "0:s?", "-c:v", "libx264",
+                            "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p",
+                            "-c:a", "copy", "-c:s", "copy", "-movflags", "+faststart", target],
+                            capture_output=True, text=True, cwd=folder, timeout=1800)
+    if result.returncode:
+        raise RuntimeError(f"Watermark render failed: {result.stderr[-400:]}")
+    return target
+
+
 def capscify_stitch_final(params):
     """
     Phase 2 contract:
@@ -975,6 +1019,8 @@ def capscify_stitch_final(params):
                 return {"error": f"subtitle mux failed: {proc.stderr[-400:]}"}
             final_path = subbed_path
 
+        final_path = apply_stitch_watermark(final_path, os.path.join(work_dir, "branded.mp4"),
+                                             work_dir, W, H, params.get("watermark"))
         final_url = upload_file_to_storage(final_path, "capscify/final")
         return {
             "status": "success",
