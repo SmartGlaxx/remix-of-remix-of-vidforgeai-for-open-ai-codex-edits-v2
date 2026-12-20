@@ -1,3 +1,6 @@
+import WatermarkSettings, { useWatermarkPreview } from "@/components/common/WatermarkSettings";
+import { activeTake } from "@/components/dashboard/studioClipUtils";
+import SocialReadinessPage from "@/components/social/SocialReadinessPage";
 import Explainer from "./Explainer";
 import StoryFramesPage from "@/components/dashboard/StoryFramesPage";
 import StudioClipPlayer from "@/components/dashboard/StudioClipPlayer";
@@ -34,6 +37,7 @@ export const workspacePages = [
 ];
 export const supportingPages = [
   { id: "explainer", label: "Explainer Studio", icon: Film },
+  { id: "social-readiness", label: "Social Readiness Lab", icon: Activity },
   { id: "assets", label: "Assets", icon: Boxes },
   { id: "production", label: "Production", icon: Activity },
   { id: "settings", label: "Settings", icon: Settings },
@@ -49,7 +53,11 @@ function DashboardInner() {
   const [moreOpen, setMoreOpen] = useState(false);
   const [visited, setVisited] = useState<string[]>([]);
   const scroll = useRef<HTMLDivElement>(null);
-  const { topic, selectedTitle, studioClips, studioSequence, scriptSections, visualScenes, setStudioDraft } = useProject();
+  const { topic, selectedTitle, studioClips, studioSequence, scriptSections, visualScenes, setStudioDraft,
+    watermark, setWatermark, exportResolution, setExportResolution, studioBusy, sequenceBusy } = useProject();
+  const exportBranding = useWatermarkPreview(watermark);
+  const brandingShot = studioClips.find(shot => activeTake(shot)?.status === "passed" && activeTake(shot)?.videoUrl);
+  const brandingClip = brandingShot && activeTake(brandingShot)?.videoUrl;
   const navigate = useNavigate();
   const director = useDirectorProjects();
   useEffect(() => {
@@ -104,9 +112,16 @@ function DashboardInner() {
             </div>}
             {visited.includes("export") && <div hidden={page.id !== "export"} className="space-y-5">
               <div className="workspace-page-head"><div><h2>Export</h2><p>The end of the road: the stitched sequence, ready for delivery. Your export is exactly the Final cut — the same takes, order, and stitch job.</p></div></div>
+              <details className="workspace-card space-y-3">
+                <summary className="cursor-pointer font-semibold">Branding for the next stitch</summary>
+                <WatermarkSettings config={watermark} onChange={setWatermark} resolution={exportResolution} onResolution={setExportResolution} disabled={studioBusy || sequenceBusy} />
+                {brandingClip && <StudioClipPlayer label="Live branding preview" videoUrl={brandingClip} saved
+                  watermark={exportBranding} aspectRatio={brandingShot?.aspectRatio} active={page.id === "export"} />}
+              </details>
               <div className="grid gap-5 lg:grid-cols-2"><section className="workspace-card space-y-5"><h3 className="font-bold">Finished film</h3>{studioSequence ? <StudioClipPlayer label="Export preview" videoUrl={studioSequence.videoUrl} saved={studioSequence.saved} /> : <div className="draft-viewport"><div className="preview-placeholder"><Film className="mx-auto mb-4" size={32} /><h3>Your finished film will appear here</h3><p>Stitch your approved shots in Final cut to prepare your download.</p></div></div>}</section>
               <section className="workspace-card space-y-5"><h3 className="font-bold">Delivery</h3><p className="font-semibold">{title}</p><p className="text-sm text-muted-foreground">Original stitched video · no conversion</p><div className="rounded-xl border border-border p-4"><span className="text-xs text-muted-foreground">Stitch job ID</span><p className="font-mono text-xs mt-2 break-all">{studioSequence?.jobId || "Not stitched yet"}</p></div>{studioSequence ? <Button asChild className="workspace-export w-full"><a href={studioSequence.videoUrl} download><Download className="h-4 w-4" />Download finished film</a></Button> : <Button asChild className="workspace-export w-full"><NavLink to="/dashboard/final-cut">Open Final cut →</NavLink></Button>}</section></div>
             </div>}
+            {page.id === "social-readiness" && <SocialReadinessPage />}
             {page.id === "assets" && <AssetsPage />}
             {page.id === "production" && <ProductionPage />}
             {page.id === "settings" && <SettingsPage />}

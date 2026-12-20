@@ -1,3 +1,8 @@
+import WatermarkSettings from "@/components/common/WatermarkSettings";
+import { usePlanTier } from "@/components/common/FeatureGate";
+import { canAccessFeature } from "@/lib/tierEntitlements";
+import { defaultWatermark, resolveWatermark, type WatermarkConfig } from "@/types/watermark";
+import { ViralTitleDrawer } from "@/components/social/SocialReadinessPage";
 import type { NarrationEmotion } from "../../../supabase/functions/_shared/narrationEmotion";
 import type { TablesInsert } from "@/integrations/supabase/types";
 import { HandSelect } from "./HandSelect";
@@ -107,6 +112,7 @@ function Studio({project,onType,typeError,status}:{project?:{id:string;title:str
   </section>;
 }
 function ExportForm({owner,format,project}:{owner:string;format:Exclude<Format,"character">;project?:ProjectSlot}) {
+  const tier = usePlanTier();
   const [mode,setMode]=useState(format==="whiteboard"?"voice_only":"illustrated_host");
   const [topic,setTopic]=useState<string>(project?.state?.form?.topic ?? "");
   const [prompt,setPrompt]=useState<string>(project?.state?.form?.prompt ?? "");
@@ -131,12 +137,14 @@ function ExportForm({owner,format,project}:{owner:string;format:Exclude<Format,"
   const [look,setLook]=useState<DataLook>(dataLookId(project?.state?.form?.look) ?? "mixed");
   const [manuscript,setManuscript]=useState<Manuscript | null>(project?.state?.form?.manuscript ?? null);
   const [emotion,setEmotion]=useState<NarrationEmotion>(project?.state?.form?.emotion ?? "neutral");
-  const formSnapshot=JSON.stringify([topic,prompt,captions,look,manuscript,pacing,seconds,emotion]);
+  const [watermark,setWatermark]=useState<WatermarkConfig>(project?.state?.form?.watermark ?? defaultWatermark);
+  const [resolution,setResolution]=useState<"720p" | "4k">(project?.state?.form?.resolution === "4k" ? "4k" : "720p");
+  const formSnapshot=JSON.stringify([topic,prompt,captions,look,manuscript,pacing,seconds,emotion,watermark,resolution]);
   const savedForm=useRef(formSnapshot);
   useEffect(()=>{
     if(!project || formSnapshot===savedForm.current)return;
     savedForm.current=formSnapshot;
-    project.save("form",{topic,prompt,manuscript,pacing,seconds,emotion,...(format==="data"?{look}:{})},{caption_config:captions,progress:topic.trim()||prompt.trim()?"Draft in progress":"Not started"});
+    project.save("form",{topic,prompt,manuscript,pacing,seconds,emotion,watermark,resolution,...(format==="data"?{look}:{})},{caption_config:captions,progress:topic.trim()||prompt.trim()?"Draft in progress":"Not started"});
   // eslint-disable-next-line react-hooks/exhaustive-deps -- the snapshot covers every saved value
   },[formSnapshot]);
   const [hand,setHand]=useState<HandTone>("white");
@@ -234,12 +242,16 @@ function ExportForm({owner,format,project}:{owner:string;format:Exclude<Format,"
         ...(manuscript.musicBrief ? { music_brief: manuscript.musicBrief } : {}),
       } : {};
       const captionOptions=captions.enabled?{caption_config:{...captions}}:{};
-      const requestSignature=JSON.stringify([input,captionOptions,draftedInput]);
+      const brandingInput = {
+        ...(tier !== "free" ? { watermark_config: { ...resolveWatermark(tier, watermark) } } : {}),
+        ...(resolution === "4k" && canAccessFeature(tier, "export_4k") ? { export_resolution: "4k" } : {}),
+      };
+      const requestSignature=JSON.stringify([input,captionOptions,draftedInput,brandingInput]);
       if(requestSignature!==pending.current.signature)pending.current={signature:requestSignature,id:crypto.randomUUID()};
       const id=pending.current.id;
       // Keep application-owned narration fields compatible with generated types
       // that may not yet include the latest input-column migration.
-      const submission:TablesInsert<"explainer_exports">={...input,...captionOptions,...draftedInput,id};
+      const submission:TablesInsert<"explainer_exports">={...input,...captionOptions,...draftedInput,...brandingInput,id};
       const {error}=await table.insert(submission);
       if(error && error.code!=="23505")throw error;
       pending.current={signature:"",id:""};setTopic("");setPrompt("");setIdeas([]);setManuscript(null);
@@ -272,6 +284,7 @@ function ExportForm({owner,format,project}:{owner:string;format:Exclude<Format,"
     {format==="whiteboard" && <HandSelect value={hand} onChange={setHand} voice={voice} gender={voiceCatalog.find(item=>item.id===voice)?.gender}/>}
     {format==="data" && <DataLookPicker value={look} onChange={setLook}/>}
     <label className="block">Title<Input value={topic} maxLength={300} onChange={e=>setTopic(e.target.value)} placeholder="Give your video a title (optional)"/></label>
+    <ViralTitleDrawer title={topic} topic={prompt} />
     <label className="block">Prompt<textarea className={field} rows={5} maxLength={4500} value={prompt} onChange={e=>setPrompt(e.target.value)} placeholder="Describe the story, audience, scenes, style and what viewers should learn…"/></label>
     <Button variant="outline" disabled={sending||!(topic.trim()||prompt.trim())} onClick={suggest}>Suggest ideas</Button>
     {ideas.map((idea,i)=><button key={i} type="button" className="block w-full rounded-xl border p-3 text-left text-sm hover:border-primary" onClick={()=>{setPrompt(idea);setIdeas([]);}}>{idea}</button>)}
@@ -283,6 +296,9 @@ function ExportForm({owner,format,project}:{owner:string;format:Exclude<Format,"
     <label>Presenter mode<select className={field} value={mode} onChange={e=>setMode(e.target.value)}>
       <option value="voice_only">Voice only</option>{format!=="whiteboard" && <option value="illustrated_host">Illustrated host</option>}</select></label>
     {mode==="illustrated_host" && format!=="whiteboard" && <details><summary>Host preference</summary><select aria-label="Host" className={field} value={host} onChange={e=>setHost(e.target.value)}><option value="auto">Recommend a host</option><option value="studio">Studio presenter</option><option value="finance">Finance storyteller</option><option value="none">No host</option></select></details>}
+    <details className="space-y-2"><summary className="cursor-pointer text-sm font-medium">Watermark &amp; Branding</summary>
+      <WatermarkSettings config={watermark} onChange={setWatermark} resolution={resolution} onResolution={setResolution} disabled={sending} />
+    </details>
     {manuscript && <section className="space-y-3 rounded-lg border p-3" aria-label="Manuscript review">
       <div><h3 className="font-semibold">Review manuscript</h3>
         <p className="text-sm text-muted-foreground">{words} spoken words · ~{Math.round(words * 60 / 135)}s of speech at 135 words/min</p>

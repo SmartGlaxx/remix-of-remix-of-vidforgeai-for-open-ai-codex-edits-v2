@@ -1,6 +1,9 @@
 // Authenticated bridge for the external explainer worker. The worker holds only
 // EXPLAINER_WORKER_TOKEN; the service-role key never leaves Lovable Cloud.
 import { createClient } from "npm:@supabase/supabase-js@2";
+import { renderWatermark } from "../_shared/exportBranding.ts";
+import { accountTier } from "../_shared/tierEntitlements.ts";
+import { exportResolution } from "../_shared/watermark.ts";
 import { z } from "npm:zod@3";
 
 const serviceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "";
@@ -10,6 +13,7 @@ const id = z.string().uuid();
 const path = z.string().regex(/^[0-9a-f-]{36}\/[0-9a-f-]{36}\/((scene-\d{1,4}(-(take-[0-9a-f-]{36}|recovered))?|final(-[0-9a-f-]{36})?)\.mp4|subtitles\.srt|music-[0-9a-f-]{36}\.(mp3|wav|m4a))$/);
 const Body = z.discriminatedUnion("action", [
   z.object({ action:z.literal("presenter"),id,token:id,index:z.number().int().min(0).max(179),request_id:id,job_id:id.optional() }),
+  z.object({ action:z.literal("branding"),id,token:id }),
   z.object({action:z.literal("cleanup"),id,token:id}),
   z.object({ action: z.literal("claim"), token: id }),
   z.object({ action: z.literal("save"), id, token: id, patch: z.object({
@@ -68,6 +72,19 @@ Deno.serve(async (req) => {
   // Every other action requires the caller to hold the job's live lease.
   const { data: job } = await db.from("explainer_exports").select("id,owner_id,state,output_path,lease,lease_until,presenter_mode,presenter_reference,scenes").eq("id", b.id).maybeSingle();
   if (!job || job.lease !== b.token || new Date(job.lease_until) < new Date()) return json({ error: "Lost export lease" }, 409);
+
+  if (b.action === "branding") {
+    const [account, settings] = await Promise.all([
+      db.auth.admin.getUserById(job.owner_id),
+      db.from("explainer_exports").select("watermark_config,export_resolution").eq("id",job.id).single(),
+    ]);
+    if (account.error || settings.error) return json({ error: "Could not verify export branding permissions." }, 503);
+    const tier = accountTier(account.data.user);
+    return json({
+      watermark: await renderWatermark(db.storage, job.owner_id, tier, settings.data.watermark_config),
+      resolution: exportResolution(tier, settings.data.export_resolution === "4k" ? "3840x2160" : undefined),
+    });
+  }
 
   if(b.action==="cleanup"){
     // Retakes need these clips later. Older workers may still call cleanup.

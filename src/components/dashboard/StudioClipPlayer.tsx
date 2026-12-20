@@ -1,11 +1,13 @@
+import { WatermarkOverlay } from "@/components/common/WatermarkSettings";
+import type { WatermarkConfig } from "@/types/watermark";
 import PlaybackControls from "./PlaybackControls";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { AlertCircle, Download, ExternalLink, RotateCcw } from "lucide-react";
 import { Button } from "@/components/ui/button";
 
-type Props = { dockContent?: ReactNode; videoUrl: string; shot?: number; take?: number; saved: boolean; label?: string; poster?: string; director?: boolean; active?: boolean };
+type Props = { watermark?: WatermarkConfig; aspectRatio?: "16:9" | "9:16"; dockContent?: ReactNode; videoUrl: string; shot?: number; take?: number; saved: boolean; label?: string; poster?: string; director?: boolean; active?: boolean };
 
-export default function StudioClipPlayer({ videoUrl, shot, take, saved, label, poster, director = false, active = true, dockContent }: Props) {
+export default function StudioClipPlayer({ videoUrl, shot, take, saved, label, poster, director = false, active = true, dockContent, watermark, aspectRatio = "16:9" }: Props) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const [playbackFailed, setPlaybackFailed] = useState(false);
 
@@ -32,7 +34,8 @@ export default function StudioClipPlayer({ videoUrl, shot, take, saved, label, p
   );
   return (
     <>
-      <div className={director ? "director-player" : undefined}>
+      <div className={director ? "director-player" : watermark ? "relative mx-auto [container-type:inline-size]" : undefined}
+        style={watermark && aspectRatio === "9:16" && !director ? { maxWidth: 260 } : undefined}>
       {director && poster && <img className="player-glass-backdrop" src={poster} aria-hidden="true" alt="" />}
       <video ref={videoRef} aria-label={label ?? `Shot ${shot}${take ? ` take ${take}` : ""}`} src={videoUrl} poster={poster} controls={!director} playsInline preload="metadata"
         onPlay={() => setPlaying(true)} onPause={() => setPlaying(false)} onEnded={() => setPlaying(false)}
@@ -40,7 +43,9 @@ export default function StudioClipPlayer({ videoUrl, shot, take, saved, label, p
         onLoadedMetadata={updateDuration} onDurationChange={updateDuration}
         onVolumeChange={() => setVolume(videoRef.current?.muted ? 0 : videoRef.current?.volume ?? 1)}
         onError={() => setPlaybackFailed(true)} onLoadedData={() => setPlaybackFailed(false)}
-        className={director ? "director-video-surface" : "w-full aspect-video rounded-lg bg-muted"} />
+        className={director ? "director-video-surface" : "w-full rounded-lg bg-muted"}
+        style={!director ? { aspectRatio: aspectRatio.replace(":", "/") } : undefined} />
+      {watermark && <WatermarkOverlay watermark={watermark} />}
       {director && <PlaybackControls videoRef={videoRef} playing={playing} currentTime={currentTime} duration={duration} volume={volume} onPlaybackError={() => setPlaybackFailed(true)} summary={`Take ${take}`}>{actions}{dockContent}</PlaybackControls>}
       </div>
       {!saved && <p role="status" className="text-sm text-muted-foreground">Could not save this clip to app storage. The original video link is still available.</p>}

@@ -1,3 +1,7 @@
+import WatermarkSettings from "@/components/common/WatermarkSettings";
+import { usePlanTier } from "@/components/common/FeatureGate";
+import { canAccessFeature } from "@/lib/tierEntitlements";
+import { resolveWatermark } from "@/types/watermark";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Clapperboard, Loader2, ArrowUp, ArrowDown, X, Film } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -15,7 +19,9 @@ type CutShot = { shot: StudioShot; take: StudioTake };
 export default function StudioSequencePanel() {
   const { voiceoverTracks, sequenceVoiceover, setSequenceVoiceover, soundtrackTracks, studioClips: shots, studioSequence, setStudioSequence,
     sequenceSoundtrack: soundtrack, setSequenceSoundtrack: setSoundtrack,
-    poolRate: rate, setPoolRate: setRate, studioBusy, setSequenceBusy } = useProject();
+    poolRate: rate, setPoolRate: setRate, studioBusy, setSequenceBusy,
+    watermark, setWatermark, exportResolution, setExportResolution } = useProject();
+  const tier = usePlanTier();
   const voiceTracks = voiceoverTracks.filter(track => track.status === "done" && track.url);
   const musicTracks = soundtrackTracks.filter((track) => track.status === "done" && track.url);
   const [stitching, setStitching] = useState(false);
@@ -61,6 +67,9 @@ export default function StudioSequencePanel() {
       const selectedMusic = musicTracks.find((track) => track.id === soundtrack);
       const { data, error } = await supabase.functions.invoke("studio-stitch", { body: {
         action: "submit",
+        ...(tier !== "free" ? { watermark: resolveWatermark(tier, watermark) } : {}),
+        ...(canAccessFeature(tier, "export_4k") && exportResolution === "4k"
+          ? { resolution: cut[0].shot.aspectRatio === "9:16" ? "2160x3840" : "3840x2160" } : {}),
         video_clips: cut.map(({ take }, index) => ({ url: take.videoUrl ?? "", shot_index: index })),
         ...(selectedMusic?.url ? { soundtrack_url: selectedMusic.url } : {}),
         ...(selectedVoiceover?.url ? { voiceover_url: selectedVoiceover.url } : {}),
@@ -141,6 +150,7 @@ export default function StudioSequencePanel() {
         </div>}
       </section>
 
+      <WatermarkSettings config={watermark} onChange={setWatermark} resolution={exportResolution} onResolution={setExportResolution} disabled={busy} />
       <section className="workspace-card space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3"><div><h3 className="font-semibold">Stitch final cut</h3><p className="mt-1 text-sm text-muted-foreground">Join this ordered list into one finished video.</p></div>
           <Button onClick={stitch} disabled={busy || cut.length < 2} size="lg" className="min-w-44 workspace-export">

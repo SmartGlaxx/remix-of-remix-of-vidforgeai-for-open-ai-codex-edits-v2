@@ -1,3 +1,4 @@
+import { ViralTitleDrawer } from "@/components/social/SocialReadinessPage";
 import { readFunctionError } from "@/lib/functionError";
 import { useState } from "react";
 import {
@@ -135,6 +136,7 @@ const ScriptStep = () => {
 
         <label htmlFor="project-topic" className="text-xs text-muted-foreground block mb-2">Title / topic</label>
         <Input id="project-topic" value={topic || selectedTitle || ""} onChange={(e) => { setTopic(e.target.value); setSelectedTitle(e.target.value || null); }} placeholder="Your film title or story idea" className="mb-5" />
+        <ViralTitleDrawer title={title} topic={topic} />
 
         {/* Tone selector */}
         <label className="text-xs text-muted-foreground mb-2 block font-medium">Writing Tone</label>
