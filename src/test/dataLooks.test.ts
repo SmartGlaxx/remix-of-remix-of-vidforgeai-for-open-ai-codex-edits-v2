@@ -35,7 +35,7 @@ describe("Data Animation looks", () => {
     const scene = { chart: { type: "network", title: "Hubs" } };
     const history = [{ family: "network", variant: 0, end: 10 }];
     expect(choosePresentation(scene, history, 12).family).toBe("illustration");
-    expect(choosePresentation(scene, history, 12, true)).toMatchObject({ family: "network", variant: 1 });
+    expect(choosePresentation(scene, history, 12, true)).toMatchObject({ family: "network", variant: 1, theme: "dark" });
   });
   it("shares a hundred dots exactly and keeps the hub in the middle", () => {
     expect(dotShares([1, 1, 1])).toEqual([34, 33, 33]);
@@ -44,6 +44,20 @@ describe("Data Animation looks", () => {
     const nodes = networkLayout(5, 2);
     expect(nodes[2]).toEqual({ x: 640, y: 372 });
     expect(new Set(nodes.map(node => Math.round(node.x) + ":" + Math.round(node.y))).size).toBe(5);
+  });
+  it("keeps the earlier colours for videos made without a look", () => {
+    const fills: string[] = [];
+    const pen = new Proxy({} as Record<string, unknown>, {
+      get: (target, key) => target[key as string] ?? (target[key as string] = vi.fn(() => undefined)),
+      set: (_, key, value) => { if (key === "fillStyle") fills.push(String(value)); return true; },
+    });
+    const chart: Chart = { type: "bar", title: "Lines", cue_phrase: "", series: [{ label: "North", value: 5 }] };
+    drawChart(pen as unknown as CanvasRenderingContext2D, chart, 1, 0, "dark");
+    expect(fills[0]).toBe("#0c0c0e");
+    fills.length = 0;
+    drawChart(pen as unknown as CanvasRenderingContext2D, chart, 1);
+    expect(fills[0]).toBe("#121921");
+    expect(fills).toContain("#76d9bd");
   });
   it("labels every node, part and share in the new chart types", () => {
     const pen = new Proxy({ fillText: vi.fn() } as Record<string, unknown>, {

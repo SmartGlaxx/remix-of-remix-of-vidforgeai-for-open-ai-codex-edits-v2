@@ -36,7 +36,7 @@ export interface FilmScene {
   depth?: {planes:[{kind:"ridge"|"architecture"|"foliage";color:string;height:number;offset:number},{kind:"ridge"|"architecture"|"foliage";color:string;height:number;offset:number}]};
   typography?: {text:string};
   map?: {kind:"route"|"timeline";points:{label:string;x:number;y:number}[]};
-  presentation?: {family:string; variant:number};
+  presentation?: {family:string; variant:number; theme?:import("./drawChart").ChartTheme};
   dataBeat?: DataBeat;
   srt?: string;
   voiceParts?: {line:string; audio:string; wordTimings?:NarrationWord[]}[];
@@ -207,7 +207,7 @@ export async function renderFilm(scenes: FilmScene[], progress: (seconds: number
             frame.progress, chart.unit ?? "", scenes[i].presentation?.variant, frame.setup);
           return;
         }
-        drawChart(pen, chart, frame, scenes[i].presentation?.variant);
+        drawChart(pen, chart, frame, scenes[i].presentation?.variant, scenes[i].presentation?.theme);
         return;
       }
       if(format==="scientific" && scenes[i].technical){drawTechnical(pen,image,scenes[i].technical!,p,scenes[i].direction?.treatment);return;}

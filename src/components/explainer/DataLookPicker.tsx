@@ -27,7 +27,7 @@ function Preview({ look, playing }: { look: DataLook; playing: boolean }) {
       const turn = Math.floor(seconds / loop), elapsed = seconds - turn * loop;
       const chart = samples[look === "mixed" ? order[turn % order.length] : look];
       pen!.setTransform(.5, 0, 0, .5, 0, 0);
-      drawChart(pen!, chart, { progress: Math.min(1, elapsed / draw), setup: 1, elapsed, seconds: draw, effectEnd: draw }, turn);
+      drawChart(pen!, chart, { progress: Math.min(1, elapsed / draw), setup: 1, elapsed, seconds: draw, effectEnd: draw }, turn, "dark");
     };
     if (!playing || window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) { paint(draw); return; }
     const began = performance.now();

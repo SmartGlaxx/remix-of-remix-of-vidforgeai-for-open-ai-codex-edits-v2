@@ -13,10 +13,22 @@ export interface Chart {
 }
 
 type ChartFrame = ReturnType<typeof dataFrame>;
-// A near-black canvas with the bright, flat colours of a mathematics explainer.
-const slate = "#0c0c0e", ink = "#f4f4f0", muted = "#a9adb3", grid = "#2b2d33", zero = "#8a8f98";
-const caution = "#fc6255";
-const accents = ["#58c4dd", "#f4d345", "#83c167", "#ff8a65", "#5cd0b3", "#b189d6", "#f0ac5f", "#e0789a"];
+// "classic" keeps videos made before the animation looks matching their saved
+// clips; "dark" is the near-black canvas with the flat colours of a mathematics explainer.
+const themes = {
+  classic: { slate: "#121921", glow: "#1a2630", ink: "#f5f3ed", muted: "#b6c2c5", grid: "#303b43", zero: "#829496",
+    caution: "#f2a081", badge: "#28363e", trackFill: "#b6c2c513", serifTitle: false,
+    accents: ["#76d9bd", "#83bcf1", "#eac482", "#cbaaed", "#f0a88b", "#97cca1", "#d299c2", "#a6b3ef"] },
+  dark: { slate: "#0c0c0e", glow: "#17181d", ink: "#f4f4f0", muted: "#a9adb3", grid: "#2b2d33", zero: "#8a8f98",
+    caution: "#fc6255", badge: "#24262c", trackFill: "#a9adb313", serifTitle: true,
+    accents: ["#58c4dd", "#f4d345", "#83c167", "#ff8a65", "#5cd0b3", "#b189d6", "#f0ac5f", "#e0789a"] },
+};
+export type ChartTheme = keyof typeof themes;
+let { slate, glow, ink, muted, grid, zero, caution, badge, trackFill, serifTitle, accents } = themes.classic;
+// Drawing is synchronous, so each picture sets the theme it is drawn in first.
+function useTheme(theme: ChartTheme) {
+  ({ slate, glow, ink, muted, grid, zero, caution, badge, trackFill, serifTitle, accents } = themes[theme]);
+}
 const serif = "Georgia, 'Times New Roman', serif";
 const plot = { left: 135, right: 1190, top: 220, bottom: 546 };
 const numbers = new Intl.NumberFormat("en-US", { maximumFractionDigits: 15 });
@@ -38,7 +50,7 @@ function editorialCanvas(ctx: CanvasRenderingContext2D) {
   ctx.fillRect(0, 0, 1280, 720);
   const light = ctx.createRadialGradient?.(630, 310, 140, 630, 310, 725);
   if (light) {
-    light.addColorStop(0, "#17181d");
+    light.addColorStop(0, glow);
     light.addColorStop(1, slate);
     ctx.fillStyle = light;
     ctx.fillRect(0, 0, 1280, 720);
@@ -105,7 +117,7 @@ function pill(ctx: CanvasRenderingContext2D, value: string, x: number, y: number
   ctx.shadowColor = "#0009";
   ctx.shadowBlur = 12;
   ctx.shadowOffsetY = 3;
-  ctx.fillStyle = "#24262c";
+  ctx.fillStyle = badge;
   ctx.beginPath(); ctx.roundRect(left, y - 32, width, 40, 13); ctx.fill();
   ctx.restore();
   text(ctx, value, left + width / 2, y - 6, { size: 18, width: width - 22, color: accent, numeric: true, bold: true, align: "center" });
@@ -164,7 +176,7 @@ function drawBarChart(ctx: CanvasRenderingContext2D, chart: Chart, frame: ChartF
     const track = barGeometry(scale, value < 0 ? scale.min : scale.max, 1);
     const slot = value === 0 && !track.height ? barGeometry(scale, scale.min, 1) : track;
     if (slot.height) {
-      ctx.fillStyle = "#a9adb313";
+      ctx.fillStyle = trackFill;
       ctx.beginPath(); ctx.roundRect(x - width / 2, slot.top, width, slot.height, 8); ctx.fill();
     }
     const { start, end } = windows[i];
@@ -445,14 +457,15 @@ function drawDots(ctx: CanvasRenderingContext2D, chart: Chart, frame: ChartFrame
   if (chart.highlight_metric && frame.progress === 1) pill(ctx, chart.highlight_metric, 1040, 172, accents[variant]);
 }
 
-export function drawChart(ctx: CanvasRenderingContext2D, chart: Chart, timing: number | ChartFrame, variant = 0) {
+export function drawChart(ctx: CanvasRenderingContext2D, chart: Chart, timing: number | ChartFrame, variant = 0, theme: ChartTheme = "classic") {
+  useTheme(theme);
   const progress = typeof timing === "number" ? clamp01(timing) : timing.progress;
   const frame = typeof timing === "number" ? { progress, setup: 1, elapsed: progress, seconds: 1, effectEnd: 1 } : timing;
   const accent = accents[((variant % accents.length) + accents.length) % accents.length];
   ctx.save();
   editorialCanvas(ctx);
   ctx.globalAlpha = smoothChart(frame.setup);
-  text(ctx, chart.title, 64, 86, { size: 41, width: 1145, title: true });
+  text(ctx, chart.title, 64, 86, serifTitle ? { size: 41, width: 1145, title: true } : { size: 39, width: 1145, bold: true });
   strokeLine(ctx, 65, 118, 1212, 118, grid, 1);
   if (chart.series.length) {
     if (chart.type === "metric_counter") {
@@ -487,6 +500,7 @@ export function drawOperations(ctx:CanvasRenderingContext2D, history:DataOperati
   const positions = new Map<string,number>();
   const fmt = (n:number) => amount(n, unit);
   const hue=(160+variant*137.5)%360;
+  useTheme("classic");
   ctx.save();
   editorialCanvas(ctx);
   const label=(value:string,x:number,y:number,size=32)=>{
