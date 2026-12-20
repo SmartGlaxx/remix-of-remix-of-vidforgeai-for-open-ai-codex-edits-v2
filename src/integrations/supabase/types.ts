@@ -349,6 +349,7 @@ export type Database = {
         Row: {
           caption_config: Json | null
           created_at: string
+          data_look: string | null
           drawing_hand: string
           edit_request: Json | null
           error: string | null
@@ -384,6 +385,7 @@ export type Database = {
         Insert: {
           caption_config?: Json | null
           created_at?: string
+          data_look?: string | null
           drawing_hand?: string
           edit_request?: Json | null
           error?: string | null
@@ -418,6 +420,7 @@ export type Database = {
         Update: {
           caption_config?: Json | null
           created_at?: string
+          data_look?: string | null
           drawing_hand?: string
           edit_request?: Json | null
           error?: string | null
@@ -509,6 +512,7 @@ export type Database = {
         Returns: {
           caption_config: Json | null
           created_at: string
+          data_look: string | null
           drawing_hand: string
           edit_request: Json | null
           error: string | null

@@ -1,10 +1,10 @@
-import { barGeometry, barGrowth, barWindows, chartScale, clamp01, measureChartLine, monotoneCurves, smoothChart,
+import { barGeometry, barGrowth, barWindows, chartScale, clamp01, dotShares, measureChartLine, monotoneCurves, networkLayout, smoothChart,
   type ChartCurve } from "./chartMath";
 import type { dataFrame } from "./dataCue";
 
 export interface Chart {
   title: string;
-  type: "bar" | "line" | "comparison" | "metric_counter" | "donut";
+  type: "bar" | "line" | "comparison" | "metric_counter" | "donut" | "network" | "flow" | "dots";
   series: { label: string; value: number }[];
   highlight_metric?: string;
   focal_index?: number;
@@ -13,9 +13,11 @@ export interface Chart {
 }
 
 type ChartFrame = ReturnType<typeof dataFrame>;
-const slate = "#121921", ink = "#f5f3ed", muted = "#b6c2c5", grid = "#303b43", zero = "#829496";
-const caution = "#f2a081";
-const accents = ["#76d9bd", "#83bcf1", "#eac482", "#cbaaed", "#f0a88b", "#97cca1", "#d299c2", "#a6b3ef"];
+// A near-black canvas with the bright, flat colours of a mathematics explainer.
+const slate = "#0c0c0e", ink = "#f4f4f0", muted = "#a9adb3", grid = "#2b2d33", zero = "#8a8f98";
+const caution = "#fc6255";
+const accents = ["#58c4dd", "#f4d345", "#83c167", "#ff8a65", "#5cd0b3", "#b189d6", "#f0ac5f", "#e0789a"];
+const serif = "Georgia, 'Times New Roman', serif";
 const plot = { left: 135, right: 1190, top: 220, bottom: 546 };
 const numbers = new Intl.NumberFormat("en-US", { maximumFractionDigits: 15 });
 const ticks = new Intl.NumberFormat("en-US", { maximumSignificantDigits: 4 });
@@ -36,7 +38,7 @@ function editorialCanvas(ctx: CanvasRenderingContext2D) {
   ctx.fillRect(0, 0, 1280, 720);
   const light = ctx.createRadialGradient?.(630, 310, 140, 630, 310, 725);
   if (light) {
-    light.addColorStop(0, "#1a2630");
+    light.addColorStop(0, "#17181d");
     light.addColorStop(1, slate);
     ctx.fillStyle = light;
     ctx.fillRect(0, 0, 1280, 720);
@@ -44,12 +46,12 @@ function editorialCanvas(ctx: CanvasRenderingContext2D) {
 }
 
 function text(ctx: CanvasRenderingContext2D, value: string, x: number, y: number, options: {
-  color?: string; size?: number; width?: number; align?: CanvasTextAlign; numeric?: boolean; bold?: boolean;
+  color?: string; size?: number; width?: number; align?: CanvasTextAlign; numeric?: boolean; bold?: boolean; title?: boolean;
 } = {}) {
-  const { color = ink, size = 24, width = 1100, align = "left", numeric, bold } = options;
+  const { color = ink, size = 24, width = 1100, align = "left", numeric, bold, title } = options;
   ctx.fillStyle = color;
   ctx.textAlign = align;
-  ctx.font = `${bold ? "700 " : ""}${size}px ${numeric ? mono : "system-ui, sans-serif"}`;
+  ctx.font = `${bold ? "700 " : ""}${size}px ${numeric ? mono : title ? serif : "system-ui, sans-serif"}`;
   ctx.fillText(value, x, y, width);
 }
 
@@ -103,7 +105,7 @@ function pill(ctx: CanvasRenderingContext2D, value: string, x: number, y: number
   ctx.shadowColor = "#0009";
   ctx.shadowBlur = 12;
   ctx.shadowOffsetY = 3;
-  ctx.fillStyle = "#28363e";
+  ctx.fillStyle = "#24262c";
   ctx.beginPath(); ctx.roundRect(left, y - 32, width, 40, 13); ctx.fill();
   ctx.restore();
   text(ctx, value, left + width / 2, y - 6, { size: 18, width: width - 22, color: accent, numeric: true, bold: true, align: "center" });
@@ -162,7 +164,7 @@ function drawBarChart(ctx: CanvasRenderingContext2D, chart: Chart, frame: ChartF
     const track = barGeometry(scale, value < 0 ? scale.min : scale.max, 1);
     const slot = value === 0 && !track.height ? barGeometry(scale, scale.min, 1) : track;
     if (slot.height) {
-      ctx.fillStyle = "#b6c2c513";
+      ctx.fillStyle = "#a9adb313";
       ctx.beginPath(); ctx.roundRect(x - width / 2, slot.top, width, slot.height, 8); ctx.fill();
     }
     const { start, end } = windows[i];
@@ -308,6 +310,138 @@ function drawDonut(ctx: CanvasRenderingContext2D, chart: Chart, frame: ChartFram
   }
 }
 
+const cueTime = (frame: ChartFrame) => frame.progress === 1 ? 1 : clamp01(frame.elapsed / (frame.seconds || 1));
+const alpha = (color: string, opacity: number) => color + Math.round(255 * clamp01(opacity)).toString(16).padStart(2, "0");
+function disc(ctx: CanvasRenderingContext2D, x: number, y: number, radius: number, color: string) {
+  ctx.fillStyle = color;
+  ctx.beginPath(); ctx.arc(x, y, Math.max(0, radius), 0, Math.PI * 2); ctx.fill();
+}
+
+function legend(ctx: CanvasRenderingContext2D, chart: Chart, frame: ChartFrame, variant: number, top: number, shares: number[]) {
+  chart.series.forEach(({ label, value }, i) => {
+    const tx = 85 + i % 4 * 296, ty = top + Math.floor(i / 4) * 68;
+    ctx.fillStyle = accents[(variant + i) % accents.length];
+    ctx.beginPath(); ctx.roundRect(tx, ty - 13, 11, 11, 3); ctx.fill();
+    text(ctx, label, tx + 22, ty, { size: 20, bold: true, width: 244 });
+    if (frame.progress === 1) text(ctx, amount(value, chart.unit ?? "") + "  ·  " + shareLabel.format(shares[i]),
+      tx + 22, ty + 27, { size: 17, width: 244, color: muted, numeric: true });
+  });
+}
+
+// A hub lights up, links run out to each node, and signals keep travelling.
+function drawNetwork(ctx: CanvasRenderingContext2D, chart: Chart, frame: ChartFrame, accent: string) {
+  const values = chart.series.map(point => Math.max(0, point.value));
+  const most = Math.max(...values) || 1;
+  const focus = focalPoint(chart);
+  const hub = Number.isInteger(chart.focal_index) && focus !== undefined ? focus : 0;
+  const nodes = networkLayout(chart.series.length, hub);
+  const radius = values.map((value, i) => Math.max(i === hub ? 34 : 0, 15 + 25 * Math.sqrt(value / most)));
+  const centre = nodes[hub], time = cueTime(frame), spokes = Math.max(1, nodes.length - 1);
+  const highlight = "#f4d345", hubColor = accent === highlight ? "#58c4dd" : highlight;
+  let spoke = 0;
+  const arrived = nodes.map((node, i) => {
+    if (i === hub) return smoothChart(time / .15);
+    const start = .12 + .58 * spoke++ / spokes, reach = smoothChart((time - start) / .26);
+    const length = Math.hypot(node.x - centre.x, node.y - centre.y) || 1;
+    const ux = (node.x - centre.x) / length, uy = (node.y - centre.y) / length;
+    const from = radius[hub] + 4, to = length - radius[i] - 4;
+    if (reach > 0) {
+      strokeLine(ctx, centre.x + ux * from, centre.y + uy * from,
+        centre.x + ux * (from + (to - from) * reach), centre.y + uy * (from + (to - from) * reach), alpha(accent, .55), 2.5);
+    }
+    if (reach === 1) for (let signal = 0; signal < 2; signal++) {
+      const travel = (frame.elapsed * .45 + i * .37 + signal * .5) % 1;
+      disc(ctx, centre.x + ux * (from + (to - from) * travel), centre.y + uy * (from + (to - from) * travel), 4,
+        alpha(ink, Math.sin(travel * Math.PI)));
+    }
+    return smoothChart((time - start - .22) / .08);
+  });
+  nodes.forEach((node, i) => {
+    const shown = arrived[i];
+    if (shown <= 0) return;
+    const color = i === hub ? hubColor : accent, size = radius[i] * (.6 + .4 * shown);
+    ctx.save();
+    ctx.globalAlpha *= shown;
+    disc(ctx, node.x, node.y, size + 9, alpha(color, .12));
+    disc(ctx, node.x, node.y, size, alpha(color, .22));
+    ctx.strokeStyle = color; ctx.lineWidth = 3;
+    ctx.beginPath(); ctx.arc(node.x, node.y, size, 0, Math.PI * 2); ctx.stroke();
+    const above = i !== hub && node.y < centre.y - 1;
+    const line = above ? node.y - radius[i] - 38 : node.y + radius[i] + 30;
+    text(ctx, chart.series[i].label, node.x, line, { size: 21, bold: true, align: "center", width: 230 });
+    text(ctx, amount(chart.series[i].value, chart.unit ?? ""), node.x, line + 24,
+      { size: 18, numeric: true, align: "center", color: muted, width: 230 });
+    ctx.restore();
+  });
+  if (chart.highlight_metric && frame.progress === 1) pill(ctx, chart.highlight_metric, 1040, 172, highlight);
+}
+
+// One total on the left streams out into its parts on the right.
+function drawFlow(ctx: CanvasRenderingContext2D, chart: Chart, frame: ChartFrame, variant: number) {
+  const values = chart.series.map(point => Math.max(0, point.value));
+  const total = values.reduce((sum, value) => sum + value, 0) || 1;
+  const left = 190, right = 860, height = 300, gap = 16, top = 372 - height / 2;
+  const time = cueTime(frame), count = values.length;
+  let source = top, target = 372 - (height + gap * (count - 1)) / 2, labelFloor = 0;
+  ctx.fillStyle = ink;
+  ctx.beginPath(); ctx.roundRect(left - 24, top, 24, height, 6); ctx.fill();
+  text(ctx, amount(total, chart.unit ?? ""), left - 12, top - 20, { size: 26, numeric: true, bold: true, align: "center", width: 220 });
+  chart.series.forEach(({ label, value }, i) => {
+    const size = Math.max(3, height * values[i] / total);
+    const s0 = source, s1 = source + height * values[i] / total, t0 = target, t1 = target + size;
+    source = s1; target = t1 + gap;
+    const color = accents[(variant + i) % accents.length];
+    const reach = smoothChart((time - .5 * i / count) / .5);
+    if (reach <= 0) return;
+    const bend = (right - left) * .5;
+    ctx.save();
+    ctx.beginPath(); ctx.rect(left, 0, (right + 26 - left) * reach, 720); ctx.clip();
+    ctx.fillStyle = alpha(color, .32);
+    ctx.beginPath(); ctx.moveTo(left, s0);
+    ctx.bezierCurveTo(left + bend, s0, right - bend, t0, right, t0);
+    ctx.lineTo(right, t1);
+    ctx.bezierCurveTo(right - bend, t1, left + bend, s1, left, s1);
+    ctx.closePath(); ctx.fill();
+    ctx.fillStyle = color;
+    ctx.beginPath(); ctx.roundRect(right, t0, 24, size, Math.min(6, size / 2)); ctx.fill();
+    const from = (s0 + s1) / 2, to = (t0 + t1) / 2;
+    for (let particle = 0; particle < 3; particle++) {
+      const travel = (frame.elapsed * .32 + particle / 3 + i * .21) % 1, rest = 1 - travel;
+      // Both control points share the end heights, so x and y ease together.
+      const x = left + (right - left) * (3 * rest * travel * travel * .5 + 3 * rest * rest * travel * .5 + travel ** 3);
+      const y = from + (to - from) * (3 * rest * travel * travel + travel ** 3);
+      disc(ctx, x, y, 3.5, alpha(ink, Math.sin(travel * Math.PI) * .9));
+    }
+    ctx.restore();
+    const line = Math.max(to - 4, labelFloor);
+    labelFloor = line + 46;
+    ctx.save();
+    ctx.globalAlpha *= smoothChart((reach - .7) / .3);
+    text(ctx, label, right + 44, line, { size: 22, bold: true, width: 330 });
+    text(ctx, amount(value, chart.unit ?? "") + "  ·  " + shareLabel.format(values[i] / total), right + 44, line + 24,
+      { size: 17, numeric: true, color: muted, width: 330 });
+    ctx.restore();
+  });
+  if (chart.highlight_metric && frame.progress === 1) pill(ctx, chart.highlight_metric, 520, 172, accents[variant]);
+}
+
+// A hundred dots, coloured in column by column, so shares read like a tally.
+function drawDots(ctx: CanvasRenderingContext2D, chart: Chart, frame: ChartFrame, variant: number) {
+  const values = chart.series.map(point => Math.max(0, point.value));
+  const total = values.reduce((sum, value) => sum + value, 0) || 1;
+  const counts = dotShares(values), time = cueTime(frame);
+  const owner = counts.flatMap((dots, i) => Array.from({ length: dots }, () => i));
+  for (let dot = 0; dot < 100; dot++) {
+    const x = 165 + Math.floor(dot / 5) * 50, y = 208 + dot % 5 * 50;
+    const shown = owner[dot] === undefined ? 0 : smoothChart((time - dot / 100 * .9) / .07);
+    ctx.strokeStyle = grid; ctx.lineWidth = 1.5;
+    ctx.beginPath(); ctx.arc(x, y, 17, 0, Math.PI * 2); ctx.stroke();
+    if (shown > 0) disc(ctx, x, y, 17 * (.4 + .6 * shown), alpha(accents[(variant + owner[dot]) % accents.length], shown));
+  }
+  legend(ctx, chart, frame, variant, 500, values.map(value => value / total));
+  if (chart.highlight_metric && frame.progress === 1) pill(ctx, chart.highlight_metric, 1040, 172, accents[variant]);
+}
+
 export function drawChart(ctx: CanvasRenderingContext2D, chart: Chart, timing: number | ChartFrame, variant = 0) {
   const progress = typeof timing === "number" ? clamp01(timing) : timing.progress;
   const frame = typeof timing === "number" ? { progress, setup: 1, elapsed: progress, seconds: 1, effectEnd: 1 } : timing;
@@ -315,7 +449,7 @@ export function drawChart(ctx: CanvasRenderingContext2D, chart: Chart, timing: n
   ctx.save();
   editorialCanvas(ctx);
   ctx.globalAlpha = smoothChart(frame.setup);
-  text(ctx, chart.title, 64, 86, { size: 39, width: 1145, bold: true });
+  text(ctx, chart.title, 64, 86, { size: 41, width: 1145, title: true });
   strokeLine(ctx, 65, 118, 1212, 118, grid, 1);
   if (chart.series.length) {
     if (chart.type === "metric_counter") {
@@ -326,6 +460,9 @@ export function drawChart(ctx: CanvasRenderingContext2D, chart: Chart, timing: n
     } else if (chart.type === "line") drawLineChart(ctx, chart, frame, accent);
     else if (chart.type === "comparison") drawComparison(ctx, chart, frame, accent);
     else if (chart.type === "donut") drawDonut(ctx, chart, frame, ((variant % accents.length) + accents.length) % accents.length);
+    else if (chart.type === "network") drawNetwork(ctx, chart, frame, accent);
+    else if (chart.type === "flow") drawFlow(ctx, chart, frame, ((variant % accents.length) + accents.length) % accents.length);
+    else if (chart.type === "dots") drawDots(ctx, chart, frame, ((variant % accents.length) + accents.length) % accents.length);
     else drawBarChart(ctx, chart, frame, accent);
   }
   ctx.restore();

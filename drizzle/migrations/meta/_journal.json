@@ -267,6 +267,13 @@
       "when": 1797425057782,
       "tag": "0037_create_story_projects",
       "breakpoints": true
+    },
+    {
+      "idx": 38,
+      "version": "7",
+      "when": 1797733040288,
+      "tag": "0038_explainer_data_look",
+      "breakpoints": true
     }
   ]
 }

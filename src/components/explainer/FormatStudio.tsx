@@ -5,6 +5,8 @@ import type { HandTone } from "./drawingHand";
 import { VoiceSettings, defaultVoice } from "./VoiceSettings";
 import { CaptionSettings } from "./CaptionSettings";
 import { defaultCaptions } from "./captions";
+import { DataLookPicker } from "./DataLookPicker";
+import { dataLookId, type DataLook } from "../../../supabase/functions/_shared/dataLooks";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
@@ -115,12 +117,13 @@ function ExportForm({owner,format,project}:{owner:string;format:Exclude<Format,"
   const [error,setError]=useState("");
   const [loading,setLoading]=useState(true);
   const [captions,setCaptions]=useState({...defaultCaptions,...project?.caption_config});
-  const formSnapshot=JSON.stringify([topic,prompt,captions]);
+  const [look,setLook]=useState<DataLook>(dataLookId(project?.state?.form?.look) ?? "mixed");
+  const formSnapshot=JSON.stringify([topic,prompt,captions,look]);
   const savedForm=useRef(formSnapshot);
   useEffect(()=>{
     if(!project || formSnapshot===savedForm.current)return;
     savedForm.current=formSnapshot;
-    project.save("form",{topic,prompt},{caption_config:captions,progress:topic.trim()||prompt.trim()?"Draft in progress":"Not started"});
+    project.save("form",{topic,prompt,...(format==="data"?{look}:{})},{caption_config:captions,progress:topic.trim()||prompt.trim()?"Draft in progress":"Not started"});
   // eslint-disable-next-line react-hooks/exhaustive-deps -- the snapshot covers every saved value
   },[formSnapshot]);
   const [hand,setHand]=useState<HandTone>("white");
@@ -166,7 +169,7 @@ function ExportForm({owner,format,project}:{owner:string;format:Exclude<Format,"
         title=data.title;setTopic(title);
       }
       const chosen=host==="auto" ? format==="whiteboard"?"none":/money|financ|budget|interest|debt/i.test(topic)?"finance":"studio" :host;
-      const input={...(pacing!=="adaptive"?{pacing}:{}),...(format==="whiteboard"?{drawing_hand:hand}:{}),voice,...(emotion !== "neutral" ? {voice_emotion:emotion} : {}),format,topic:title,prompt:prompt.trim(),music_config:{enabled:music},seconds,host:mode==="illustrated_host"?chosen:"none",
+      const input={...(pacing!=="adaptive"?{pacing}:{}),...(format==="whiteboard"?{drawing_hand:hand}:{}),voice,...(emotion !== "neutral" ? {voice_emotion:emotion} : {}),...(format==="data"?{data_look:look}:{}),format,topic:title,prompt:prompt.trim(),music_config:{enabled:music},seconds,host:mode==="illustrated_host"?chosen:"none",
         presenter_mode:mode};
       const signature=JSON.stringify(input);
       const captionOptions=captions.enabled?{caption_config:{...captions}}:{};
@@ -206,6 +209,7 @@ function ExportForm({owner,format,project}:{owner:string;format:Exclude<Format,"
     <VoiceSettings value={voice} onChange={setVoice} onCatalog={setVoiceCatalog} emotion={emotion} onEmotionChange={setEmotion}/>
     <CaptionSettings value={captions} onChange={setCaptions}/>
     {format==="whiteboard" && <HandSelect value={hand} onChange={setHand} voice={voice} gender={voiceCatalog.find(item=>item.id===voice)?.gender}/>}
+    {format==="data" && <DataLookPicker value={look} onChange={setLook}/>}
     <label className="block">Title<Input value={topic} maxLength={300} onChange={e=>setTopic(e.target.value)} placeholder="Give your video a title (optional)"/></label>
     <label className="block">Prompt<textarea className={field} rows={5} maxLength={4500} value={prompt} onChange={e=>setPrompt(e.target.value)} placeholder="Describe the story, audience, scenes, style and what viewers should learn…"/></label>
     <Button variant="outline" disabled={sending||!(topic.trim()||prompt.trim())} onClick={suggest}>Suggest ideas</Button>

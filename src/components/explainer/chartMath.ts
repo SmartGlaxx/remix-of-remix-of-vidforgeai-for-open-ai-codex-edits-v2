@@ -98,3 +98,31 @@ export function barGrowth(value: number) {
   // Critically damped spring with a normalized finish at the cue boundary.
   return (1 - (1 + 7 * t) * Math.exp(-7 * t)) / (1 - 8 * Math.exp(-7));
 }
+
+// One hub in the middle and the other nodes evenly round an ellipse, so every
+// label has room and links never cross the hub.
+export function networkLayout(count: number, hub: number): ChartPoint[] {
+  const others = Math.max(1, count - 1);
+  let ring = 0;
+  return Array.from({ length: count }, (_, i) => {
+    if (i === hub) return { x: 640, y: 372 };
+    const angle = -Math.PI / 2 + (ring++ + (others % 2 ? 0 : .5)) * 2 * Math.PI / others;
+    return { x: 640 + 430 * Math.cos(angle), y: 372 + 168 * Math.sin(angle) };
+  });
+}
+
+// Whole dots per category that always add up to the grid, by largest remainder.
+export function dotShares(values: number[], dots = 100) {
+  const clean = values.map(value => Math.max(0, value));
+  const total = clean.reduce((sum, value) => sum + value, 0);
+  if (!total) return clean.map(() => 0);
+  const exact = clean.map(value => value / total * dots);
+  const counts = exact.map(Math.floor);
+  let left = dots - counts.reduce((sum, value) => sum + value, 0);
+  const order = exact.map((value, i) => ({ i, rest: value - Math.floor(value) })).sort((a, b) => b.rest - a.rest || a.i - b.i);
+  for (const { i } of order) {
+    if (left-- <= 0) break;
+    counts[i]++;
+  }
+  return counts;
+}

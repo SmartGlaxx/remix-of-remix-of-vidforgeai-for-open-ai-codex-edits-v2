@@ -11,7 +11,7 @@ export function dataStructure(brief:string) {
 
 type PlannedScene = {
   line:string;
-  chart?: { type:"bar"|"comparison"|"line"|"metric_counter"|"donut"; unit?:string;
+  chart?: { type:import("./dataLooks.ts").DataChartType; unit?:string;
     series:{label:string; value:number}[]; highlight_metric?:string };
   dataBeat?: {cue_phrase:string};
 };

@@ -349,7 +349,7 @@ async function work(job,token){
       const sceneCount=Math.min(6,count-scenes.length);
       const context=planContext(scenes,count,job.seconds);
       const plan=await operation("Planning scenes",()=>invoke("generate-script",{
-        explainerBrief:[job.topic,job.prompt].filter(Boolean).join("\n"),format:job.format,pacing:job.pacing,sceneCount,productionContext:context,defaultEmotion:job.voice_emotion,
+        explainerBrief:[job.topic,job.prompt].filter(Boolean).join("\n"),format:job.format,pacing:job.pacing,sceneCount,productionContext:context,defaultEmotion:job.voice_emotion,...(job.data_look?{dataLook:job.data_look}:{}),
       }));
       if(!Array.isArray(plan.scenes)||plan.scenes.length!==sceneCount||plan.scenes.some(s=>(!s.line && s.direction?.sound!=="silence")||!s.prompt||!s.label))throw new Error("Incomplete scene plan");
       if(!context.production && plan.production)plan.scenes[0].production=plan.production;
@@ -411,7 +411,7 @@ async function work(job,token){
         }
       }
       if(!s.saved && job.format==="data" && s.chart && !s.dataBeat){
-        s.presentation ??= choosePresentation(s,history,elapsed);
+        s.presentation ??= choosePresentation(s,history,elapsed,!!job.data_look);
         if(s.presentation.family==="illustration" && !s.image){
           const earlier=scenes.slice(0,i).filter(sc=>sc.presentation?.family==="illustration").slice(-3);
           const result=await operation("Illustrating scene "+(i+1),()=>invoke("generate-visual",{
