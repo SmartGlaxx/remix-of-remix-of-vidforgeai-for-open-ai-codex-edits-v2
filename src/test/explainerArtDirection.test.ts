@@ -32,3 +32,12 @@ it("flattens a bright patch enclosed by the shadow contour and keeps the sky",()
   expect(outside[12]).toBe(0);
   expect(outside[0]).toBe(1);
 });
+
+it("gives whiteboard art a pure-white clipart prompt without reusing production scenery", () => {
+  const prompt = sceneArtPrompt("whiteboard", "Use closed dark outlines.", "Presenter in a studio",
+    { style: "cinematic outdoor lighting", world: "historical rural settlement at dawn" },
+    "Illustrated dirt road. Setting: Valley under a blue sky. Subject: Three elders in patterned robes around a campfire.");
+  expect(prompt).toContain("pure blank white background (#FFFFFF)");
+  expect(prompt).toContain("Three elders in patterned robes around a campfire");
+  expect(prompt).not.toMatch(/full-bleed|cinematic outdoor lighting|historical rural settlement|Valley under a blue sky|Presenter in a studio|Illustrated dirt road/i);
+});

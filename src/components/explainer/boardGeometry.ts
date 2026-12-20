@@ -139,7 +139,7 @@ export function extractBoardStrokes(pixels: Uint8ClampedArray): BoardStroke[] {
       for (const path of vectorPaths(edges)) {
         if (!perimeter && path.length < 3) continue;
         strokes.push({ points: [seed], path: smoothPath(path), component: seed,
-          color: perimeter ? "#252322" : "#34302e", phase: "outline", perimeter });
+          color: perimeter ? "#1a1918" : "#34302e", phase: "outline", perimeter });
       }
     }
     let sweep: number[] = [];

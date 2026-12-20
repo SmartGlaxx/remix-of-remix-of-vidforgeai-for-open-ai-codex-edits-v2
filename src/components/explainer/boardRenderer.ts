@@ -20,28 +20,8 @@ function boardSurface(width: number, height: number) {
   const saved = surfaces.get(key);
   if (saved) return saved;
   const board = layer(width, height);
-  const matte = board.createRadialGradient(width * .44, height * .38, 0, width * .5, height * .5, Math.hypot(width, height) * .63);
-  matte.addColorStop(0, "#fffefa");
-  matte.addColorStop(.61, "#fcfbf7");
-  matte.addColorStop(1, "#ece6db");
-  board.fillStyle = matte;
+  board.fillStyle = "#ffffff";
   board.fillRect(0, 0, width, height);
-  const texture = layer(83, 79);
-  const pixels = texture.createImageData(83, 79);
-  let seed = 16807;
-  for (let i = 0; i < pixels.data.length; i += 4) {
-    seed = Math.imul(seed, 48271) >>> 0;
-    pixels.data[i] = 124;
-    pixels.data[i + 1] = 113;
-    pixels.data[i + 2] = 97;
-    pixels.data[i + 3] = (seed >>> 25) % 6;
-  }
-  texture.putImageData(pixels, 0, 0);
-  const pattern = board.createPattern(texture.canvas, "repeat");
-  if (pattern) {
-    board.fillStyle = pattern;
-    board.fillRect(0, 0, width, height);
-  }
   surfaces.set(key, board.canvas);
   return board.canvas;
 }

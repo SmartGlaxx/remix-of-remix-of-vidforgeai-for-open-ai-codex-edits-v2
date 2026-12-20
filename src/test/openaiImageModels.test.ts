@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it, vi, afterEach } from "vitest";
 import ts from "typescript";
-import { singleFramePrompt, verifyVideoFrame } from "../../supabase/functions/_shared/videoFrameComposition";
+import { singleFramePrompt, verifyVideoFrame, rerollRejectedFrame, maxLayoutAttempts } from "../../supabase/functions/_shared/videoFrameComposition";
 import { addImageReferences, imageStyleInstructions } from "../../supabase/functions/_shared/imageStyleReference";
 import { characterStyleReference } from "../../supabase/functions/_shared/characterStyleReference";
 
@@ -9,8 +9,8 @@ const source = readFileSync("supabase/functions/_shared/openai-image.ts", "utf8"
   .replace(/^import .*;\n/gm, "").replace(/^export /gm, "");
 const code = ts.transpile(source, { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.None });
 function loadImageGenerator(createClient = vi.fn(() => { throw new Error("No storage expected for rejected requests"); })) {
-  return new Function("createClient", "singleFramePrompt", "verifyVideoFrame", "addImageReferences", "imageStyleInstructions", code + "\nreturn { generateAndStore, IMAGE_MODELS, IMAGE_QUALITY };")(
-    createClient, singleFramePrompt, verifyVideoFrame, addImageReferences, imageStyleInstructions,
+  return new Function("createClient", "singleFramePrompt", "verifyVideoFrame", "rerollRejectedFrame", "maxLayoutAttempts", "addImageReferences", "imageStyleInstructions", code + "\nreturn { generateAndStore, IMAGE_MODELS, IMAGE_QUALITY };")(
+    createClient, singleFramePrompt, verifyVideoFrame, rerollRejectedFrame, maxLayoutAttempts, addImageReferences, imageStyleInstructions,
   );
 }
 
@@ -47,23 +47,23 @@ describe("video artwork composition", () => {
 
   it.each([false, true])("attaches the chosen style separately from subject artwork=%s", async withSubject => {
     vi.stubGlobal("Deno", { env: { get: () => "test-only-key" } });
-    const fetcher = vi.fn()
-      .mockResolvedValueOnce(Response.json({ data: [{ b64_json: encoded }] }))
-      .mockResolvedValueOnce(Response.json({ choices: [{ message: { content: "GRID" } }] }));
+    const fetcher = vi.fn(async (url: string, _request: RequestInit) => url.endsWith("/chat/completions")
+      ? Response.json({ choices: [{ message: { content: "GRID" } }] })
+      : Response.json({ data: [{ b64_json: encoded }] }));
     vi.stubGlobal("fetch", fetcher);
     const content = withSubject ? new Blob(["shot input"], { type: "image/png" }) : undefined;
     const style = characterStyleReference("watercolor");
     const result = await generateAndStore("A dancing fox in a clearing", "16:9", "character-inputs", "owner",
       "medium", content, "owner/shot.png", style);
     const [url, { body }] = fetcher.mock.calls[0];
+    if (!(body instanceof FormData)) throw new Error("Expected an image edit request");
     expect(url).toMatch(/\/images\/edits$/);
     expect(body.get("prompt")).toContain("Watercolor storybook");
     expect(body.get("prompt")).toContain("A dancing fox in a clearing");
     expect(body.get("prompt")).toContain("Do not copy the style sample");
     const files = body.getAll(withSubject ? "image[]" : "image");
-    expect(files.map((file: File) => file.name)).toEqual(withSubject ? ["film-reference.png", "visual-style.webp"] : ["visual-style.webp"]);
-    expect(files.at(-1).type).toBe("image/webp");
-    expect(files.at(-1).size).toBe(style!.image.size);
+    expect(files.map(file => typeof file === "string" ? file : file.name)).toEqual(withSubject ? ["film-reference.png", "visual-style.webp"] : ["visual-style.webp"]);
+    expect(files.at(-1)).toMatchObject({ type: "image/webp", size: style!.image.size });
     expect(result).toMatchObject({ ok: false, status: 422 });
   });
 
@@ -75,14 +75,15 @@ describe("video artwork composition", () => {
     ["single full-frame scene", "Generate one continuous full-frame scene", "SINGLE", true],
   ] as const)("handles a mocked %s before saving", async (_name, prompt, verdict, accepted) => {
     vi.stubGlobal("Deno", { env: { get: () => "test-only-key" } });
-    const fetcher = vi.fn()
-      .mockResolvedValueOnce(Response.json({ data: [{ b64_json: encoded }] }))
-      .mockResolvedValueOnce(Response.json({ choices: [{ message: { content: verdict } }] }));
+    const fetcher = vi.fn(async (url: string, _request: RequestInit) => url.endsWith("/chat/completions")
+      ? Response.json({ choices: [{ message: { content: verdict } }] })
+      : Response.json({ data: [{ b64_json: encoded }] }));
     vi.stubGlobal("fetch", fetcher);
     const upload = vi.fn().mockResolvedValue({ error: null });
     const storage = { from: () => ({ upload, getPublicUrl: () => ({ data: { publicUrl: "https://saved.test/frame.png" } }) }) };
     const { generateAndStore } = loadImageGenerator(vi.fn(() => ({ storage })));
     const result = await generateAndStore(prompt, "16:9", "visuals", "test", "low");
+    expect(fetcher).toHaveBeenCalledTimes(accepted ? 2 : 6);
     if (accepted) {
       expect(result.ok).toBe(true);
       expect(upload).toHaveBeenCalledOnce();
@@ -103,9 +104,9 @@ describe("video artwork composition", () => {
     ["visuals", false, "SINGLE", true],
   ] as const)("checks %s video artwork before storage (edit=%s, layout=%s)", async (bucket, edit, verdict, accepted) => {
     vi.stubGlobal("Deno", { env: { get: () => "test-only-key" } });
-    const fetcher = vi.fn()
-      .mockResolvedValueOnce(Response.json({ data: [{ b64_json: encoded }] }))
-      .mockResolvedValueOnce(Response.json({ choices: [{ message: { content: verdict } }] }));
+    const fetcher = vi.fn(async (url: string, _request: RequestInit) => url.endsWith("/chat/completions")
+      ? Response.json({ choices: [{ message: { content: verdict } }] })
+      : Response.json({ data: [{ b64_json: encoded }] }));
     vi.stubGlobal("fetch", fetcher);
     const upload = vi.fn().mockResolvedValue({ error: null });
     const storage = { from: () => ({ upload, getPublicUrl: () => ({ data: { publicUrl: "https://saved.test/frame.png" } }) }) };
@@ -113,12 +114,12 @@ describe("video artwork composition", () => {
     const result = await generateAndStore("Generate a 3×3 collage of nine moments", "16:9", bucket, "test",
       "low", edit ? new Blob(["reference image"]) : undefined);
     const body = fetcher.mock.calls[0][1].body;
-    const prompt = edit ? body.get("prompt") : JSON.parse(body).prompt;
+    const prompt = body instanceof FormData ? body.get("prompt") : JSON.parse(String(body)).prompt;
     expect(prompt).toContain("exactly one full-bleed frame");
     expect(prompt).toContain("Never divide the image into a grid, matrix");
-    const review = JSON.parse(fetcher.mock.calls[1][1].body);
+    const review = JSON.parse(String(fetcher.mock.calls[1][1].body));
     expect(review.messages[1].content[0].image_url.url).toBe("data:image/png;base64," + encoded);
-    expect(fetcher).toHaveBeenCalledTimes(2);
+    expect(fetcher).toHaveBeenCalledTimes(accepted || verdict === "UNCLEAR" ? 2 : 6);
     if (accepted) {
       expect(upload).toHaveBeenCalledOnce();
       expect(result.ok).toBe(true);
@@ -127,4 +128,53 @@ describe("video artwork composition", () => {
       expect(result).toMatchObject({ ok: false, status: 422 });
     }
   });
+});
+
+it("re-rolls a rejected frame with identical parameters and saves only the accepted bytes", async () => {
+  vi.stubGlobal("Deno", { env: { get: () => "test-only-key" } });
+  const image = (bytes: string) => Response.json({ data: [{ b64_json: btoa(bytes) }] });
+  const review = (verdict: string) => Response.json({ choices: [{ message: { content: verdict } }] });
+  const fetcher = vi.fn().mockResolvedValueOnce(image("rejected")).mockResolvedValueOnce(review("BORDER"))
+    .mockResolvedValueOnce(image("accepted")).mockResolvedValueOnce(review("SINGLE"));
+  vi.stubGlobal("fetch", fetcher);
+  const upload = vi.fn().mockResolvedValue({ error: null });
+  const { generateAndStore } = loadImageGenerator(vi.fn(() => ({ storage: { from: () => ({
+    upload, getPublicUrl: () => ({ data: { publicUrl: "https://saved.test/accepted.png" } }),
+  }) } })));
+  const beforeLayoutRetry = vi.fn().mockResolvedValue(undefined);
+  await expect(generateAndStore("One scene", "16:9", "visuals", "test", "low", undefined, undefined, undefined,
+    { beforeLayoutRetry })).resolves.toEqual({ ok: true, url: "https://saved.test/accepted.png" });
+  expect(fetcher).toHaveBeenCalledTimes(4);
+  expect(fetcher.mock.calls[0][1].body).toBe(fetcher.mock.calls[2][1].body);
+  expect(beforeLayoutRetry).toHaveBeenCalledOnce();
+  expect(upload).toHaveBeenCalledOnce();
+  expect(Array.from(upload.mock.calls[0][1])).toEqual(Array.from(new TextEncoder().encode("accepted")));
+});
+
+it.each(["data", "diagram"])("bypasses layout review and the single-frame prompt wrapper for %s", async format => {
+  vi.stubGlobal("Deno", { env: { get: () => "test-only-key" } });
+  const fetcher = vi.fn().mockResolvedValueOnce(Response.json({ data: [{ b64_json: btoa("diagram") }] }));
+  vi.stubGlobal("fetch", fetcher);
+  const upload = vi.fn().mockResolvedValue({ error: null });
+  const { generateAndStore } = loadImageGenerator(vi.fn(() => ({ storage: { from: () => ({
+    upload, getPublicUrl: () => ({ data: { publicUrl: "https://saved.test/diagram.png" } }),
+  }) } })));
+  await expect(generateAndStore("Draw a chart grid", "16:9", "visuals", "test", "low", undefined, undefined, undefined,
+    { format })).resolves.toMatchObject({ ok: true });
+  expect(fetcher).toHaveBeenCalledOnce();
+  expect(JSON.parse(fetcher.mock.calls[0][1].body).prompt).toBe("Draw a chart grid");
+  expect(upload).toHaveBeenCalledOnce();
+});
+
+it("counts a model fallback toward the three-request cap", async () => {
+  vi.stubGlobal("Deno", { env: { get: () => "test-only-key" } });
+  const missing = Response.json({ error: { message: "The model does not exist" } }, { status: 404 });
+  const image = () => Response.json({ data: [{ b64_json: btoa("image") }] });
+  const defect = () => Response.json({ choices: [{ message: { content: "DIVIDED" } }] });
+  const fetcher = vi.fn().mockResolvedValueOnce(missing).mockResolvedValueOnce(image()).mockResolvedValueOnce(defect())
+    .mockResolvedValueOnce(image()).mockResolvedValueOnce(defect());
+  vi.stubGlobal("fetch", fetcher);
+  await expect(generateAndStore("One scene", "16:9", "visuals", "test", "low")).resolves.toMatchObject({ ok: false, status: 422 });
+  expect(fetcher.mock.calls.filter(([url]) => url.endsWith("/images/generations"))).toHaveLength(3);
+  expect(fetcher.mock.calls[1][1].body).toBe(fetcher.mock.calls[3][1].body);
 });

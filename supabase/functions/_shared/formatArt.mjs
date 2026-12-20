@@ -22,8 +22,21 @@ export function referenceOptions(format, scenes) {
   return reference ? { reference_image_url: reference } : {};
 }
 
+// Saved whiteboard plans may start with the old production and setting header.
+export function whiteboardForeground(shot) {
+  return shot.replace(/^[\s\S]*?\bSetting: [\s\S]*?\bSubject: /i, "");
+}
+
 // The visual constraints precede shot text so the endpoint's prompt limit cannot trim them.
 export function sceneArtPrompt(format, direction, host, production, shot) {
+  if (format === "whiteboard") {
+    return [
+      "Isolated 2D vector explainer clipart on a pure blank white background (#FFFFFF). The background MUST be completely solid white paper with zero graphics. Absolutely NO scenery, NO environment, NO horizon, NO sky, NO walls, NO floors, NO landscape, NO borders, and NO outer frames. Only isolated subjects, characters, and props floating on empty white space with generous margins.",
+      direction,
+      "Keep only foreground descriptions, including subject poses, costumes and props. Ignore any setting or lighting mentioned in these notes.",
+      whiteboardForeground(shot),
+    ].filter(Boolean).join(" ").slice(0,2500);
+  }
   const silhouette = format === "silhouette";
   const cast = silhouette
     ? (host && !host.startsWith("Use props") ? "Keep the recurring subject identifiable only by its outer hairstyle, proportions and costume contour." : "Keep subject contours readable.")
