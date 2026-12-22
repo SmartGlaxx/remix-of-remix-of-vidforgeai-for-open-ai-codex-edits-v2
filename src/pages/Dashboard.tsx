@@ -10,7 +10,8 @@ import { ThemeProvider, useTheme } from "next-themes";
 import { WorkspaceAppearanceProvider, useWorkspaceAppearance } from "@/contexts/WorkspaceAppearance";
 import { useEffect, useRef, useState } from "react";
 import { NavLink, Navigate, useLocation, useNavigate } from "react-router-dom";
-import { Sparkles, FolderKanban, BookOpen, GitBranch, Images, Clapperboard, Check, Beaker, Film, Download, Boxes, Activity, Settings, MoreHorizontal, X, ArrowRight, Sun, Moon, Music2, PanelLeftClose, PanelLeftOpen } from "lucide-react";
+import { Sparkles, FolderKanban, BookOpen, GitBranch, Images, Clapperboard, Check, Beaker, Film, Download, Boxes, Activity, Settings, MoreHorizontal, X, ArrowRight, Sun, Moon, Music2, PanelLeftClose, PanelLeftOpen, ChevronRight, Plus, Image as ImageIcon } from "lucide-react";
+import { Panel, Pill, Kv, EmptyState, pad2, clock } from "@/components/dashboard/WorkspaceUI";
 import { Button } from "@/components/ui/button";
 import Sidebar from "@/components/dashboard/Sidebar";
 import ScriptStep from "@/components/dashboard/steps/ScriptStep";
@@ -36,6 +37,7 @@ export const workspacePages = [
   { id: "final-cut", label: "Final cut", icon: Film, group: "03 · FINISH" },
   { id: "export", label: "Export", icon: Download, group: "03 · FINISH" },
 ];
+const workflowSteps = ["script", "storyboard", "director", "final-cut", "export"];
 export const supportingPages = [
   { id: "create", label: "Create", icon: Sparkles },
   { id: "explainer", label: "Explainer Studio", icon: Film },
@@ -71,16 +73,24 @@ function DashboardInner() {
   const title = topic || selectedTitle || "Untitled project";
   // Explainer projects and the project list name themselves; the header names the open Director film elsewhere.
   const filmPage = workspacePages.some(item => item.id === page.id && item.id !== "projects");
+  const flowIndex = workflowSteps.indexOf(page.id);
+  const approvedShots = studioClips.filter(shot => activeTake(shot)?.status === "passed").length;
+  const words = (text: string) => text.trim().split(/\s+/).filter(Boolean).length;
+  const scriptWords = scriptSections.reduce((sum, scene) => sum + words(scene.text), 0);
+  const focusScene = (index: number) => { const field = document.querySelector<HTMLElement>(`[aria-label="Script section ${index + 1}"]`); field?.scrollIntoView?.({ block: "center" }); field?.focus(); };
   return (
     <div data-accent={accent} className="director-shell flex h-screen overflow-hidden bg-background">
       <Sidebar collapsed={collapsed} />
       <main className="flex min-w-0 flex-1 flex-col overflow-hidden">
         <header className="director-header flex flex-wrap items-center justify-between gap-4 border-b border-border px-5 py-4 md:px-8">
-          <div className="min-w-0 flex items-center gap-5">
+          <div className="min-w-0 flex items-center gap-3">
             <Button variant="ghost" size="icon" className="hidden lg:inline-flex shrink-0" aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"} aria-expanded={!collapsed} onClick={() => setCollapsed(value => !value)}>{collapsed ? <PanelLeftOpen size={17} /> : <PanelLeftClose size={17} />}</Button>
-            {page.id !== "projects" && <NavLink to="/dashboard/projects" className="text-sm text-muted-foreground hidden sm:block">Projects <span className="ml-3">›</span></NavLink>}
-            <h1 className="text-lg font-extrabold tracking-tight truncate">{filmPage ? title : page.id === "projects" ? "Your projects" : page.label}</h1>
-            {filmPage && <span role="status" className="header-project-status flex items-center gap-2 border-l border-border pl-5 text-xs text-muted-foreground"><Check className="text-primary h-5 w-5" /> {director.activeId ? saveStatusLabel[director.status] : "Saved on this device"}</span>}
+            {filmPage ? <div className="strip-left">
+              <NavLink to="/dashboard/projects" className="strip-video" aria-label={`Switch video, current: ${title}`} title="Switch video"><Film size={15} className="shrink-0" /><span>{title}</span></NavLink>
+              <ChevronRight size={15} className="strip-trail" aria-hidden />
+              <span className="strip-page">{page.label}</span>
+            </div> : <span className="strip-global">{page.id === "create" ? "Creation workspace" : page.label}</span>}
+            {filmPage && <span role="status" className="header-project-status"><Pill tone={director.status === "error" ? "warn" : "ok"}>{director.activeId ? saveStatusLabel[director.status] : "Saved on this device"}</Pill></span>}
           </div>
           <div className="flex items-center gap-3">
             {!["projects", "create"].includes(page.id) && <NewProjectButton compact />}
@@ -88,14 +98,25 @@ function DashboardInner() {
 
           </div>
         </header>
+        {flowIndex >= 0 && <div className="workflow-bar"><nav aria-label="Video workflow">{workflowSteps.map((id, index) => <NavLink key={id} to={`/dashboard/${id}`} className="flow-step"><span className="step-number" aria-hidden>{pad2(index + 1)}</span>{workspacePages.find(item => item.id === id)?.label}</NavLink>)}</nav>
+          <div className="workflow-meta"><span>Director film</span>{studioSequence ? <Pill tone="ok">Final cut stitched</Pill> : approvedShots ? <Pill tone="iris">{approvedShots} approved {approvedShots === 1 ? "shot" : "shots"}</Pill> : null}</div></div>}
         <div ref={scroll} className="workspace-scroll flex-1 overflow-y-auto px-4 py-5 pb-24 md:px-5 md:py-5 lg:pb-7" data-workspace-scroll data-page={page.id}>
           <div className="mx-auto w-full">
             {/* Keep visited tools mounted so navigation cannot interrupt in-flight work. */}
             {visited.includes("script") && <div hidden={page.id !== "script"}>
-              <div className="workspace-page-head"><div><h2>Script</h2><p>Where the story starts — the words every shot is built from. Each scene becomes a run of shots on the Storyboard.</p></div><Button asChild className="workspace-export"><NavLink to="/dashboard/storyboard">Send to Storyboard →</NavLink></Button></div>
-              <div className="script-workspace"><div className="workspace-card"><ScriptStep /></div>
-              <aside className="script-outline space-y-4"><section className="workspace-card"><h3 className="font-bold">Sections</h3><p className="text-xs text-muted-foreground mt-2">Open a scene on the Storyboard to see the shots it becomes.</p>{scriptSections.map((scene, index) => <NavLink key={index} to={`/dashboard/storyboard?scene=${index}`} className="script-scene-link">{scene.section || `Scene ${index + 1}`}<span>{scene.text.trim().split(/\s+/).filter(Boolean).length} words · Board it →</span></NavLink>)}{!scriptSections.length && <p className="text-sm text-muted-foreground mt-5">Your scenes appear here when you write your script.</p>}</section>
-              <section className="workspace-card"><h3 className="font-bold">Script details</h3><p className="text-sm text-muted-foreground mt-3">{scriptSections.length} scenes · {scriptSections.reduce((sum, scene) => sum + scene.text.trim().split(/\s+/).filter(Boolean).length, 0)} words</p></section></aside></div>
+              <div className="workspace-page-head"><div><h2>Script</h2><p>The words every shot is built from. Each scene becomes a run of shots on the Storyboard.</p></div><Button asChild><NavLink to="/dashboard/storyboard">Continue to Storyboard</NavLink></Button></div>
+              <div className="ws-split">
+                <Panel title="Scenes" action={<span className="ws-mono text-muted-foreground">{scriptSections.length}</span>}><div className="ws-pad ws-stack" style={{ gap: 4 }}>
+                  {scriptSections.map((scene, index) => <button key={index} type="button" className="outline-entry" onClick={() => focusScene(index)}><span className="scene-num">{pad2(index + 1)}</span><span className="grow">{scene.section || `Scene ${index + 1}`}</span><span className="ws-mono">{clock(words(scene.text) / 140 * 60)}</span></button>)}
+                  {!scriptSections.length && <p className="px-2 py-3 text-xs text-muted-foreground">Your scenes appear here when you write your script.</p>}
+                </div></Panel>
+                <Panel title="Screenplay" action={<Pill tone="iris">Draft</Pill>}><div className="script-panel-body"><ScriptStep /></div></Panel>
+                <Panel title="Script details"><div className="ws-pad ws-stack">
+                  <div><Kv label="Scenes">{scriptSections.length}</Kv><Kv label="Words">{scriptWords}</Kv><Kv label="Spoken length">{clock(scriptWords / 140 * 60)}</Kv></div>
+                  <p className="text-xs text-muted-foreground">Open a scene on the Storyboard to see the shots it becomes.</p>
+                  {scriptSections.map((scene, index) => <NavLink key={index} to={`/dashboard/storyboard?scene=${index}`} className="outline-entry"><span className="scene-num">{pad2(index + 1)}</span><span className="grow">Board {scene.section || `scene ${index + 1}`}</span></NavLink>)}
+                </div></Panel>
+              </div>
             </div>}
             {page.id === "explainer" && <Explainer />}
             {page.id === "create" && <CreatePage />}
@@ -103,8 +124,13 @@ function DashboardInner() {
             {page.id === "story-canvas" && <StoryCanvasPage />}
             {visited.includes("story-frames") && <div hidden={page.id !== "story-frames"}><StoryFramesPage /></div>}
             {visited.includes("storyboard") && <div hidden={page.id !== "storyboard"}>
-              <div className="workspace-page-head"><div><h2>Storyboard</h2><p>The shooting plan: every shot in story order. Each shot begins on its start frame and arrives at its end frame. Both are mandatory before directing.</p></div><Button asChild className="workspace-export"><NavLink to="/dashboard/director">Open Director →</NavLink></Button></div><section className="mb-5 space-y-4">
-                {visualScenes.length > 1 ? <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">{visualScenes.slice(0, -1).map((scene, index) => { const end = visualScenes[index + 1]; return <article key={scene.id} className="rounded-xl border border-border bg-background/40 p-3"><div className="grid grid-cols-2 gap-2"><div><span className="mb-1 block text-[10px] uppercase tracking-wide text-muted-foreground">Start frame</span><div className="aspect-video overflow-hidden rounded-lg bg-muted">{scene.imageUrl && <img src={scene.imageUrl} alt={`Shot ${index + 1} start frame`} className="h-full w-full object-cover" />}</div></div><div><span className="mb-1 block text-[10px] uppercase tracking-wide text-muted-foreground">End frame</span><div className="aspect-video overflow-hidden rounded-lg bg-muted">{end.imageUrl && <img src={end.imageUrl} alt={`Shot ${index + 1} end frame`} className="h-full w-full object-cover" />}</div></div></div><p className="my-2 truncate text-xs font-medium">Shot {String(index + 1).padStart(2, "0")} · {scene.section}</p><Button size="sm" variant="outline" className="w-full" onClick={() => { setStudioDraft((draft) => ({ ...draft, startFrame: scene.imageUrl || "", endFrame: end.imageUrl || "", prompt: scene.prompt || scene.text })); navigate("/dashboard/director"); }}>Direct this shot</Button></article>; })}</div> : <p className="rounded-lg border border-dashed border-border p-4 text-sm text-muted-foreground">Generate at least two storyboard frames to create a start/end pair for a shot.</p>}
+              <div className="workspace-page-head"><div><h2>Storyboard</h2><p>Every shot in story order. Each shot begins on its start frame and arrives at its end frame — both are needed before directing.</p></div><Button asChild><NavLink to="/dashboard/director"><Plus size={15} />New shot</NavLink></Button></div><section className="mb-5">
+                {visualScenes.length > 1 ? <div className="shot-grid">{visualScenes.slice(0, -1).map((scene, index) => { const end = visualScenes[index + 1]; const shot = studioClips.find(item => item.firstFrame === scene.imageUrl && scene.imageUrl); const done = shot && activeTake(shot)?.status === "passed"; const ready = scene.imageUrl && end.imageUrl; return <article key={scene.id} className="ws-panel shot-board">
+                  <div className="flex items-center justify-between gap-2"><h3>Shot {pad2(index + 1)}</h3>{shot && <span className="ws-mono text-muted-foreground">{clock(shot.durationSeconds)}</span>}</div>
+                  <p className="truncate text-xs text-muted-foreground">{scene.section || `Scene ${index + 1}`}{scene.cameraAngle ? ` · ${scene.cameraAngle}` : ""}</p>
+                  <div className="frames-pair"><div className="frame-view"><span className="badge">Start</span>{scene.imageUrl ? <img src={scene.imageUrl} alt={`Shot ${index + 1} start frame`} /> : <ImageIcon size={18} />}</div><div className="frame-view"><span className="badge">End</span>{end.imageUrl ? <img src={end.imageUrl} alt={`Shot ${index + 1} end frame`} /> : <ImageIcon size={18} />}</div></div>
+                  <div className="mb-3 flex"><Pill tone={done ? "ok" : ready ? "iris" : "warn"}>{done ? "Approved" : ready ? "Frames ready" : "Missing frame"}</Pill></div>
+                  <Button size="sm" variant="outline" className="w-full" onClick={() => { setStudioDraft((draft) => ({ ...draft, startFrame: scene.imageUrl || "", endFrame: end.imageUrl || "", prompt: scene.prompt || scene.text })); navigate("/dashboard/director"); }}><Clapperboard size={15} />Direct this shot</Button></article>; })}</div> : <div className="ws-panel"><EmptyState icon={<Images />} title="No shots yet">Generate at least two storyboard frames to create a start/end pair for a shot.</EmptyState></div>}
               </section><details className="workspace-card" open={visualScenes.length < 2}><summary className="cursor-pointer font-bold">Create and manage storyboard frames</summary><div className="mt-5"><VisualsStep /></div></details>
             </div>}
             {visited.includes("director") && <div className="director-page" hidden={page.id !== "director"}><StudioClipPanel visible={page.id === "director"} includeSequence={false} requestedShotId={new URLSearchParams(search).get("shot")} /></div>}
@@ -114,15 +140,22 @@ function DashboardInner() {
               <StudioSequencePanel />
             </div>}
             {visited.includes("export") && <div hidden={page.id !== "export"} className="space-y-5">
-              <div className="workspace-page-head"><div><h2>Export</h2><p>The end of the road: the stitched sequence, ready for delivery. Your export is exactly the Final cut — the same takes, order, and stitch job.</p></div></div>
-              <details className="workspace-card space-y-3">
+              <div className="workspace-page-head"><div><h2>Export</h2><p>The stitched sequence, ready for delivery. Your export is exactly the Final cut — the same takes, order and stitch job.</p></div></div>
+              <div className="ws-twocol">
+                <Panel title="Output preview" action={<Pill tone={studioSequence ? "ok" : "warn"}>{studioSequence ? "Ready" : "Missing input"}</Pill>}><div className="ws-pad">{studioSequence ? <StudioClipPlayer label="Export preview" videoUrl={studioSequence.videoUrl} saved={studioSequence.saved} /> : <div className="draft-viewport"><div className="preview-placeholder"><Film className="mx-auto mb-4" size={32} /><h3>Your finished film will appear here</h3><p>Stitch your approved shots in Final cut to prepare your download.</p></div></div>}</div></Panel>
+                <Panel title="Delivery settings"><div className="ws-pad ws-stack">
+                  <div><Kv label="Video">{title}</Kv><Kv label="Output">Original stitched video</Kv><Kv label="Resolution">{exportResolution}</Kv><Kv label="Approved shots">{approvedShots}</Kv>{studioSequence?.durationSeconds ? <Kv label="Sequence duration">{clock(studioSequence.durationSeconds)}</Kv> : null}</div>
+                  {!studioSequence && <div className="ws-note" data-tone="warn">Approve takes in Director, then stitch them in Final cut to create an export.</div>}
+                  {studioSequence ? <Button asChild className="w-full"><a href={studioSequence.videoUrl} download><Download className="h-4 w-4" />Download finished film</a></Button> : <Button asChild className="w-full"><NavLink to="/dashboard/final-cut">Open Final cut</NavLink></Button>}
+                </div></Panel>
+              </div>
+              <Panel title="Export history"><div className="ws-pad">{studioSequence ? <Kv label="Latest stitch"><span className="ws-mono break-all">{studioSequence.jobId || "Saved sequence"}</span></Kv> : <EmptyState title="No export history">Stitch the Final cut to save its export here.</EmptyState>}</div></Panel>
+              <details className="ws-panel ws-pad space-y-3">
                 <summary className="cursor-pointer font-semibold">Branding for the next stitch</summary>
                 <WatermarkSettings config={watermark} onChange={setWatermark} resolution={exportResolution} onResolution={setExportResolution} disabled={studioBusy || sequenceBusy} />
                 {brandingClip && <StudioClipPlayer label="Live branding preview" videoUrl={brandingClip} saved
                   watermark={exportBranding} aspectRatio={brandingShot?.aspectRatio} active={page.id === "export"} />}
               </details>
-              <div className="grid gap-5 lg:grid-cols-2"><section className="workspace-card space-y-5"><h3 className="font-bold">Finished film</h3>{studioSequence ? <StudioClipPlayer label="Export preview" videoUrl={studioSequence.videoUrl} saved={studioSequence.saved} /> : <div className="draft-viewport"><div className="preview-placeholder"><Film className="mx-auto mb-4" size={32} /><h3>Your finished film will appear here</h3><p>Stitch your approved shots in Final cut to prepare your download.</p></div></div>}</section>
-              <section className="workspace-card space-y-5"><h3 className="font-bold">Delivery</h3><p className="font-semibold">{title}</p><p className="text-sm text-muted-foreground">Original stitched video · no conversion</p><div className="rounded-xl border border-border p-4"><span className="text-xs text-muted-foreground">Stitch job ID</span><p className="font-mono text-xs mt-2 break-all">{studioSequence?.jobId || "Not stitched yet"}</p></div>{studioSequence ? <Button asChild className="workspace-export w-full"><a href={studioSequence.videoUrl} download><Download className="h-4 w-4" />Download finished film</a></Button> : <Button asChild className="workspace-export w-full"><NavLink to="/dashboard/final-cut">Open Final cut →</NavLink></Button>}</section></div>
             </div>}
             {page.id === "social-readiness" && <SocialReadinessPage />}
             {page.id === "assets" && <AssetsPage />}

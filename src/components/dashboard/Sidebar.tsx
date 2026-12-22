@@ -1,25 +1,25 @@
-import { Drama, Play, Sparkles, FolderKanban, BookOpen, GitBranch, Images, Clapperboard, Beaker, Film, Download, Boxes, Activity, Settings, LogOut, User, Music2 } from "lucide-react";
+import { Drama, Play, Sparkles, FolderKanban, BookOpen, GitBranch, Images, Clapperboard, Beaker, Film, Download, Boxes, Activity, Settings, LogOut, User, Music2, LayoutPanelTop, TrendingUp } from "lucide-react";
 import { Link, NavLink, useNavigate } from "react-router-dom";
 import { Button } from "@/components/ui/button";
 import { useAuth } from "@/contexts/AuthContext";
 
 const items = [
-  { path: "/dashboard/create", label: "Create", icon: Sparkles, section: "STUDIO" },
-  { path: "/dashboard/projects", label: "Projects", icon: FolderKanban, section: "STUDIO" },
-  { path: "/dashboard/script", label: "Script", icon: BookOpen, section: "STORY · 01" },
-  { path: "/dashboard/story-canvas", label: "Story Canvas", icon: GitBranch, section: "STORY · 01" },
-  { path: "/dashboard/story-frames", label: "Story Frames", icon: Images, section: "PLAN · 02" },
-  { path: "/dashboard/storyboard", label: "Storyboard", icon: Images, section: "PLAN · 02" },
-  { path: "/dashboard/director", label: "Director", icon: Clapperboard, section: "SHOOT · 03" },
-  { path: "/dashboard/explainer", label: "Explainer Studio", icon: Drama, section: "SHOOT · 03" },
-  { path: "/dashboard/shot-lab", label: "Shot Lab", icon: Beaker, section: "SHOOT · 03" },
-  { path: "/dashboard/music", label: "Music", icon: Music2, section: "FINISH · 04" },
-  { path: "/dashboard/final-cut", label: "Final cut", icon: Film, section: "FINISH · 04" },
-  { path: "/dashboard/export", label: "Export", icon: Download, section: "DELIVER · 05" },
-  { path: "/dashboard/assets", label: "Assets", icon: Boxes, section: "WORKSPACE" },
-  { path: "/dashboard/social-readiness", label: "Social Readiness Lab", icon: Activity, section: "WORKSPACE" },
-  { path: "/dashboard/production", label: "Production", icon: Activity, section: "WORKSPACE" },
-  { path: "/dashboard/settings", label: "Settings", icon: Settings, section: "WORKSPACE" },
+  { path: "/dashboard/create", label: "Create", icon: Sparkles, section: "Studio" },
+  { path: "/dashboard/projects", label: "Projects", icon: FolderKanban, section: "Studio" },
+  { path: "/dashboard/script", label: "Script", icon: BookOpen, section: "Video workflow" },
+  { path: "/dashboard/storyboard", label: "Storyboard", icon: LayoutPanelTop, section: "Video workflow" },
+  { path: "/dashboard/director", label: "Director", icon: Clapperboard, section: "Video workflow" },
+  { path: "/dashboard/final-cut", label: "Final cut", icon: Film, section: "Video workflow" },
+  { path: "/dashboard/export", label: "Export", icon: Download, section: "Video workflow" },
+  { path: "/dashboard/explainer", label: "Explainer Studio", icon: Drama, section: "Advanced tools" },
+  { path: "/dashboard/story-canvas", label: "Story Canvas", icon: GitBranch, section: "Advanced tools" },
+  { path: "/dashboard/story-frames", label: "Story Frames", icon: Images, section: "Advanced tools" },
+  { path: "/dashboard/shot-lab", label: "Shot Lab", icon: Beaker, section: "Advanced tools" },
+  { path: "/dashboard/music", label: "Music", icon: Music2, section: "Advanced tools" },
+  { path: "/dashboard/assets", label: "Assets", icon: Boxes, section: "Workspace" },
+  { path: "/dashboard/social-readiness", label: "Social Readiness Lab", icon: TrendingUp, section: "Workspace" },
+  { path: "/dashboard/production", label: "Production", icon: Activity, section: "Workspace" },
+  { path: "/dashboard/settings", label: "Settings", icon: Settings, section: "Workspace" },
 ];
 interface SidebarProps {
   activePage?: string;

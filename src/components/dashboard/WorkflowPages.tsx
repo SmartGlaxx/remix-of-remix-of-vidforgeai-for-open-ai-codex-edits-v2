@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { NavLink, useNavigate, useSearchParams } from "react-router-dom";
-import { ArrowRight, Film, Check, X, RotateCcw, Clapperboard, Image as ImageIcon } from "lucide-react";
+import { Film, Check, X, RotateCcw, Clapperboard, Image as ImageIcon, Search, Music2, Activity, Minus, Plus } from "lucide-react";
+import { Panel, Pill, Kv, EmptyState, pad2, clock } from "./WorkspaceUI";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { workspaceAccents, useWorkspaceAppearance } from "@/contexts/WorkspaceAppearance";
@@ -13,12 +14,13 @@ import SoundtrackStep from "./steps/SoundtrackStep";
 
 export function MusicStudioPage() {
   return (
-    <div className="space-y-5">
+    <div>
       <div className="workspace-page-head">
         <div>
           <h2>Music</h2>
-          <p>Generate and audition background music for this project. Add one track to Final cut when you’re ready.</p>
+          <p>Generate and audition background music for this video. Place one track in Final cut when you’re ready.</p>
         </div>
+        <Button asChild variant="outline"><NavLink to="/dashboard/final-cut">Open Final cut</NavLink></Button>
       </div>
       <SoundtrackStep studio />
     </div>
@@ -28,13 +30,32 @@ export function MusicStudioPage() {
 export function StoryCanvasPage() {
   const { scriptSections, studioClips, visualScenes, setStudioDraft } = useProject();
   const navigate = useNavigate();
+  const [params, setParams] = useSearchParams();
+  const selected = Math.min(Math.max(0, Number(params.get("beat")) || 0), Math.max(0, scriptSections.length - 1));
+  const zoom = Math.min(140, Math.max(60, Number(params.get("zoom")) || 100));
+  const setParam = (key: string, value: number) => setParams((previous) => { const next = new URLSearchParams(previous); next.set(key, String(value)); return next; }, { replace: true });
+  const art = (index: number) => studioClips[index]?.firstFrame || visualScenes[index]?.imageUrl;
   const openBeat = (index: number) => {
     const shot = studioClips[index];
     setStudioDraft((draft) => ({ ...draft, prompt: shot?.prompt || scriptSections[index]?.text || "", startFrame: shot?.firstFrame || visualScenes[index]?.imageUrl || "", endFrame: shot?.lastFrame || visualScenes[index + 1]?.imageUrl || "" }));
     navigate(`/dashboard/director${shot ? `?shot=${encodeURIComponent(shot.id)}` : ""}`);
   };
-  return <div className="space-y-5"><div className="workspace-page-head"><div><h2>Story Canvas</h2><p>The shape of the story before a frame is generated — the story moments in the order the audience will feel them. Open a beat to direct its matching shot.</p></div><Button asChild variant="outline"><NavLink to="/dashboard/storyboard">Board these beats →</NavLink></Button></div>
-    {scriptSections.length ? <div className="story-grid">{scriptSections.map((scene, index) => <button className="story-beat" key={index} onClick={() => openBeat(index)}><span>{String(index + 1).padStart(2, "0")} · Story beat</span>{(studioClips[index]?.firstFrame || visualScenes[index]?.imageUrl) && <img src={studioClips[index]?.firstFrame || visualScenes[index]?.imageUrl} alt="" />}<strong>{scene.section || `Beat ${index + 1}`}</strong><p className="line-clamp-4">{scene.text}</p><span className="block mt-5">Open in Director →</span></button>)}</div> : <div className="workspace-card cut-empty"><Film className="text-primary mb-4" size={32} /><h3 className="font-bold">Your story starts with a script</h3><p className="text-sm text-muted-foreground mt-2 mb-5">Write your scenes to begin laying out the story beats.</p><Button asChild><NavLink to="/dashboard/script">Open Script →</NavLink></Button></div>}
+  const beat = scriptSections[selected];
+  const words = (text: string) => text.trim().split(/\s+/).filter(Boolean).length;
+  return <div><div className="workspace-page-head"><div><h2>Story Canvas</h2><p>The shape of the story before a frame is generated — the story moments in the order the audience will feel them.</p></div><Button asChild variant="outline"><NavLink to="/dashboard/script">Edit scenes</NavLink></Button></div>
+    {beat ? <div className="ws-twocol">
+      <Panel title="Story sequence" action={<div className="flex items-center gap-1"><Button variant="ghost" size="icon" className="size-8" aria-label="Zoom out" disabled={zoom <= 60} onClick={() => setParam("zoom", zoom - 10)}><Minus size={15} /></Button><span className="ws-mono">{zoom}%</span><Button variant="ghost" size="icon" className="size-8" aria-label="Zoom in" disabled={zoom >= 140} onClick={() => setParam("zoom", zoom + 10)}><Plus size={15} /></Button></div>}>
+        <div className="node-field"><div className="node-row" style={{ zoom: `${zoom}%` }}>{scriptSections.map((scene, index) => <span key={index} className="contents">{index > 0 && <span className="node-link" aria-hidden />}
+          <button type="button" className="story-node" aria-pressed={index === selected} onClick={() => setParam("beat", index)}><div className="frame-view">{art(index) ? <img src={art(index)} alt="" /> : <ImageIcon size={18} />}</div><strong>{scene.section || `Beat ${index + 1}`}</strong><p>{scene.text || "Plan the visual beat"}</p><span className="ws-mono text-muted-foreground">{clock(words(scene.text) / 140 * 60)}</span></button></span>)}</div></div>
+      </Panel>
+      <Panel title={beat.section || `Beat ${selected + 1}`} action={<span className="ws-mono text-muted-foreground">{pad2(selected + 1)}</span>}><div className="ws-pad ws-stack">
+        <div className="frame-view" style={{ aspectRatio: "16/9" }}>{art(selected) ? <img src={art(selected)} alt={`${beat.section || "Beat"} frame`} /> : <span>No frame yet</span>}</div>
+        <div className="ws-note">{beat.text || "No script yet."}</div>
+        <div><Kv label="Shot">{studioClips[selected] ? `${studioClips[selected].takes.length} takes` : "Not directed"}</Kv><Kv label="Spoken length">{clock(words(beat.text) / 140 * 60)}</Kv></div>
+        <div className="ws-actions"><Button asChild variant="outline"><NavLink to="/dashboard/script">Script</NavLink></Button><Button asChild variant="outline"><NavLink to={`/dashboard/storyboard?scene=${selected}`}>Storyboard</NavLink></Button></div>
+        <Button onClick={() => openBeat(selected)}><Clapperboard size={15} />Open in Director</Button>
+      </div></Panel>
+    </div> : <div className="ws-panel"><EmptyState icon={<Film />} title="Your story starts with a script" action={<Button asChild><NavLink to="/dashboard/script">Open Script</NavLink></Button>}>Write your scenes to begin laying out the story beats.</EmptyState></div>}
   </div>;
 }
 
@@ -48,27 +69,59 @@ export function ShotLabPage() {
   const candidate = shot?.takes[candidateIndex];
   const approved = shot && activeTake(shot)?.status === "passed" ? activeTake(shot) : undefined;
   const busy = studioBusy || sequenceBusy;
-  return <div className="space-y-5"><div className="workspace-page-head"><div><h2>Shot Lab</h2><p>The take in the cut sits on the left; the candidate on the right. Approving swaps the candidate into Final cut. Rejected takes still count toward the film’s cost.</p></div>{shot && <select aria-label="Review shot" className="border border-border p-3" value={shotIndex} onChange={(e) => setShotIndex(Number(e.target.value))}>{studioClips.map((s, i) => <option key={s.id} value={i}>Shot {String(i + 1).padStart(2, "0")} · {s.takes.length} takes</option>)}</select>}</div>
-    <div className="grid gap-5 lg:grid-cols-2"><section className="workspace-card space-y-4"><div className="flex justify-between"><h3 className="font-bold">Active cut{approved ? ` — Take ${shot.activeTakeIndex + 1}` : ""}</h3><span className="text-xs text-primary">{approved ? "In cut" : "Awaiting approval"}</span></div>{approved?.videoUrl ? <StudioClipPlayer videoUrl={approved.videoUrl} poster={shot.firstFrame} label="Approved take" saved={approved.saved} /> : <div className="draft-viewport"><div className="preview-placeholder"><Check className="mx-auto mb-3" size={30} /><h3>No approved take yet</h3><p>Approve a candidate to add this shot to Final cut.</p></div></div>}{approved && <p className="text-xs text-muted-foreground">{approved.tier === "primary" ? "LTX-2.5" : "LTX-2.3"} · Seed {approved.seed} · {shot.durationSeconds}s · {shot.resolution}</p>}</section>
-    <section className="workspace-card space-y-4"><div className="flex justify-between"><h3 className="font-bold">Candidate{candidate ? ` — Take ${candidateIndex + 1}` : ""}</h3><span className="text-xs text-muted-foreground">{candidate?.rejected ? "Rejected" : candidate?.status.replace(/_/g, " ") || "No takes"}</span></div>{candidate?.videoUrl ? <StudioClipPlayer videoUrl={candidate.videoUrl} poster={shot.firstFrame} label="Candidate take" saved={candidate.saved} /> : <div className="draft-viewport"><div className="preview-placeholder"><Clapperboard className="mx-auto mb-3" size={30} /><h3>{candidate ? "This take failed" : "No candidate yet"}</h3><p>{candidate?.error || "Generate a take in Director to review it here."}</p></div></div>}
-      {candidate && <p className="text-xs text-muted-foreground break-all">Job {candidate.jobId ?? "—"} · Seed {candidate.seed} · {candidate.generationSeconds?.toFixed(1) ?? "—"}s GPU · ${takeCost(candidate.generationSeconds, poolRate).toFixed(4)}</p>}
-      {shot && <div className="flex flex-wrap gap-2">{shot.takes.map((take, i) => <Button key={i} size="sm" variant={i === candidateIndex ? "default" : "outline"} onClick={() => setCandidates((current) => ({ ...current, [shot.id]: i }))}>Take {i + 1}{take.status === "passed" ? " ✓" : ""}</Button>)}</div>}
-      <div className="flex flex-wrap gap-2"><Button className="workspace-export" disabled={busy || !candidate?.videoUrl || candidate.status === "passed"} onClick={() => setStudioClips((current) => approveTake(current, shotIndex, candidateIndex))}><Check size={16} />Approve candidate</Button><Button variant="outline" disabled={busy || !candidate?.videoUrl || candidate.status !== "needs_review"} onClick={() => setStudioClips((current) => rejectTake(current, shotIndex, candidateIndex))}><X size={16} />Reject</Button><Button asChild variant="outline"><NavLink to={`/dashboard/director${shot ? `?shot=${encodeURIComponent(shot.id)}` : ""}`}><RotateCcw size={16} />{shot ? "Retake in Director" : "Open Director"}</NavLink></Button></div>
-    </section></div>
+  return <div><div className="workspace-page-head"><div><h2>Shot Lab</h2><p>The take in the cut sits on the left; the candidate on the right. Approving swaps the candidate into Final cut. Rejected takes still count toward the film’s cost.</p></div><Button asChild variant="outline"><NavLink to={`/dashboard/director${shot ? `?shot=${encodeURIComponent(shot.id)}` : ""}`}><Clapperboard size={15} />Director</NavLink></Button></div>
+    <div className="ws-twocol">
+      <Panel title={shot ? `Shot ${pad2(shotIndex + 1)} comparison` : "Shot comparison"} action={<Pill tone={approved ? "ok" : "warn"}>{approved ? "In cut" : "Awaiting approval"}</Pill>}><div className="ws-pad"><div className="ws-compare">
+        <div className="ws-stack"><span className="text-xs text-muted-foreground">Active cut{approved ? ` · Take ${pad2(shot.activeTakeIndex + 1)}` : ""}</span>{approved?.videoUrl ? <StudioClipPlayer videoUrl={approved.videoUrl} poster={shot.firstFrame} label="Approved take" saved={approved.saved} /> : <div className="draft-viewport"><div className="preview-placeholder"><Check className="mx-auto mb-3" size={30} /><h3>No approved take yet</h3><p>Approve a candidate to add this shot to Final cut.</p></div></div>}{approved && <p className="text-xs text-muted-foreground">{approved.tier === "primary" ? "LTX-2.5" : "LTX-2.3"} · Seed {approved.seed} · {shot.durationSeconds}s · {shot.resolution}</p>}</div>
+        <div className="ws-stack"><span className="text-xs text-muted-foreground">Candidate{candidate ? ` · Take ${pad2(candidateIndex + 1)}` : ""} · {candidate?.rejected ? "Rejected" : candidate?.status.replace(/_/g, " ") || "No takes"}</span>{candidate?.videoUrl ? <StudioClipPlayer videoUrl={candidate.videoUrl} poster={shot.firstFrame} label="Candidate take" saved={candidate.saved} /> : <div className="draft-viewport"><div className="preview-placeholder"><Clapperboard className="mx-auto mb-3" size={30} /><h3>{candidate ? "This take failed" : "No candidate yet"}</h3><p>{candidate?.error || "Generate a take in Director to review it here."}</p></div></div>}</div>
+      </div></div></Panel>
+      <Panel title="Review"><div className="ws-pad ws-stack">
+        {shot ? <label className="ws-field">Shot<select aria-label="Review shot" className="ws-select" value={shotIndex} onChange={(e) => setShotIndex(Number(e.target.value))}>{studioClips.map((s, i) => <option key={s.id} value={i}>Shot {pad2(i + 1)} · {s.takes.length} takes</option>)}</select></label> : <p className="text-xs text-muted-foreground">Add or select a shot in Director to compare its takes.</p>}
+        {shot && <div className="flex flex-wrap gap-2">{shot.takes.map((take, i) => <Button key={i} size="sm" variant={i === candidateIndex ? "default" : "outline"} onClick={() => setCandidates((current) => ({ ...current, [shot.id]: i }))}>Take {i + 1}{take.status === "passed" ? " ✓" : ""}</Button>)}</div>}
+        {candidate && <div><Kv label="Job"><span className="ws-mono break-all">{candidate.jobId ?? "—"}</span></Kv><Kv label="Seed">{candidate.seed}</Kv><Kv label="GPU time">{candidate.generationSeconds?.toFixed(1) ?? "—"}s</Kv><Kv label="Cost">${takeCost(candidate.generationSeconds, poolRate).toFixed(4)}</Kv></div>}
+        <Button disabled={busy || !candidate?.videoUrl || candidate.status === "passed"} onClick={() => setStudioClips((current) => approveTake(current, shotIndex, candidateIndex))}><Check size={16} />Approve candidate</Button>
+        <div className="ws-actions"><Button variant="outline" disabled={busy || !candidate?.videoUrl || candidate.status !== "needs_review"} onClick={() => setStudioClips((current) => rejectTake(current, shotIndex, candidateIndex))}><X size={16} />Reject</Button><Button asChild variant="outline"><NavLink to={`/dashboard/director${shot ? `?shot=${encodeURIComponent(shot.id)}` : ""}`}><RotateCcw size={16} />{shot ? "Retake" : "Open Director"}</NavLink></Button></div>
+      </div></Panel>
+    </div>
   </div>;
 }
 
 export function AssetsPage() {
-  const { visualScenes, studioClips, soundtrackTracks, setStudioDraft } = useProject();
-  const [filter, setFilter] = useState("All");
+  const { visualScenes, studioClips, soundtrackTracks, setStudioDraft, topic, selectedTitle } = useProject();
+  const [params, setParams] = useSearchParams();
+  const filter = ["Images", "Video", "Audio"].find((kind) => kind === params.get("type")) ?? "All";
+  const search = params.get("q") ?? "";
+  const setParam = (key: string, value: string) => setParams((previous) => { const next = new URLSearchParams(previous); if (value) next.set(key, value); else next.delete(key); return next; }, { replace: true });
   const navigate = useNavigate();
   const openShot = (shotIndex: number, image?: string, prompt?: string) => {
     const shot = studioClips[shotIndex];
     setStudioDraft((draft) => ({ ...draft, startFrame: shot?.firstFrame || image || draft.startFrame, endFrame: shot?.lastFrame || draft.endFrame, prompt: shot?.prompt || prompt || draft.prompt }));
     navigate(`/dashboard/director${shot ? `?shot=${encodeURIComponent(shot.id)}` : ""}`);
   };
-  const assets = [...visualScenes.map((scene, index) => ({ id: scene.id, title: scene.section || `Frame ${index + 1}`, url: scene.imageUrl!, kind: "Frame", prompt: scene.prompt, shot: index })).filter((asset) => asset.url), ...studioClips.flatMap((shot, shotIndex) => shot.takes.filter((take) => take.videoUrl).map((take, takeIndex) => ({ id: `${shot.id}-${takeIndex}`, title: `Shot ${shotIndex + 1} · Take ${takeIndex + 1}`, url: take.videoUrl!, kind: "Clip", prompt: shot.prompt, shot: shotIndex })))];
-  return <div className="space-y-5"><div className="workspace-page-head"><div><h2>Assets</h2><p>The references this film is built from — saved frames and generated clips. Open an asset to land on its shot in Director.</p></div><div className="flex gap-2">{["All", "Frame", "Clip", "Audio"].map((kind) => <Button key={kind} variant={filter === kind ? "default" : "outline"} onClick={() => setFilter(kind)}>{kind === "All" || kind === "Audio" ? kind : `${kind}s`}</Button>)}</div></div>{assets.length ? <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">{assets.filter((asset) => filter === "All" || asset.kind === filter).map((asset) => <button key={asset.id} onClick={() => openShot(asset.shot, asset.kind === "Frame" ? asset.url : undefined, asset.prompt)} className="workspace-card group p-3 text-left transition hover:border-primary/40"><div className="asset-preview">{asset.kind === "Frame" ? <img src={asset.url} alt={asset.title} loading="lazy" /> : <video src={asset.url} muted preload="metadata" />}</div><div className="mt-3 flex items-center justify-between gap-2"><span className="truncate text-sm font-semibold">{asset.title}</span><span className="rounded-full bg-secondary px-2 py-1 text-[10px] text-muted-foreground">{asset.kind}</span></div><span className="mt-1 block text-xs text-primary">Open shot <ArrowRight className="ml-1 inline h-3 w-3" /></span></button>)}</div> : <div className="workspace-card text-center"><ImageIcon className="mx-auto h-8 w-8 text-muted-foreground" /><p className="mt-3 font-medium">Your assets will appear here</p><p className="mt-1 text-sm text-muted-foreground">Create storyboard frames or generate shots to start your library.</p></div>}{(filter === "All" || filter === "Audio") && <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">{soundtrackTracks.filter((track) => track.status === "done" && track.url).map((track) => <article key={track.id} className="workspace-card space-y-4"><h3 className="font-bold">{track.segment}</h3><span className="text-xs text-muted-foreground">Saved audio</span><audio controls src={track.url} className="w-full" /><NavLink to="/dashboard/final-cut" className="text-sm text-primary">Use in Final cut →</NavLink></article>)}</div>}</div>;
+  const assets = [
+    ...visualScenes.map((scene, index) => ({ id: scene.id, title: scene.section || `Frame ${index + 1}`, url: scene.imageUrl!, kind: "Images", prompt: scene.prompt, shot: index })).filter((asset) => asset.url),
+    ...studioClips.flatMap((shot, shotIndex) => shot.takes.filter((take) => take.videoUrl).map((take, takeIndex) => ({ id: `${shot.id}-${takeIndex}`, title: `Shot ${shotIndex + 1} · Take ${takeIndex + 1}`, url: take.videoUrl!, kind: "Video", prompt: shot.prompt, shot: shotIndex }))),
+    ...soundtrackTracks.filter((track) => track.status === "done" && track.url).map((track) => ({ id: track.id, title: track.segment, url: track.url!, kind: "Audio", prompt: undefined as string | undefined, shot: -1 })),
+  ];
+  const list = assets.filter((asset) => (filter === "All" || asset.kind === filter) && asset.title.toLowerCase().includes(search.toLowerCase()));
+  const selected = assets.find((asset) => asset.id === params.get("asset")) ?? list[0];
+  const preview = (asset: typeof assets[number], controls = false) => asset.kind === "Images" ? <img src={asset.url} alt={controls ? asset.title : ""} loading="lazy" /> : asset.kind === "Video" ? <video src={asset.url} muted={!controls} controls={controls} preload="metadata" aria-label={controls ? asset.title : undefined} /> : <Music2 size={20} />;
+  return <div><div className="workspace-page-head"><div><h2>Assets</h2><p>{topic || selectedTitle || "Untitled project"} — saved frames, generated clips and music.</p></div><Button asChild variant="outline"><NavLink to="/dashboard/storyboard"><Plus size={15} />Add frames</NavLink></Button></div>
+    <div className="ws-twocol">
+      <Panel title="Video assets" action={<span className="ws-mono text-muted-foreground">{list.length}</span>}>
+        <div className="ws-pad ws-tools"><label className="ws-search"><Search size={15} /><span className="sr-only">Search assets</span><input type="search" placeholder="Search assets" value={search} onChange={(e) => setParam("q", e.target.value)} /></label>
+          <select className="ws-select" aria-label="Asset type" value={filter} onChange={(e) => setParam("type", e.target.value === "All" ? "" : e.target.value)}>{["All", "Images", "Video", "Audio"].map((kind) => <option key={kind}>{kind}</option>)}</select></div>
+        {list.length ? <div className="ws-pad asset-grid" style={{ paddingTop: 0 }}>{list.map((asset) => <button key={asset.id} type="button" className="asset-card" aria-pressed={asset.id === selected?.id} onClick={() => setParam("asset", asset.id)}><div className="frame-view">{preview(asset)}</div><strong>{asset.title}</strong><span>{asset.kind}</span></button>)}</div>
+          : assets.length ? <EmptyState icon={<Search />} title="No matching assets">Try a different type or search.</EmptyState>
+          : <EmptyState icon={<ImageIcon />} title="Your assets will appear here">Create storyboard frames or generate shots to start your library.</EmptyState>}
+      </Panel>
+      <Panel title={selected?.title ?? "Asset preview"}>{selected ? <div className="ws-pad ws-stack">
+        {selected.kind === "Audio" ? <audio controls src={selected.url} className="w-full" aria-label={`Play ${selected.title}`} /> : <div className="frame-view" style={{ aspectRatio: "16/9" }}>{preview(selected, true)}</div>}
+        <div><Kv label="Type">{selected.kind}</Kv>{selected.shot >= 0 && <Kv label="Shot">{pad2(selected.shot + 1)}</Kv>}</div>
+        {selected.kind === "Audio" ? <Button asChild variant="outline"><NavLink to="/dashboard/final-cut">Use in Final cut</NavLink></Button> : <Button variant="outline" onClick={() => openShot(selected.shot, selected.kind === "Images" ? selected.url : undefined, selected.prompt)}><Clapperboard size={15} />Open shot in Director</Button>}
+      </div> : <EmptyState title="No preview">Select an asset.</EmptyState>}</Panel>
+    </div>
+  </div>;
 }
 
 export function ProductionPage() {
@@ -76,10 +129,16 @@ export function ProductionPage() {
   const summary = sequenceSummary(studioClips, poolRate);
   const jobs = studioClips.flatMap((shot, shotIndex) => shot.takes.map((take, takeIndex) => ({ key: `${shot.id}-${takeIndex}`, name: `Shot ${shotIndex + 1} · Take ${takeIndex + 1}`, id: take.jobId, state: take.status, engine: take.tier === "primary" ? "LTX-2.5" : "LTX-2.3", seconds: take.generationSeconds ?? 0, cost: takeCost(take.generationSeconds, poolRate) })));
   if (studioSequence?.jobId) jobs.push({ key: studioSequence.jobId, name: "Final cut stitch", id: studioSequence.jobId, state: "passed", engine: "Stitch", seconds: 0, cost: 0 });
-  return <div className="space-y-5"><div className="workspace-page-head"><div><h2>Production</h2><p>Every generation run behind the story and what it cost. Execution seconds × pool rate, including rejected and failed takes. Primary LTX-2.5, automatic failover to LTX-2.3.</p></div></div>
-    <section className="workspace-card grid gap-4 sm:grid-cols-2 xl:grid-cols-4"><label className="space-y-1"><span className="text-xs text-muted-foreground">GPU pool rate ($/hour)</span><Input aria-label="GPU pool rate" type="number" min={0} step={0.01} value={poolRate} onChange={(e) => setPoolRate(Math.max(0, Number(e.target.value) || 0))} /></label><Metric title="Jobs" value={String(jobs.length)} /><Metric title="GPU seconds" value={jobs.reduce((s, j) => s + j.seconds, 0).toFixed(1)} /><Metric title="Estimated cost" value={`$${summary.total.toFixed(4)}`} /></section>
-    <section className="workspace-card"><h3 className="font-bold">GPU seconds by shot</h3><p className="text-xs text-muted-foreground mt-2">Where the render time went — all takes included.</p>{studioClips.map((shot, index) => { const seconds = shot.takes.reduce((sum, take) => sum + (take.generationSeconds ?? 0), 0); const max = Math.max(1, ...studioClips.map((s) => s.takes.reduce((sum, take) => sum + (take.generationSeconds ?? 0), 0))); return <div className="gpu-bar" key={shot.id}><span>Shot {String(index + 1).padStart(2, "0")}</span><div><i style={{ width: `${seconds / max * 100}%` }} /></div><span>{seconds.toFixed(1)}s</span></div>; })}{!studioClips.length && <p className="text-sm text-muted-foreground mt-6">Render a shot to see GPU usage here.</p>}</section>
-    <section className="workspace-card overflow-x-auto"><h3 className="mb-4 font-semibold">Job history</h3>{jobs.length ? <table className="w-full min-w-[560px] text-left text-sm"><thead><tr className="border-b border-border text-xs text-muted-foreground"><th className="pb-3">Job</th><th className="pb-3">Job ID</th><th className="pb-3">Engine</th><th className="pb-3">Status</th><th className="pb-3 text-right">GPU sec</th><th className="pb-3 text-right">Cost</th></tr></thead><tbody>{jobs.map((job) => <tr key={job.key} className="border-b border-border/60"><td className="py-3">{job.name}</td><td className="max-w-48 truncate py-3 font-mono text-xs text-muted-foreground">{job.id || "—"}</td><td className="py-3 text-xs">{job.engine}</td><td className="py-3"><span className="rounded-full bg-secondary px-2 py-1 text-xs">{job.state}</span></td><td className="py-3 text-right tabular-nums">{job.seconds.toFixed(1)}</td><td className="py-3 text-right tabular-nums">${job.cost.toFixed(4)}</td></tr>)}</tbody></table> : <p className="text-sm text-muted-foreground">Submitted render and stitch jobs will appear here.</p>}</section>
+  const tone = (state: string) => state === "passed" ? "ok" as const : state === "failed" ? "warn" as const : "iris" as const;
+  return <div><div className="workspace-page-head"><div><h2>Production</h2><p>Generation and exports for this video, and what each run cost — rejected and failed takes included.</p></div></div>
+    <div className="ws-twocol">
+      <Panel title="Job queue" action={<span className="ws-mono text-muted-foreground">{jobs.length}</span>}>{jobs.length ? <div className="overflow-x-auto"><table className="job-table"><thead><tr><th>Job</th><th>Route</th><th>Status</th><th className="text-right">GPU sec</th><th className="text-right">Cost</th></tr></thead><tbody>{jobs.map((job) => <tr key={job.key}><td>{job.name}<div className="ws-mono max-w-56 truncate text-muted-foreground">{job.id || "—"}</div></td><td className="ws-mono">{job.engine}</td><td><Pill tone={tone(job.state)}>{job.state.replace(/_/g, " ")}</Pill></td><td className="ws-mono text-right">{job.seconds.toFixed(1)}</td><td className="ws-mono text-right">${job.cost.toFixed(4)}</td></tr>)}</tbody></table></div> : <EmptyState icon={<Activity />} title="No production jobs">New takes and exports will appear here.</EmptyState>}</Panel>
+      <div className="ws-stack">
+        <Panel title="Cost"><div className="ws-pad ws-stack"><div><Kv label="Jobs">{jobs.length}</Kv><Kv label="GPU seconds">{jobs.reduce((s, j) => s + j.seconds, 0).toFixed(1)}</Kv><Kv label="Estimated cost">${summary.total.toFixed(4)}</Kv><Kv label="Primary route">LTX-2.5</Kv><Kv label="Failover">LTX-2.3</Kv></div>
+          <label className="ws-field">GPU pool rate ($/hour)<Input aria-label="GPU pool rate" type="number" min={0} step={0.01} value={poolRate} onChange={(e) => setPoolRate(Math.max(0, Number(e.target.value) || 0))} /></label></div></Panel>
+        <Panel title="GPU seconds by shot"><div className="ws-pad">{studioClips.map((shot, index) => { const seconds = shot.takes.reduce((sum, take) => sum + (take.generationSeconds ?? 0), 0); const max = Math.max(1, ...studioClips.map((s) => s.takes.reduce((sum, take) => sum + (take.generationSeconds ?? 0), 0))); return <div className="gpu-bar" key={shot.id} style={{ gridTemplateColumns: "56px minmax(0,1fr) 48px", marginTop: index ? 12 : 0 }}><span>Shot {pad2(index + 1)}</span><div><i style={{ width: `${seconds / max * 100}%` }} /></div><span className="ws-mono">{seconds.toFixed(1)}s</span></div>; })}{!studioClips.length && <p className="text-xs text-muted-foreground">Render a shot to see GPU usage here.</p>}</div></Panel>
+      </div>
+    </div>
   </div>;
 }
 
@@ -87,13 +146,22 @@ export function SettingsPage() {
   const { theme, setTheme } = useTheme();
   const { accent, setAccent } = useWorkspaceAppearance();
   const { poolRate, setPoolRate } = useProject();
-  return <div className="space-y-5"><div className="workspace-page-head"><div><h2>Settings</h2><p>Manage your sign-in methods, appearance and workspace preferences.</p></div></div>
-    <AccountSecuritySettings />
-    <section className="workspace-card space-y-5"><div><h3 className="font-bold">Theme colour — choose one for the app</h3><p className="text-sm text-muted-foreground mt-2">Five options. Generate and Export keep their action colour.</p></div><div className="workspace-swatches">{workspaceAccents.map((item) => <button key={item.id} className="workspace-swatch" aria-pressed={accent === item.id} onClick={() => setAccent(item.id)}><i style={{ background: item.color }} /><b>{item.name}</b><span>{item.description}</span></button>)}</div>
-    <h3 className="font-bold">Appearance</h3><div className="flex gap-2">{["dark", "light", "system"].map((mode) => <Button key={mode} variant={theme === mode ? "default" : "outline"} onClick={() => setTheme(mode)}>{mode === "system" ? "Use device setting" : mode === "dark" ? "Dark" : "Light"}</Button>)}</div></section>
-    <section className="workspace-card space-y-5"><h3 className="font-bold">Generation</h3><div className="grid gap-4 sm:grid-cols-3"><div className="rounded-xl border border-border p-4"><p className="text-xs text-muted-foreground">Primary engine</p><p className="mt-2 font-bold">LTX-2.5</p></div><div className="rounded-xl border border-border p-4"><p className="text-xs text-muted-foreground">Automatic failover</p><p className="mt-2 font-bold">LTX-2.3</p></div><label className="rounded-xl border border-border p-4"><span className="text-xs text-muted-foreground">Pool rate ($/hour)</span><Input aria-label="Pool rate" className="mt-2" type="number" min={0} step={0.01} value={poolRate} onChange={(e) => setPoolRate(Math.max(0, Number(e.target.value) || 0))} /></label></div><p className="text-xs text-muted-foreground">Preferences are saved automatically on this device.</p></section>
+  return <div><div className="workspace-page-head"><div><h2>Settings</h2><p>Manage your sign-in methods, appearance and workspace preferences.</p></div></div>
+    <div className="ws-twocol">
+      <div className="ws-stack">
+        <AccountSecuritySettings />
+        <Panel title="Generation"><div className="ws-pad ws-stack"><div><Kv label="Primary engine">LTX-2.5</Kv><Kv label="Automatic failover">LTX-2.3</Kv></div>
+          <label className="ws-field">Pool rate ($/hour)<Input aria-label="Pool rate" type="number" min={0} step={0.01} value={poolRate} onChange={(e) => setPoolRate(Math.max(0, Number(e.target.value) || 0))} /></label>
+          <p className="text-xs text-muted-foreground">Preferences are saved automatically on this device.</p></div></Panel>
+      </div>
+      <Panel title="Appearance"><div className="ws-pad ws-stack">
+        <span className="text-xs text-muted-foreground">Theme</span>
+        <div className="ws-actions">{["dark", "light", "system"].map((mode) => <Button key={mode} size="sm" variant={theme === mode ? "default" : "outline"} onClick={() => setTheme(mode)}>{mode === "system" ? "Device" : mode === "dark" ? "Dark" : "Light"}</Button>)}</div>
+        <span className="text-xs text-muted-foreground">Accent colour</span>
+        <div className="ws-stack" style={{ gap: 4 }}>{workspaceAccents.map((item) => <button key={item.id} type="button" className="outline-entry" aria-pressed={accent === item.id} aria-label={`${item.name} ${item.description}`} onClick={() => setAccent(item.id)}><i className="size-4 shrink-0 rounded-full" style={{ background: item.color }} /><span className="grow">{item.name}</span><span className="ws-mono">{item.description}</span></button>)}</div>
+        <Kv label="Video working state">Saved as you work</Kv>
+      </div></Panel>
+    </div>
   </div>;
 }
-function Stat({ title, value }: { title: string; value: string }) { return <div className="workspace-stat"><strong>{value}</strong><span>{title}</span></div>; }
 
-function Metric({ title, value }: { title: string; value: string }) { return <div className="rounded-lg border border-border bg-background/40 p-4"><p className="text-xs text-muted-foreground">{title}</p><p className="mt-2 text-xl font-semibold tabular-nums">{value}</p></div>; }

@@ -1,3 +1,9 @@
+# Reference page layouts
+
+- [x] Shell: Studio / Video workflow / Advanced tools / Workspace navigation, video switcher header with saved status, numbered workflow strip.
+- [x] Rebuilt in the reference layouts: Projects (video library), Script, Storyboard, Story Canvas, Shot Lab, Export, Assets, Production, Settings. Signed-in desktop/phone checks passed with saving and generation blocked.
+- [ ] Still in their earlier layouts: Final cut (reference: program monitor, clip inspector, timeline), Music (score + mix panels), Story Frames and Explainer Studio (reference: brief, visuals, generate steps). Director already uses the reference's three-pane layout.
+
 # Current UI update
 
 - [x] Add the missing reference Create page with the uploaded artwork and existing project dialog; desktop/mobile navigation, filtering and refresh checked without live writes or generation. All 18 workspace tests passed.

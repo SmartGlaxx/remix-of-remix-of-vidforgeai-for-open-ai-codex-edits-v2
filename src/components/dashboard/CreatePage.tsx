@@ -3,30 +3,17 @@ import { Clapperboard, Film, Play, Plus } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import NewProjectButton from "@/components/projects/NewProjectButton";
 import { formats } from "@/components/explainer/explainerTypes";
-import forest from "@/assets/create/reference-0.asset.json";
-import city from "@/assets/create/reference-1.asset.json";
-import science from "@/assets/create/reference-2.asset.json";
-import coast from "@/assets/create/reference-4.asset.json";
-import animation from "@/assets/create/reference-10.asset.json";
-import whiteboard from "@/assets/create/reference-11.asset.json";
-import data from "@/assets/create/reference-15.asset.json";
-import illustration from "@/assets/create/reference-17.asset.json";
+import { typeArtwork as artwork, directorArtwork, explainerArtwork } from "@/components/projects/projectArt";
 
 const filters = ["All types", "Story", "Educate"] as const;
-const artwork: Record<string, string> = {
-  character: animation.url, "stick-figure": whiteboard.url, illustrated: illustration.url,
-  whiteboard: whiteboard.url, comic: animation.url, silhouette: forest.url,
-  papercut: illustration.url, motiongraphics: city.url, data: data.url,
-  kinetic: city.url, maps: coast.url, scientific: science.url, parallax: coast.url,
-};
 const storyTypes = new Set(["character", "stick-figure", "illustrated", "comic", "silhouette", "papercut", "parallax"]);
 
 export default function CreatePage() {
   const [params, setParams] = useSearchParams();
   const filter = filters.find(item => item === params.get("category")) ?? "All types";
   const cards = [
-    { id: "director", name: "Short Film", description: "Scenes, dialogue, and cinematic shots.", category: "Story", image: forest.url, Icon: Clapperboard },
-    { id: "explainer", name: "Explainer", description: "Narration-led visuals and clear ideas.", category: "Educate", image: city.url, Icon: Film },
+    { id: "director", name: "Short Film", description: "Scenes, dialogue, and cinematic shots.", category: "Story", image: directorArtwork, Icon: Clapperboard },
+    { id: "explainer", name: "Explainer", description: "Narration-led visuals and clear ideas.", category: "Educate", image: explainerArtwork, Icon: Film },
     ...Object.entries(formats).map(([id, [Icon, name, description]]) => ({
       id, name: id === "character" ? "Animation" : name, description,
       category: storyTypes.has(id) ? "Story" : "Educate", image: artwork[id], Icon,
@@ -35,7 +22,7 @@ export default function CreatePage() {
 
   return <div className="create-page">
     <section className="create-hero" aria-labelledby="create-heading">
-      <img src={forest.url} alt="A traveler in a misty cedar forest" />
+      <img src={directorArtwork} alt="A traveler in a misty cedar forest" />
       <div className="create-hero-copy">
         <h2 id="create-heading">Create a video</h2>
         <p>Start with a video type. Take it from script to final cut in one workspace.</p>
