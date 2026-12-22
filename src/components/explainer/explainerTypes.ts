@@ -3,6 +3,7 @@ import { Image, PenTool, Drama, PanelsTopLeft, Film, Eclipse, Layers, Shapes, Ch
 /** Every explainer type: icon, name and one-line description. */
 export const formats = {
   character: [Drama,"Character Animation","Bring a recurring host to life."],
+  "stick-figure": [Shapes,"Stick Figures","Animate expressive stick figures with a recurring cast."],
   illustrated: [Image,"Illustrated Stories","Narrate a sequence of illustrations."],
   whiteboard: [PenTool,"Whiteboard / Hand Reveal","Reveal each idea stroke by stroke."],
   comic: [PanelsTopLeft,"Motion Comics","Tell your story in moving panels."],

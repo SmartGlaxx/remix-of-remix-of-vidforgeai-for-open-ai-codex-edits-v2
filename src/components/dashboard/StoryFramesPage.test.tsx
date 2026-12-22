@@ -162,3 +162,28 @@ it("expands a prompt using the requested video length", async () => {
   await waitFor(() => expect(db.invoke).toHaveBeenCalledWith("visual-director", { body: { action: "write_narration", prompt: "A morning routine", target: { mode: "seconds", value: 60 } } }));
   expect(screen.getByLabelText("Narration")).toHaveValue("A one minute story.");
 });
+
+it("submits the selected Stick Figures style and recurring cast and keeps the old plan visible while editing", async () => {
+  db.invoke.mockImplementation(async (_name, { body }) => ({ data: { plan: {
+    ...picturePlan, visual_style: "Sculpted 3D", stick_figures: body.stick_figures,
+  } } }));
+  render(<StoryFramesPage stickMode />);
+  const styles = screen.getByRole("group", { name: "Stick figure styles" });
+  expect(styles.querySelectorAll("button")).toHaveLength(10);
+  fireEvent.click(screen.getByRole("button", { name: "Sculpted 3D" }));
+  fireEvent.click(screen.getByRole("button", { name: "Add character" }));
+  fireEvent.change(screen.getByLabelText("Name"), { target: { value: "Ada" } });
+  fireEvent.change(screen.getByLabelText("Nationality or background"), { target: { value: "Nigerian" } });
+  fireEvent.click(screen.getByRole("button", { name: "Plan the pictures" }));
+  const draw = await screen.findByRole("button", { name: "Draw the pictures" });
+  expect(draw).toBeEnabled();
+  expect(db.invoke).toHaveBeenCalledWith("visual-director", { body: {
+    action: "plan", narration: "My exact finished narration.", audio_mode: "narration",
+    stick_figures: {
+      preset: "sculpted-3d", world: "preset", cast: [expect.objectContaining({ id: "A", name: "Ada", nationality: "Nigerian" })],
+    },
+  } });
+  fireEvent.click(screen.getByRole("button", { name: "Chalk Glyphs" }));
+  expect(draw).toBeDisabled();
+  expect(screen.getByText(/updated stick figure settings/)).toBeInTheDocument();
+});

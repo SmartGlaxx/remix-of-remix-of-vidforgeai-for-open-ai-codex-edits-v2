@@ -1,5 +1,6 @@
 // Visual Director: turns finished narration into a continuity plan of picture guides.
-// Pure module (no imports) so plan validation and edit/generate routing are testable without paid calls.
+// Plan validation and generation routing are testable without paid calls.
+import { stickPictureDirection, type StickFigures } from "./stickFigures.ts";
 
 export type GenerationMode = "new_canvas" | "edit_previous";
 /** narration: silent clips under a voiceover; in_video: the video model makes all sound; mixed: both. */
@@ -20,12 +21,13 @@ export type ShotGuide = {
   sound_cue?: string;
   /** Where every tracked thing is in this keyframe; absent on plans made before object tracking. */
   object_ledger?: ObjectLedger;
+  cast_ids?: string[];
 };
 export type PlacedObject = { object: string; position: string };
 export type MovedObject = { object: string; from: string; to: string; path: string };
 /** stationary: things in the same place as the previous keyframe; moving: things that changed place since it. */
 export type ObjectLedger = { stationary: PlacedObject[]; moving: MovedObject[] };
-export type VisualDirectorPlan = { title: string; visual_style: string; audio_mode?: StoryAudioMode; shots: ShotGuide[] };
+export type VisualDirectorPlan = { title: string; visual_style: string; audio_mode?: StoryAudioMode; stick_figures?: StickFigures; shots: ShotGuide[] };
 
 export const VISUAL_DIRECTOR_SYSTEM = `You are an expert film director and visual continuity supervisor.
 Translate finished narration into a sequence of picture guides. Each guide is one keyframe image; the video model animates the motion between consecutive keyframes.
@@ -56,18 +58,22 @@ export function audioDirection(mode: StoryAudioMode) {
 }
 
 const str = { type: "string" };
-export const visualDirectorWire = {
-  type: "object", additionalProperties: false, required: ["title", "visual_style", "shots"],
-  properties: {
-    title: str, visual_style: str,
-    shots: { type: "array", minItems: 1, maxItems: 48, items: shotWire() },
-  },
-};
-function shotWire() {
+export function visualDirectorSchema(castIds: string[] = []) {
+  return {
+    type: "object", additionalProperties: false, required: ["title", "visual_style", "shots"],
+    properties: {
+      title: str, visual_style: str,
+      shots: { type: "array", minItems: 1, maxItems: 48, items: shotWire(castIds) },
+    },
+  };
+}
+
+function shotWire(castIds: string[]) {
   return {
       type: "object", additionalProperties: false,
-      required: ["shot_index","narration_line","location_id","generation_mode","source_shot_index","camera","locked_invariants","delta_action","motion_direction","needs_motion","image_prompt","sound_cue","object_ledger"],
+      required: ["shot_index","narration_line","location_id","generation_mode","source_shot_index","camera","locked_invariants","delta_action","motion_direction","needs_motion","image_prompt","sound_cue","object_ledger", ...(castIds.length ? ["cast_ids"] : [])],
       properties: {
+        ...(castIds.length ? { cast_ids: { type: "array", items: { type: "string", enum: castIds } } } : {}),
         shot_index: { type: "integer" }, narration_line: str, location_id: str,
         generation_mode: { type: "string", enum: ["new_canvas", "edit_previous"] },
         source_shot_index: { type: ["integer", "null"] },
@@ -85,11 +91,13 @@ function shotWire() {
       } };
 }
 /** Wire for the targeted repair: one end keyframe for each scene the planner left with a single image. */
-export const endKeyframesWire = {
-  type: "object", additionalProperties: false, required: ["keyframes"],
-  properties: { keyframes: { type: "array", items: { type: "object", additionalProperties: false, required: ["after_shot_index", "guide"],
-    properties: { after_shot_index: { type: "integer" }, guide: shotWire() } } } },
-};
+export function endKeyframesSchema(castIds: string[] = []) {
+  return {
+    type: "object", additionalProperties: false, required: ["keyframes"],
+    properties: { keyframes: { type: "array", items: { type: "object", additionalProperties: false, required: ["after_shot_index", "guide"],
+      properties: { after_shot_index: { type: "integer" }, guide: shotWire(castIds) } } } },
+  };
+}
 
 /** Shots that open a scene with no end keyframe after them. */
 export function loneSceneShots(plan: VisualDirectorPlan) {
@@ -153,9 +161,14 @@ export function ledgerDirections(s: ShotGuide) {
 export function validateVisualPlan(plan: VisualDirectorPlan, lines: string[], audioMode: StoryAudioMode = "narration"): string[] {
   const issues: string[] = [];
   const shots = plan?.shots ?? [];
+  const cast = plan?.stick_figures?.cast ?? [];
+  const castIds = new Set<string>(cast.map(person => person.id));
   if (!shots.length) return ["The plan has no shots."];
   shots.forEach((s, i) => {
     const n = i + 1;
+    if (castIds.size && (!Array.isArray(s.cast_ids) || new Set(s.cast_ids).size !== s.cast_ids.length || s.cast_ids.some(id => !castIds.has(id)))) {
+      issues.push(`Shot ${n} must list each visible saved character ID once, or use an empty cast_ids array.`);
+    }
     if (s.shot_index !== n) issues.push(`Shot ${n} must have shot_index ${n}.`);
     if (!s.image_prompt?.trim()) issues.push(`Shot ${n} has no image prompt.`);
     if (s.generation_mode === "new_canvas") {
@@ -189,11 +202,19 @@ export function validateVisualPlan(plan: VisualDirectorPlan, lines: string[], au
   return issues;
 }
 
+/** Reapply the selected look and relevant character profiles for every drawing and revision. */
+export function pictureStyle(plan: VisualDirectorPlan, shot?: ShotGuide) {
+  return plan.stick_figures ? stickPictureDirection(plan.stick_figures, shot?.cast_ids) : plan.visual_style;
+}
+
 /** Decides how each keyframe is produced: a fresh generation or an edit of the previous image. */
 export function executionSteps(plan: VisualDirectorPlan) {
-  return plan.shots.map((s) => s.generation_mode === "edit_previous"
-    ? { shot: s.shot_index, kind: "edit" as const, source: s.source_shot_index!, prompt: `${s.image_prompt}${ledgerDirections(s)} Preserve this exact visual style: ${plan.visual_style}.` }
-    : { shot: s.shot_index, kind: "generate" as const, source: null, prompt: `${plan.visual_style}. ${s.image_prompt}${ledgerDirections(s)}` });
+  return plan.shots.map(s => {
+    const style = pictureStyle(plan, s);
+    return s.generation_mode === "edit_previous"
+      ? { shot: s.shot_index, kind: "edit" as const, source: s.source_shot_index!, prompt: `${s.image_prompt}${ledgerDirections(s)} Preserve this exact visual style: ${style}.` }
+      : { shot: s.shot_index, kind: "generate" as const, source: null, prompt: `${style}. ${s.image_prompt}${ledgerDirections(s)}` };
+  });
 }
 
 /** Splits narration into sentence lines for the planner. */
@@ -210,7 +231,17 @@ function clipMoves(s: ShotGuide) {
 export function keyframeClips(plan: VisualDirectorPlan) {
   // Sound cues reach the video model only when the clip keeps its own audio.
   const heard = !!plan.audio_mode && plan.audio_mode !== "narration";
-  return plan.shots.slice(1).flatMap((end, i) => end.generation_mode === "edit_previous"
-    ? [{ start: i + 1, end: end.shot_index, prompt: `${end.motion_direction}. Camera ${end.camera.camera_motion.replace(/_/g, " ")}. Keep the room, lighting and character identical.${clipMoves(end)}${heard && end.sound_cue?.trim() ? ` Sound: ${end.sound_cue.trim()}` : ""}`.slice(0, 3900) }]
-    : []);
+  return plan.shots.slice(1).flatMap((end, i) => {
+    if (end.generation_mode !== "edit_previous") return [];
+    const motion = `${end.motion_direction}. Camera ${end.camera.camera_motion.replace(/_/g, " ")}. Keep the room, lighting and character identical.${clipMoves(end)}`;
+    const sound = heard && end.sound_cue?.trim() ? ` Sound: ${end.sound_cue.trim()}` : "";
+    if (!plan.stick_figures) return [{ start: i + 1, end: end.shot_index, prompt: (motion + sound).slice(0, 3900) }];
+    const start = plan.shots[i];
+    const castIds = [...new Set([...(start.cast_ids ?? []), ...(end.cast_ids ?? [])])];
+    const continuity = stickPictureDirection(plan.stick_figures, castIds);
+    // Leave room for the planned action and dialogue even with a full cast.
+    const audio = sound.slice(0, 600);
+    const prompt = `${continuity} ${motion.slice(0, Math.max(0, 3899 - continuity.length - audio.length))}${audio}`;
+    return [{ start: i + 1, end: end.shot_index, prompt }];
+  });
 }
