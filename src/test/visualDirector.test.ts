@@ -106,3 +106,28 @@ describe("object tracking", () => {
     expect(executionSteps(old)[1].prompt).toBe("Edit this exact image. He sits. Preserve this exact visual style: flat.");
   });
 });
+
+it("keeps stored cast identities in keyframes, revisions, and motion while expressions change", () => {
+  const p: VisualDirectorPlan = {
+    ...plan([
+      { ...shot(1, "new_canvas", lines[0]), cast_ids: ["A"] },
+      { ...shot(2, "edit_previous", lines[0]), cast_ids: ["A", "B"], motion_direction: "Ada smiles as B walks in." },
+    ]),
+    stick_figures: { preset: "sculpted-3d", world: "preset", cast: [
+      { id: "A", name: "Ada", age: "adult", color: "#245FE5", garment: "shirt", role: "Teacher", nationality: "Nigerian", marker: "" },
+      { id: "B", name: "Tomi", age: "teen", color: "#DCA400", garment: "hoodie", role: "Student", nationality: "", marker: "" },
+    ] },
+  };
+  expect(validateVisualPlan(p, [lines[0]])).toEqual([]);
+  const [open, end] = executionSteps(p);
+  expect(open.prompt).toContain("single broad cuff stripes");
+  expect(open.prompt).not.toContain("Tomi");
+  expect(end.prompt).toContain("double parallel cuff stripes");
+  const clip = keyframeClips(p)[0];
+  expect(clip.prompt).toContain("single broad cuff stripes");
+  expect(clip.prompt).toContain("double parallel cuff stripes");
+  expect(clip.prompt).toContain("Ada smiles as B walks in.");
+  expect(clip.prompt.length).toBeLessThan(4000);
+  p.shots[1].cast_ids = ["Z"];
+  expect(validateVisualPlan(p, [lines[0]])).toContain("Shot 2 must list each visible saved character ID once, or use an empty cast_ids array.");
+});

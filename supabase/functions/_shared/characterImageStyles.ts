@@ -46,3 +46,10 @@ export type CharacterImageStyleId = CharacterImageStyle["id"];
 export function characterImageStyle(id: unknown): CharacterImageStyle | undefined {
   return [...characterImageStyles, ...legacyCharacterImageStyles].find(style => style.id === id);
 }
+
+// Stick Figures has its own entry because the silhouette, palette and cast are configured independently.
+export const stickFigureStyle = {
+  id: "stick-figure",
+  name: "Stick Figures",
+  direction: "Expressive two-dimensional stick figure animation with simplified geometry.",
+} as const;

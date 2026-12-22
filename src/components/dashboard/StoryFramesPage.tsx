@@ -12,6 +12,8 @@ import { countSpokenWords } from "../../../supabase/functions/_shared/narrationP
 import { estimatedNarrationSeconds, formatNarrationDuration, MAX_NARRATION_SECONDS, MAX_NARRATION_WORDS, MIN_NARRATION_SECONDS, MIN_NARRATION_WORDS, targetWordCount } from "../../../supabase/functions/_shared/narrationDraft";
 import { sequenceVideoUrl } from "./studioSequenceUtils";
 import CharacterImageStylePicker from "@/components/explainer/CharacterImageStylePicker";
+import StickFigureSettings from "@/components/explainer/StickFigureSettings";
+import { defaultStickFigures, stickPresets, stickSettingsSignature, type StickFigures } from "../../../supabase/functions/_shared/stickFigures";
 import { VoiceSettings } from "@/components/explainer/VoiceSettings";
 import { characterImageStyle, type CharacterImageStyleId } from "../../../supabase/functions/_shared/characterImageStyles";
 import { clipAudioEnabled, needsNarration, type StoryAudioMode } from "./storyAudio";
@@ -22,7 +24,7 @@ import type { ProjectSlot } from "@/components/projects/storyProjects";
 type Frame = { path: string; url: string };
 type Clip = { start: number; end: number; prompt: string; state: string; video?: string; error?: string; jobId?: string; requestId?: string };
 type SavedStory = { narration: string; storyPrompt: string; inputMode: "write" | "paste"; targetMode: "words" | "seconds"; targetValue: number; imageStyle: CharacterImageStyleId;
-  audioMode: StoryAudioMode; voiceoverUrl: string; plan: VisualDirectorPlan | null; frames: Record<number, Frame>; clips: Clip[]; film: string };
+  stickFigures?: StickFigures; audioMode: StoryAudioMode; voiceoverUrl: string; plan: VisualDirectorPlan | null; frames: Record<number, Frame>; clips: Clip[]; film: string };
 const CLIP_SECONDS = 5;
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const done = (s: string) => ["ready", "failed", "save_failed"].includes(s);
@@ -37,10 +39,12 @@ const STORY_PROMPT_SUGGESTIONS = [
 ];
 
 /** Visual Director flow: plan → chained keyframes → one clip per start/end pair → joined film. */
-export default function StoryFramesPage({ project }: { project?: ProjectSlot } = {}) {
+export default function StoryFramesPage({ project, stickMode = false }: { project?: ProjectSlot; stickMode?: boolean } = {}) {
   const { scriptSections, voice, setVoice, voiceEmotion, setVoiceEmotion } = useProject();
   // Inside a project the page starts from what was saved; without one it works as a scratch pad.
-  const [saved] = useState<Partial<SavedStory>>(() => project?.state?.story ?? {});
+  const storySlot = stickMode ? "stickStory" : "story";
+  const [saved] = useState<Partial<SavedStory>>(() => project?.state?.[storySlot] ?? {});
+  const [stickFigures, setStickFigures] = useState<StickFigures>(saved.stickFigures ?? defaultStickFigures);
   const [narration, setNarration] = useState(() => saved.narration ?? (project ? "" : scriptSections.map((s) => s.text).join(" ")));
   const [imageStyle, setImageStyle] = useState<CharacterImageStyleId>(saved.imageStyle && characterImageStyle(saved.imageStyle) ? saved.imageStyle : "cinematic");
   const [audioMode, setAudioMode] = useState<StoryAudioMode>(saved.audioMode ?? "narration");
@@ -100,6 +104,10 @@ export default function StoryFramesPage({ project }: { project?: ProjectSlot } =
 
   const clearPlannedWork = () => { setPlan(null); setFrames({}); setClips([]); setFilm(""); };
   const selectedStyle = characterImageStyle(imageStyle)!;
+  const planStyleName = plan?.stick_figures ? stickPresets[plan.stick_figures.preset].name : selectedStyle.name;
+  const castNeedsPlan = !!(stickMode && plan && stickSettingsSignature(plan.stick_figures) !== stickSettingsSignature(stickFigures));
+  const namedCast = stickFigures.cast.map(person => person.name.trim().toLowerCase());
+  const invalidCast = stickMode && (namedCast.some(name => !name) || new Set(namedCast).size !== namedCast.length);
   const writeNarration = () => run("Writing your narration…", async () => {
     const data = await call("visual-director", { action: "write_narration", prompt: storyPrompt, target: { mode: targetMode, value: targetValue } });
     setNarration(data.narration);
@@ -108,7 +116,8 @@ export default function StoryFramesPage({ project }: { project?: ProjectSlot } =
   });
   const makePlan = () => run("Planning the story…", async () => {
     const style = `${selectedStyle.name}. ${selectedStyle.direction}`;
-    const data = await call("visual-director", { action: "plan", narration, style, audio_mode: audioMode });
+    const data = await call("visual-director", { action: "plan", narration, audio_mode: audioMode,
+      ...(stickMode ? { stick_figures: stickFigures } : { style }) });
     setPlan(data.plan); setFrames({}); setClips([]); setFilm("");
   });
   const generateNarration = () => run("Generating narration audio…", async () => {
@@ -193,13 +202,13 @@ export default function StoryFramesPage({ project }: { project?: ProjectSlot } =
   const cues = captions && plan ? spreadCues(plan.shots.map((s) => s.narration_line), captionSeconds) : [];
   const drawn = Object.keys(frames).length;
   const progress = film ? "Film ready" : readyClips ? `${readyClips} clips animated` : plan ? `${drawn} of ${plan.shots.length} pictures drawn` : narration.trim() ? "Narration written" : "Not started";
-  const story: SavedStory = { narration, storyPrompt, inputMode, targetMode, targetValue, imageStyle, audioMode, voiceoverUrl, plan, frames, clips, film };
+  const story: SavedStory = { narration, storyPrompt, inputMode, targetMode, targetValue, imageStyle, ...(stickMode ? { stickFigures } : {}), audioMode, voiceoverUrl, plan, frames, clips, film };
   const snapshot = JSON.stringify([story, captions, progress]);
   const loadedSnapshot = useRef(snapshot);
   useEffect(() => {
     if (!project || snapshot === loadedSnapshot.current) return;
     loadedSnapshot.current = snapshot;
-    project.save("story", story, { caption_config: { enabled: captions }, progress });
+    project.save(storySlot, story, { caption_config: { enabled: captions }, progress });
   // eslint-disable-next-line react-hooks/exhaustive-deps -- the snapshot covers every saved value
   }, [snapshot]);
   const validTarget = targetMode === "words"
@@ -207,7 +216,7 @@ export default function StoryFramesPage({ project }: { project?: ProjectSlot } =
     : targetValue >= MIN_NARRATION_SECONDS && targetValue <= MAX_NARRATION_SECONDS;
   return (
     <div className="space-y-5">
-      <div className="workspace-page-head"><div><h2>Story Frames</h2><p>The director plans every picture, each next picture is an edit of the one before, and every clip moves from one picture to the next.</p></div></div>
+      <div className="workspace-page-head"><div><h2>{stickMode ? "Stick Figures" : "Story Frames"}</h2><p>The director plans every picture, each next picture is an edit of the one before, and every clip moves from one picture to the next.</p></div></div>
       <section className="workspace-card space-y-4">
         <div><h3 className="font-bold">1 · Narration</h3><p className="text-sm text-muted-foreground">Start with a short idea, or paste narration you have already written.</p></div>
         <div className="flex w-fit rounded-lg bg-muted p-1" role="group" aria-label="Narration input method">
@@ -241,10 +250,11 @@ export default function StoryFramesPage({ project }: { project?: ProjectSlot } =
           </div>
           <Button onClick={writeNarration} disabled={!!busy || !storyPrompt.trim() || !validTarget}>Write narration</Button>
         </div> : <Textarea aria-label="Narration" rows={6} value={narration} onChange={(e) => { setNarration(e.target.value); clearPlannedWork(); setVoiceoverUrl(""); }} placeholder="Paste your finished narration here, or write it in your own words." />}
+        {stickMode ? <StickFigureSettings value={stickFigures} onChange={setStickFigures} disabled={!!busy} /> :
         <div className="space-y-2 rounded-xl border border-border p-4">
           <div><h4 className="text-sm font-semibold">Visual style · 24 presets</h4><p className="text-sm text-muted-foreground">The sample guides the first picture, and the same style stays anchored through every later edit.</p></div>
           <CharacterImageStylePicker value={imageStyle} allowAuto={false} disabled={!!busy} onChange={(next) => { if (!next || next === imageStyle) return; setImageStyle(next); clearPlannedWork(); }} />
-        </div>
+        </div>}
         <fieldset className="space-y-3 rounded-xl border border-border p-4" disabled={!!busy}>
           <legend className="px-1 text-sm font-semibold">Audio</legend>
           <div className="grid gap-2 md:grid-cols-3">
@@ -269,16 +279,18 @@ export default function StoryFramesPage({ project }: { project?: ProjectSlot } =
         </fieldset>
         <ClosedCaptionToggle checked={captions} onChange={setCaptions} disabled={!!busy}
           note={audioMode === "in_video" ? "Captions follow your story text, which may differ from what the characters say in the clips. Viewers can switch them on or off, and you can download them as an SRT file." : undefined} />
+        {invalidCast && <p className="text-sm text-destructive">Give each recurring character a distinct name.</p>}
+        {castNeedsPlan && <p role="status" className="text-sm text-muted-foreground">Plan the pictures again to use the updated stick figure settings. Your current pictures and clips still use the earlier plan.</p>}
         <div className="flex flex-wrap items-center gap-3">
-          <Button onClick={makePlan} disabled={!!busy || !narration.trim()}>Plan the pictures</Button>
+          <Button onClick={makePlan} disabled={!!busy || !narration.trim() || invalidCast}>Plan the pictures</Button>
           {narration.trim() && <p className="text-sm text-muted-foreground">{wordCount} words · about {formatNarrationDuration(estimatedNarrationSeconds(wordCount))} at a natural pace</p>}
         </div>
       </section>
       {busy && <p role="status" className="flex items-center gap-2 text-sm"><Loader2 className="h-4 w-4 animate-spin" />{busy}</p>}
       {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
       {plan && <section className="workspace-card space-y-3">
-        <div className="flex items-center justify-between gap-3"><h3 className="font-bold">2 · Picture plan · {plan.shots.length} pictures · {selectedStyle.name}</h3>
-          <Button onClick={makeFrames} disabled={!!busy || !!allFrames}>{Object.keys(frames).length ? "Continue drawing" : "Draw the pictures"}</Button></div>
+        <div className="flex items-center justify-between gap-3"><h3 className="font-bold">2 · Picture plan · {plan.shots.length} pictures · {planStyleName}</h3>
+          <Button onClick={makeFrames} disabled={!!busy || !!allFrames || castNeedsPlan}>{Object.keys(frames).length ? "Continue drawing" : "Draw the pictures"}</Button></div>
         <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">{plan.shots.map((s) => <article key={s.shot_index} className="rounded-xl border border-border p-3 text-sm space-y-2">
           {frames[s.shot_index]
             ? <button type="button" className="block w-full overflow-hidden rounded-lg bg-muted" aria-label={`View picture ${s.shot_index} full size`} onClick={() => setViewing({ url: frames[s.shot_index].url, label: `Picture ${s.shot_index}` })}>
@@ -299,7 +311,7 @@ export default function StoryFramesPage({ project }: { project?: ProjectSlot } =
       </section>}
       {allFrames && <section className="workspace-card space-y-3">
         <div className="flex items-center justify-between gap-3"><h3 className="font-bold">3 · Clips · {keyframeClips(plan!).length}</h3>
-          <Button onClick={animate} disabled={!!busy || !!allClipsReady}>{clips.some((c) => !c.video && c.jobId && !done(c.state)) ? "Continue animating" : "Animate clips"}</Button></div>
+          <Button onClick={animate} disabled={!!busy || !!allClipsReady || castNeedsPlan}>{clips.some((c) => !c.video && c.jobId && !done(c.state)) ? "Continue animating" : "Animate clips"}</Button></div>
         <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">{clips.map((c) => <article key={`${c.start}-${c.end}`} className="rounded-xl border border-border p-3 text-sm space-y-2">
           <p className="font-semibold">Picture {c.start} → {c.end} · {c.state}</p>
           {c.video ? <video src={c.video} controls className="w-full rounded-lg" /> : <div className="grid grid-cols-2 gap-2"><img src={frames[c.start].url} alt="Start" className="h-auto w-full rounded" /><img src={frames[c.end].url} alt="End" className="h-auto w-full rounded" /></div>}

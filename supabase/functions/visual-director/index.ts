@@ -1,7 +1,8 @@
 import { corsHeaders } from "npm:@supabase/supabase-js@2/cors";
 import { createClient } from "npm:@supabase/supabase-js@2";
 import { z } from "npm:zod@3";
-import { VISUAL_DIRECTOR_SYSTEM, audioDirection, endKeyframesWire, insertEndKeyframes, loneSceneShots, visualDirectorWire, validateVisualPlan, executionSteps, narrationLines, trackObjects, type StoryAudioMode, type VisualDirectorPlan } from "../_shared/visualDirector.ts";
+import { VISUAL_DIRECTOR_SYSTEM, audioDirection, endKeyframesSchema, insertEndKeyframes, loneSceneShots, visualDirectorSchema, validateVisualPlan, executionSteps, pictureStyle, narrationLines, trackObjects, type StoryAudioMode, type VisualDirectorPlan } from "../_shared/visualDirector.ts";
+import { stickAges, stickCastIds, stickPictureDirection, stickPresetIds, stickPresets, stickWorlds, type StickFigures, type StickPresetId } from "../_shared/stickFigures.ts";
 import { generateAndStore } from "../_shared/openai-image.ts";
 import { ownsImage } from "../_shared/prunaContract.ts";
 import { imageRevisionPrompt } from "./imageRevision.ts";
@@ -15,8 +16,22 @@ const NarrationTargetWire = z.discriminatedUnion("mode", [
 ]);
 const unit = z.number().min(0).max(1);
 const Region = z.object({ x: unit, y: unit, w: unit, h: unit }).refine((r) => r.w >= 0.01 && r.h >= 0.01 && r.x + r.w <= 1.001 && r.y + r.h <= 1.001, "The highlighted area must lie inside the picture.");
+const StickFiguresInput = z.object({
+  preset: z.custom<StickPresetId>(id => typeof id === "string" && stickPresetIds.includes(id as StickPresetId)),
+  world: z.enum(["preset", "line_art", "abstract"] satisfies (keyof typeof stickWorlds)[]),
+  cast: z.array(z.object({
+    id: z.enum(stickCastIds),
+    name: z.string().max(48),
+    color: z.string().regex(/^#[0-9A-Fa-f]{6}$/),
+    garment: z.string().min(1).max(30),
+    age: z.enum(["child", "teen", "adult", "middle_aged", "older"] satisfies (keyof typeof stickAges)[]),
+    role: z.string().max(64),
+    nationality: z.string().max(64),
+    marker: z.string().max(64),
+  })).max(stickCastIds.length).refine(cast => new Set(cast.map(person => person.id)).size === cast.length, "Character IDs must be distinct."),
+});
 const Body = z.discriminatedUnion("action", [
-  z.object({ action: z.literal("plan"), narration: z.string().trim().min(1).max(12000), style: z.string().max(400).optional(), audio_mode: z.enum(["narration", "in_video", "mixed"]).default("narration") }),
+  z.object({ action: z.literal("plan"), narration: z.string().trim().min(1).max(12000), style: z.string().max(400).optional(), stick_figures: StickFiguresInput.optional(), audio_mode: z.enum(["narration", "in_video", "mixed"]).default("narration") }),
   z.object({ action: z.literal("write_narration"), prompt: z.string().trim().min(1).max(4000), target: NarrationTargetWire }),
   z.object({ action: z.literal("render_step"), plan: z.any(), shot: z.number().int().min(1).max(96), source_path: z.string().max(250).optional(), aspectRatio: z.enum(["16:9", "9:16", "1:1"]).default("16:9") }),
   z.object({ action: z.literal("revise_image"), plan: z.any(), shot: z.number().int().min(1).max(96), source_path: z.string().min(1).max(250), changes: z.string().trim().min(1).max(2000), region: Region.optional(), aspectRatio: z.enum(["16:9", "9:16", "1:1"]).default("16:9") }),
@@ -27,35 +42,48 @@ async function addEndKeyframes(key: string, p: VisualDirectorPlan, audioMode: St
   const lone = loneSceneShots(p);
   if (!lone.length) return p;
   const openers = p.shots.filter((s) => lone.includes(s.shot_index));
+  const castIds = p.stick_figures?.cast.map(person => person.id) ?? [];
   const r = await fetch("https://api.openai.com/v1/chat/completions", {
     method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${key}` },
     body: JSON.stringify({ model: "gpt-4.1", messages: [
       { role: "system", content: VISUAL_DIRECTOR_SYSTEM },
-      { role: "user", content: `Visual style: ${p.visual_style}\n${audioDirection(audioMode)}\nEach picture guide below opens a scene but has no end keyframe, so its clip has nowhere to move to. For each one, write exactly one END keyframe guide: an edit_previous of that exact image a few seconds later in the same location and camera, showing where the action on its narration line naturally ends (a step taken, a hand reaching, a head turning, an object moved). Set after_shot_index to the opener's shot_index. Follow the DELTA-FIRST rule, give a physical motion_direction and fill object_ledger against the ledger of the opener.\n${JSON.stringify(openers)}` },
-    ], response_format: { type: "json_schema", json_schema: { name: "end_keyframes", strict: true, schema: endKeyframesWire } } }),
+      { role: "user", content: `Visual style: ${pictureStyle(p)}\n${castDirection(p.stick_figures)}\n${audioDirection(audioMode)}\nEach picture guide below opens a scene but has no end keyframe, so its clip has nowhere to move to. For each one, write exactly one END keyframe guide: an edit_previous of that exact image a few seconds later in the same location and camera, showing where the action on its narration line naturally ends (a step taken, a hand reaching, a head turning, an object moved). Set after_shot_index to the opener's shot_index. Follow the DELTA-FIRST rule, give a physical motion_direction and fill object_ledger against the ledger of the opener.\n${JSON.stringify(openers)}` },
+    ], response_format: { type: "json_schema", json_schema: { name: "end_keyframes", strict: true, schema: endKeyframesSchema(castIds) } } }),
   });
   if (!r.ok) return p;
   try { return insertEndKeyframes(p, JSON.parse((await r.json())?.choices?.[0]?.message?.content ?? "{}").keyframes ?? []); } catch { return p; }
 }
 
-async function plan(key: string, narration: string, audioMode: StoryAudioMode, style?: string) {
+function castDirection(settings?: StickFigures) {
+  if (!settings) return "";
+  const presence = settings.cast.length
+    ? "For each shot and end keyframe, set cast_ids to the IDs of saved characters visible in that frame. Leave the array empty when none are visible."
+    : "Assign durable and distinct markers to recurring characters according to the chosen identity rule.";
+  return `Treat the Stick Figures style and saved identities as locked invariants. ${presence} Name characters and describe their permanent identity markers and beat-specific expression explicitly in each new and edited keyframe. Put fixed identities in locked_invariants and changing expressions in the image prompt and delta action.`;
+}
+
+async function plan(key: string, narration: string, audioMode: StoryAudioMode, style?: string, stickFigures?: StickFigures) {
   const lines = narrationLines(narration);
+  const castIds = stickFigures?.cast.map(person => person.id) ?? [];
   const messages: { role: string; content: string }[] = [
-    { role: "system", content: VISUAL_DIRECTOR_SYSTEM },
-    { role: "user", content: `Visual style: ${style ?? "Flat 2D cartoon illustration, clean line art, warm light"}\n${audioDirection(audioMode)}\nNarration lines:\n${lines.map((l, i) => `${i + 1}. ${l}`).join("\n")}` },
+    { role: "system", content: [VISUAL_DIRECTOR_SYSTEM, castDirection(stickFigures)].filter(Boolean).join("\n") },
+    { role: "user", content: `Visual style: ${stickFigures ? stickPictureDirection(stickFigures) : style ?? "Flat 2D cartoon illustration, clean line art, warm light"}\n${audioDirection(audioMode)}\nNarration lines:\n${lines.map((l, i) => `${i + 1}. ${l}`).join("\n")}` },
   ];
   let last: string[] = [];
   for (let attempt = 0; attempt < 2; attempt++) {
     const r = await fetch("https://api.openai.com/v1/chat/completions", {
       method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${key}` },
-      body: JSON.stringify({ model: "gpt-4.1", messages, response_format: { type: "json_schema", json_schema: { name: "visual_director_plan", strict: true, schema: visualDirectorWire } } }),
+      body: JSON.stringify({ model: "gpt-4.1", messages, response_format: { type: "json_schema", json_schema: { name: "visual_director_plan", strict: true, schema: visualDirectorSchema(castIds) } } }),
     });
     if (!r.ok) return { error: `Planner request failed (${r.status})`, status: r.status === 429 ? 429 : 502 };
     const content = (await r.json())?.choices?.[0]?.message?.content ?? "{}";
     let p = JSON.parse(content) as VisualDirectorPlan;
+    // Settings come from the validated request, never from planner output.
+    if (stickFigures) {
+      p.stick_figures = stickFigures;
+      p.visual_style = stickPresets[stickFigures.preset].name;
+    } else if (style) p.visual_style = style;
     p = trackObjects(await addEndKeyframes(key, p, audioMode));
-    // The selected gallery style is authoritative throughout the image-to-image chain.
-    if (style) p.visual_style = style;
     // The selected audio method decides whether clips carry sound, so it is recorded by the server, not the planner.
     p.audio_mode = audioMode;
     if (audioMode === "narration") p.shots?.forEach((s) => { s.sound_cue = ""; });
@@ -107,7 +135,7 @@ Deno.serve(async (req) => {
     const body = parsed.data;
 
     if (body.action === "plan") {
-      const { status, ...result } = await plan(key, body.narration, body.audio_mode, body.style) as any;
+      const { status, ...result } = await plan(key, body.narration, body.audio_mode, body.style, body.stick_figures) as any;
       return json(result, status ?? 200);
     }
     if (body.action === "write_narration") {
@@ -116,6 +144,11 @@ Deno.serve(async (req) => {
     }
 
     const p = body.plan as VisualDirectorPlan;
+    if (p?.stick_figures !== undefined) {
+      const stick = StickFiguresInput.safeParse(p.stick_figures);
+      if (!stick.success) return json({ error: "Invalid Stick Figures settings." }, 400);
+      p.stick_figures = stick.data;
+    }
     const issues = validateVisualPlan(p, p?.shots?.map((s) => s.narration_line) ?? []);
     if (issues.length) return json({ error: "Plan is not executable", issues }, 400);
     // One keyframe per request so long stories never hit the function time limit; edits load the previous saved keyframe.
@@ -129,7 +162,7 @@ Deno.serve(async (req) => {
       reference = data;
     }
     const path = `${user.id}/director/${crypto.randomUUID()}.png`;
-    const prompt = body.action === "revise_image" ? imageRevisionPrompt(p.visual_style, body.changes, body.region) : step.prompt;
+    const prompt = body.action === "revise_image" ? imageRevisionPrompt(pictureStyle(p, p.shots.find(shot => shot.shot_index === body.shot)), body.changes, body.region) : step.prompt;
     const res = await generateAndStore(prompt, body.aspectRatio, "character-inputs", "", "medium", reference, path);
     if (!res.ok) return json({ error: `Shot ${step.shot}: ${res.error}` }, res.status);
     return json({ shot: step.shot, kind: step.kind, path, url: res.url });

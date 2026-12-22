@@ -108,10 +108,17 @@ function Studio({project,onType,typeError,status}:{project?:{id:string;title:str
         </SelectContent>
       </Select>
     </div>
-    {format==="character" ? <div className="space-y-8"><section className="rounded-lg border p-4"><h3 className="mb-2 text-xl font-semibold">Story pictures (director plan)</h3><StoryFramesPage key={project?.id} project={project?.slot} /></section><details><summary className="cursor-pointer font-medium">Classic Character Animation</summary><CharacterFilm simple/></details></div> : user && <ExportForm key={user.id+format} owner={user.id} format={format} project={project?.slot}/>}
+    {format === "character" || format === "stick-figure" ?
+      <div className="space-y-8">
+        <section className="rounded-lg border p-4">
+          {format === "character" && <h3 className="mb-2 text-xl font-semibold">Story pictures (director plan)</h3>}
+          <StoryFramesPage key={format + (project?.id ?? "")} project={project?.slot} stickMode={format === "stick-figure"} />
+        </section>
+        {format === "character" && <details><summary className="cursor-pointer font-medium">Classic Character Animation</summary><CharacterFilm simple /></details>}
+      </div> : user && <ExportForm key={user.id+format} owner={user.id} format={format} project={project?.slot}/>}
   </section>;
 }
-function ExportForm({owner,format,project}:{owner:string;format:Exclude<Format,"character">;project?:ProjectSlot}) {
+function ExportForm({owner,format,project}:{owner:string;format:Exclude<Format,"character" | "stick-figure">;project?:ProjectSlot}) {
   const tier = usePlanTier();
   const [mode,setMode]=useState(format==="whiteboard"?"voice_only":"illustrated_host");
   const [topic,setTopic]=useState<string>(project?.state?.form?.topic ?? "");
