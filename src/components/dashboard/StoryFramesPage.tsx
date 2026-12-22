@@ -3,6 +3,8 @@ import { Loader2, Shuffle } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Link } from "react-router-dom";
+import { ViralTitleDrawer } from "@/components/social/SocialReadinessPage";
 import { Textarea } from "@/components/ui/textarea";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from "@/components/ui/dialog";
 import { affectedPictureIds, regionFromDrag, type PictureRegion } from "../../../supabase/functions/visual-director/imageRevision";
@@ -39,7 +41,7 @@ const STORY_PROMPT_SUGGESTIONS = [
 ];
 
 /** Visual Director flow: plan → chained keyframes → one clip per start/end pair → joined film. */
-export default function StoryFramesPage({ project, stickMode = false }: { project?: ProjectSlot; stickMode?: boolean } = {}) {
+export default function StoryFramesPage({ project, stickMode = false, videoTitle = "" }: { project?: ProjectSlot; stickMode?: boolean; videoTitle?: string } = {}) {
   const { scriptSections, voice, setVoice, voiceEmotion, setVoiceEmotion } = useProject();
   // Inside a project the page starts from what was saved; without one it works as a scratch pad.
   const storySlot = stickMode ? "stickStory" : "story";
@@ -216,7 +218,7 @@ export default function StoryFramesPage({ project, stickMode = false }: { projec
     : targetValue >= MIN_NARRATION_SECONDS && targetValue <= MAX_NARRATION_SECONDS;
   return (
     <div className="space-y-5">
-      <div className="workspace-page-head"><div><h2>{stickMode ? "Stick Figures" : "Story Frames"}</h2><p>The director plans every picture, each next picture is an edit of the one before, and every clip moves from one picture to the next.</p></div></div>
+      <div className="workspace-page-head"><div><h2>{stickMode ? "Stick Figures" : "Story Frames"}</h2><p>The director plans every picture, each next picture is an edit of the one before, and every clip moves from one picture to the next.</p></div><div className="flex flex-wrap items-center gap-2"><ViralTitleDrawer title={videoTitle} topic={storyPrompt || narration} /><Button asChild variant="outline" size="sm"><Link to="/dashboard/social-readiness">Social Readiness Lab</Link></Button></div></div>
       <section className="workspace-card space-y-4">
         <div><h3 className="font-bold">1 · Narration</h3><p className="text-sm text-muted-foreground">Start with a short idea, or paste narration you have already written.</p></div>
         <div className="flex w-fit rounded-lg bg-muted p-1" role="group" aria-label="Narration input method">

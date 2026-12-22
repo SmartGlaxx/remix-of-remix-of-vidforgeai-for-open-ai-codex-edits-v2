@@ -1,3 +1,9 @@
+# Current UI update
+
+- [x] Match the uploaded Genvast Director theme across workspace surfaces and controls.
+- [x] Expose Social Readiness Lab in navigation and title checks in Character Animation.
+- [x] Check desktop/mobile navigation and theme switching with intercepted service calls; 12 existing picture/narration/social tests passed. No paid generation or real analysis request.
+
 # Story picture corrections
 
 - [x] Add per-picture prompted revisions with candidate review and continuity-safe acceptance.

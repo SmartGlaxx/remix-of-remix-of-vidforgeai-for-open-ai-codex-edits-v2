@@ -1,4 +1,4 @@
-@import url('https://fonts.googleapis.com/css2?family=Manrope:wght@300;400;500;600;700;800&family=Inter:wght@300;400;500;600;700&display=swap');
+@import url('https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600;700&family=Inter:wght@300;400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600&display=swap');
 
 @tailwind base;
 @tailwind components;
@@ -6,56 +6,89 @@
 
 @layer base {
   :root {
-    --background: 225 25% 3%;
-    --foreground: 220 15% 92%;
+    --background: 220.00 8.11% 7.25%;
+    --foreground: 36.00 18.52% 94.71%;
+    --card: 220.00 10.71% 10.98%;
+    --card-foreground: 36.00 18.52% 94.71%;
+    --popover: 220.00 10.71% 10.98%;
+    --popover-foreground: 36.00 18.52% 94.71%;
+    --primary: 253.85 100.00% 84.71%;
+    --primary-foreground: 265.71 26.92% 10.20%;
+    --secondary: 225.00 10.53% 14.90%;
+    --secondary-foreground: 36.00 18.52% 94.71%;
+    --muted: 226.67 10.34% 17.06%;
+    --muted-foreground: 240.00 5.88% 70.00%;
+    --accent: 261.82 21.57% 20.00%;
+    --accent-foreground: 253.85 100.00% 84.71%;
+    --destructive: 4.72 100.00% 82.55%;
+    --destructive-foreground: 265.71 26.92% 10.20%;
+    --border: 220.00 8.41% 20.98%;
+    --input: 220.00 8.41% 20.98%;
+    --ring: 253.85 100.00% 84.71%;
+    --sidebar-background: 225.00 8.70% 9.02%;
+    --sidebar-foreground: 240.00 5.88% 70.00%;
+    --sidebar-primary: 253.85 100.00% 84.71%;
+    --sidebar-primary-foreground: 265.71 26.92% 10.20%;
+    --sidebar-accent: 261.82 21.57% 20.00%;
+    --sidebar-accent-foreground: 253.85 100.00% 84.71%;
+    --sidebar-border: 220.00 8.41% 20.98%;
+    --sidebar-ring: 253.85 100.00% 84.71%;
+    --glass: 220.00 10.71% 10.98%;
+    --glass-border: 220.00 8.41% 20.98%;
+    --glow: 253.85 100.00% 84.71%;
+    --glow-warm: 253.85 100.00% 84.71%;
+    --surface-elevated: 225.00 10.53% 14.90%;
+    --scrollbar-track: 220.00 10.71% 10.98%;
+    --scrollbar-thumb: 220.00 8.41% 20.98%;
+    --scrollbar-thumb-hover: 240.00 5.88% 70.00%;
+    --success: 142.35 36.69% 72.75%;
+    --warning: 32.35 77.27% 74.12%;
+    --media-background: 225.00 13.33% 5.88%;
+    --media-foreground: 36.00 18.52% 94.71%;
+    --radius: 0.5rem;
+  }
 
-    --card: 225 22% 6%;
-    --card-foreground: 220 15% 92%;
-
-    --popover: 225 22% 6%;
-    --popover-foreground: 220 15% 92%;
-
-    --primary: 45 100% 60%;
-    --primary-foreground: 225 25% 3%;
-
-    --secondary: 225 18% 10%;
-    --secondary-foreground: 220 15% 80%;
-
-    --muted: 225 16% 12%;
-    --muted-foreground: 220 10% 48%;
-
-    --accent: 30 80% 55%;
-    --accent-foreground: 220 15% 92%;
-
-    --destructive: 0 65% 50%;
-    --destructive-foreground: 220 15% 92%;
-
-    --border: 225 16% 13%;
-    --input: 225 16% 13%;
-    --ring: 45 100% 60%;
-
-    --radius: 0.75rem;
-
-    --sidebar-background: 225 22% 5%;
-    --sidebar-foreground: 220 15% 80%;
-    --sidebar-primary: 45 100% 60%;
-    --sidebar-primary-foreground: 225 25% 3%;
-    --sidebar-accent: 225 16% 10%;
-    --sidebar-accent-foreground: 220 15% 80%;
-    --sidebar-border: 225 16% 12%;
-    --sidebar-ring: 45 100% 60%;
-
-    /* Custom tokens */
-    --glass: 225 22% 7%;
-    --glass-border: 225 16% 15%;
-    --glow: 45 100% 60%;
-    --glow-warm: 30 80% 55%;
-    --surface-elevated: 225 20% 9%;
-
-    /* Scrollbar */
-    --scrollbar-track: 225 22% 6%;
-    --scrollbar-thumb: 225 16% 18%;
-    --scrollbar-thumb-hover: 45 60% 40%;
+  .light {
+    --background: 40.00 29.03% 93.92%;
+    --foreground: 270.00 10.81% 14.51%;
+    --card: 40.00 60.00% 97.06%;
+    --card-foreground: 270.00 10.81% 14.51%;
+    --popover: 40.00 60.00% 97.06%;
+    --popover-foreground: 270.00 10.81% 14.51%;
+    --primary: 261.25 44.86% 41.96%;
+    --primary-foreground: 0.00 0.00% 100.00%;
+    --secondary: 36.00 23.81% 91.76%;
+    --secondary-foreground: 270.00 10.81% 14.51%;
+    --muted: 15.00 12.90% 87.84%;
+    --muted-foreground: 267.27 6.21% 34.71%;
+    --accent: 262.76 74.36% 92.35%;
+    --accent-foreground: 261.25 44.86% 41.96%;
+    --destructive: 4.32 51.15% 42.55%;
+    --destructive-foreground: 0.00 0.00% 100.00%;
+    --border: 15.00 9.09% 82.75%;
+    --input: 15.00 9.09% 82.75%;
+    --ring: 261.25 44.86% 41.96%;
+    --sidebar-background: 40.00 18.37% 90.39%;
+    --sidebar-foreground: 267.27 6.21% 34.71%;
+    --sidebar-primary: 261.25 44.86% 41.96%;
+    --sidebar-primary-foreground: 0.00 0.00% 100.00%;
+    --sidebar-accent: 262.76 74.36% 92.35%;
+    --sidebar-accent-foreground: 261.25 44.86% 41.96%;
+    --sidebar-border: 15.00 9.09% 82.75%;
+    --sidebar-ring: 261.25 44.86% 41.96%;
+    --glass: 40.00 60.00% 97.06%;
+    --glass-border: 15.00 9.09% 82.75%;
+    --glow: 261.25 44.86% 41.96%;
+    --glow-warm: 261.25 44.86% 41.96%;
+    --surface-elevated: 36.00 23.81% 91.76%;
+    --scrollbar-track: 36.00 23.81% 91.76%;
+    --scrollbar-thumb: 15.00 9.09% 82.75%;
+    --scrollbar-thumb-hover: 264.71 8.21% 40.59%;
+    --success: 147.62 44.68% 27.65%;
+    --warning: 32.52 70.86% 29.61%;
+    --media-background: 225.00 13.33% 5.88%;
+    --media-foreground: 36.00 18.52% 94.71%;
+    --radius: 0.5rem;
   }
 }
 

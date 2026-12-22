@@ -128,7 +128,7 @@ export function ViralTitleDrawer({ title, topic }: { title: string; topic?: stri
 
 export default function SocialReadinessPage() {
   return <section className="space-y-5">
-    <h2 className="text-2xl font-semibold">Social Readiness Lab</h2>
+    <div className="workspace-page-head social-heading"><div><p className="text-xs font-semibold uppercase tracking-widest text-primary">Optional publishing tools</p><h2>Social Readiness Lab</h2><p>Find a stronger title and compare videos in your niche. These checks are optional and never hold up your video.</p></div><span className="rounded-md border border-border bg-card px-3 py-2 text-xs text-muted-foreground">Access depends on your plan</span></div>
     <div className="grid items-start gap-5 xl:grid-cols-2">
       <section className="workspace-card space-y-3"><h3 className="font-semibold">Title &amp; Hook Tester</h3><FeatureGate feature="social_viral_analyzer"><TitleTester /></FeatureGate></section>
       <section className="workspace-card space-y-3"><h3 className="font-semibold">Video Benchmarking</h3><FeatureGate feature="social_competitor_intel"><Benchmarks /></FeatureGate></section>

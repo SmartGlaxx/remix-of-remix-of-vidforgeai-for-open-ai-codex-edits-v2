@@ -1,22 +1,11 @@
 /* Shared visual system transcribed from Genvast-Director-Workspace.html. */
-.director-shell {
-  --background: 210 38% 5%; --foreground: 200 36% 95%;
-  --card: 210 36% 9%; --card-foreground: 200 36% 95%;
-  --popover: 210 36% 9%; --popover-foreground: 200 36% 95%;
-  --primary: 159 79% 54%; --primary-foreground: 210 38% 5%;
-  --secondary: 209 37% 12%; --secondary-foreground: 203 25% 82%;
-  --muted: 210 30% 14%; --muted-foreground: 205 17% 63%;
-  --border: 210 31% 18%; --input: 210 31% 24%; --ring: var(--primary);
-  --sidebar-background: 212 37% 7%; --sidebar-foreground: 203 25% 82%;
-  --sidebar-accent: 210 36% 12%; --sidebar-border: 210 31% 18%;
-  --scrollbar-track: 210 36% 9%; --scrollbar-thumb: 207 33% 25%;
-  font-family: Manrope, system-ui, sans-serif; color: hsl(var(--foreground));
-}
+/* Semantic colors inherit from index.css, including portalled menus and dialogs. */
+.director-shell { font-family: Inter, system-ui, sans-serif; color: hsl(var(--foreground)); }
+.director-shell[data-accent="mint"] { --primary: 159 79% 54%; }
 .director-shell[data-accent="magenta"] { --primary: 330 100% 65%; }
 .director-shell[data-accent="lime"] { --primary: 75 79% 54%; }
 .director-shell[data-accent="amber"] { --primary: 39 100% 56%; }
 .director-shell[data-accent="cyan"] { --primary: 191 79% 54%; }
-.light .director-shell { --background: 200 21% 95%; --foreground: 206 44% 13%; --card: 0 0% 100%; --card-foreground: 206 44% 13%; --popover: 0 0% 100%; --popover-foreground: 206 44% 13%; --secondary: 206 26% 94%; --secondary-foreground: 205 28% 28%; --muted: 206 20% 90%; --muted-foreground: 206 17% 44%; --border: 203 23% 89%; --input: 203 23% 80%; --sidebar-background: 0 0% 100%; --sidebar-foreground: 205 28% 28%; --sidebar-accent: 206 26% 94%; --sidebar-border: 203 23% 89%; --scrollbar-track: 203 23% 94%; --scrollbar-thumb: 205 25% 75%; }
 .director-shell [hidden] { display: none !important; }
 .director-shell button, .director-shell input, .director-shell select, .director-shell textarea { font-family: inherit; }
 .director-shell button:focus-visible, .director-shell a:focus-visible { outline: 2px solid hsl(var(--primary)); outline-offset: 3px; }
@@ -153,7 +142,7 @@
 .director-shell .workspace-card video { display: block; width: 100%; max-width: 100%; min-width: 0; object-fit: contain; }
 .director-shell .preview-placeholder { width: 100%; max-width: 360px; min-width: 0; }
 .director-shell .workspace-scroll { overflow-x: hidden; }
-.director-shell { --accent: var(--secondary); --accent-foreground: var(--foreground); --glow: var(--primary); --glow-warm: var(--primary); }
+.director-shell { --glow: var(--primary); --glow-warm: var(--primary); }
 .director-shell .script-scene-text { field-sizing: content; min-height: 160px; overflow-y: auto; }
 .director-shell .asset-preview { width: 100%; aspect-ratio: 16 / 9; overflow: hidden; border-radius: 10px; background: hsl(var(--muted)); }
 .director-shell .asset-preview img, .director-shell .asset-preview video { display: block; width: 100%; height: 100%; object-fit: cover; }
@@ -567,4 +556,65 @@
   .director-monitor .director-player .director-video-surface { height: clamp(210px, 56vw, 440px); min-height: 0; }
   .cut-console header { height: auto; min-height: 36px; }
   .cut-tools { display: flex; flex-wrap: wrap; }
+}
+
+/* Genvast-Director_1.html: quiet charcoal panels, iris accents and compact rails. */
+.director-shell { background-image: none; }
+.director-shell :is(h1,h2,h3,h4,button,label,.sidebar-link) { font-family: "Instrument Sans", Inter, sans-serif; }
+.director-shell .director-header { min-height: 58px; height: 58px; flex: none; padding: 0 24px; gap: 10px; background: hsl(var(--background)); backdrop-filter: none; }
+.director-header h1 { font-size: 19px; font-weight: 600; letter-spacing: -.025em; }
+.director-shell .director-sidebar { width: 212px; background: hsl(var(--sidebar-background)); }
+.director-shell .director-sidebar.is-collapsed { width: 64px; }
+.director-shell .sidebar-brand { height: 76px; border-bottom: 0; padding-inline: 17px; }
+.director-shell .is-collapsed .sidebar-brand { padding-inline: 0; }
+.sidebar-brand-name { font-size: 20px; font-weight: 700; letter-spacing: -.05em; line-height: .95; }
+.sidebar-brand-name small { display: block; margin-top: 5px; font-size: 9px; font-weight: 600; letter-spacing: .18em; text-transform: uppercase; color: hsl(var(--muted-foreground)); }
+.director-shell .brand-mark { border-radius: 8px; }
+.director-sidebar nav { padding: 8px 12px; }
+.director-sidebar .sidebar-group { margin-bottom: 14px; }
+.director-sidebar .sidebar-section { font-size: 10px; letter-spacing: .09em; padding: 0 8px 5px; }
+.director-shell .sidebar-link { min-height: 35px; border-radius: 7px; gap: 8px; padding-inline: 8px; font-size: 13px; font-weight: 500; }
+.director-shell .sidebar-link.is-active { background: hsl(var(--accent)); color: hsl(var(--accent-foreground)); box-shadow: inset 2px 0 hsl(var(--primary)); }
+.director-shell .is-collapsed .sidebar-link { width: 36px; }
+.director-shell .is-collapsed .sidebar-section { display: none; }
+.director-shell .workspace-scroll { padding: 24px; }
+.director-shell .workspace-scroll > div { max-width: 1560px; }
+.director-shell .workspace-card, .director-shell .explainer-panel { border-radius: 10px; background: hsl(var(--card)); box-shadow: none; padding: 16px; }
+.director-shell :is(.director-library,.director-monitor,.director-inspector,.cut-console) { border-radius: 10px; background: hsl(var(--card)); box-shadow: none; }
+.director-shell .workspace-page-head h2 { font-size: 31px; font-weight: 600; letter-spacing: -.035em; line-height: 1.2; }
+.director-shell .workspace-page-head p { line-height: 1.6; margin-top: 7px; }
+.director-shell :is(input,textarea,select,button,[role="combobox"]) { border-radius: 7px; }
+.director-shell :is(input,textarea,select) { border-color: hsl(var(--border)); }
+.director-shell :is(.workspace-export,.generate-take) { background: hsl(var(--primary)); color: hsl(var(--primary-foreground)); }
+.director-shell :is(.workspace-export,.generate-take):hover { background: hsl(var(--primary) / .88); }
+.director-shell .stepper-link { border-radius: 7px; padding: 7px 10px; }
+.director-shell :is(.project-tile,.project-cover,.project-tile-copy,.workspace-stat,.workspace-swatch,.story-beat,.direction-composer,.frame-section,.direction-disclosure) { border-radius: 8px; background: hsl(var(--card)); }
+.director-shell :is(.draft-viewport,.director-video-surface,.director-player) { background: hsl(var(--media-background)); }
+.director-shell .preview-placeholder { color: hsl(var(--muted-foreground)); }
+.director-shell .preview-placeholder h2 { color: hsl(var(--foreground)); }
+.director-shell .take-dock { color: hsl(var(--foreground)); background: hsl(var(--secondary) / .96); border-color: hsl(var(--border)); box-shadow: none; backdrop-filter: blur(12px); }
+.director-shell .take-dock :is(.dock-clock,.empty-takes,.draft-frame-pair small) { color: hsl(var(--muted-foreground)); }
+.director-shell .take-dock :is(.director-download-links a,.take-picker select) { color: hsl(var(--foreground)); background: hsl(var(--card)); border-color: hsl(var(--border)); }
+.director-shell .cut-audio { color: hsl(var(--success)); background: hsl(var(--success) / .12); border-color: hsl(var(--success) / .35); }
+.director-shell .cut-audio svg { fill: hsl(var(--success) / .5); }
+.director-shell .cut-audio span { background: hsl(var(--card) / .9); }
+.director-shell :is(.cut-playhead,.cut-playhead::before,.still-check) { background: hsl(var(--primary)); }
+.director-shell .still-check { color: hsl(var(--primary-foreground)); }
+.director-shell .shot-still[aria-pressed=true] { border-color: hsl(var(--primary)); }
+.director-shell .director-take-thumb[aria-pressed=true] { outline-color: hsl(var(--primary)); }
+.director-shell .cut-pointer { color: hsl(var(--primary)); background: hsl(var(--accent)); }
+.director-shell .cut-zoom input { accent-color: hsl(var(--primary)); }
+.director-shell :is(time,output,.dock-clock,.cut-ruler,.scene-num) { font-family: "IBM Plex Mono", monospace; }
+.director-shell .workspace-scroll[data-page="explainer"] > div > section { padding: 0; }
+.director-shell .workspace-scroll[data-page="explainer"] > div > section > .space-y-8 > section { border: 0; padding: 0; }
+.director-shell .workspace-scroll[data-page="explainer"] .workspace-card > .rounded-xl { border-radius: 8px; }
+.social-heading { margin-bottom: 22px; }
+.social-heading p { max-width: 680px; }
+@media (min-width: 1024px) and (max-width: 1320px) { .director-shell .director-sidebar { width: 188px; } }
+@media (max-width: 760px) {
+ .director-shell .director-header { height: auto; min-height: 56px; padding: 8px 12px; }
+ .director-header h1 { font-size: 16px; }
+ .director-header .header-project-status { display: none; }
+ .director-shell .workspace-scroll { padding: 16px 12px 90px; }
+ .director-shell .workspace-page-head h2 { font-size: 26px; }
 }

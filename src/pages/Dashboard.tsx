@@ -6,10 +6,10 @@ import StoryFramesPage from "@/components/dashboard/StoryFramesPage";
 import StudioClipPlayer from "@/components/dashboard/StudioClipPlayer";
 import "@/components/dashboard/workspace.css";
 import { ThemeProvider, useTheme } from "next-themes";
-import { WorkspaceAppearanceProvider, useWorkspaceAppearance, WorkspaceThemeDots } from "@/contexts/WorkspaceAppearance";
+import { WorkspaceAppearanceProvider, useWorkspaceAppearance } from "@/contexts/WorkspaceAppearance";
 import { useEffect, useRef, useState } from "react";
 import { NavLink, Navigate, useLocation, useNavigate } from "react-router-dom";
-import { FolderKanban, BookOpen, GitBranch, Images, Clapperboard, Check, Beaker, Film, Download, Boxes, Activity, Settings, MoreHorizontal, X, ArrowRight, Sun, Moon, Music2 } from "lucide-react";
+import { FolderKanban, BookOpen, GitBranch, Images, Clapperboard, Check, Beaker, Film, Download, Boxes, Activity, Settings, MoreHorizontal, X, ArrowRight, Sun, Moon, Music2, PanelLeftClose, PanelLeftOpen } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import Sidebar from "@/components/dashboard/Sidebar";
 import ScriptStep from "@/components/dashboard/steps/ScriptStep";
@@ -49,7 +49,7 @@ function DashboardInner() {
   const { pathname, search } = useLocation();
   const currentPath = pathname.replace(/\/$/, "").split("/").at(-1);
   const page = [...workspacePages, ...supportingPages].find((item) => item.id === currentPath);
-  const [collapsed, setCollapsed] = useState(true);
+  const [collapsed, setCollapsed] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
   const [visited, setVisited] = useState<string[]>([]);
   const scroll = useRef<HTMLDivElement>(null);
@@ -68,20 +68,20 @@ function DashboardInner() {
   if (!page) return <Navigate to="/dashboard/script" replace />;
   const title = topic || selectedTitle || "Untitled project";
   // Explainer projects and the project list name themselves; the header names the open Director film elsewhere.
-  const filmPage = !["explainer", "projects"].includes(page.id);
+  const filmPage = workspacePages.some(item => item.id === page.id && item.id !== "projects");
   return (
     <div data-accent={accent} className="director-shell flex h-screen overflow-hidden bg-background">
-      <Sidebar collapsed={collapsed} onMouseEnter={() => setCollapsed(false)} onMouseLeave={() => setCollapsed(true)} />
+      <Sidebar collapsed={collapsed} />
       <main className="flex min-w-0 flex-1 flex-col overflow-hidden">
         <header className="director-header flex flex-wrap items-center justify-between gap-4 border-b border-border px-5 py-4 md:px-8">
           <div className="min-w-0 flex items-center gap-5">
+            <Button variant="ghost" size="icon" className="hidden lg:inline-flex shrink-0" aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"} aria-expanded={!collapsed} onClick={() => setCollapsed(value => !value)}>{collapsed ? <PanelLeftOpen size={17} /> : <PanelLeftClose size={17} />}</Button>
             {page.id !== "projects" && <NavLink to="/dashboard/projects" className="text-sm text-muted-foreground hidden sm:block">Projects <span className="ml-3">›</span></NavLink>}
             <h1 className="text-lg font-extrabold tracking-tight truncate">{filmPage ? title : page.id === "projects" ? "Your projects" : page.label}</h1>
             {filmPage && <span role="status" className="header-project-status flex items-center gap-2 border-l border-border pl-5 text-xs text-muted-foreground"><Check className="text-primary h-5 w-5" /> {director.activeId ? saveStatusLabel[director.status] : "Saved on this device"}</span>}
           </div>
           <div className="flex items-center gap-3">
             {page.id !== "projects" && <NewProjectButton compact />}
-            <WorkspaceThemeDots />
             <Button variant="outline" size="icon" aria-label="Toggle light and dark mode" onClick={() => setTheme(resolvedTheme === "light" ? "dark" : "light")}>{resolvedTheme === "light" ? <Moon size={18} /> : <Sun size={18} />}</Button>
 
           </div>

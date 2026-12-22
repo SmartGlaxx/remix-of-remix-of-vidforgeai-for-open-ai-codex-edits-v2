@@ -1,6 +1,10 @@
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render as renderUI, screen, waitFor } from "@testing-library/react";
+import { MemoryRouter } from "react-router-dom";
+import type { ReactElement } from "react";
 import { afterEach, expect, it, vi } from "vitest";
 import StoryFramesPage from "./StoryFramesPage";
+
+const render = (ui: ReactElement) => renderUI(<MemoryRouter>{ui}</MemoryRouter>);
 
 const db = vi.hoisted(() => ({ invoke: vi.fn() }));
 vi.mock("@/integrations/supabase/client", () => ({ supabase: { functions: { invoke: db.invoke } } }));

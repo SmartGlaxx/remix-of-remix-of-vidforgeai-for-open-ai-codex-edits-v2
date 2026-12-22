@@ -14,10 +14,14 @@ export default {
     },
     extend: {
       fontFamily: {
-        display: ["Manrope", "sans-serif"],
+        display: ["Instrument Sans", "Inter", "sans-serif"],
         body: ["Inter", "sans-serif"],
+        mono: ["IBM Plex Mono", "monospace"],
       },
       colors: {
+        success: "hsl(var(--success))",
+        warning: "hsl(var(--warning))",
+        media: { DEFAULT: "hsl(var(--media-background))", foreground: "hsl(var(--media-foreground))" },
         border: "hsl(var(--border))",
         input: "hsl(var(--input))",
         ring: "hsl(var(--ring))",

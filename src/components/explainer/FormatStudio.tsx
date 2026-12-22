@@ -112,7 +112,7 @@ function Studio({project,onType,typeError,status}:{project?:{id:string;title:str
       <div className="space-y-8">
         <section className="rounded-lg border p-4">
           {format === "character" && <h3 className="mb-2 text-xl font-semibold">Story pictures (director plan)</h3>}
-          <StoryFramesPage key={format + (project?.id ?? "")} project={project?.slot} stickMode={format === "stick-figure"} />
+          <StoryFramesPage key={format + (project?.id ?? "")} project={project?.slot} videoTitle={project?.title} stickMode={format === "stick-figure"} />
         </section>
         {format === "character" && <details><summary className="cursor-pointer font-medium">Classic Character Animation</summary><CharacterFilm simple /></details>}
       </div> : user && <ExportForm key={user.id+format} owner={user.id} format={format} project={project?.slot}/>}
