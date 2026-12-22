@@ -35,9 +35,9 @@ it("retains the Director draft through navigation and a fresh page load", async 
   fireEvent.change(screen.getByLabelText("End frame (required)"), { target: { value: "https://example.com/end.png" } });
   fireEvent.change(screen.getByLabelText("Dialogue"), { target: { value: "We made it." } });
   fireEvent.change(screen.getByText("Duration").closest("label")?.querySelector("select") as HTMLSelectElement, { target: { value: "15" } });
-  fireEvent.click(screen.getAllByRole("link", { name: "Final cut" })[0]);
+  fireEvent.click(screen.getAllByRole("link", { name: "Edit" })[0]);
   fireEvent.change(await screen.findByLabelText("GPU pool rate"), { target: { value: "3.75" } });
-  fireEvent.click(screen.getAllByRole("link", { name: "Director" })[0]);
+  fireEvent.click(screen.getAllByRole("link", { name: "Generate" })[0]);
   expect(screen.getByLabelText("Shot description")).toHaveValue("Astronaut crossing Mars");
   await waitFor(() => expect(JSON.parse(localStorage.getItem("vidforge_project_state_v1") || "{}").poolRate).toBe(3.75));
   first.unmount();
@@ -111,7 +111,7 @@ it("generates one custom soundtrack and shares the selection with Final cut", as
   expect(screen.getByRole("button", { name: "Download Custom soundtrack" })).toBeEnabled();
   const customCard = screen.getByRole("heading", { name: "Custom soundtrack" }).closest("article")!;
   fireEvent.click(within(customCard).getByRole("button", { name: "Add to Final cut" }));
-  fireEvent.click(within(screen.getByRole("navigation", { name: "Director sidebar" })).getByRole("link", { name: "Final cut" }));
+  fireEvent.click(within(screen.getByRole("navigation", { name: "Director sidebar" })).getByRole("link", { name: "Edit" }));
   const selected = await screen.findByLabelText("Sequence soundtrack");
   const project = JSON.parse(localStorage.getItem("vidforge_project_state_v1")!);
   expect(selected).toHaveValue(project.soundtrackTracks[0].id);
@@ -190,4 +190,16 @@ it("opens the missing Create page from dashboard home and keeps project creation
   fireEvent.click(screen.getByRole("button", { name: "Create Animation" }));
   expect(screen.getByRole("dialog", { name: "New project" })).toBeInTheDocument();
   expect(screen.getByLabelText("Project name")).toBeInTheDocument();
+});
+
+it("opens the director tools from inside their workflow step", async () => {
+  render(<QueryClientProvider client={new QueryClient()}><MemoryRouter initialEntries={["/dashboard/storyboard"]}><Dashboard /></MemoryRouter></QueryClientProvider>);
+  const flow = within(screen.getByRole("navigation", { name: "Video workflow" }));
+  expect(flow.getAllByRole("link").map((link) => link.textContent)).toEqual(["01Script", "02Visuals", "03Generate", "04Edit", "05Export"]);
+  expect(flow.getByRole("link", { name: "Visuals" })).toHaveAttribute("aria-current", "page");
+  fireEvent.click(within(screen.getByRole("navigation", { name: "Visuals tools" })).getByRole("link", { name: /Story Frames/ }));
+  expect(flow.getByRole("link", { name: "Visuals" })).toHaveAttribute("aria-current", "step");
+  fireEvent.click(screen.getByRole("link", { name: "Next: Generate" }));
+  expect(await screen.findByLabelText("Shot description")).toBeInTheDocument();
+  expect(within(screen.getByRole("navigation", { name: "Generate tools" })).getByRole("link", { name: /Shot Lab/ })).toHaveAttribute("href", "/dashboard/shot-lab");
 });
