@@ -1,10 +1,11 @@
-import { Drama, Play, FolderKanban, BookOpen, GitBranch, Images, Clapperboard, Beaker, Film, Download, Boxes, Activity, Settings, LogOut, User, Music2 } from "lucide-react";
+import { Drama, Play, Sparkles, FolderKanban, BookOpen, GitBranch, Images, Clapperboard, Beaker, Film, Download, Boxes, Activity, Settings, LogOut, User, Music2 } from "lucide-react";
 import { Link, NavLink, useNavigate } from "react-router-dom";
 import { Button } from "@/components/ui/button";
 import { useAuth } from "@/contexts/AuthContext";
 
 const items = [
-  { path: "/dashboard/projects", label: "Projects", icon: FolderKanban, section: "STORY · 01" },
+  { path: "/dashboard/create", label: "Create", icon: Sparkles, section: "STUDIO" },
+  { path: "/dashboard/projects", label: "Projects", icon: FolderKanban, section: "STUDIO" },
   { path: "/dashboard/script", label: "Script", icon: BookOpen, section: "STORY · 01" },
   { path: "/dashboard/story-canvas", label: "Story Canvas", icon: GitBranch, section: "STORY · 01" },
   { path: "/dashboard/story-frames", label: "Story Frames", icon: Images, section: "PLAN · 02" },
@@ -34,7 +35,7 @@ export default function Sidebar({ collapsed = false, onMouseEnter, onMouseLeave 
     <aside onMouseEnter={onMouseEnter} onMouseLeave={onMouseLeave}
       className={`director-sidebar relative hidden shrink-0 flex-col border-r border-sidebar-border bg-sidebar transition-[width] duration-200 ease-out lg:flex ${collapsed ? "is-collapsed w-[76px]" : "w-60"}`}>
       <div className={`sidebar-brand flex items-center ${collapsed ? "justify-center" : ""}`}>
-        <Link to="/dashboard/script" aria-label="Genvast Director home" title={collapsed ? "Genvast Director" : undefined} className={`flex min-w-0 items-center ${collapsed ? "justify-center" : "gap-3"}`}>
+        <Link to="/dashboard/create" aria-label="Genvast Director home" title={collapsed ? "Genvast Director" : undefined} className={`flex min-w-0 items-center ${collapsed ? "justify-center" : "gap-3"}`}>
           <span className="brand-mark"><Play className="h-4 w-4" /></span>
           {!collapsed && <span className="sidebar-brand-name">Genvast<small>Director</small></span>}
         </Link>

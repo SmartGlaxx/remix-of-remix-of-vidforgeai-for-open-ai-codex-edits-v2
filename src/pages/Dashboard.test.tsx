@@ -65,7 +65,7 @@ it.each([
   ["music", "Music"], ["export", "Export"], ["assets", "Assets"], ["production", "Production"], ["settings", "Settings"],
 ])("renders the %s page without duplicate top navigation", async (path, title) => {
   render(<QueryClientProvider client={new QueryClient()}><MemoryRouter initialEntries={[`/dashboard/${path}`]}><Dashboard /></MemoryRouter></QueryClientProvider>);
-  expect(await screen.findByRole("heading", { name: title })).toBeInTheDocument();
+  expect(await screen.findByRole("heading", { name: title, level: 2 })).toBeInTheDocument();
   expect(screen.queryByRole("navigation", { name: "Production steps" })).not.toBeInTheDocument();
   expect(screen.getByRole("navigation", { name: "Director sidebar" })).toBeInTheDocument();
   expect(screen.queryByRole("link", { name: "Sequence" })).not.toBeInTheDocument();
@@ -178,4 +178,16 @@ it("offers next steps when the project has no media", () => {
   render(<QueryClientProvider client={new QueryClient()}><MemoryRouter initialEntries={["/dashboard/projects"]}><Dashboard /></MemoryRouter></QueryClientProvider>);
   expect(screen.getByRole("link", { name: "Generate music for this project" })).toHaveAttribute("href", "/dashboard/music");
   expect(screen.getByRole("link", { name: "Generate shots in Director" })).toHaveAttribute("href", "/dashboard/director");
+});
+
+it("opens the missing Create page from dashboard home and keeps project creation explicit", async () => {
+  render(<QueryClientProvider client={new QueryClient()}><MemoryRouter initialEntries={["/dashboard"]}><Dashboard /></MemoryRouter></QueryClientProvider>);
+  expect(await screen.findByRole("heading", { name: "Create a video" })).toBeInTheDocument();
+  const sidebar = within(screen.getByRole("navigation", { name: "Director sidebar" }));
+  expect(sidebar.getByRole("link", { name: "Create" })).toHaveAttribute("aria-current", "page");
+  fireEvent.click(screen.getByRole("button", { name: "Story" }));
+  expect(screen.queryByRole("button", { name: "Create Data Animation" })).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Create Animation" }));
+  expect(screen.getByRole("dialog", { name: "New project" })).toBeInTheDocument();
+  expect(screen.getByLabelText("Project name")).toBeInTheDocument();
 });

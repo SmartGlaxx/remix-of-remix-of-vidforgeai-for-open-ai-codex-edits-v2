@@ -1,5 +1,6 @@
 # Current UI update
 
+- [x] Add the missing reference Create page with the uploaded artwork and existing project dialog; desktop/mobile navigation, filtering and refresh checked without live writes or generation. All 18 workspace tests passed.
 - [x] Match the uploaded Genvast Director theme across workspace surfaces and controls.
 - [x] Expose Social Readiness Lab in navigation and title checks in Character Animation.
 - [x] Check desktop/mobile navigation and theme switching with intercepted service calls; 12 existing picture/narration/social tests passed. No paid generation or real analysis request.

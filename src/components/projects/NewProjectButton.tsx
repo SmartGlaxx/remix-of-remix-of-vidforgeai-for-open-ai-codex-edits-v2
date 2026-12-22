@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { useNavigate } from "react-router-dom";
 import { Clapperboard, Film, FolderPlus, Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -11,7 +11,7 @@ import { createProject, projectPath, PROJECT_CATEGORIES, type ProjectCategory } 
 const icons = { director: Clapperboard, explainer: Film };
 
 /** Names a project, then creates it in the chosen category and opens it. */
-export default function NewProjectButton({ className, compact = false }: { className?: string; compact?: boolean }) {
+export default function NewProjectButton({ className, compact = false, label = "New project", children }: { className?: string; compact?: boolean; label?: string; children?: ReactNode }) {
   const [open, setOpen] = useState(false);
   const [title, setTitle] = useState("");
   const [creating, setCreating] = useState<ProjectCategory | null>(null);
@@ -34,7 +34,7 @@ export default function NewProjectButton({ className, compact = false }: { class
   }
 
   return <>
-    <Button className={className} size={compact ? "sm" : "default"} onClick={() => { setError(""); setOpen(true); }}><FolderPlus size={16} />New project</Button>
+    <Button className={className} aria-label={label} size={compact ? "sm" : "default"} onClick={() => { setError(""); setOpen(true); }}>{children ?? <><FolderPlus size={16} />{label}</>}</Button>
     <Dialog open={open} onOpenChange={(next) => { if (!creating) setOpen(next); }}>
       <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-xl">
         <DialogHeader><DialogTitle>New project</DialogTitle>

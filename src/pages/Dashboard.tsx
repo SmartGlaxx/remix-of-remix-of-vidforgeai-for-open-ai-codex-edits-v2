@@ -3,13 +3,14 @@ import { activeTake } from "@/components/dashboard/studioClipUtils";
 import SocialReadinessPage from "@/components/social/SocialReadinessPage";
 import Explainer from "./Explainer";
 import StoryFramesPage from "@/components/dashboard/StoryFramesPage";
+import CreatePage from "@/components/dashboard/CreatePage";
 import StudioClipPlayer from "@/components/dashboard/StudioClipPlayer";
 import "@/components/dashboard/workspace.css";
 import { ThemeProvider, useTheme } from "next-themes";
 import { WorkspaceAppearanceProvider, useWorkspaceAppearance } from "@/contexts/WorkspaceAppearance";
 import { useEffect, useRef, useState } from "react";
 import { NavLink, Navigate, useLocation, useNavigate } from "react-router-dom";
-import { FolderKanban, BookOpen, GitBranch, Images, Clapperboard, Check, Beaker, Film, Download, Boxes, Activity, Settings, MoreHorizontal, X, ArrowRight, Sun, Moon, Music2, PanelLeftClose, PanelLeftOpen } from "lucide-react";
+import { Sparkles, FolderKanban, BookOpen, GitBranch, Images, Clapperboard, Check, Beaker, Film, Download, Boxes, Activity, Settings, MoreHorizontal, X, ArrowRight, Sun, Moon, Music2, PanelLeftClose, PanelLeftOpen } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import Sidebar from "@/components/dashboard/Sidebar";
 import ScriptStep from "@/components/dashboard/steps/ScriptStep";
@@ -36,6 +37,7 @@ export const workspacePages = [
   { id: "export", label: "Export", icon: Download, group: "03 · FINISH" },
 ];
 export const supportingPages = [
+  { id: "create", label: "Create", icon: Sparkles },
   { id: "explainer", label: "Explainer Studio", icon: Film },
   { id: "social-readiness", label: "Social Readiness Lab", icon: Activity },
   { id: "assets", label: "Assets", icon: Boxes },
@@ -64,7 +66,7 @@ function DashboardInner() {
     if (page) setVisited((items) => items.includes(page.id) ? items : [...items, page.id]);
     scroll.current?.scrollTo({ top: 0, behavior: "auto" });
   }, [pathname, page]);
-  if (pathname === "/dashboard" || pathname === "/dashboard/" || ["sequence", "timeline"].includes(currentPath)) return <Navigate to={["sequence", "timeline"].includes(currentPath) ? "/dashboard/final-cut" : "/dashboard/projects"} replace />;
+  if (pathname === "/dashboard" || pathname === "/dashboard/" || ["sequence", "timeline"].includes(currentPath)) return <Navigate to={["sequence", "timeline"].includes(currentPath) ? "/dashboard/final-cut" : "/dashboard/create"} replace />;
   if (!page) return <Navigate to="/dashboard/script" replace />;
   const title = topic || selectedTitle || "Untitled project";
   // Explainer projects and the project list name themselves; the header names the open Director film elsewhere.
@@ -81,7 +83,7 @@ function DashboardInner() {
             {filmPage && <span role="status" className="header-project-status flex items-center gap-2 border-l border-border pl-5 text-xs text-muted-foreground"><Check className="text-primary h-5 w-5" /> {director.activeId ? saveStatusLabel[director.status] : "Saved on this device"}</span>}
           </div>
           <div className="flex items-center gap-3">
-            {page.id !== "projects" && <NewProjectButton compact />}
+            {!["projects", "create"].includes(page.id) && <NewProjectButton compact />}
             <Button variant="outline" size="icon" aria-label="Toggle light and dark mode" onClick={() => setTheme(resolvedTheme === "light" ? "dark" : "light")}>{resolvedTheme === "light" ? <Moon size={18} /> : <Sun size={18} />}</Button>
 
           </div>
@@ -96,6 +98,7 @@ function DashboardInner() {
               <section className="workspace-card"><h3 className="font-bold">Script details</h3><p className="text-sm text-muted-foreground mt-3">{scriptSections.length} scenes · {scriptSections.reduce((sum, scene) => sum + scene.text.trim().split(/\s+/).filter(Boolean).length, 0)} words</p></section></aside></div>
             </div>}
             {page.id === "explainer" && <Explainer />}
+            {page.id === "create" && <CreatePage />}
             {page.id === "projects" && <ProjectsPage />}
             {page.id === "story-canvas" && <StoryCanvasPage />}
             {visited.includes("story-frames") && <div hidden={page.id !== "story-frames"}><StoryFramesPage /></div>}
