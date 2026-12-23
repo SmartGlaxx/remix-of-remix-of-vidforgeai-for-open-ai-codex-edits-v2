@@ -845,3 +845,26 @@
 .explainer-monitor { aspect-ratio: 16 / 9; min-height: 150px; display: flex; flex-direction: column; justify-content: center; align-items: center; text-align: center; gap: 9px; padding: 24px; border: 1px solid hsl(var(--border)); border-radius: 8px; background: hsl(var(--background)); color: hsl(var(--muted-foreground)); }
 .explainer-monitor h4 { font-size: 14px; color: hsl(var(--foreground)); font-weight: 600; }
 .explainer-monitor p { max-width: 340px; font-size: 12px; line-height: 1.7; }
+
+/* Title ideas: the title on top with its actions in one row beneath, the same on every screen size. */
+.title-row { display: flex; flex-direction: column; gap: 8px; padding: 12px 0; }
+.title-row-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
+.title-row-actions > button:not(:has(svg + *)), .title-row-actions > a:not(:has(svg + *)) { padding-left: 8px; padding-right: 8px; }
+
+/* One step layout for every video type: bordered cards in a single column, or a wide column beside a narrower one. */
+.stage-grid { display: grid; grid-template-columns: minmax(0,1fr); gap: 14px; align-items: start; }
+.stage-grid > *, .stage-column > * { min-width: 0; }
+.stage-column { display: grid; gap: 14px; align-content: start; }
+.explainer-stage-content .workspace-card { border: 1px solid hsl(var(--border)); }
+.explainer-stage-content .workspace-card > .ws-panel-head, .story-workspace .workspace-card > .ws-panel-head { padding: 0 0 12px; min-height: 0; }
+.card-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+.card-head > div { flex: 1 1 0; }
+.card-head > :not(div) { flex-shrink: 0; }
+@media (max-width: 520px) { .card-head { flex-wrap: wrap; } .card-head > div { flex-basis: 100%; } }
+.stage-chip { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; border: 1px solid hsl(var(--border)); border-radius: 999px; padding: 4px 10px; font-size: 12px; color: hsl(var(--muted-foreground)); }
+.stage-chip:hover { border-color: hsl(var(--primary)); color: hsl(var(--foreground)); }
+@media (min-width: 1100px) { .stage-grid[data-layout="split"] { grid-template-columns: minmax(0,1.4fr) minmax(0,1fr); } }
+@media (max-width: 760px) {
+  .explainer-project-head { flex-direction: column; align-items: flex-start; gap: 10px; }
+  .explainer-project-head > p { width: 100%; }
+}

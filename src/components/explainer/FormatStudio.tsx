@@ -4,6 +4,7 @@ import { usePlanTier } from "@/components/common/FeatureGate";
 import { canAccessFeature } from "@/lib/tierEntitlements";
 import { defaultWatermark, resolveWatermark, type WatermarkConfig } from "@/types/watermark";
 import { ViralTitleDrawer } from "@/components/social/SocialReadinessPage";
+import TitleField from "@/components/social/TitleField";
 import type { NarrationEmotion } from "../../../supabase/functions/_shared/narrationEmotion";
 import type { TablesInsert } from "@/integrations/supabase/types";
 import { HandSelect } from "./HandSelect";
@@ -25,7 +26,7 @@ import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, 
 import { useAuth } from "@/contexts/AuthContext";
 import { supabase } from "@/integrations/supabase/client";
 import { Film, ArrowRight, BookOpen, Images, Clapperboard, Download } from "lucide-react";
-import { Panel, Pill, Kv, EmptyState, pad2 } from "@/components/dashboard/WorkspaceUI";
+import { CardHead, Pill, Kv, EmptyState, pad2 } from "@/components/dashboard/WorkspaceUI";
 import { formats } from "./explainerTypes";
 import CharacterFilm from "./CharacterFilm";
 import StoryFramesPage from "@/components/dashboard/StoryFramesPage";
@@ -136,14 +137,14 @@ function Studio({project,onType,typeError,status}:{project?:{id:string;title:str
         </section>
         {format === "character" && <details hidden={stage.id !== "generate"} className="ws-panel p-4"><summary className="cursor-pointer font-medium">Classic Character Animation</summary><CharacterFilm simple /></details>}
         <footer className="explainer-stage-footer"><Link to={stageLink("script")} className="text-xs text-muted-foreground">Script and audio</Link>{upcoming&&<Button asChild variant="outline"><Link to={stageLink(upcoming.id)}>Continue to {upcoming.label}<ArrowRight size={14}/></Link></Button>}</footer>
-      </div> : user && <ExportForm key={user.id+format} owner={user.id} format={format} project={project?.slot} stage={stage.id}/>}
+      </div> : user && <ExportForm key={user.id+format} owner={user.id} format={format} project={project?.slot} projectTitle={project?.title} stage={stage.id}/>}
   </section>;
 }
-function ExportForm({owner,format,project,stage}:{owner:string;format:Exclude<Format,"character" | "stick-figure">;project?:ProjectSlot;stage:string}) {
+function ExportForm({owner,format,project,projectTitle,stage}:{owner:string;format:Exclude<Format,"character" | "stick-figure">;project?:ProjectSlot;projectTitle?:string;stage:string}) {
   const [params,setParams] = useSearchParams();
   const tier = usePlanTier();
   const [mode,setMode]=useState(format==="whiteboard"?"voice_only":"illustrated_host");
-  const [topic,setTopic]=useState<string>(project?.state?.form?.topic ?? "");
+  const [topic,setTopic]=useState<string>(project?.state?.form?.topic ?? (projectTitle && projectTitle !== "Untitled project" ? projectTitle : ""));
   const [prompt,setPrompt]=useState<string>(project?.state?.form?.prompt ?? "");
   const [ideas,setIdeas]=useState<string[]>([]);
   const [music,setMusic]=useState(true);
@@ -311,55 +312,78 @@ function ExportForm({owner,format,project,stage}:{owner:string;format:Exclude<Fo
   const next = stages[stages.findIndex(item => item.id === stage) + 1];
   const goTo = (id:string) => { const next = new URLSearchParams(params); next.set("stage", id); return `?${next}`; };
   return <div className="explainer-stage-content">
-    <div hidden={stage!=="script"} className="explainer-script-layout">
-      <Panel title="Scene outline" action={<Pill>{manuscript?.scenes.length ?? 0}</Pill>}><div className="ws-pad space-y-2">
-        {manuscript?.scenes.map((scene,index)=><button key={index} className="outline-entry w-full" type="button" onClick={()=>document.getElementById(`manuscript-scene-${index}`)?.scrollIntoView({block:"center"})}><span className="scene-num">{pad2(index+1)}</span><span className="grow">{scene.label}</span></button>)}
-        {!manuscript && <p className="text-xs text-muted-foreground">Draft your manuscript to see the scenes of your video here.</p>}
-        <Kv label="Target length">{seconds<60?`${seconds}s`:`${seconds/60} min`}</Kv><Kv label="Spoken words">{words}</Kv>
-      </div></Panel>
-      <div className="min-w-0 space-y-3">
-        <Panel title="Video brief" action={<Pill tone="iris">{formats[format][1]}</Pill>}><div className="ws-pad space-y-4">
-          <label className="ws-field">Title<Input value={topic} maxLength={300} onChange={e=>setTopic(e.target.value)} placeholder="Give your video a title (optional)"/></label>
-          <ViralTitleDrawer title={topic} topic={prompt}/>
-          <label className="ws-field">Prompt<textarea className={field} rows={5} maxLength={4500} value={prompt} onChange={e=>setPrompt(e.target.value)} placeholder="Describe the story, audience, scenes, style and what viewers should learn…"/></label>
-          <div className="flex flex-wrap items-end gap-3"><label className="ws-field flex-1">Length<select className={field} value={seconds} onChange={e=>setSeconds(Number(e.target.value))}>{[30,60,180,300,600,900,1800].map(s=><option key={s} value={s}>{s<60?"30 seconds":s/60+" min"}</option>)}</select></label><Button variant="outline" disabled={sending||!(topic.trim()||prompt.trim())} onClick={suggest}>Suggest ideas</Button></div>
+    <div hidden={stage!=="script"} className="stage-grid" data-layout="split">
+      <div className="stage-column">
+        <section className="workspace-card space-y-4">
+          <CardHead step={1} title="Video brief" action={<Pill tone="iris">{formats[format][1]}</Pill>}>Name your video and describe what it should cover, or start from one of your saved titles.</CardHead>
+          <div className="space-y-4 rounded-xl border border-border p-4">
+            <TitleField label="Title" value={topic} maxLength={300} onChange={setTopic} placeholder="Give your video a title (optional)"/>
+            <ViralTitleDrawer title={topic} topic={prompt}/>
+            <label className="ws-field">Prompt<textarea className={field} rows={5} maxLength={4500} value={prompt} onChange={e=>setPrompt(e.target.value)} placeholder="Describe the story, audience, scenes, style and what viewers should learn…"/></label>
+            <div className="flex flex-wrap items-end gap-3"><label className="ws-field flex-1">Length<select className={field} value={seconds} onChange={e=>setSeconds(Number(e.target.value))}>{[30,60,180,300,600,900,1800].map(s=><option key={s} value={s}>{s<60?"30 seconds":s/60+" min"}</option>)}</select></label><Button variant="outline" disabled={sending||!(topic.trim()||prompt.trim())} onClick={suggest}>Suggest ideas</Button></div>
           {ideas.map((idea,i)=><button key={i} type="button" className="explainer-idea" onClick={()=>{setPrompt(idea);setIdeas([]);}}>{idea}</button>)}
-        </div></Panel>
-        <Panel title="Manuscript" action={<Button size="sm" disabled={sending||!(topic.trim()||prompt.trim())} onClick={draftManuscript}>{manuscript?"Redraft manuscript":"Draft Manuscript"}</Button>}>
-          {manuscript ? <section aria-label="Manuscript review" className="ws-pad space-y-3"><p className="text-xs text-muted-foreground">{words} spoken words · ~{Math.round(words*60/135)}s of speech at 135 words/min</p>
+          </div>
+        </section>
+        <section className="workspace-card space-y-4">
+          <CardHead step={2} title="Manuscript" action={<Button size="sm" disabled={sending||!(topic.trim()||prompt.trim())} onClick={draftManuscript}>{manuscript?"Redraft manuscript":"Draft Manuscript"}</Button>}>Every scene's spoken words, ready to edit before any picture is made.</CardHead>
+          {!!manuscript?.scenes.length && <nav aria-label="Scene outline" className="flex flex-wrap gap-2">{manuscript.scenes.map((scene,index)=><button key={index} type="button" className="stage-chip" onClick={()=>document.getElementById(`manuscript-scene-${index}`)?.scrollIntoView({block:"center"})}><span className="ws-mono text-primary">{pad2(index+1)}</span>{scene.label}</button>)}</nav>}
+          {manuscript ? <section aria-label="Manuscript review" className="space-y-3"><p className="text-xs text-muted-foreground">{words} spoken words · ~{Math.round(words*60/135)}s of speech at 135 words/min</p>
             {!draftIsCurrent&&<p role="status" className="ws-note">The planning settings changed. Draft a new manuscript or restore the earlier settings.</p>}
             {manuscript.scenes.map((scene,index)=><div id={`manuscript-scene-${index}`} key={index} className="explainer-manuscript-scene"><h4><span className="ws-mono text-primary">{pad2(index+1)}</span> {scene.label}</h4>{scene.direction?.sound==="silence"?<p className="text-sm text-muted-foreground">Silent visual beat</p>:<ManuscriptLine label={`Scene ${index+1} narration`} line={scene.line} disabled={sending} onChange={line=>setManuscript(current=>current&&({...current,scenes:current.scenes.map((item,i)=>i===index?{...item,line}:item)}))}/>}</div>)}
           </section>:<EmptyState icon={<BookOpen size={24}/>} title="Your words, before the pictures">Describe your video above, then draft an editable scene-by-scene manuscript. Add performance cues before generating.</EmptyState>}
-        </Panel>
+        </section>
       </div>
-      <Panel title="Voice & performance"><div className="ws-pad"><VoiceSettings value={voice} onChange={setVoice} onCatalog={setVoiceCatalog} emotion={emotion} onEmotionChange={setEmotion}/></div></Panel>
+      <section className="workspace-card space-y-4">
+        <fieldset className="space-y-3 rounded-xl border border-border p-4" disabled={sending}>
+          <legend className="px-1 text-sm font-semibold">Audio</legend>
+          <div className="space-y-3 rounded-lg bg-muted/40 p-3"><VoiceSettings value={voice} onChange={setVoice} onCatalog={setVoiceCatalog} emotion={emotion} onEmotionChange={setEmotion}/></div>
+          <p className="text-xs text-muted-foreground">The narrator reads your manuscript. Add pauses, sighs and other cues on each scene.</p>
+        </fieldset>
+        <CaptionSettings value={captions} onChange={setCaptions}/>
+      </section>
     </div>
-    <div hidden={stage!=="visuals"} className="explainer-two-layout">
-      <div className="min-w-0 space-y-3"><Panel title="Visual direction"><div className="ws-pad space-y-4">
+    <div hidden={stage!=="visuals"} className="stage-grid">
+      <section className="workspace-card space-y-4"><div className="ws-panel-head"><h3>Visual direction</h3><span className="ws-mono text-xs text-muted-foreground">LOOK &amp; PACING</span></div>
+        {(format==="data"||format==="whiteboard")&&<div className="space-y-2 rounded-xl border border-border p-4">
         {format==="data"&&<DataLookPicker value={look} onChange={setLook}/>}
         {format==="whiteboard"&&<HandSelect value={hand} onChange={setHand} voice={voice} gender={voiceCatalog.find(item=>item.id===voice)?.gender}/>}
+        </div>}
+        <div className="grid gap-4 rounded-xl border border-border p-4 md:grid-cols-3">
         <label className="ws-field">Visual pacing<select className={field} value={pacing} onChange={e=>setPacing(e.target.value)}>{Object.entries({adaptive:"Automatic",very_fast:"Very fast",fast:"Fast",balanced:"Balanced",relaxed:"Relaxed",cinematic:"Cinematic"}).map(([id,name])=><option key={id} value={id}>{name}</option>)}</select></label>
         <label className="ws-field">Presenter mode<select className={field} value={mode} onChange={e=>setMode(e.target.value)}><option value="voice_only">Voice only</option>{format!=="whiteboard"&&<option value="illustrated_host">Illustrated host</option>}</select></label>
         {mode==="illustrated_host"&&format!=="whiteboard"&&<label className="ws-field">Host preference<select aria-label="Host" className={field} value={host} onChange={e=>setHost(e.target.value)}><option value="auto">Recommend a host</option><option value="studio">Studio presenter</option><option value="finance">Finance storyteller</option><option value="none">No host</option></select></label>}
-      </div></Panel></div>
-      <Panel title="Scene visual guides"><div className="ws-pad space-y-3">{manuscript?manuscript.scenes.map((scene,index)=><article key={index} className="explainer-manuscript-scene"><h4>{pad2(index+1)} · {scene.label}</h4><p className="text-sm text-muted-foreground">{scene.prompt}</p></article>):<EmptyState icon={<Images size={24}/>} title="Plan the story first">Your scene directions appear here after you draft the manuscript in Script.</EmptyState>}</div></Panel>
+        </div>
+      </section>
+      <section className="workspace-card space-y-4"><div className="ws-panel-head"><h3>Scene visual guides</h3><span className="ws-mono text-xs text-muted-foreground">{manuscript?`${manuscript.scenes.length} SCENES`:"FROM YOUR MANUSCRIPT"}</span></div>
+        <div className="space-y-3">{manuscript?manuscript.scenes.map((scene,index)=><article key={index} className="explainer-manuscript-scene"><h4>{pad2(index+1)} · {scene.label}</h4><p className="text-sm text-muted-foreground">{scene.prompt}</p></article>):<EmptyState icon={<Images size={24}/>} title="Plan the story first">Your scene directions appear here after you draft the manuscript in Script.</EmptyState>}</div>
+      </section>
     </div>
-    <div hidden={stage!=="generate"} className="ws-panel"><div className="ws-panel-head"><h3>Generation setup</h3><Pill tone="iris">{sending?"Working":"Ready when you are"}</Pill></div><div className="ws-pad space-y-4">
+    <div hidden={stage!=="generate"} className="stage-grid">
+      <section className="workspace-card space-y-4">
+        <CardHead step={3} title="Generation setup" action={<Pill tone="iris">{sending?"Working":"Ready when you are"}</Pill>}>Check the summary, then generate. Finished and running videos appear in the queue below.</CardHead>
+        <div className="space-y-4 rounded-xl border border-border p-4">
       <div className="explainer-summary"><Kv label="Format">{formats[format][1]}</Kv><Kv label="Length">{seconds/60} min</Kv><Kv label="Manuscript">{manuscript?`${manuscript.scenes.length} scenes`:"Automatic planning"}</Kv></div>
       <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={music} onChange={e=>setMusic(e.target.checked)}/>Generate background music</label>
       <Button disabled={sending||!(topic.trim()||prompt.trim())||!!manuscript&&(!draftIsCurrent||!manuscriptValid)} onClick={create}><Clapperboard size={15}/>{manuscript?"Generate Video with Manuscript":"Generate video"}</Button>
       <p className="text-xs text-muted-foreground">Generating uses credits. Review your script, visuals and delivery settings first.</p>
       {manuscript&&(!draftIsCurrent||!manuscriptValid)&&<p role="status" className="text-sm text-warning">Return to Script to review or redraft your manuscript before generating.</p>}
-    </div></div>
-    <div className="explainer-two-layout" hidden={!reviewStage}>
-      <section className="ws-panel min-w-0"><div className="ws-panel-head"><h3>{stage==="generate"?"Generation queue":stage==="export"?"Delivery & export history":"Review & edit"}</h3><label className="text-xs text-muted-foreground">Per page <select aria-label="Videos per page" className="ml-1 rounded-md border bg-background p-2 text-foreground" value={pageSize} onChange={e=>{setPage(0);setPageSize(Number(e.target.value));}}>{[10,20,30,40,50].map(size=><option key={size} value={size}>{size}</option>)}</select></label></div><div className="ws-pad space-y-4">
+        </div>
+      </section>
+    </div>
+    <div className="stage-grid" data-layout="split" hidden={!reviewStage}>
+      <section className="workspace-card min-w-0 space-y-4"><div className="ws-panel-head"><h3>{stage==="generate"?"Generation queue":stage==="export"?"Delivery & export history":"Review & edit"}</h3><label className="text-xs text-muted-foreground">Per page <select aria-label="Videos per page" className="ml-1 rounded-md border bg-background p-2 text-foreground" value={pageSize} onChange={e=>{setPage(0);setPageSize(Number(e.target.value));}}>{[10,20,30,40,50].map(size=><option key={size} value={size}>{size}</option>)}</select></label></div>
     {!file && stage!=="generate" && <div className="explainer-monitor"><Film size={26}/><h4>{jobs.some(job=>job.output_path)?"Choose a video to preview":"Your video preview"}</h4><p>{jobs.some(job=>job.output_path)?"Use Play on a completed video below. Scene changes keep your current film available.":"Completed videos will appear here. Start in Script, choose your visuals, then generate."}</p></div>}
     {file && <video src={file} controls aria-label="Video preview" className="aspect-video w-full rounded-lg bg-black"/>}
     {!jobs.length && <div role="status" className="grid min-h-44 place-content-center justify-items-center gap-3 rounded-xl bg-muted/40 text-sm text-muted-foreground"><Film/>{loading?"Loading videos…":"Your generated videos will appear here."}</div>}
     <div className="max-h-[72vh] space-y-3 overflow-y-auto pr-1">{jobs.map(job=><article key={job.id} className="explainer-job space-y-2"><span className={`rounded-full px-2 py-1 text-xs ${job.error?"bg-destructive/15 text-destructive":job.state==="done"?"bg-primary/15 text-primary":"bg-muted"}`}>{job.state}</span> <time className="text-xs text-muted-foreground">{new Intl.RelativeTimeFormat(undefined,{numeric:"auto"}).format(Math.min(0,Math.round((Date.parse(job.created_at)-Date.now())/60000)),"minute")}</time><strong className="block">{job.topic}</strong><p>{job.error||job.progress}</p><div className="flex flex-wrap gap-2">{job.state==="attention" && <Button variant="outline" disabled={managing} onClick={()=>job.operation?setRetryCandidate(job):manage("retry",job)}>Retry</Button>}{job.output_path && <><Button variant="outline" onClick={()=>open(job.output_path!,false)}>Play</Button> <Button onClick={()=>open(job.output_path!,true)}>Download MP4</Button>{job.caption_config?.enabled && <Button onClick={async()=>{const path=job.output_path!.replace(/final(?:-[0-9a-f-]{36})?\.mp4$/,"subtitles.srt");const {data,error}=await supabase.storage.from("film-media").createSignedUrl(path,3600,{download:"subtitles.srt"});if(error)setError(error.message);else location.assign(data.signedUrl);}}>Download SRT</Button>} <Button variant="outline" aria-expanded={editorId===job.id} onClick={()=>setEditorId(editorId===job.id?null:job.id)}>{editorId===job.id?"Close editor":"Edit scenes & music"}</Button></>}<Button variant="outline" disabled={managing} onClick={()=>setDeleteCandidate(job)}>Delete</Button></div>{editorId===job.id&&job.output_path&&<ExplainerEditPanel job={job} onChanged={()=>setRefreshKey(v=>v+1)}/>}</article>)}</div>
     <div className="flex items-center justify-between gap-3 text-sm text-muted-foreground"><span>{total} videos · Page {page+1} of {Math.max(1,Math.ceil(total/pageSize))}</span><div className="flex gap-2"><Button variant="outline" size="sm" disabled={page===0} onClick={()=>setPage(page-1)}>Previous</Button><Button variant="outline" size="sm" disabled={(page+1)*pageSize>=total} onClick={()=>setPage(page+1)}>Next</Button></div></div>
-      </div></section>
-      <aside className="min-w-0 space-y-3"><div hidden={stage==="export"}><Panel title="Captions"><div className="ws-pad"><CaptionSettings value={captions} onChange={setCaptions}/></div></Panel></div><div hidden={stage!=="export"}><Panel title="Delivery settings"><div className="ws-pad"><WatermarkSettings config={watermark} onChange={setWatermark} resolution={resolution} onResolution={setResolution} disabled={sending}/><p className="mt-3 text-xs text-muted-foreground">These settings apply to the next generation. Download completed videos from the delivery history.</p></div></Panel></div><Panel title="Video details"><div className="ws-pad"><Kv label="Type">{formats[format][1]}</Kv><Kv label="Title">{topic||"Untitled video"}</Kv><Kv label="Completed">{jobs.filter(job=>job.output_path).length} on this page</Kv></div></Panel></aside>
+      </section>
+      <aside className="stage-column">
+        <section className="workspace-card space-y-4" hidden={stage!=="export"}><div className="ws-panel-head"><h3>Delivery settings</h3><span className="ws-mono text-xs text-muted-foreground">NEXT VIDEO</span></div>
+          <div><WatermarkSettings config={watermark} onChange={setWatermark} resolution={resolution} onResolution={setResolution} disabled={sending}/><p className="mt-3 text-xs text-muted-foreground">These settings apply to the next generation. Download completed videos from the delivery history.</p></div></section>
+        <section className="workspace-card space-y-3"><div className="ws-panel-head"><h3>Video details</h3></div>
+          <div><Kv label="Type">{formats[format][1]}</Kv><Kv label="Title">{topic||"Untitled video"}</Kv><Kv label="Completed">{jobs.filter(job=>job.output_path).length} on this page</Kv></div></section>
+      </aside>
     </div>
     {draftProgress&&<p role="status" className="ws-note">{draftProgress}</p>}{error&&<p role="alert" className="ws-note text-destructive">{error}</p>}
     <footer className="explainer-stage-footer"><span className="text-xs text-muted-foreground">Your settings stay in place when you switch steps.</span>{next&&<Button asChild variant="outline"><Link to={goTo(next.id)}>Continue to {next.label}<ArrowRight size={14}/></Link></Button>}</footer>

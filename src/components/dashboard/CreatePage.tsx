@@ -20,7 +20,10 @@ export default function CreatePage() {
     })),
   ].filter(card => filter === "All types" || card.category === filter);
 
+  const chosenTitle = (params.get("title") ?? "").trim();
+
   return <div className="create-page">
+    {chosenTitle && <p role="status" className="ws-note mb-3">Starting a video titled <strong className="text-foreground">“{chosenTitle}”</strong>. Choose a video type below and the title is filled in for you.</p>}
     <section className="create-hero" aria-labelledby="create-heading">
       <img src={directorArtwork} alt="A traveler in a misty cedar forest" />
       <div className="create-hero-copy">

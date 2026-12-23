@@ -1,7 +1,7 @@
-import { useState, type FormEvent } from "react";
-import { useSearchParams } from "react-router-dom";
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { Link, useSearchParams } from "react-router-dom";
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Bookmark, BookmarkCheck, Copy, FlaskConical, Star, Trash2 } from "lucide-react";
+import { Bookmark, BookmarkCheck, Clapperboard, Copy, FlaskConical, Lock, Star, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
@@ -9,6 +9,11 @@ import FeatureGate from "@/components/common/FeatureGate";
 import { supabase } from "@/integrations/supabase/client";
 import { titleKey, type BenchmarkVideo, type TitleIdea } from "../../../supabase/functions/_shared/socialIntelligence";
 import { listSavedTitles, removeTitle, saveTitle, setFavorite } from "./titleIdeas";
+import TitleField, { savedTitlesKey as savedKey } from "./TitleField";
+
+/** Where a chosen title becomes a new video: the Create page fills it into the new-video dialog. */
+const createPath = (title: string) => `/dashboard/create?title=${encodeURIComponent(title)}`;
+type OpenLab = (title: string, niche?: string) => void;
 
 type TitleReview = {
   viral_score: number;
@@ -27,26 +32,34 @@ async function research<T>(body: Record<string, unknown>): Promise<T> {
   throw new Error(detail?.error || data?.error || error?.message || "Research could not be completed.");
 }
 
-function TitleTester({ initialTitle = "", initialTopic = "" }: { initialTitle?: string; initialTopic?: string }) {
+function TitleTester({ initialTitle = "", initialTopic = "", autoRun = false }: { initialTitle?: string; initialTopic?: string; autoRun?: boolean }) {
   const [title, setTitle] = useState(initialTitle);
   const [topic, setTopic] = useState(initialTopic);
   const [review, setReview] = useState<TitleReview>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [copied, setCopied] = useState("");
-  async function analyze(event: FormEvent) {
-    event.preventDefault();
+  async function analyze(event?: FormEvent) {
+    event?.preventDefault();
     if (busy || !title.trim()) return;
     setBusy(true); setError(""); setCopied(""); setReview(undefined);
     try { setReview(await research<TitleReview>({ action: "analyze_title", title: title.trim(), topic: topic.trim() })); }
     catch (error) { setError((error as Error).message); }
     finally { setBusy(false); }
   }
+  // Opened from a chosen title: score it straight away, once.
+  const started = useRef(false);
+  useEffect(() => {
+    if (!autoRun || started.current) return;
+    started.current = true;
+    void analyze();
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- runs once for the title the lab was opened with
+  }, []);
   return <div className="space-y-4">
     <form onSubmit={analyze} className="space-y-3">
-      <label className="block space-y-1 text-sm">Video title<Input value={title} maxLength={250} onChange={e => { setTitle(e.target.value); setReview(undefined); }} disabled={busy} required /></label>
+      <TitleField label="Video title" className="grid gap-1 text-sm" value={title} maxLength={250} onChange={next => { setTitle(next); setReview(undefined); }} disabled={busy} required />
       <label className="block space-y-1 text-sm">Topic or hook (optional)<Input value={topic} maxLength={4500} onChange={e => { setTopic(e.target.value); setReview(undefined); }} disabled={busy} /></label>
-      <Button disabled={busy || !title.trim()}>{busy ? "Analyzing…" : "Analyze title"}</Button>
+      <Button disabled={busy || !title.trim()}>{busy ? "Analyzing…" : review ? "Analyze again" : "Analyze title"}</Button>
     </form>
     {review && <div className="space-y-4">
       <div className="flex items-center gap-4">
@@ -71,8 +84,8 @@ function TitleTester({ initialTitle = "", initialTopic = "" }: { initialTitle?: 
 }
 
 const columns = { title: "Video", channel: "Channel", published_at: "Date", view_count: "Views", like_count: "Likes", like_ratio: "Engagement %" } as const;
-function Benchmarks() {
-  const [keyword, setKeyword] = useState("");
+function Benchmarks({ initialKeyword = "", autoRun = false }: { initialKeyword?: string; autoRun?: boolean }) {
+  const [keyword, setKeyword] = useState(initialKeyword.slice(0, 120));
   const [results, setResults] = useState<{ source: "demo" | "youtube"; videos: Benchmark[] }>();
   const [sort, setSort] = useState<{ key: keyof typeof columns; desc: boolean }>({ key: "view_count", desc: true });
   const [busy, setBusy] = useState(false);
@@ -83,14 +96,21 @@ function Benchmarks() {
     const difference = typeof a === "number" && typeof b === "number" ? a - b : String(a).localeCompare(String(b));
     return sort.desc ? -difference : difference;
   });
-  async function search(event: FormEvent) {
-    event.preventDefault();
+  async function search(event?: FormEvent) {
+    event?.preventDefault();
     if (busy || !keyword.trim()) return;
     setBusy(true); setError(""); setResults(undefined);
     try { setResults(await research({ action: "competitor_intel", keyword: keyword.trim() })); }
     catch (error) { setError((error as Error).message); }
     finally { setBusy(false); }
   }
+  const started = useRef(false);
+  useEffect(() => {
+    if (!autoRun || started.current) return;
+    started.current = true;
+    void search();
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- runs once for the niche the lab was opened with
+  }, []);
   return <div className="space-y-3">
     <form onSubmit={search} className="flex items-end gap-2">
       <label className="min-w-0 flex-1 space-y-1 text-sm">Keyword or topic<Input value={keyword} maxLength={120} onChange={e => setKeyword(e.target.value)} disabled={busy} required /></label>
@@ -120,7 +140,6 @@ function Benchmarks() {
 
 type Idea = TitleIdea & { mobile_character_safe: boolean };
 const SAVED_PAGE = 30;
-const savedKey = ["title-ideas"];
 
 /** Saving, starring and deleting all refresh the saved list. */
 function useSavedTitleActions() {
@@ -133,7 +152,7 @@ function useSavedTitleActions() {
   };
 }
 
-function TitleBrainstorm({ onTest }: { onTest: (title: string) => void }) {
+function TitleBrainstorm({ onTest }: { onTest: OpenLab }) {
   const [niche, setNiche] = useState("");
   const [audience, setAudience] = useState("");
   const [ideas, setIdeas] = useState<Idea[]>([]);
@@ -172,20 +191,21 @@ function TitleBrainstorm({ onTest }: { onTest: (title: string) => void }) {
     {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
     {!!ideas.length && <ul className="divide-y" aria-label="Title ideas">{ideas.map(idea => {
       const kept = saved.includes(titleKey(idea.title));
-      return <li key={idea.title} className="flex items-start justify-between gap-3 py-2.5">
+      return <li key={idea.title} className="title-row">
         <div className="min-w-0"><p className="text-sm font-medium">{idea.title}</p>
           <p className="text-xs text-muted-foreground">{[idea.style, idea.mobile_character_safe ? null : "Over 60 characters", idea.angle].filter(Boolean).join(" · ")}</p></div>
-        <div className="flex shrink-0 gap-1">
-          <Button type="button" size="sm" variant="ghost" aria-label={`Test “${idea.title}”`} title="Test this title" onClick={() => onTest(idea.title)}><FlaskConical className="size-4" /></Button>
+        <div className="title-row-actions">
+          <Button type="button" size="sm" variant="outline" aria-label={`Test “${idea.title}”`} onClick={() => onTest(idea.title, niche.trim())}><FlaskConical className="size-4" />Test</Button>
           <Button type="button" size="sm" variant={kept ? "secondary" : "outline"} disabled={kept || save.isPending} aria-label={`${kept ? "Saved" : "Save"} “${idea.title}”`} onClick={() => keep(idea)}>
             {kept ? <BookmarkCheck className="size-4" /> : <Bookmark className="size-4" />}{kept ? "Saved" : "Save"}</Button>
+          <Button asChild size="sm" variant="ghost"><Link to={createPath(idea.title)} aria-label={`Make a video titled “${idea.title}”`}><Clapperboard className="size-4" />Make video</Link></Button>
         </div>
       </li>;
     })}</ul>}
   </div>;
 }
 
-function SavedTitles({ onTest }: { onTest: (title: string) => void }) {
+function SavedTitles({ onTest }: { onTest: OpenLab }) {
   const [params, setParams] = useSearchParams();
   const search = params.get("titles") ?? "";
   const [limit, setLimit] = useState(SAVED_PAGE);
@@ -215,13 +235,14 @@ function SavedTitles({ onTest }: { onTest: (title: string) => void }) {
     {failure && <p role="alert" className="text-sm text-destructive">{failure.message}</p>}
     {isPending && <p className="text-sm text-muted-foreground">Loading saved titles…</p>}
     {data && !data.titles.length && <p className="text-sm text-muted-foreground">{search ? "No saved titles match your search." : "Nothing saved yet. Brainstorm some ideas and save the ones you like."}</p>}
-    {!!data?.titles.length && <ul className="divide-y" aria-label="Saved titles">{data.titles.map(item => <li key={item.id} className="flex items-start justify-between gap-2 py-2.5">
+    {!!data?.titles.length && <ul className="divide-y" aria-label="Saved titles">{data.titles.map(item => <li key={item.id} className="title-row">
       <div className="min-w-0"><p className="text-sm font-medium">{item.title}</p>
         <p className="text-xs text-muted-foreground">{[item.style, item.niche, new Date(item.created_at).toLocaleDateString()].filter(Boolean).join(" · ")}</p></div>
-      <div className="flex shrink-0">
+      <div className="title-row-actions">
+        <Button type="button" size="sm" variant="outline" aria-label={`Test “${item.title}”`} onClick={() => onTest(item.title, item.niche)}><FlaskConical className="size-4" />Test</Button>
+        <Button asChild size="sm" variant="ghost"><Link to={createPath(item.title)} aria-label={`Make a video titled “${item.title}”`}><Clapperboard className="size-4" />Make video</Link></Button>
         <Button type="button" size="sm" variant="ghost" aria-pressed={item.favorite} aria-label={`${item.favorite ? "Unstar" : "Star"} “${item.title}”`} onClick={() => star.mutate({ id: item.id, favorite: !item.favorite })}>
           <Star className={`size-4 ${item.favorite ? "fill-primary text-primary" : ""}`} /></Button>
-        <Button type="button" size="sm" variant="ghost" aria-label={`Test “${item.title}”`} onClick={() => onTest(item.title)}><FlaskConical className="size-4" /></Button>
         <Button type="button" size="sm" variant="ghost" aria-label={`Copy “${item.title}”`} onClick={() => navigator.clipboard?.writeText(item.title).then(() => setNote("Title copied."), () => setNote("Clipboard access is unavailable."))}><Copy className="size-4" /></Button>
         <Button type="button" size="sm" variant="ghost" aria-label={`Delete “${item.title}”`} disabled={remove.isPending} onClick={() => remove.mutate(item.id)}><Trash2 className="size-4" /></Button>
       </div>
@@ -242,20 +263,51 @@ export function ViralTitleDrawer({ title, topic }: { title: string; topic?: stri
   </FeatureGate>;
 }
 
+/** Shown in place of a check the account's plan does not include, so the lab never looks broken. */
+function Locked({ children }: { children: ReactNode }) {
+  return <p className="ws-note flex items-start gap-2"><Lock aria-hidden className="mt-0.5 size-3.5 shrink-0" /><span>{children}</span></p>;
+}
+
+/** Tests one chosen title: its hook score, then how videos in its niche are performing. */
+function TitleLab({ lab, onClose }: { lab: { title: string; niche: string; run: number } | null; onClose: () => void }) {
+  const { save } = useSavedTitleActions();
+  return <Sheet open={!!lab} onOpenChange={open => { if (!open) onClose(); }}>
+    <SheetContent className="w-full overflow-y-auto sm:max-w-xl">
+      {lab && <div key={lab.run} className="space-y-6">
+        <SheetHeader><p className="ws-mono text-xs text-primary">TITLE LAB</p><SheetTitle className="text-left">{lab.title}</SheetTitle>
+          <SheetDescription className="text-left">{lab.niche ? `Tested for the niche “${lab.niche}”.` : "Tested on its own. Add a niche in Title Brainstorm to compare it with a specific audience."}</SheetDescription></SheetHeader>
+        <div className="flex flex-wrap gap-2">
+          <Button asChild size="sm"><Link to={createPath(lab.title)}><Clapperboard className="size-4" />Make a video with this title</Link></Button>
+          <Button type="button" size="sm" variant="outline" disabled={save.isPending || save.isSuccess} onClick={() => save.mutate({ title: lab.title, niche: lab.niche })}>
+            {save.isSuccess ? <BookmarkCheck className="size-4" /> : <Bookmark className="size-4" />}{save.isSuccess ? "Saved" : "Save title"}</Button>
+        </div>
+        <section className="space-y-3" aria-labelledby="lab-score"><h4 id="lab-score" className="text-sm font-semibold">1 · Hook and viral potential</h4>
+          <FeatureGate feature="social_viral_analyzer" fallback={<Locked>Title scoring is included from the Starter plan. Your title is still saved and ready to use.</Locked>}>
+            <TitleTester initialTitle={lab.title} initialTopic={lab.niche} autoRun />
+          </FeatureGate></section>
+        <section className="space-y-3" aria-labelledby="lab-niche"><h4 id="lab-niche" className="text-sm font-semibold">2 · What is working in this niche</h4>
+          <p className="text-xs text-muted-foreground">Recent videos on the same subject, with views, likes and outliers, so you can see what your title competes with.</p>
+          <FeatureGate feature="social_competitor_intel" fallback={<Locked>Niche and competitor comparison is included from the Pro plan.</Locked>}>
+            <Benchmarks initialKeyword={lab.niche || lab.title} autoRun />
+          </FeatureGate></section>
+      </div>}
+    </SheetContent>
+  </Sheet>;
+}
+
 export default function SocialReadinessPage() {
-  const [test, setTest] = useState({ title: "", run: 0 });
-  // Sends a brainstormed or saved title to the tester below and brings it into view.
-  const sendToTester = (title: string) => {
-    setTest(current => ({ title, run: current.run + 1 }));
-    document.getElementById("title-tester")?.scrollIntoView?.({ behavior: "smooth", block: "start" });
-  };
+  const [lab, setLab] = useState<{ title: string; niche: string; run: number } | null>(null);
+  const runs = useRef(0);
+  // A brainstormed or saved title opens in the lab, which tests it against its niche.
+  const openLab: OpenLab = (title, niche = "") => setLab({ title, niche, run: ++runs.current });
   return <section className="space-y-5">
-    <div className="workspace-page-head social-heading"><div><p className="text-xs font-semibold uppercase tracking-widest text-primary">Optional publishing tools</p><h2>Social Readiness Lab</h2><p>Brainstorm and keep title ideas, find a stronger title and compare videos in your niche. These checks are optional and never hold up your video.</p></div><span className="rounded-md border border-border bg-card px-3 py-2 text-xs text-muted-foreground">Access depends on your plan</span></div>
+    <div className="workspace-page-head social-heading"><div><p className="text-xs font-semibold uppercase tracking-widest text-primary">Optional publishing tools</p><h2>Social Readiness Lab</h2><p>Brainstorm and keep title ideas, test one against its niche, then start a video from it. These checks are optional and never hold up your video.</p></div><span className="rounded-md border border-border bg-card px-3 py-2 text-xs text-muted-foreground">Access depends on your plan</span></div>
     <div className="grid items-start gap-5 xl:grid-cols-2">
-      <section className="workspace-card space-y-3"><h3 className="font-semibold">Title Brainstorm</h3><p className="text-sm text-muted-foreground">Available on every plan. Describe your niche and get a batch of title ideas. Save the ones worth keeping.</p><TitleBrainstorm onTest={sendToTester} /></section>
-      <section className="workspace-card space-y-3"><h3 className="font-semibold">Saved titles</h3><SavedTitles onTest={sendToTester} /></section>
-      <section id="title-tester" className="workspace-card space-y-3"><h3 className="font-semibold">Title &amp; Hook Tester</h3><FeatureGate feature="social_viral_analyzer"><TitleTester key={test.run} initialTitle={test.title} /></FeatureGate></section>
+      <section className="workspace-card space-y-3"><h3 className="font-semibold">Title Brainstorm</h3><p className="text-sm text-muted-foreground">Available on every plan. Describe your niche and get a batch of title ideas. Test one, save it, or start a video from it.</p><TitleBrainstorm onTest={openLab} /></section>
+      <section className="workspace-card space-y-3"><h3 className="font-semibold">Saved titles</h3><SavedTitles onTest={openLab} /></section>
+      <section id="title-tester" className="workspace-card space-y-3"><h3 className="font-semibold">Title &amp; Hook Tester</h3><FeatureGate feature="social_viral_analyzer"><TitleTester /></FeatureGate></section>
       <section className="workspace-card space-y-3"><h3 className="font-semibold">Video Benchmarking</h3><FeatureGate feature="social_competitor_intel"><Benchmarks /></FeatureGate></section>
     </div>
+    <TitleLab lab={lab} onClose={() => setLab(null)} />
   </section>;
 }

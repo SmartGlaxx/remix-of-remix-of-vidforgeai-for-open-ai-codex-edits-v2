@@ -1,8 +1,8 @@
 import { useState, type ReactNode } from "react";
-import { useNavigate } from "react-router-dom";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import { Clapperboard, Film, FolderPlus, Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
+import TitleField from "@/components/social/TitleField";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { useProject } from "@/contexts/ProjectContext";
 import { useDirectorProjects } from "./DirectorProjects";
@@ -19,6 +19,9 @@ export default function NewProjectButton({ className, compact = false, label = "
   const { studioBusy, sequenceBusy } = useProject();
   const director = useDirectorProjects();
   const navigate = useNavigate();
+  // A title chosen in Social Readiness Lab arrives as ?title= and names the new video.
+  const [params] = useSearchParams();
+  const chosenTitle = (params.get("title") ?? "").trim().slice(0, 200);
   const rendering = studioBusy || sequenceBusy;
 
   async function create(category: ProjectCategory) {
@@ -34,14 +37,12 @@ export default function NewProjectButton({ className, compact = false, label = "
   }
 
   return <>
-    <Button className={className} aria-label={label} size={compact ? "sm" : "default"} onClick={() => { setError(""); setOpen(true); }}>{children ?? <><FolderPlus size={16} />{label}</>}</Button>
+    <Button className={className} aria-label={label} size={compact ? "sm" : "default"} onClick={() => { setError(""); if (chosenTitle && !title) setTitle(chosenTitle); setOpen(true); }}>{children ?? <><FolderPlus size={16} />{label}</>}</Button>
     <Dialog open={open} onOpenChange={(next) => { if (!creating) setOpen(next); }}>
       <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-xl">
         <DialogHeader><DialogTitle>New project</DialogTitle>
           <DialogDescription>Name it, then choose where it belongs. The project is created straight away and saved as you work.</DialogDescription></DialogHeader>
-        <label className="space-y-1 text-sm font-medium">Project name
-          <Input aria-label="Project name" maxLength={200} value={title} disabled={!!creating} onChange={(e) => setTitle(e.target.value)} placeholder="Untitled project" />
-        </label>
+        <TitleField label="Project name" className="grid gap-1 text-sm font-medium" maxLength={200} value={title} disabled={!!creating} onChange={setTitle} placeholder="Untitled project" />
         <div className="grid gap-3 sm:grid-cols-2">
           {PROJECT_CATEGORIES.map(({ id, label, description }) => {
             const Icon = icons[id];
