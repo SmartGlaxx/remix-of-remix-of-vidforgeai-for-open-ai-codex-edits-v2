@@ -194,6 +194,7 @@ it("opens the missing Create page from dashboard home and keeps project creation
 
 it("opens the director tools from inside their workflow step", async () => {
   render(<QueryClientProvider client={new QueryClient()}><MemoryRouter initialEntries={["/dashboard/storyboard"]}><Dashboard /></MemoryRouter></QueryClientProvider>);
+  vi.mocked(supabase.functions.invoke).mockResolvedValue({ data: {}, error: null });
   const flow = within(screen.getByRole("navigation", { name: "Video workflow" }));
   expect(flow.getAllByRole("link").map((link) => link.textContent)).toEqual(["01Script", "02Visuals", "03Generate", "04Edit", "05Export"]);
   expect(flow.getByRole("link", { name: "Visuals" })).toHaveAttribute("aria-current", "page");

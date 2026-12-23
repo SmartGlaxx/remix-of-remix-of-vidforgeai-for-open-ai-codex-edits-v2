@@ -1,3 +1,4 @@
+import { stages } from "@/components/dashboard/workflow";
 import WatermarkSettings from "@/components/common/WatermarkSettings";
 import { usePlanTier } from "@/components/common/FeatureGate";
 import { canAccessFeature } from "@/lib/tierEntitlements";
@@ -76,17 +77,39 @@ function Studio({project,onType,typeError,status}:{project?:{id:string;title:str
   const selected = project ? project.type : params.get("format");
   const known = !!selected && Object.prototype.hasOwnProperty.call(formats,selected);
   const format:Format = known ? selected as Format : "character";
-  const pick = (id:string) => project ? onType?.(id) : setParams({format:id});
+  const pick = (id:string) => project ? onType?.(id) : setParams(previous => { const next = new URLSearchParams(previous); next.set("format", id); return next; });
   const [SelectedIcon, selectedName] = formats[format];
   const {user} = useAuth();
+  const stage = stages.find(item => item.id === params.get("stage")) || stages[0];
+  const canvas = useRef<HTMLElement>(null);
+  const animated = format === "character" || format === "stick-figure";
+  useEffect(() => {
+    if (!params.has("stage")) return;
+    const target = canvas.current?.querySelector<HTMLElement>(`[data-video-stage="${stage.id}"]`);
+    target?.scrollIntoView?.({ block: "start", behavior: "auto" });
+  }, [stage.id, known, format, params]);
+  const stageGuidance = animated ? {
+    script: "Write or expand your narration, then choose the audio and visual style.",
+    visuals: "Review the picture plan and draw or revise the frames. Start with Plan the pictures if you have no plan yet.",
+    generate: "Animate the prepared frames. Only ready frames can become clips.",
+    edit: "Review the clips and join them into a film. Change individual pictures without restarting unrelated clips.",
+    export: "Play the finished film and use its download control. Captions are available when narration is present.",
+  } : {
+    script: "Enter your brief, choose a voice and draft an editable manuscript.",
+    visuals: "Choose the visual look, presenter and pacing before generation.",
+    generate: "Generate your reviewed manuscript. Follow its progress in Your videos.",
+    edit: "Open a completed video’s edit controls to adjust scenes and narration.",
+    export: "Preview or download a completed video from Your videos.",
+  };
   const heading = project ? <div className="space-y-1"><Link to="/dashboard/projects" className="text-sm text-muted-foreground hover:text-foreground">‹ Projects</Link><h2 className="text-3xl font-semibold tracking-tight">{project.title}</h2><p className="text-xs text-muted-foreground" role="status">Explainer project · {saveStatusLabel[status ?? "idle"]}</p>{typeError && <p role="alert" className="text-sm text-destructive">{typeError}</p>}</div>
     : <><h2 className="text-3xl font-semibold tracking-tight">Explainer Studio</h2><p className="rounded-xl border border-border bg-muted/30 p-3 text-sm text-muted-foreground">Work here is not kept after you leave. <Link to="/dashboard/projects" className="font-medium text-primary underline">Start a project</Link> to save it and continue later.</p></>;
-  if(project && !known)return <section className="mx-auto w-full max-w-7xl space-y-6 p-3 sm:p-6">{heading}
+  if(project && !known)return <section ref={canvas} className="mx-auto w-full max-w-7xl space-y-6 p-3 sm:p-6">{heading}
     <div className="space-y-3"><h3 className="text-xl font-semibold">Choose the explainer type</h3><p className="text-sm text-muted-foreground">This decides which studio page the project opens. You can change it later.</p>
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">{Object.entries(formats).map(([id,[Icon,name,description]])=><button key={id} type="button" onClick={()=>pick(id)} className="flex items-start gap-3 rounded-2xl border border-border bg-card p-4 text-left transition-colors hover:border-primary/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"><Icon aria-hidden className="mt-0.5 size-5 shrink-0 text-primary"/><span><strong className="block">{name}</strong><span className="block text-xs text-muted-foreground">{description}</span></span></button>)}</div></div>
   </section>;
   return <section className="mx-auto w-full max-w-7xl space-y-6 p-3 sm:p-6">
     {heading}
+    <div className="ws-note"><strong>{stage.label}</strong><p className="mt-1 text-sm text-muted-foreground">{stageGuidance[stage.id]}</p></div>
     <div className="max-w-md space-y-2">
       <label htmlFor="explainer-video-type" className="block font-medium">Video type</label>
       <Select value={format} onValueChange={pick}>
@@ -286,7 +309,7 @@ function ExportForm({owner,format,project}:{owner:string;format:Exclude<Format,"
     }catch(e){setError((e as Error).message);}finally{setManaging(false);}
   }
   return <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]"><div className="explainer-panel space-y-5">
-    <VoiceSettings value={voice} onChange={setVoice} onCatalog={setVoiceCatalog} emotion={emotion} onEmotionChange={setEmotion}/>
+    <div data-video-stage="script" /><VoiceSettings value={voice} onChange={setVoice} onCatalog={setVoiceCatalog} emotion={emotion} onEmotionChange={setEmotion}/>
     <CaptionSettings value={captions} onChange={setCaptions}/>
     {format==="whiteboard" && <HandSelect value={hand} onChange={setHand} voice={voice} gender={voiceCatalog.find(item=>item.id===voice)?.gender}/>}
     {format==="data" && <DataLookPicker value={look} onChange={setLook}/>}
@@ -297,6 +320,7 @@ function ExportForm({owner,format,project}:{owner:string;format:Exclude<Format,"
     {ideas.map((idea,i)=><button key={i} type="button" className="block w-full rounded-xl border p-3 text-left text-sm hover:border-primary" onClick={()=>{setPrompt(idea);setIdeas([]);}}>{idea}</button>)}
     <label className="flex items-center gap-2"><input type="checkbox" checked={music} onChange={e=>setMusic(e.target.checked)}/>Generate background music</label>
     <label className="block">Length<select className={field} value={seconds} onChange={e=>setSeconds(Number(e.target.value))}>{[30,60,180,300,600,900,1800].map(s=><option key={s} value={s}>{s<60?"30 seconds":s/60+" min"}</option>)}</select></label>
+    <div data-video-stage="visuals" />
     <label className="block">Visual pacing<select className={field} value={pacing} onChange={e=>setPacing(e.target.value)}>
       {Object.entries({adaptive:"Automatic",very_fast:"Very fast",fast:"Fast",balanced:"Balanced",relaxed:"Relaxed",cinematic:"Cinematic"}).map(([id,name])=><option key={id} value={id}>{name}</option>)}
     </select></label>
@@ -321,7 +345,7 @@ function ExportForm({owner,format,project}:{owner:string;format:Exclude<Format,"
       </div>
     </section>}
     {draftProgress && <p role="status" className="text-sm">{draftProgress}</p>}
-    <div className="flex flex-wrap gap-2">
+    <div data-video-stage="generate" className="flex flex-wrap gap-2">
       <Button variant={manuscript ? "outline" : "default"} disabled={sending||!(topic.trim()||prompt.trim())} onClick={draftManuscript}>
         {manuscript ? "Redraft manuscript" : "Draft Manuscript"}
       </Button>
@@ -330,7 +354,7 @@ function ExportForm({owner,format,project}:{owner:string;format:Exclude<Format,"
       </Button>
     </div>
     {error&&<p role="alert">{error}</p>}
-    </div><section className="explainer-panel space-y-4"><div className="flex items-center justify-between gap-3"><h3 className="text-xl font-semibold">Your videos</h3><label className="text-xs text-muted-foreground">Per page <select aria-label="Videos per page" className="ml-1 rounded-lg border bg-background p-2 text-foreground" value={pageSize} onChange={e=>{setPage(0);setPageSize(Number(e.target.value));}}>{[10,20,30,40,50].map(size=><option key={size} value={size}>{size}</option>)}</select></label></div>
+    </div><section data-video-stage="edit" className="explainer-panel space-y-4"><div data-video-stage="export" /><div className="flex items-center justify-between gap-3"><h3 className="text-xl font-semibold">Your videos</h3><label className="text-xs text-muted-foreground">Per page <select aria-label="Videos per page" className="ml-1 rounded-lg border bg-background p-2 text-foreground" value={pageSize} onChange={e=>{setPage(0);setPageSize(Number(e.target.value));}}>{[10,20,30,40,50].map(size=><option key={size} value={size}>{size}</option>)}</select></label></div>
     {file && <video src={file} controls className="aspect-video w-full rounded-xl bg-black"/>}
     {!jobs.length && <div role="status" className="grid min-h-44 place-content-center justify-items-center gap-3 rounded-xl bg-muted/40 text-sm text-muted-foreground"><Film/>{loading?"Loading videos…":"Your generated videos will appear here."}</div>}
     <div className="max-h-[72vh] space-y-3 overflow-y-auto pr-1">{jobs.map(job=><article key={job.id} className="space-y-2 rounded-xl border bg-background/50 p-4"><span className={`rounded-full px-2 py-1 text-xs ${job.error?"bg-destructive/15 text-destructive":job.state==="done"?"bg-primary/15 text-primary":"bg-muted"}`}>{job.state}</span> <time className="text-xs text-muted-foreground">{new Intl.RelativeTimeFormat(undefined,{numeric:"auto"}).format(Math.min(0,Math.round((Date.parse(job.created_at)-Date.now())/60000)),"minute")}</time><strong className="block">{job.topic}</strong><p>{job.error||job.progress}</p><div className="flex flex-wrap gap-2">{job.state==="attention" && <Button variant="outline" disabled={managing} onClick={()=>job.operation?setRetryCandidate(job):manage("retry",job)}>Retry</Button>}{job.output_path && <><Button variant="outline" onClick={()=>open(job.output_path!,false)}>Play</Button> <Button onClick={()=>open(job.output_path!,true)}>Download MP4</Button>{job.caption_config?.enabled && <Button onClick={async()=>{const path=job.output_path!.replace(/final(?:-[0-9a-f-]{36})?\.mp4$/,"subtitles.srt");const {data,error}=await supabase.storage.from("film-media").createSignedUrl(path,3600,{download:"subtitles.srt"});if(error)setError(error.message);else location.assign(data.signedUrl);}}>Download SRT</Button>} <Button variant="outline" aria-expanded={editorId===job.id} onClick={()=>setEditorId(editorId===job.id?null:job.id)}>{editorId===job.id?"Close editor":"Edit scenes & music"}</Button></>}<Button variant="outline" disabled={managing} onClick={()=>setDeleteCandidate(job)}>Delete</Button></div>{editorId===job.id&&job.output_path&&<ExplainerEditPanel job={job} onChanged={()=>setRefreshKey(v=>v+1)}/>}</article>)}</div>

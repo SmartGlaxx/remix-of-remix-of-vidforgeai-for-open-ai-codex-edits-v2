@@ -73,7 +73,14 @@ function DashboardInner() {
   const title = topic || selectedTitle || "Untitled project";
   // Explainer projects and the project list name themselves; the header names the open Director film elsewhere.
   const filmPage = workspacePages.some(item => item.id === page.id && item.id !== "projects");
-  const stage = stageOf(page.id);
+  const isExplainer = page.id === "explainer";
+  const explainerParams = new URLSearchParams(search);
+  const stage = isExplainer ? stages.find(item => item.id === explainerParams.get("stage")) || stages[0] : stageOf(page.id);
+  const workflowHref = (item: typeof stages[number]) => {
+    if (!isExplainer) return stagePath(item);
+    const next = new URLSearchParams(search); next.set("stage", item.id);
+    return `/dashboard/explainer?${next}`;
+  };
   const upcoming = stage && nextStage(stage);
   const approvedShots = studioClips.filter(shot => activeTake(shot)?.status === "passed").length;
   const words = (text: string) => text.trim().split(/\s+/).filter(Boolean).length;
@@ -81,7 +88,7 @@ function DashboardInner() {
   const focusScene = (index: number) => { const field = document.querySelector<HTMLElement>(`[aria-label="Script section ${index + 1}"]`); field?.scrollIntoView?.({ block: "center" }); field?.focus(); };
   return (
     <div data-accent={accent} className="director-shell flex h-screen overflow-hidden bg-background">
-      <Sidebar collapsed={collapsed} />
+      <Sidebar collapsed={collapsed} explainerSearch={isExplainer ? search : undefined} />
       <main className="flex min-w-0 flex-1 flex-col overflow-hidden">
         <header className="director-header flex flex-wrap items-center justify-between gap-4 border-b border-border px-5 py-4 md:px-8">
           <div className="min-w-0 flex items-center gap-3">
@@ -99,9 +106,9 @@ function DashboardInner() {
 
           </div>
         </header>
-        {stage && <div className="workflow-bar"><nav aria-label="Video workflow">{stages.map((item, index) => <Link key={item.id} to={stagePath(item)} className="flow-step" title={item.hint} aria-current={item.id !== stage.id ? undefined : item.pages[0].id === page.id ? "page" : "step"}><span className="step-number" aria-hidden>{pad2(index + 1)}</span>{item.label}</Link>)}</nav>
+        {stage && <div className="workflow-bar"><nav aria-label="Video workflow">{stages.map((item, index) => <Link key={item.id} to={workflowHref(item)} className="flow-step" title={item.hint} aria-current={item.id !== stage.id ? undefined : isExplainer || item.pages[0].id === page.id ? "page" : "step"}><span className="step-number" aria-hidden>{pad2(index + 1)}</span>{item.label}</Link>)}</nav>
           <div className="workflow-meta">{studioSequence ? <Pill tone="ok">Final cut stitched</Pill> : approvedShots ? <Pill tone="iris">{approvedShots} approved {approvedShots === 1 ? "shot" : "shots"}</Pill> : <span>{stage.hint}</span>}</div></div>}
-        {stage && <div className="stage-tools"><nav aria-label={`${stage.label} tools`}>{stage.pages.map((item) => <NavLink key={item.id} to={`/dashboard/${item.id}`} className="stage-tool">{item.label}{item.advanced && <small>Director tool</small>}</NavLink>)}</nav>
+        {stage && !isExplainer && <div className="stage-tools"><nav aria-label={`${stage.label} tools`}>{stage.pages.map((item) => <NavLink key={item.id} to={`/dashboard/${item.id}`} className="stage-tool">{item.label}{item.advanced && <small>Director tool</small>}</NavLink>)}</nav>
           {upcoming && <Link to={stagePath(upcoming)} className="stage-next">Next: {upcoming.label}<ArrowRight size={14} aria-hidden /></Link>}</div>}
         <div ref={scroll} className="workspace-scroll flex-1 overflow-y-auto px-4 py-5 pb-24 md:px-5 md:py-5 lg:pb-7" data-workspace-scroll data-page={page.id}>
           <div className="mx-auto w-full">
@@ -169,7 +176,7 @@ function DashboardInner() {
       </main>
       <nav aria-label="Mobile navigation" className="mobile-bottom-nav lg:hidden">
         <NavLink to="/dashboard/projects" className={({ isActive }) => `mobile-nav-item ${isActive ? "is-active" : ""}`}><FolderKanban /><span>Projects</span></NavLink>
-        {stages.slice(0, 3).map((item) => { const Icon = workspacePages.find(entry => entry.id === item.pages[0].id)!.icon; return <Link key={item.id} to={stagePath(item)} className={`mobile-nav-item ${stage?.id === item.id ? "is-active" : ""}`}><Icon /><span>{item.label}</span></Link>; })}
+        {stages.slice(0, 3).map((item) => { const Icon = workspacePages.find(entry => entry.id === item.pages[0].id)!.icon; return <Link key={item.id} to={workflowHref(item)} className={`mobile-nav-item ${stage?.id === item.id ? "is-active" : ""}`}><Icon /><span>{item.label}</span></Link>; })}
         <button type="button" onClick={() => setMoreOpen((open) => !open)} className={`mobile-nav-item ${moreOpen ? "is-active" : ""}`} aria-expanded={moreOpen}><MoreHorizontal /><span>More</span></button>
         {moreOpen && <div className="mobile-more-menu"><div className="flex items-center justify-between px-2 pb-2"><span className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">More pages</span><button onClick={() => setMoreOpen(false)} aria-label="Close menu"><X className="h-4 w-4" /></button></div>{[...stages.slice(3).map(item => ({ id: item.pages[0].id, label: item.label, icon: workspacePages.find(entry => entry.id === item.pages[0].id)!.icon })), ...workspacePages.filter(entry => ["story-canvas", "story-frames", "shot-lab", "music"].includes(entry.id)), ...supportingPages].map(({ id, label, icon: Icon }) => <NavLink key={id} to={`/dashboard/${id}`} onClick={() => setMoreOpen(false)} className="mobile-more-link"><Icon className="h-4 w-4" />{label}</NavLink>)}</div>}
       </nav>

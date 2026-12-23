@@ -220,7 +220,7 @@ export default function StoryFramesPage({ project, stickMode = false, videoTitle
     <div className="space-y-5">
       <div className="workspace-page-head"><div><h2>{stickMode ? "Stick Figures" : "Story Frames"}</h2><p>The director plans every picture, each next picture is an edit of the one before, and every clip moves from one picture to the next.</p></div><div className="flex flex-wrap items-center gap-2"><ViralTitleDrawer title={videoTitle} topic={storyPrompt || narration} /><Button asChild variant="outline" size="sm"><Link to="/dashboard/social-readiness">Social Readiness Lab</Link></Button></div></div>
       <section className="workspace-card space-y-4">
-        <div><h3 className="font-bold">1 · Narration</h3><p className="text-sm text-muted-foreground">Start with a short idea, or paste narration you have already written.</p></div>
+        <div data-video-stage="script"><h3 className="font-bold">1 · Narration</h3><p className="text-sm text-muted-foreground">Start with a short idea, or paste narration you have already written.</p></div>
         <div className="flex w-fit rounded-lg bg-muted p-1" role="group" aria-label="Narration input method">
           <Button type="button" size="sm" variant={inputMode === "write" ? "default" : "ghost"} onClick={() => setInputMode("write")}>Write from a prompt</Button>
           <Button type="button" size="sm" variant={inputMode === "paste" ? "default" : "ghost"} onClick={() => setInputMode("paste")}>Use my narration</Button>
@@ -290,7 +290,7 @@ export default function StoryFramesPage({ project, stickMode = false, videoTitle
       </section>
       {busy && <p role="status" className="flex items-center gap-2 text-sm"><Loader2 className="h-4 w-4 animate-spin" />{busy}</p>}
       {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
-      {plan && <section className="workspace-card space-y-3">
+      {plan && <section data-video-stage="visuals" className="workspace-card space-y-3">
         <div className="flex items-center justify-between gap-3"><h3 className="font-bold">2 · Picture plan · {plan.shots.length} pictures · {planStyleName}</h3>
           <Button onClick={makeFrames} disabled={!!busy || !!allFrames || castNeedsPlan}>{Object.keys(frames).length ? "Continue drawing" : "Draw the pictures"}</Button></div>
         <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">{plan.shots.map((s) => <article key={s.shot_index} className="rounded-xl border border-border p-3 text-sm space-y-2">
@@ -311,7 +311,7 @@ export default function StoryFramesPage({ project, stickMode = false, videoTitle
           {audioMode !== "narration" && s.sound_cue && <p><span className="font-medium">Sound:</span> {s.sound_cue}</p>}
         </article>)}</div>
       </section>}
-      {allFrames && <section className="workspace-card space-y-3">
+      {allFrames && <section data-video-stage="generate" className="workspace-card space-y-3">
         <div className="flex items-center justify-between gap-3"><h3 className="font-bold">3 · Clips · {keyframeClips(plan!).length}</h3>
           <Button onClick={animate} disabled={!!busy || !!allClipsReady || castNeedsPlan}>{clips.some((c) => !c.video && c.jobId && !done(c.state)) ? "Continue animating" : "Animate clips"}</Button></div>
         <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">{clips.map((c) => <article key={`${c.start}-${c.end}`} className="rounded-xl border border-border p-3 text-sm space-y-2">
@@ -319,12 +319,12 @@ export default function StoryFramesPage({ project, stickMode = false, videoTitle
           {c.video ? <video src={c.video} controls className="w-full rounded-lg" /> : <div className="grid grid-cols-2 gap-2"><img src={frames[c.start].url} alt="Start" className="h-auto w-full rounded" /><img src={frames[c.end].url} alt="End" className="h-auto w-full rounded" /></div>}
           {c.error && <p className="text-destructive text-xs">{c.error}</p>}
         </article>)}</div>
-        {readyClips >= 2 && <div className="flex flex-wrap items-center gap-3">
+        {readyClips >= 2 && <div data-video-stage="edit" className="flex flex-wrap items-center gap-3">
           <Button onClick={join} disabled={!!busy || (needsNarration(audioMode) && !voiceoverUrl)}>Join {readyClips} clips into a film</Button>
           {needsNarration(audioMode) && !voiceoverUrl && <p className="text-sm text-muted-foreground">Generate the narration audio above before joining.</p>}
         </div>}
       </section>}
-      {film && <section className="workspace-card space-y-3"><h3 className="font-bold">4 · Film</h3>
+      {film && <section data-video-stage="export" className="workspace-card space-y-3"><h3 className="font-bold">4 · Film</h3>
         <video src={film} controls className="w-full rounded-lg">{cues.length > 0 && <CaptionTrack cues={cues} />}</video>
         {cues.length > 0 && <CaptionDownload cues={cues} />}</section>}
       <Dialog open={editingPicture != null} onOpenChange={(open) => { if (!open && !busy) closeEditor(); }}>

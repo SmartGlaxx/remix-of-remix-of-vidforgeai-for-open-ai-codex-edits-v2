@@ -1,5 +1,5 @@
 import { Drama, Play, Sparkles, FolderKanban, BookOpen, GitBranch, Images, Clapperboard, Beaker, Film, Download, Boxes, Activity, Settings, LogOut, User, Music2, LayoutPanelTop, TrendingUp } from "lucide-react";
-import { Link, NavLink, useLocation, useNavigate } from "react-router-dom";
+import { Link, useLocation, useNavigate } from "react-router-dom";
 import { advancedTools, stageOf, stagePath, stages } from "./workflow";
 import { Button } from "@/components/ui/button";
 import { useAuth } from "@/contexts/AuthContext";
@@ -20,14 +20,21 @@ const items = [
 ];
 interface SidebarProps {
   activePage?: string;
+  explainerSearch?: string;
   collapsed?: boolean;
   onMouseEnter?: () => void;
   onMouseLeave?: () => void;
 }
-export default function Sidebar({ collapsed = false, onMouseEnter, onMouseLeave }: SidebarProps) {
+export default function Sidebar({ collapsed = false, onMouseEnter, onMouseLeave, explainerSearch }: SidebarProps) {
   const { user, signOut } = useAuth();
   const navigate = useNavigate();
-  const openStage = stageOf(useLocation().pathname.replace(/\/$/, "").split("/").at(-1))?.id;
+  const pathNow = useLocation().pathname.replace(/\/$/, "");
+  const openStage = stageOf(pathNow.split("/").at(-1))?.id;
+  const explainerStage = new URLSearchParams(explainerSearch).get("stage") || "script";
+  const href = (path: string, stage: string) => {
+    if (explainerSearch === undefined || !stage) return path;
+    const next = new URLSearchParams(explainerSearch); next.set("stage", stage); return `/dashboard/explainer?${next}`;
+  };
   const sections = [...new Set(items.map((item) => item.section))];
   return (
     <aside onMouseEnter={onMouseEnter} onMouseLeave={onMouseLeave}
@@ -41,10 +48,13 @@ export default function Sidebar({ collapsed = false, onMouseEnter, onMouseLeave 
       <nav aria-label="Director sidebar" className={`flex-1 overflow-y-auto py-5 ${collapsed ? "px-2" : "px-3"}`}>
         {sections.map((section) => <div key={section} className="sidebar-group">
           <p className="sidebar-section font-semibold uppercase text-muted-foreground">{section}</p>
-          <div className="space-y-1">{items.filter((item) => item.section === section).map(({ path, label, icon: Icon, stage }) => <NavLink key={path} to={path} title={collapsed ? label : undefined}
-            aria-label={label} className={({ isActive }) => `sidebar-link ${collapsed ? "justify-center px-0" : "px-3"} ${isActive || (stage && stage === openStage) ? "is-active" : ""}`}>
-            <Icon className="h-[18px] w-[18px] shrink-0" />{!collapsed && <span className="leading-tight">{label}</span>}
-          </NavLink>)}</div>
+          <div className="space-y-1">{items.filter((item) => item.section === section).map(({ path, label, icon: Icon, stage }) => {
+            const selected = explainerSearch !== undefined && stage ? stage === explainerStage : path === pathNow || !!stage && stage === openStage;
+            return <Link key={path} to={href(path, stage)} title={collapsed ? label : undefined} aria-current={selected ? path === pathNow && !explainerSearch ? "page" : "step" : undefined}
+              aria-label={label} className={`sidebar-link ${collapsed ? "justify-center px-0" : "px-3"} ${selected ? "is-active" : ""}`}>
+              <Icon className="h-[18px] w-[18px] shrink-0" />{!collapsed && <span className="leading-tight">{label}</span>}
+            </Link>;
+          })}</div>
         </div>)}
       </nav>
       <div className={`space-y-3 border-t border-sidebar-border py-4 ${collapsed ? "px-2" : "px-4"}`}>

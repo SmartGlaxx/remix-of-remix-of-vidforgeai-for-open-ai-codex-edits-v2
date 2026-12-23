@@ -1,3 +1,8 @@
+# Combined video workflow
+
+- [x] Share Script / Visuals / Generate / Edit / Export across Director and Explainer, with contextual director tools and project-preserving explainer links.
+- [x] Signed-in desktop and phone navigation, Director draft retention and explainer format retention checked with writes and generation blocked; all 58 workflow/video-tool tests pass.
+
 # Reference page layouts
 
 - [x] Shell: Studio / Video workflow / Advanced tools / Workspace navigation, video switcher header with saved status, numbered workflow strip.
