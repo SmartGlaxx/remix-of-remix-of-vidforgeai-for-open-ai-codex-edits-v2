@@ -1,12 +1,13 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { MemoryRouter } from "react-router-dom";
+import { Link, MemoryRouter } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import Dashboard from "./Dashboard";
 import { supabase } from "@/integrations/supabase/client";
 
 const authUser = vi.hoisted(() => ({ email: "director@example.com", app_metadata: { provider: "email", providers: ["email"] } }));
 vi.mock("@/contexts/AuthContext", () => ({ useAuth: () => ({ user: authUser, signOut: vi.fn() }) }));
+vi.mock("./Explainer", () => ({ default: () => <div>Explainer test workspace</div> }));
 vi.mock("@/integrations/supabase/client", () => ({ supabase: {
   functions: { invoke: vi.fn() },
   auth: {
@@ -27,6 +28,40 @@ beforeEach(() => {
   Element.prototype.scrollTo = vi.fn();
 });
 afterEach(cleanup);
+
+it.each([
+  ["assets", ["q=book", "type=image", "asset=frame"]],
+  ["story-canvas", ["beat=1", "zoom=1.2"]],
+  ["projects", ["q=book", "kind=explainer", "view=list"]],
+  ["explainer", ["stage=script&q=book", "stage=script&format=data"]],
+])("preserves scroll for filters and selections on %s", async (path, queries) => {
+  render(<QueryClientProvider client={new QueryClient()}><MemoryRouter initialEntries={[`/dashboard/${path}`]}>
+    {queries.map((query, index) => <Link key={query} to={`/dashboard/${path}?${query}`}>Change query {index}</Link>)}
+    <Dashboard />
+  </MemoryRouter></QueryClientProvider>);
+  await waitFor(() => expect(Element.prototype.scrollTo).toHaveBeenCalled());
+  vi.mocked(Element.prototype.scrollTo).mockClear();
+  for (let index = 0; index < queries.length; index++) {
+    fireEvent.click(screen.getByRole("link", { name: `Change query ${index}` }));
+    expect(Element.prototype.scrollTo).not.toHaveBeenCalled();
+  }
+});
+
+it("resets scroll when navigating to another page or Explainer step", async () => {
+  render(<QueryClientProvider client={new QueryClient()}><MemoryRouter initialEntries={["/dashboard/assets"]}>
+    <Link to="/dashboard/explainer?stage=script">Open Explainer script</Link>
+    <Link to="/dashboard/explainer?stage=visuals">Open Explainer visuals</Link>
+    <Dashboard />
+  </MemoryRouter></QueryClientProvider>);
+  await waitFor(() => expect(Element.prototype.scrollTo).toHaveBeenCalled());
+  vi.mocked(Element.prototype.scrollTo).mockClear();
+  fireEvent.click(screen.getByRole("link", { name: "Open Explainer script" }));
+  expect(Element.prototype.scrollTo).toHaveBeenCalledTimes(1);
+  vi.mocked(Element.prototype.scrollTo).mockClear();
+  fireEvent.click(screen.getByRole("link", { name: "Open Explainer visuals" }));
+  expect(Element.prototype.scrollTo).toHaveBeenCalledTimes(1);
+  expect(Element.prototype.scrollTo).toHaveBeenCalledWith({ top: 0, behavior: "auto" });
+});
 
 it("retains the Director draft through navigation and a fresh page load", async () => {
   const first = render(<QueryClientProvider client={new QueryClient()}><MemoryRouter initialEntries={["/dashboard/director"]}><Dashboard /></MemoryRouter></QueryClientProvider>);

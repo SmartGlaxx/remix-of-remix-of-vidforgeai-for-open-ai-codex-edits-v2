@@ -53,6 +53,10 @@ function DashboardInner() {
   const { pathname, search } = useLocation();
   const currentPath = pathname.replace(/\/$/, "").split("/").at(-1);
   const page = [...workspacePages, ...supportingPages].find((item) => item.id === currentPath);
+  // Only actual Explainer step navigation should reset scroll, not filters or selections.
+  const explainerStageId = currentPath === "explainer"
+    ? (stages.find(item => item.id === new URLSearchParams(search).get("stage")) || stages[0]).id
+    : undefined;
   const [collapsed, setCollapsed] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
   const [visited, setVisited] = useState<string[]>([]);
@@ -67,7 +71,7 @@ function DashboardInner() {
   useEffect(() => {
     if (page) setVisited((items) => items.includes(page.id) ? items : [...items, page.id]);
     scroll.current?.scrollTo({ top: 0, behavior: "auto" });
-  }, [pathname, search, page]);
+  }, [pathname, explainerStageId, page]);
   if (pathname === "/dashboard" || pathname === "/dashboard/" || ["sequence", "timeline"].includes(currentPath)) return <Navigate to={["sequence", "timeline"].includes(currentPath) ? "/dashboard/final-cut" : "/dashboard/create"} replace />;
   if (!page) return <Navigate to="/dashboard/script" replace />;
   const title = topic || selectedTitle || "Untitled project";
