@@ -26,6 +26,11 @@ export function canAccessFeature(tier: PlanTier = "free", feature: FeatureKey): 
   return planRank[normalizeTier(tier)] >= planRank[minimumTier[feature]];
 }
 
+export function canAccessSocialAction(tier: PlanTier, action: "brainstorm_titles" | "analyze_title" | "competitor_intel"): boolean {
+  if (action === "brainstorm_titles") return true;
+  return canAccessFeature(tier, action === "competitor_intel" ? "social_competitor_intel" : "social_viral_analyzer");
+}
+
 export const TIER_PERMISSIONS = Object.fromEntries(
   (Object.keys(planRank) as PlanTier[]).map(tier => [tier, Object.fromEntries(
     (Object.keys(minimumTier) as FeatureKey[]).map(feature => [feature, canAccessFeature(tier, feature)]),

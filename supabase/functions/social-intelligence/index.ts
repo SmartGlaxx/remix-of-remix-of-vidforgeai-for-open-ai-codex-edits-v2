@@ -1,7 +1,7 @@
 import { createClient } from "npm:@supabase/supabase-js@2";
 import { corsHeaders } from "npm:@supabase/supabase-js@2/cors";
 import { z } from "npm:zod@3";
-import { accountTier, canAccessFeature } from "../_shared/tierEntitlements.ts";
+import { accountTier, canAccessSocialAction } from "../_shared/tierEntitlements.ts";
 import { benchmarkVideos, cleanTitleIdeas, mobileTitleSafe, scoreTitle, titleStyles, type BenchmarkVideo } from "../_shared/socialIntelligence.ts";
 
 const admin = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!);
@@ -119,8 +119,7 @@ Deno.serve(async request => {
   const input = requestSchema.safeParse(await request.json().catch(() => null));
   if (!input.success) return json({ error: "Enter a valid title, niche or search keyword." }, 400);
   const action = input.data;
-  const feature = action.action === "competitor_intel" ? "social_competitor_intel" : "social_viral_analyzer";
-  if (!canAccessFeature(accountTier(user), feature)) return json({ error: "Upgrade your plan to use this research tool." }, 403);
+  if (!canAccessSocialAction(accountTier(user), action.action)) return json({ error: "Upgrade your plan to use this research tool." }, 403);
   try {
     if (action.action === "brainstorm_titles") return await brainstormTitles(action.niche, action.audience, action.count, action.avoid);
     return action.action === "analyze_title" ? await analyzeTitle(action.title, action.topic) : await benchmark(action.keyword);

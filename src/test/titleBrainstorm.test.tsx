@@ -56,11 +56,15 @@ it("brainstorms titles for a niche, stores a chosen one and hands it to the test
   expect(backend.invoke.mock.calls[1][1].body.avoid).toEqual(["Why Your First Salary Disappears", "5 Money Habits Before 25"]);
 });
 
-it("keeps generating behind the Starter plan while saved titles stay open to everyone", async () => {
+it("allows free accounts to generate and save titles while title analysis remains gated", async () => {
   show("free");
-  expect(screen.queryByLabelText("Niche or video idea")).not.toBeInTheDocument();
+  fireEvent.change(screen.getByLabelText("Niche or video idea"), { target: { value: "Money for graduates" } });
+  fireEvent.click(screen.getByRole("button", { name: "Brainstorm titles" }));
+  expect(await screen.findByRole("list", { name: "Title ideas" })).toBeInTheDocument();
+  expect(backend.invoke).toHaveBeenCalledWith("social-intelligence", { body: { action: "brainstorm_titles", niche: "Money for graduates", audience: "", count: 10, avoid: [] } });
+  expect(screen.queryByLabelText("Video title")).not.toBeInTheDocument();
   fireEvent.change(screen.getByLabelText("Add your own title"), { target: { value: "  My own   idea " } });
   fireEvent.click(screen.getByRole("button", { name: "Save" }));
   await waitFor(() => expect(backend.insert).toHaveBeenCalledWith({ title: "My own idea", niche: "", style: null }));
-  expect(backend.invoke).not.toHaveBeenCalled();
+  expect(backend.invoke).toHaveBeenCalledTimes(1);
 });
