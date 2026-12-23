@@ -500,6 +500,37 @@ export type Database = {
         }
         Relationships: []
       }
+      title_ideas: {
+        Row: {
+          created_at: string
+          favorite: boolean
+          id: string
+          niche: string
+          owner_id: string
+          style: string | null
+          title: string
+        }
+        ComputedFields: never
+        Insert: {
+          created_at?: string
+          favorite?: boolean
+          id?: string
+          niche?: string
+          owner_id?: string
+          style?: string | null
+          title: string
+        }
+        Update: {
+          created_at?: string
+          favorite?: boolean
+          id?: string
+          niche?: string
+          owner_id?: string
+          style?: string | null
+          title?: string
+        }
+        Relationships: []
+      }
     }
     Views: {
       [_ in never]: never

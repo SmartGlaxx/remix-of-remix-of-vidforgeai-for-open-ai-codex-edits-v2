@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { benchmarkVideos, likeRatio, mobileTitleSafe, scoreTitle } from "../../supabase/functions/_shared/socialIntelligence";
+import { benchmarkVideos, cleanTitleIdeas, likeRatio, mobileTitleSafe, scoreTitle } from "../../supabase/functions/_shared/socialIntelligence";
 
 it("uses a mobile target of 60 characters and weighs title curiosity and emotion", () => {
   expect(mobileTitleSafe("x".repeat(60))).toBe(true);
@@ -20,4 +20,21 @@ it("computes like rates, keeps unavailable likes blank, and benchmarks relative 
   }));
   expect(benchmarkVideos(videos).map(video => video.viral_outlier)).toEqual([false, false, false, true]);
   expect(benchmarkVideos([])).toEqual([]);
+});
+
+it("keeps only new, usable brainstormed titles and never repeats a saved one", () => {
+  const ideas = cleanTitleIdeas([
+    { title: '  "Why Solar Is Cheaper Than You Think" ', style: "Curiosity", angle: " Challenges a belief. " },
+    { title: "why solar is  cheaper than you think", style: "Contrarian" },
+    { title: "My Saved Title", style: "How-To" },
+    { title: "3. Five Solar Myths", style: "Listicle" },
+    { title: "x".repeat(101) }, { title: "" }, null, 7,
+    "A plain string title", { title: "One too many" },
+  ], 3, ["my saved  TITLE"]);
+  expect(ideas).toEqual([
+    { title: "Why Solar Is Cheaper Than You Think", style: "Curiosity", angle: "Challenges a belief." },
+    { title: "Five Solar Myths", style: null, angle: "" },
+    { title: "A plain string title", style: null, angle: "" },
+  ]);
+  expect(cleanTitleIdeas({ not: "a list" }, 5)).toEqual([]);
 });
