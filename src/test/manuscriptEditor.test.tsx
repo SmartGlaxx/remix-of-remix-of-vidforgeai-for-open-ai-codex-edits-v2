@@ -36,13 +36,12 @@ it("drafts in worker-sized batches, inserts at the cursor, and saves the edited 
   fireEvent.change(screen.getByLabelText("Prompt"), { target: { value: "Explain its growth." } });
   fireEvent.change(screen.getByLabelText("Length"), { target: { value: "180" } });
   fireEvent.click(screen.getByRole("button", { name: "Draft Manuscript" }));
-  const scene = await screen.findByText("Scene 1 · Telephone");
+  const narration = await screen.findByLabelText("Scene 1 narration");
   expect(db.insert).not.toHaveBeenCalled();
   const plans = db.invoke.mock.calls.filter(([name]) => name === "generate-script");
   expect(plans.map(([, { body }]) => body.productionContext.start)).toEqual([0, 6, 12]);
   expect(plans[1][1].body.productionContext.production).toEqual({ world: "Telephone network" });
-  fireEvent.click(scene);
-  const card = within(scene.closest("details")!);
+  const card = within(narration.closest(".explainer-manuscript-scene") as HTMLElement);
   const textarea = card.getByLabelText("Scene 1 narration") as HTMLTextAreaElement;
   textarea.focus();
   textarea.setSelectionRange(6, 10);
@@ -50,6 +49,8 @@ it("drafts in worker-sized batches, inserts at the cursor, and saves the edited 
   expect(textarea).toHaveValue("Start [sigh] and end there.");
   await waitFor(() => expect(textarea.selectionStart).toBe(12));
   expect(screen.getByText(/89 spoken words/)).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("link", { name: "Continue to Visuals" }));
+  fireEvent.click(screen.getByRole("link", { name: "Continue to Generate" }));
   fireEvent.click(screen.getByRole("button", { name: "Generate Video with Manuscript" }));
   await waitFor(() => expect(db.insert).toHaveBeenCalledOnce());
   const payload = db.insert.mock.calls[0][0];

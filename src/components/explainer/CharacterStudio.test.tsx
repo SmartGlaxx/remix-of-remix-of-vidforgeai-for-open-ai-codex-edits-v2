@@ -22,7 +22,7 @@ vi.mock("@/integrations/supabase/client",()=>({supabase:{from:()=>({
 }),functions:{invoke:async()=>({data:{voices:[]}})}}}));
 afterEach(cleanup);
 it("queues the chosen type, topic and runtime without collecting artwork or opening an editor",async()=>{
-  render(<MemoryRouter><FormatStudio/></MemoryRouter>);
+  render(<MemoryRouter initialEntries={["/?stage=generate"]}><FormatStudio/></MemoryRouter>);
   chooseVideoType("Whiteboard / Hand Reveal");
   fireEvent.change(screen.getByLabelText("Title"),{target:{value:"What is inflation?"}});
   fireEvent.change(screen.getByLabelText("Prompt"),{target:{value:"Explain with concrete examples"}});
@@ -32,7 +32,7 @@ it("queues the chosen type, topic and runtime without collecting artwork or open
 });
 
 it.each([["Silhouette Animation","silhouette"],["Paper Cutout","papercut"],["Motion Graphics","motiongraphics"],["Data Animation","data"]])("queues a 30 second %s export", async (name,format)=>{
-  render(<MemoryRouter><FormatStudio/></MemoryRouter>);
+  render(<MemoryRouter initialEntries={["/?stage=generate"]}><FormatStudio/></MemoryRouter>);
   chooseVideoType(name);
   fireEvent.change(screen.getByLabelText("Title"),{target:{value:"Sales growth"}});
   fireEvent.change(screen.getByLabelText("Prompt"),{target:{value:"Explain with concrete examples"}});

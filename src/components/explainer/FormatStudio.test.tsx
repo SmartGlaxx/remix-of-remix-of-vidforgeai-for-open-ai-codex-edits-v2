@@ -1,8 +1,14 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { MemoryRouter } from "react-router-dom";
+import { MemoryRouter, Link, useSearchParams } from "react-router-dom";
 import { afterEach, expect, it, vi } from "vitest";
 import FormatStudio from "./FormatStudio";
 vi.mock("@/components/dashboard/StoryFramesPage", () => ({ default: () => null }));
+
+function TestWorkflow() {
+  const [params] = useSearchParams();
+  return <nav aria-label="Test workflow">{["script","visuals","generate","edit","export"].map(stage=>{const next=new URLSearchParams(params);next.set("stage",stage);return <Link key={stage} to={`?${next}`}>{stage}</Link>;})}</nav>;
+}
+const visit = (stage:string) => fireEvent.click(screen.getByRole("navigation",{name:"Test workflow"}).querySelector(`a[href*="stage=${stage}"]`)!);
 
 function chooseVideoType(name: string) {
   fireEvent.keyDown(screen.getByRole("combobox", { name: "Video type" }), { key: "ArrowDown" });
@@ -29,15 +35,17 @@ it("offers animation looks only for Data Animation and saves the picked one on t
   db.range.mockResolvedValue({ data: [], count: 0 });
   db.invoke.mockResolvedValue({data:{voices:[]}});
   db.insert.mockResolvedValue({ error: null });
-  render(<MemoryRouter initialEntries={["/?format=data"]}><FormatStudio/></MemoryRouter>);
+  render(<MemoryRouter initialEntries={["/?format=data&stage=generate"]}><TestWorkflow/><FormatStudio/></MemoryRouter>);
+  visit("visuals");
   expect(screen.getByRole("radio", { name: /Automatic mix/ })).toHaveAttribute("aria-checked", "true");
   fireEvent.click(screen.getByRole("radio", { name: /Network/ }));
+  visit("generate");
   fireEvent.change(screen.getByLabelText("Title"), { target: { value: "Telecom" } });
   fireEvent.change(screen.getByLabelText("Prompt"),{target:{value:"Growth of telecom"}});
   fireEvent.click(screen.getByRole("button", { name: "Generate video" }));
   await waitFor(() => expect(db.insert).toHaveBeenCalledWith(expect.objectContaining({ format: "data", data_look: "network" })));
   cleanup();
-  render(<MemoryRouter initialEntries={["/?format=maps"]}><FormatStudio/></MemoryRouter>);
+  render(<MemoryRouter initialEntries={["/?format=maps&stage=generate"]}><TestWorkflow/><FormatStudio/></MemoryRouter>);
   expect(screen.queryByRole("radiogroup", { name: "Animation look" })).toBeNull();
 });
 
@@ -51,7 +59,7 @@ it.each([
   db.range.mockResolvedValue({ data: [], count: 0 });
   db.invoke.mockResolvedValue({data:{voices:[]}});
   db.insert.mockResolvedValue({ error: null });
-  render(<MemoryRouter initialEntries={["/?format=illustrated"]}><FormatStudio/></MemoryRouter>);
+  render(<MemoryRouter initialEntries={["/?format=illustrated&stage=generate"]}><TestWorkflow/><FormatStudio/></MemoryRouter>);
   chooseVideoType(label);
   fireEvent.change(screen.getByLabelText("Title"), { target: { value: "  " + topic + "  " } });
   fireEvent.change(screen.getByLabelText("Prompt"),{target:{value:"Explain with concrete examples"}});
@@ -64,7 +72,7 @@ it("refreshes the selected format every five seconds and displays each job state
   let state = "queued";
   db.range.mockImplementation(async () => ({ data: [{ id: "film", topic: "Test film", state, created_at: new Date().toISOString() }], count: 1 }));
   db.invoke.mockResolvedValue({data:{voices:[]}});
-  render(<MemoryRouter initialEntries={["/?format=data"]}><FormatStudio /></MemoryRouter>);
+  render(<MemoryRouter initialEntries={["/?format=data&stage=generate"]}><TestWorkflow/><FormatStudio /></MemoryRouter>);
   await act(async () => {});
   expect(screen.getByText(state)).toBeInTheDocument();
   await act(() => vi.advanceTimersByTimeAsync(4999));
@@ -79,16 +87,16 @@ it("refreshes the selected format every five seconds and displays each job state
 
 it("offers only voice only and illustrated host as presenter modes", async () => {
   db.range.mockResolvedValue({data:[],count:0});db.insert.mockResolvedValue({error:null});db.invoke.mockResolvedValue({data:{voices:[]}});
-  render(<MemoryRouter initialEntries={["/?format=data"]}><FormatStudio/></MemoryRouter>);
+  render(<MemoryRouter initialEntries={["/?format=data&stage=generate"]}><TestWorkflow/><FormatStudio/></MemoryRouter>);
   const select = screen.getByLabelText("Presenter mode") as HTMLSelectElement;
   expect(Array.from(select.options).map(option=>option.value)).toEqual(["voice_only","illustrated_host"]);
 });
 
 it("persists narrator and highlighted caption settings on the export", async () => {
   db.range.mockResolvedValue({data:[],count:0});db.insert.mockResolvedValue({error:null});db.invoke.mockResolvedValue({data:{voices:[{id:"eleven_Alternate123",name:"Alternate",gender:"female",accent:"US"}]}});
-  render(<MemoryRouter initialEntries={["/?format=data"]}><FormatStudio/></MemoryRouter>);
+  render(<MemoryRouter initialEntries={["/?format=data&stage=generate"]}><TestWorkflow/><FormatStudio/></MemoryRouter>);
   expect(screen.queryByText("Kokoro")).toBeNull();
-  await screen.findByRole("option",{name:"Alternate · US female"});
+  await screen.findByRole("option",{name:"Alternate · US female",hidden:true});
   fireEvent.change(screen.getByLabelText("Narrator voice"),{target:{value:"eleven_Alternate123"}});
   fireEvent.click(screen.getByLabelText("Enable captions"));
   fireEvent.click(screen.getByLabelText("Burn captions into video"));
@@ -102,7 +110,7 @@ it("persists narrator and highlighted caption settings on the export", async () 
 });
 it("switches the whiteboard hand artwork when a male narrator is selected", async () => {
   db.range.mockResolvedValue({data:[],count:0});db.invoke.mockResolvedValue({data:{voices:[{id:"eleven_Test123",name:"Test",gender:"male",accent:"US"}]}});
-  render(<MemoryRouter initialEntries={["/?format=whiteboard"]}><FormatStudio/></MemoryRouter>);
+  render(<MemoryRouter initialEntries={["/?format=whiteboard&stage=generate"]}><TestWorkflow/><FormatStudio/></MemoryRouter>);
   expect(screen.getByText("Female hand follows the selected narrator voice.")).toBeInTheDocument();
   expect(screen.queryByText("Kokoro")).toBeNull();
   await screen.findByText("Test · US male");
@@ -112,7 +120,7 @@ it("switches the whiteboard hand artwork when a male narrator is selected", asyn
 it("offers three ideas for a title before submitting",async()=>{
  db.range.mockResolvedValue({data:[],count:0});
  db.invoke.mockImplementation(async (name:string)=>name==="generate-speech"?{data:{voices:[]}}:{data:{title:"Oceans",ideas:["Explore tides","Follow a reef","Meet the deep ocean"]}});
- render(<MemoryRouter initialEntries={["/?format=illustrated"]}><FormatStudio/></MemoryRouter>);
+ render(<MemoryRouter initialEntries={["/?format=illustrated&stage=generate"]}><TestWorkflow/><FormatStudio/></MemoryRouter>);
  fireEvent.change(screen.getByLabelText("Title"),{target:{value:"Oceans"}});
  fireEvent.click(screen.getByRole("button",{name:"Generate video"}));
  fireEvent.click(await screen.findByRole("button",{name:"Explore tides"}));
@@ -122,7 +130,7 @@ it("offers three ideas for a title before submitting",async()=>{
 it("chooses a title from the prompt and persists the music-off choice",async()=>{
  db.range.mockResolvedValue({data:[],count:0});db.insert.mockResolvedValue({error:null});
  db.invoke.mockImplementation(async (name:string)=>name==="generate-speech"?{data:{voices:[]}}:{data:{title:"Life beneath the waves",ideas:[]}});
- render(<MemoryRouter initialEntries={["/?format=illustrated"]}><FormatStudio/></MemoryRouter>);
+ render(<MemoryRouter initialEntries={["/?format=illustrated&stage=generate"]}><TestWorkflow/><FormatStudio/></MemoryRouter>);
  fireEvent.change(screen.getByLabelText("Prompt"),{target:{value:"Explain coral reefs to children"}});
  fireEvent.click(screen.getByLabelText("Generate background music"));
  fireEvent.click(screen.getByRole("button",{name:"Generate video"}));
@@ -132,7 +140,7 @@ it("chooses a title from the prompt and persists the music-off choice",async()=>
 it("pages through saved videos and retries a failed job without inserting a new one",async()=>{
   db.range.mockImplementation(async (from:number)=>({data:[{id:from?"other":"failed",topic:"Test film",state:"attention",progress:"Stopped",created_at:new Date().toISOString()}],count:11}));
   db.invoke.mockImplementation(async (name:string)=>name==="generate-speech"?{data:{voices:[]}}:{data:{ok:true}});
-  render(<MemoryRouter initialEntries={["/?format=data"]}><FormatStudio/></MemoryRouter>);
+  render(<MemoryRouter initialEntries={["/?format=data&stage=generate"]}><TestWorkflow/><FormatStudio/></MemoryRouter>);
   await screen.findByText("11 videos · Page 1 of 2");
   fireEvent.click(screen.getByRole("button",{name:"Retry"}));
   await waitFor(()=>expect(db.invoke).toHaveBeenCalledWith("explainer-manage",{body:{action:"retry",export_id:"failed"}}));
@@ -146,7 +154,7 @@ it("pages through saved videos and retries a failed job without inserting a new 
 it("asks for themed confirmation before deleting a saved video",async()=>{
   db.range.mockResolvedValue({data:[{id:"saved",topic:"Test film",state:"done",progress:"Ready",created_at:new Date().toISOString()}],count:1});
   db.invoke.mockImplementation(async (name:string)=>name==="generate-speech"?{data:{voices:[]}}:{data:{ok:true}});
-  render(<MemoryRouter initialEntries={["/?format=data"]}><FormatStudio/></MemoryRouter>);
+  render(<MemoryRouter initialEntries={["/?format=data&stage=generate"]}><TestWorkflow/><FormatStudio/></MemoryRouter>);
   fireEvent.click(await screen.findByRole("button",{name:"Delete"}));
   expect(screen.getByText("Delete this video?")).toBeInTheDocument();
   expect(db.invoke).not.toHaveBeenCalledWith("explainer-manage",expect.anything());
@@ -157,10 +165,32 @@ it("asks for themed confirmation before deleting a saved video",async()=>{
 it("does not retry an uncertain paid operation without explicit confirmation",async()=>{
   db.range.mockResolvedValue({data:[{id:"uncertain",topic:"Test film",state:"attention",operation:"Generating artwork",created_at:new Date().toISOString()}],count:1});
   db.invoke.mockImplementation(async (name:string)=>name==="generate-speech"?{data:{voices:[]}}:{data:{ok:true}});
-  render(<MemoryRouter initialEntries={["/?format=whiteboard"]}><FormatStudio/></MemoryRouter>);
+  render(<MemoryRouter initialEntries={["/?format=whiteboard&stage=generate"]}><TestWorkflow/><FormatStudio/></MemoryRouter>);
   fireEvent.click(await screen.findByRole("button",{name:"Retry"}));
   expect(screen.getByText(/previous provider call may already have been charged/i)).toBeInTheDocument();
   expect(db.invoke).not.toHaveBeenCalledWith("explainer-manage",expect.anything());
   fireEvent.click(screen.getByRole("button",{name:"Retry anyway"}));
   await waitFor(()=>expect(db.invoke).toHaveBeenCalledWith("explainer-manage",{body:{action:"retry",export_id:"uncertain",ack_uncertain:true}}));
+});
+
+
+it("shows distinct steps and keeps edited fields while moving through the workflow",async()=>{
+  db.range.mockResolvedValue({data:[],count:0});db.invoke.mockResolvedValue({data:{voices:[]}});
+  render(<MemoryRouter initialEntries={["/?format=data&stage=script"]}><TestWorkflow/><FormatStudio/></MemoryRouter>);
+  expect(screen.getByRole("heading",{name:"Video brief"})).toBeVisible();
+  expect(screen.queryByRole("button",{name:"Generate video"})).toBeNull();
+  fireEvent.change(screen.getByLabelText("Title"),{target:{value:"Saved telecom story"}});
+  fireEvent.change(screen.getByLabelText("Prompt"),{target:{value:"Explain mobile networks"}});
+  visit("visuals");
+  expect(screen.getByRole("heading",{name:"Visual direction"})).toBeVisible();
+  expect(screen.queryByRole("heading",{name:"Video brief"})).toBeNull();
+  fireEvent.click(screen.getByRole("radio",{name:/Network/}));
+  visit("generate");
+  expect(screen.getByRole("button",{name:"Generate video"})).toBeEnabled();
+  expect(screen.queryByRole("heading",{name:"Visual direction"})).toBeNull();
+  visit("edit");expect(screen.getByRole("heading",{name:"Review & edit"})).toBeVisible();
+  visit("export");expect(screen.getByRole("heading",{name:"Delivery settings"})).toBeVisible();
+  visit("script");expect(screen.getByLabelText("Title")).toHaveValue("Saved telecom story");
+  visit("visuals");expect(screen.getByRole("radio",{name:/Network/})).toHaveAttribute("aria-checked","true");
+  expect(db.insert).not.toHaveBeenCalled();
 });

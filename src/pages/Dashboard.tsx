@@ -67,7 +67,7 @@ function DashboardInner() {
   useEffect(() => {
     if (page) setVisited((items) => items.includes(page.id) ? items : [...items, page.id]);
     scroll.current?.scrollTo({ top: 0, behavior: "auto" });
-  }, [pathname, page]);
+  }, [pathname, search, page]);
   if (pathname === "/dashboard" || pathname === "/dashboard/" || ["sequence", "timeline"].includes(currentPath)) return <Navigate to={["sequence", "timeline"].includes(currentPath) ? "/dashboard/final-cut" : "/dashboard/create"} replace />;
   if (!page) return <Navigate to="/dashboard/script" replace />;
   const title = topic || selectedTitle || "Untitled project";
@@ -107,7 +107,8 @@ function DashboardInner() {
           </div>
         </header>
         {stage && <div className="workflow-bar"><nav aria-label="Video workflow">{stages.map((item, index) => <Link key={item.id} to={workflowHref(item)} className="flow-step" title={item.hint} aria-current={item.id !== stage.id ? undefined : isExplainer || item.pages[0].id === page.id ? "page" : "step"}><span className="step-number" aria-hidden>{pad2(index + 1)}</span>{item.label}</Link>)}</nav>
-          <div className="workflow-meta">{studioSequence ? <Pill tone="ok">Final cut stitched</Pill> : approvedShots ? <Pill tone="iris">{approvedShots} approved {approvedShots === 1 ? "shot" : "shots"}</Pill> : <span>{stage.hint}</span>}</div></div>}
+          <div className="workflow-meta">{isExplainer ? <Pill tone="iris">Explainer workspace</Pill> : studioSequence ? <Pill tone="ok">Final cut stitched</Pill> : approvedShots ? <Pill tone="iris">{approvedShots} approved {approvedShots === 1 ? "shot" : "shots"}</Pill> : <span>{stage.hint}</span>}</div></div>}
+        {stage && isExplainer && <div className="stage-tools"><span className="text-xs text-muted-foreground">One video · five steps</span>{upcoming && <Link to={workflowHref(upcoming)} className="stage-next">Next: {upcoming.label}<ArrowRight size={14} aria-hidden /></Link>}</div>}
         {stage && !isExplainer && <div className="stage-tools"><nav aria-label={`${stage.label} tools`}>{stage.pages.map((item) => <NavLink key={item.id} to={`/dashboard/${item.id}`} className="stage-tool">{item.label}{item.advanced && <small>Director tool</small>}</NavLink>)}</nav>
           {upcoming && <Link to={stagePath(upcoming)} className="stage-next">Next: {upcoming.label}<ArrowRight size={14} aria-hidden /></Link>}</div>}
         <div ref={scroll} className="workspace-scroll flex-1 overflow-y-auto px-4 py-5 pb-24 md:px-5 md:py-5 lg:pb-7" data-workspace-scroll data-page={page.id}>

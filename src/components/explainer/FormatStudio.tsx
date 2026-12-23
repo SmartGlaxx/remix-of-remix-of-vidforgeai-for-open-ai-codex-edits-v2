@@ -24,7 +24,8 @@ import { Select, SelectContent, SelectItem, SelectTrigger } from "@/components/u
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { useAuth } from "@/contexts/AuthContext";
 import { supabase } from "@/integrations/supabase/client";
-import { Film } from "lucide-react";
+import { Film, ArrowRight, BookOpen, Images, Clapperboard, Download } from "lucide-react";
+import { Panel, Pill, Kv, EmptyState, pad2 } from "@/components/dashboard/WorkspaceUI";
 import { formats } from "./explainerTypes";
 import CharacterFilm from "./CharacterFilm";
 import StoryFramesPage from "@/components/dashboard/StoryFramesPage";
@@ -83,11 +84,6 @@ function Studio({project,onType,typeError,status}:{project?:{id:string;title:str
   const stage = stages.find(item => item.id === params.get("stage")) || stages[0];
   const canvas = useRef<HTMLElement>(null);
   const animated = format === "character" || format === "stick-figure";
-  useEffect(() => {
-    if (!params.has("stage")) return;
-    const target = canvas.current?.querySelector<HTMLElement>(`[data-video-stage="${stage.id}"]`);
-    target?.scrollIntoView?.({ block: "start", behavior: "auto" });
-  }, [stage.id, known, format, params]);
   const stageGuidance = animated ? {
     script: "Write or expand your narration, then choose the audio and visual style.",
     visuals: "Review the picture plan and draw or revise the frames. Start with Plan the pictures if you have no plan yet.",
@@ -97,23 +93,25 @@ function Studio({project,onType,typeError,status}:{project?:{id:string;title:str
   } : {
     script: "Enter your brief, choose a voice and draft an editable manuscript.",
     visuals: "Choose the visual look, presenter and pacing before generation.",
-    generate: "Generate your reviewed manuscript. Follow its progress in Your videos.",
+    generate: "Generate your reviewed manuscript and follow its progress in the generation queue.",
     edit: "Open a completed video’s edit controls to adjust scenes and narration.",
-    export: "Preview or download a completed video from Your videos.",
+    export: "Preview or download completed videos, and set branding and resolution for your next generation.",
   };
+  const upcoming = stages[stages.indexOf(stage)+1];
+  const stageLink = (id:string) => {const next=new URLSearchParams(params);next.set("stage",id);return `?${next}`;};
   const heading = project ? <div className="space-y-1"><Link to="/dashboard/projects" className="text-sm text-muted-foreground hover:text-foreground">‹ Projects</Link><h2 className="text-3xl font-semibold tracking-tight">{project.title}</h2><p className="text-xs text-muted-foreground" role="status">Explainer project · {saveStatusLabel[status ?? "idle"]}</p>{typeError && <p role="alert" className="text-sm text-destructive">{typeError}</p>}</div>
     : <><h2 className="text-3xl font-semibold tracking-tight">Explainer Studio</h2><p className="rounded-xl border border-border bg-muted/30 p-3 text-sm text-muted-foreground">Work here is not kept after you leave. <Link to="/dashboard/projects" className="font-medium text-primary underline">Start a project</Link> to save it and continue later.</p></>;
   if(project && !known)return <section ref={canvas} className="mx-auto w-full max-w-7xl space-y-6 p-3 sm:p-6">{heading}
     <div className="space-y-3"><h3 className="text-xl font-semibold">Choose the explainer type</h3><p className="text-sm text-muted-foreground">This decides which studio page the project opens. You can change it later.</p>
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">{Object.entries(formats).map(([id,[Icon,name,description]])=><button key={id} type="button" onClick={()=>pick(id)} className="flex items-start gap-3 rounded-2xl border border-border bg-card p-4 text-left transition-colors hover:border-primary/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"><Icon aria-hidden className="mt-0.5 size-5 shrink-0 text-primary"/><span><strong className="block">{name}</strong><span className="block text-xs text-muted-foreground">{description}</span></span></button>)}</div></div>
   </section>;
-  return <section className="mx-auto w-full max-w-7xl space-y-6 p-3 sm:p-6">
-    {heading}
-    <div className="ws-note"><strong>{stage.label}</strong><p className="mt-1 text-sm text-muted-foreground">{stageGuidance[stage.id]}</p></div>
-    <div className="max-w-md space-y-2">
+  return <section className="explainer-workspace">
+    <div className="explainer-project-head">{heading}<Pill tone="iris">{selectedName}</Pill></div>
+    <div className="explainer-stage-head"><div><span className="ws-mono text-xs text-primary">{pad2(stages.indexOf(stage)+1)} / 05 · EXPLAINER</span><h2>{stage.label}</h2><p>{stageGuidance[stage.id]}</p></div>
+    <div className="explainer-type-control">
       <label htmlFor="explainer-video-type" className="block font-medium">Video type</label>
       <Select value={format} onValueChange={pick}>
-        <SelectTrigger id="explainer-video-type" className="rounded-2xl bg-card text-left hover:border-primary/50">
+        <SelectTrigger id="explainer-video-type" className="bg-card text-left hover:border-primary/50">
           <div className="flex items-center gap-3">
             <SelectedIcon aria-hidden className="size-5 shrink-0 text-primary"/>
             <strong>{selectedName}</strong>
@@ -130,18 +128,19 @@ function Studio({project,onType,typeError,status}:{project?:{id:string;title:str
           ))}
         </SelectContent>
       </Select>
-    </div>
+    </div></div>
     {format === "character" || format === "stick-figure" ?
       <div className="space-y-8">
-        <section className="rounded-lg border p-4">
-          {format === "character" && <h3 className="mb-2 text-xl font-semibold">Story pictures (director plan)</h3>}
-          <StoryFramesPage key={format + (project?.id ?? "")} project={project?.slot} videoTitle={project?.title} stickMode={format === "stick-figure"} />
+        <section>
+          <StoryFramesPage key={format + (project?.id ?? "")} project={project?.slot} videoTitle={project?.title} stickMode={format === "stick-figure"} workspaceStage={stage.id} />
         </section>
-        {format === "character" && <details><summary className="cursor-pointer font-medium">Classic Character Animation</summary><CharacterFilm simple /></details>}
-      </div> : user && <ExportForm key={user.id+format} owner={user.id} format={format} project={project?.slot}/>}
+        {format === "character" && <details hidden={stage.id !== "generate"} className="ws-panel p-4"><summary className="cursor-pointer font-medium">Classic Character Animation</summary><CharacterFilm simple /></details>}
+        <footer className="explainer-stage-footer"><Link to={stageLink("script")} className="text-xs text-muted-foreground">Script and audio</Link>{upcoming&&<Button asChild variant="outline"><Link to={stageLink(upcoming.id)}>Continue to {upcoming.label}<ArrowRight size={14}/></Link></Button>}</footer>
+      </div> : user && <ExportForm key={user.id+format} owner={user.id} format={format} project={project?.slot} stage={stage.id}/>}
   </section>;
 }
-function ExportForm({owner,format,project}:{owner:string;format:Exclude<Format,"character" | "stick-figure">;project?:ProjectSlot}) {
+function ExportForm({owner,format,project,stage}:{owner:string;format:Exclude<Format,"character" | "stick-figure">;project?:ProjectSlot;stage:string}) {
+  const [params,setParams] = useSearchParams();
   const tier = usePlanTier();
   const [mode,setMode]=useState(format==="whiteboard"?"voice_only":"illustrated_host");
   const [topic,setTopic]=useState<string>(project?.state?.form?.topic ?? "");
@@ -260,7 +259,7 @@ function ExportForm({owner,format,project}:{owner:string;format:Exclude<Format,"
 
   async function create(){
     if(sending||!(topic.trim()||prompt.trim()) || (manuscript && (!draftIsCurrent || !manuscriptValid)))return;
-    if(!manuscript && topic.trim()&&!prompt.trim()){await suggest();return;}
+    if(!manuscript && topic.trim()&&!prompt.trim()){await suggest();setParams(previous=>{const next=new URLSearchParams(previous);next.set("stage","script");return next;});return;}
     setSending(true);setError("");
     try{
       const title = topic.trim() || await suggestTitle();
@@ -308,60 +307,63 @@ function ExportForm({owner,format,project}:{owner:string;format:Exclude<Format,"
       setRefreshKey(v=>v+1);
     }catch(e){setError((e as Error).message);}finally{setManaging(false);}
   }
-  return <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]"><div className="explainer-panel space-y-5">
-    <div data-video-stage="script" /><VoiceSettings value={voice} onChange={setVoice} onCatalog={setVoiceCatalog} emotion={emotion} onEmotionChange={setEmotion}/>
-    <CaptionSettings value={captions} onChange={setCaptions}/>
-    {format==="whiteboard" && <HandSelect value={hand} onChange={setHand} voice={voice} gender={voiceCatalog.find(item=>item.id===voice)?.gender}/>}
-    {format==="data" && <DataLookPicker value={look} onChange={setLook}/>}
-    <label className="block">Title<Input value={topic} maxLength={300} onChange={e=>setTopic(e.target.value)} placeholder="Give your video a title (optional)"/></label>
-    <ViralTitleDrawer title={topic} topic={prompt} />
-    <label className="block">Prompt<textarea className={field} rows={5} maxLength={4500} value={prompt} onChange={e=>setPrompt(e.target.value)} placeholder="Describe the story, audience, scenes, style and what viewers should learn…"/></label>
-    <Button variant="outline" disabled={sending||!(topic.trim()||prompt.trim())} onClick={suggest}>Suggest ideas</Button>
-    {ideas.map((idea,i)=><button key={i} type="button" className="block w-full rounded-xl border p-3 text-left text-sm hover:border-primary" onClick={()=>{setPrompt(idea);setIdeas([]);}}>{idea}</button>)}
-    <label className="flex items-center gap-2"><input type="checkbox" checked={music} onChange={e=>setMusic(e.target.checked)}/>Generate background music</label>
-    <label className="block">Length<select className={field} value={seconds} onChange={e=>setSeconds(Number(e.target.value))}>{[30,60,180,300,600,900,1800].map(s=><option key={s} value={s}>{s<60?"30 seconds":s/60+" min"}</option>)}</select></label>
-    <div data-video-stage="visuals" />
-    <label className="block">Visual pacing<select className={field} value={pacing} onChange={e=>setPacing(e.target.value)}>
-      {Object.entries({adaptive:"Automatic",very_fast:"Very fast",fast:"Fast",balanced:"Balanced",relaxed:"Relaxed",cinematic:"Cinematic"}).map(([id,name])=><option key={id} value={id}>{name}</option>)}
-    </select></label>
-    <label>Presenter mode<select className={field} value={mode} onChange={e=>setMode(e.target.value)}>
-      <option value="voice_only">Voice only</option>{format!=="whiteboard" && <option value="illustrated_host">Illustrated host</option>}</select></label>
-    {mode==="illustrated_host" && format!=="whiteboard" && <details><summary>Host preference</summary><select aria-label="Host" className={field} value={host} onChange={e=>setHost(e.target.value)}><option value="auto">Recommend a host</option><option value="studio">Studio presenter</option><option value="finance">Finance storyteller</option><option value="none">No host</option></select></details>}
-    <details className="space-y-2"><summary className="cursor-pointer text-sm font-medium">Watermark &amp; Branding</summary>
-      <WatermarkSettings config={watermark} onChange={setWatermark} resolution={resolution} onResolution={setResolution} disabled={sending} />
-    </details>
-    {manuscript && <section className="space-y-3 rounded-lg border p-3" aria-label="Manuscript review">
-      <div><h3 className="font-semibold">Review manuscript</h3>
-        <p className="text-sm text-muted-foreground">{words} spoken words · ~{Math.round(words * 60 / 135)}s of speech at 135 words/min</p>
+  const reviewStage = ["generate", "edit", "export"].includes(stage);
+  const next = stages[stages.findIndex(item => item.id === stage) + 1];
+  const goTo = (id:string) => { const next = new URLSearchParams(params); next.set("stage", id); return `?${next}`; };
+  return <div className="explainer-stage-content">
+    <div hidden={stage!=="script"} className="explainer-script-layout">
+      <Panel title="Scene outline" action={<Pill>{manuscript?.scenes.length ?? 0}</Pill>}><div className="ws-pad space-y-2">
+        {manuscript?.scenes.map((scene,index)=><button key={index} className="outline-entry w-full" type="button" onClick={()=>document.getElementById(`manuscript-scene-${index}`)?.scrollIntoView({block:"center"})}><span className="scene-num">{pad2(index+1)}</span><span className="grow">{scene.label}</span></button>)}
+        {!manuscript && <p className="text-xs text-muted-foreground">Draft your manuscript to see the scenes of your video here.</p>}
+        <Kv label="Target length">{seconds<60?`${seconds}s`:`${seconds/60} min`}</Kv><Kv label="Spoken words">{words}</Kv>
+      </div></Panel>
+      <div className="min-w-0 space-y-3">
+        <Panel title="Video brief" action={<Pill tone="iris">{formats[format][1]}</Pill>}><div className="ws-pad space-y-4">
+          <label className="ws-field">Title<Input value={topic} maxLength={300} onChange={e=>setTopic(e.target.value)} placeholder="Give your video a title (optional)"/></label>
+          <ViralTitleDrawer title={topic} topic={prompt}/>
+          <label className="ws-field">Prompt<textarea className={field} rows={5} maxLength={4500} value={prompt} onChange={e=>setPrompt(e.target.value)} placeholder="Describe the story, audience, scenes, style and what viewers should learn…"/></label>
+          <div className="flex flex-wrap items-end gap-3"><label className="ws-field flex-1">Length<select className={field} value={seconds} onChange={e=>setSeconds(Number(e.target.value))}>{[30,60,180,300,600,900,1800].map(s=><option key={s} value={s}>{s<60?"30 seconds":s/60+" min"}</option>)}</select></label><Button variant="outline" disabled={sending||!(topic.trim()||prompt.trim())} onClick={suggest}>Suggest ideas</Button></div>
+          {ideas.map((idea,i)=><button key={i} type="button" className="explainer-idea" onClick={()=>{setPrompt(idea);setIdeas([]);}}>{idea}</button>)}
+        </div></Panel>
+        <Panel title="Manuscript" action={<Button size="sm" disabled={sending||!(topic.trim()||prompt.trim())} onClick={draftManuscript}>{manuscript?"Redraft manuscript":"Draft Manuscript"}</Button>}>
+          {manuscript ? <section aria-label="Manuscript review" className="ws-pad space-y-3"><p className="text-xs text-muted-foreground">{words} spoken words · ~{Math.round(words*60/135)}s of speech at 135 words/min</p>
+            {!draftIsCurrent&&<p role="status" className="ws-note">The planning settings changed. Draft a new manuscript or restore the earlier settings.</p>}
+            {manuscript.scenes.map((scene,index)=><div id={`manuscript-scene-${index}`} key={index} className="explainer-manuscript-scene"><h4><span className="ws-mono text-primary">{pad2(index+1)}</span> {scene.label}</h4>{scene.direction?.sound==="silence"?<p className="text-sm text-muted-foreground">Silent visual beat</p>:<ManuscriptLine label={`Scene ${index+1} narration`} line={scene.line} disabled={sending} onChange={line=>setManuscript(current=>current&&({...current,scenes:current.scenes.map((item,i)=>i===index?{...item,line}:item)}))}/>}</div>)}
+          </section>:<EmptyState icon={<BookOpen size={24}/>} title="Your words, before the pictures">Describe your video above, then draft an editable scene-by-scene manuscript. Add performance cues before generating.</EmptyState>}
+        </Panel>
       </div>
-      {!draftIsCurrent && <p role="status" className="text-sm">The planning settings changed. Draft a new manuscript or restore the earlier settings.</p>}
-      <div className="max-h-[55vh] space-y-2 overflow-y-auto">
-        {manuscript.scenes.map((scene, index) => <details key={index} className="space-y-2 rounded-lg border p-2">
-          <summary className="cursor-pointer text-sm font-medium">Scene {index + 1} · {scene.label}</summary>
-          {scene.direction?.sound === "silence" ? <p className="text-sm text-muted-foreground">Silent visual beat</p> :
-            <ManuscriptLine label={`Scene ${index + 1} narration`} line={scene.line} disabled={sending}
-              onChange={line => setManuscript(current => current && ({ ...current, scenes: current.scenes.map((item, i) => i === index ? { ...item, line } : item) }))} />}
-        </details>)}
-      </div>
-    </section>}
-    {draftProgress && <p role="status" className="text-sm">{draftProgress}</p>}
-    <div data-video-stage="generate" className="flex flex-wrap gap-2">
-      <Button variant={manuscript ? "outline" : "default"} disabled={sending||!(topic.trim()||prompt.trim())} onClick={draftManuscript}>
-        {manuscript ? "Redraft manuscript" : "Draft Manuscript"}
-      </Button>
-      <Button variant={manuscript ? "default" : "outline"} disabled={sending||!(topic.trim()||prompt.trim())||!!manuscript&&(!draftIsCurrent||!manuscriptValid)} onClick={create}>
-        {manuscript ? "Generate Video with Manuscript" : "Generate video"}
-      </Button>
+      <Panel title="Voice & performance"><div className="ws-pad"><VoiceSettings value={voice} onChange={setVoice} onCatalog={setVoiceCatalog} emotion={emotion} onEmotionChange={setEmotion}/></div></Panel>
     </div>
-    {error&&<p role="alert">{error}</p>}
-    </div><section data-video-stage="edit" className="explainer-panel space-y-4"><div data-video-stage="export" /><div className="flex items-center justify-between gap-3"><h3 className="text-xl font-semibold">Your videos</h3><label className="text-xs text-muted-foreground">Per page <select aria-label="Videos per page" className="ml-1 rounded-lg border bg-background p-2 text-foreground" value={pageSize} onChange={e=>{setPage(0);setPageSize(Number(e.target.value));}}>{[10,20,30,40,50].map(size=><option key={size} value={size}>{size}</option>)}</select></label></div>
-    {file && <video src={file} controls className="aspect-video w-full rounded-xl bg-black"/>}
+    <div hidden={stage!=="visuals"} className="explainer-two-layout">
+      <div className="min-w-0 space-y-3"><Panel title="Visual direction"><div className="ws-pad space-y-4">
+        {format==="data"&&<DataLookPicker value={look} onChange={setLook}/>}
+        {format==="whiteboard"&&<HandSelect value={hand} onChange={setHand} voice={voice} gender={voiceCatalog.find(item=>item.id===voice)?.gender}/>}
+        <label className="ws-field">Visual pacing<select className={field} value={pacing} onChange={e=>setPacing(e.target.value)}>{Object.entries({adaptive:"Automatic",very_fast:"Very fast",fast:"Fast",balanced:"Balanced",relaxed:"Relaxed",cinematic:"Cinematic"}).map(([id,name])=><option key={id} value={id}>{name}</option>)}</select></label>
+        <label className="ws-field">Presenter mode<select className={field} value={mode} onChange={e=>setMode(e.target.value)}><option value="voice_only">Voice only</option>{format!=="whiteboard"&&<option value="illustrated_host">Illustrated host</option>}</select></label>
+        {mode==="illustrated_host"&&format!=="whiteboard"&&<label className="ws-field">Host preference<select aria-label="Host" className={field} value={host} onChange={e=>setHost(e.target.value)}><option value="auto">Recommend a host</option><option value="studio">Studio presenter</option><option value="finance">Finance storyteller</option><option value="none">No host</option></select></label>}
+      </div></Panel></div>
+      <Panel title="Scene visual guides"><div className="ws-pad space-y-3">{manuscript?manuscript.scenes.map((scene,index)=><article key={index} className="explainer-manuscript-scene"><h4>{pad2(index+1)} · {scene.label}</h4><p className="text-sm text-muted-foreground">{scene.prompt}</p></article>):<EmptyState icon={<Images size={24}/>} title="Plan the story first">Your scene directions appear here after you draft the manuscript in Script.</EmptyState>}</div></Panel>
+    </div>
+    <div hidden={stage!=="generate"} className="ws-panel"><div className="ws-panel-head"><h3>Generation setup</h3><Pill tone="iris">{sending?"Working":"Ready when you are"}</Pill></div><div className="ws-pad space-y-4">
+      <div className="explainer-summary"><Kv label="Format">{formats[format][1]}</Kv><Kv label="Length">{seconds/60} min</Kv><Kv label="Manuscript">{manuscript?`${manuscript.scenes.length} scenes`:"Automatic planning"}</Kv></div>
+      <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={music} onChange={e=>setMusic(e.target.checked)}/>Generate background music</label>
+      <Button disabled={sending||!(topic.trim()||prompt.trim())||!!manuscript&&(!draftIsCurrent||!manuscriptValid)} onClick={create}><Clapperboard size={15}/>{manuscript?"Generate Video with Manuscript":"Generate video"}</Button>
+      <p className="text-xs text-muted-foreground">Generating uses credits. Review your script, visuals and delivery settings first.</p>
+      {manuscript&&(!draftIsCurrent||!manuscriptValid)&&<p role="status" className="text-sm text-warning">Return to Script to review or redraft your manuscript before generating.</p>}
+    </div></div>
+    <div className="explainer-two-layout" hidden={!reviewStage}>
+      <section className="ws-panel min-w-0"><div className="ws-panel-head"><h3>{stage==="generate"?"Generation queue":stage==="export"?"Delivery & export history":"Review & edit"}</h3><label className="text-xs text-muted-foreground">Per page <select aria-label="Videos per page" className="ml-1 rounded-md border bg-background p-2 text-foreground" value={pageSize} onChange={e=>{setPage(0);setPageSize(Number(e.target.value));}}>{[10,20,30,40,50].map(size=><option key={size} value={size}>{size}</option>)}</select></label></div><div className="ws-pad space-y-4">
+    {!file && stage!=="generate" && <div className="explainer-monitor"><Film size={26}/><h4>{jobs.some(job=>job.output_path)?"Choose a video to preview":"Your video preview"}</h4><p>{jobs.some(job=>job.output_path)?"Use Play on a completed video below. Scene changes keep your current film available.":"Completed videos will appear here. Start in Script, choose your visuals, then generate."}</p></div>}
+    {file && <video src={file} controls aria-label="Video preview" className="aspect-video w-full rounded-lg bg-black"/>}
     {!jobs.length && <div role="status" className="grid min-h-44 place-content-center justify-items-center gap-3 rounded-xl bg-muted/40 text-sm text-muted-foreground"><Film/>{loading?"Loading videos…":"Your generated videos will appear here."}</div>}
-    <div className="max-h-[72vh] space-y-3 overflow-y-auto pr-1">{jobs.map(job=><article key={job.id} className="space-y-2 rounded-xl border bg-background/50 p-4"><span className={`rounded-full px-2 py-1 text-xs ${job.error?"bg-destructive/15 text-destructive":job.state==="done"?"bg-primary/15 text-primary":"bg-muted"}`}>{job.state}</span> <time className="text-xs text-muted-foreground">{new Intl.RelativeTimeFormat(undefined,{numeric:"auto"}).format(Math.min(0,Math.round((Date.parse(job.created_at)-Date.now())/60000)),"minute")}</time><strong className="block">{job.topic}</strong><p>{job.error||job.progress}</p><div className="flex flex-wrap gap-2">{job.state==="attention" && <Button variant="outline" disabled={managing} onClick={()=>job.operation?setRetryCandidate(job):manage("retry",job)}>Retry</Button>}{job.output_path && <><Button variant="outline" onClick={()=>open(job.output_path!,false)}>Play</Button> <Button onClick={()=>open(job.output_path!,true)}>Download MP4</Button>{job.caption_config?.enabled && <Button onClick={async()=>{const path=job.output_path!.replace(/final(?:-[0-9a-f-]{36})?\.mp4$/,"subtitles.srt");const {data,error}=await supabase.storage.from("film-media").createSignedUrl(path,3600,{download:"subtitles.srt"});if(error)setError(error.message);else location.assign(data.signedUrl);}}>Download SRT</Button>} <Button variant="outline" aria-expanded={editorId===job.id} onClick={()=>setEditorId(editorId===job.id?null:job.id)}>{editorId===job.id?"Close editor":"Edit scenes & music"}</Button></>}<Button variant="outline" disabled={managing} onClick={()=>setDeleteCandidate(job)}>Delete</Button></div>{editorId===job.id&&job.output_path&&<ExplainerEditPanel job={job} onChanged={()=>setRefreshKey(v=>v+1)}/>}</article>)}</div>
+    <div className="max-h-[72vh] space-y-3 overflow-y-auto pr-1">{jobs.map(job=><article key={job.id} className="explainer-job space-y-2"><span className={`rounded-full px-2 py-1 text-xs ${job.error?"bg-destructive/15 text-destructive":job.state==="done"?"bg-primary/15 text-primary":"bg-muted"}`}>{job.state}</span> <time className="text-xs text-muted-foreground">{new Intl.RelativeTimeFormat(undefined,{numeric:"auto"}).format(Math.min(0,Math.round((Date.parse(job.created_at)-Date.now())/60000)),"minute")}</time><strong className="block">{job.topic}</strong><p>{job.error||job.progress}</p><div className="flex flex-wrap gap-2">{job.state==="attention" && <Button variant="outline" disabled={managing} onClick={()=>job.operation?setRetryCandidate(job):manage("retry",job)}>Retry</Button>}{job.output_path && <><Button variant="outline" onClick={()=>open(job.output_path!,false)}>Play</Button> <Button onClick={()=>open(job.output_path!,true)}>Download MP4</Button>{job.caption_config?.enabled && <Button onClick={async()=>{const path=job.output_path!.replace(/final(?:-[0-9a-f-]{36})?\.mp4$/,"subtitles.srt");const {data,error}=await supabase.storage.from("film-media").createSignedUrl(path,3600,{download:"subtitles.srt"});if(error)setError(error.message);else location.assign(data.signedUrl);}}>Download SRT</Button>} <Button variant="outline" aria-expanded={editorId===job.id} onClick={()=>setEditorId(editorId===job.id?null:job.id)}>{editorId===job.id?"Close editor":"Edit scenes & music"}</Button></>}<Button variant="outline" disabled={managing} onClick={()=>setDeleteCandidate(job)}>Delete</Button></div>{editorId===job.id&&job.output_path&&<ExplainerEditPanel job={job} onChanged={()=>setRefreshKey(v=>v+1)}/>}</article>)}</div>
     <div className="flex items-center justify-between gap-3 text-sm text-muted-foreground"><span>{total} videos · Page {page+1} of {Math.max(1,Math.ceil(total/pageSize))}</span><div className="flex gap-2"><Button variant="outline" size="sm" disabled={page===0} onClick={()=>setPage(page-1)}>Previous</Button><Button variant="outline" size="sm" disabled={(page+1)*pageSize>=total} onClick={()=>setPage(page+1)}>Next</Button></div></div>
+      </div></section>
+      <aside className="min-w-0 space-y-3"><div hidden={stage==="export"}><Panel title="Captions"><div className="ws-pad"><CaptionSettings value={captions} onChange={setCaptions}/></div></Panel></div><div hidden={stage!=="export"}><Panel title="Delivery settings"><div className="ws-pad"><WatermarkSettings config={watermark} onChange={setWatermark} resolution={resolution} onResolution={setResolution} disabled={sending}/><p className="mt-3 text-xs text-muted-foreground">These settings apply to the next generation. Download completed videos from the delivery history.</p></div></Panel></div><Panel title="Video details"><div className="ws-pad"><Kv label="Type">{formats[format][1]}</Kv><Kv label="Title">{topic||"Untitled video"}</Kv><Kv label="Completed">{jobs.filter(job=>job.output_path).length} on this page</Kv></div></Panel></aside>
+    </div>
+    {draftProgress&&<p role="status" className="ws-note">{draftProgress}</p>}{error&&<p role="alert" className="ws-note text-destructive">{error}</p>}
+    <footer className="explainer-stage-footer"><span className="text-xs text-muted-foreground">Your settings stay in place when you switch steps.</span>{next&&<Button asChild variant="outline"><Link to={goTo(next.id)}>Continue to {next.label}<ArrowRight size={14}/></Link></Button>}</footer>
     <AlertDialog open={!!deleteCandidate} onOpenChange={open=>!open&&setDeleteCandidate(null)}><AlertDialogContent><AlertDialogHeader><AlertDialogTitle>Delete this video?</AlertDialogTitle><AlertDialogDescription>This removes the video, its saved scenes and previous takes. A running export will stop. This cannot be undone.</AlertDialogDescription></AlertDialogHeader><AlertDialogFooter><AlertDialogCancel>Keep video</AlertDialogCancel><AlertDialogAction className="bg-destructive text-destructive-foreground hover:bg-destructive/90" disabled={managing} onClick={e=>{e.preventDefault();if(deleteCandidate)void manage("delete",deleteCandidate);}}>Delete video</AlertDialogAction></AlertDialogFooter></AlertDialogContent></AlertDialog>
     <AlertDialog open={!!retryCandidate} onOpenChange={open=>!open&&setRetryCandidate(null)}><AlertDialogContent><AlertDialogHeader><AlertDialogTitle>Retry this video?</AlertDialogTitle><AlertDialogDescription>The previous provider call may already have been charged, but its result was not saved. Retrying can incur another charge. Saved scenes and clips will be reused.</AlertDialogDescription></AlertDialogHeader><AlertDialogFooter><AlertDialogCancel>Cancel</AlertDialogCancel><AlertDialogAction disabled={managing} onClick={e=>{e.preventDefault();if(retryCandidate)void manage("retry",retryCandidate,true);}}>Retry anyway</AlertDialogAction></AlertDialogFooter></AlertDialogContent></AlertDialog>
-    </section>
-
   </div>;
 }

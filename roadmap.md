@@ -1,3 +1,9 @@
+# Explainer workspace redesign
+
+- [x] Replace the stacked Explainer form with Script / Visuals / Generate / Edit / Export panels matching the reference workspace.
+- [x] Stage the Character Animation and Stick Figures tools without discarding saved pictures or in-flight work.
+- [x] Verified all five steps, project-preserving navigation and mobile layout without paid generation or live writes; 54 focused tests passed.
+
 # Combined video workflow
 
 - [x] Share Script / Visuals / Generate / Edit / Export across Director and Explainer, with contextual director tools and project-preserving explainer links.
@@ -7,7 +13,7 @@
 
 - [x] Shell: Studio / Video workflow / Advanced tools / Workspace navigation, video switcher header with saved status, numbered workflow strip.
 - [x] Rebuilt in the reference layouts: Projects (video library), Script, Storyboard, Story Canvas, Shot Lab, Export, Assets, Production, Settings. Signed-in desktop/phone checks passed with saving and generation blocked.
-- [ ] Still in their earlier layouts: Final cut (reference: program monitor, clip inspector, timeline), Music (score + mix panels), Story Frames and Explainer Studio (reference: brief, visuals, generate steps). Director already uses the reference's three-pane layout.
+- [ ] Still in their earlier layouts: Final cut (reference: program monitor, clip inspector, timeline), Music (score + mix panels), standalone Story Frames (reference: brief, visuals, generate steps). Explainer Studio and its embedded Character Animation now use staged workspace panels. Director already uses the reference's three-pane layout.
 
 # Current UI update
 
