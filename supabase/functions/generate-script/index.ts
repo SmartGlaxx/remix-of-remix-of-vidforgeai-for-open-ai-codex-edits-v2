@@ -7,7 +7,7 @@ import { pacingBrief } from "../_shared/explainerPacing.ts";
 import { directingBrief, performanceBrief, paceBeats, treatments, resolveTreatment, reconcileSceneDirection, type WorkerFormat } from "../_shared/explainerDirection.ts";
 import { dataStructure, finishDataScenes } from "../_shared/dataStructure.ts";
 import { dataLookBrief, dataLookId, dataLooks, fitDataLook, legacyDataChartTypes } from "../_shared/dataLooks.ts";
-import { cueTokens, findCue } from "../_shared/whiteboardCues.ts";
+import { findCue, reconcileBoardCues, spokenTokens } from "../_shared/whiteboardCues.ts";
 import { z } from "npm:zod@3";
 import { corsHeaders } from "npm:@supabase/supabase-js@2/cors";
 import { directedChapterSchema, sceneSchema, spatialSceneSchema } from "../_shared/automaticDirectionSchema.ts";
@@ -498,7 +498,7 @@ Each section text should be a punchy paragraph. Respect the requested total spok
           if(!d)ctx.addIssue({code:"custom",path:["scenes",i,"direction"],message:"Provide a complete direction for this scene"});
           else if((d.sound==="silence")!==(!scene.line))ctx.addIssue({code:"custom",path:["scenes",i,"direction","sound"],message:"Sound must match the spoken line"});
           if (workerFormat === "whiteboard" && scene.line && scene.boardCues) {
-            const words = cueTokens(scene.line);
+            const words = spokenTokens(scene.line);
             let cursor = 0;
             if (!scene.boardCues?.length || scene.boardCues.some(cue => {
               const match = findCue(words, cue.phrase, cursor);
@@ -539,6 +539,7 @@ Each section text should be a punchy paragraph. Respect the requested total spok
       const normalized = normalizeOptional(parsed);
       reconcileSceneDirection(normalized);
       if(format==="maps")reconcileMaps(normalized);
+        if(workerFormat==="whiteboard")reconcileWhiteboardCues(normalized);
       let result=schema.safeParse(normalized);
       if(!result.success){
         // One planning repair only. No generated media or provider job is replayed.
@@ -549,6 +550,7 @@ Each section text should be a punchy paragraph. Respect the requested total spok
         const repaired = normalizeOptional(response.parsed);
         reconcileSceneDirection(repaired);
         if(format==="maps")reconcileMaps(repaired);
+        if(workerFormat==="whiteboard")reconcileWhiteboardCues(repaired);
         result=schema.safeParse(repaired);
         if(!result.success)return json({error:"The planner could not repair the scene direction: "+result.error.issues.slice(0,3).map(issue=>issue.path.join(".")+" "+issue.message).join("; ")+". No video was submitted."},502);
       }
@@ -612,6 +614,18 @@ Each section text should be a punchy paragraph. Respect the requested total spok
     return json({ error: String((e as Error).message) }, 500);
   }
 });
+
+// Repair whiteboard drawing cues locally so a paraphrased, reordered or tagged cue never blocks a plan.
+function reconcileWhiteboardCues(plan: any) {
+  if (!plan || !Array.isArray(plan.scenes)) return;
+  for (const scene of plan.scenes) {
+    if (!scene || typeof scene !== "object" || typeof scene.line !== "string" || !Array.isArray(scene.boardCues)) continue;
+    const cues = scene.boardCues.filter((cue: any) => cue && typeof cue.phrase === "string");
+    if (cues.length !== scene.boardCues.length) continue;
+    const fixed = reconcileBoardCues(scene.line, cues);
+    if (fixed) scene.boardCues = fixed; else if (scene.line.trim()) delete scene.boardCues;
+  }
+}
 
 // Align map kind with treatment and supply a minimal two-point path when a scene omits its map.
 function reconcileMaps(plan: any) {
