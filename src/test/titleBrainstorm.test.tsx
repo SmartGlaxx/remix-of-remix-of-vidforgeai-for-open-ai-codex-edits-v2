@@ -91,3 +91,25 @@ it("runs both lab checks for a saved title on a Pro account, comparing against i
   expect(backend.invoke).toHaveBeenCalledWith("social-intelligence", { body: { action: "analyze_title", title: "5 Money Habits Before 25", topic: "Money for graduates" } });
   expect(await within(lab).findByText("No videos found for this keyword.")).toBeInTheDocument();
 });
+
+it("resets the Title Lab save button when a different title is opened", async () => {
+  show("free");
+  fireEvent.change(screen.getByLabelText("Niche or video idea"), { target: { value: "Money for graduates" } });
+  fireEvent.click(screen.getByRole("button", { name: "Brainstorm titles" }));
+  const ideas = await screen.findByRole("list", { name: "Title ideas" });
+
+  fireEvent.click(within(ideas).getByRole("button", { name: "Test “Why Your First Salary Disappears”" }));
+  const firstLab = await screen.findByRole("dialog");
+  fireEvent.click(within(firstLab).getByRole("button", { name: "Save title" }));
+  await waitFor(() => expect(backend.insert).toHaveBeenCalledWith({ title: "Why Your First Salary Disappears", niche: "Money for graduates", style: null }));
+  expect(within(firstLab).getByRole("button", { name: "Saved" })).toBeDisabled();
+  fireEvent.click(within(firstLab).getByRole("button", { name: "Close" }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+
+  fireEvent.click(within(ideas).getByRole("button", { name: "Test “5 Money Habits Before 25”" }));
+  const secondLab = await screen.findByRole("dialog");
+  const secondSave = within(secondLab).getByRole("button", { name: "Save title" });
+  expect(secondSave).toBeEnabled();
+  fireEvent.click(secondSave);
+  await waitFor(() => expect(backend.insert).toHaveBeenLastCalledWith({ title: "5 Money Habits Before 25", niche: "Money for graduates", style: null }));
+});

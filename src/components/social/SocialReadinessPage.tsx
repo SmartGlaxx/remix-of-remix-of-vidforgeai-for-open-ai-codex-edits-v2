@@ -308,6 +308,7 @@ export default function SocialReadinessPage() {
       <section id="title-tester" className="workspace-card space-y-3"><h3 className="font-semibold">Title &amp; Hook Tester</h3><FeatureGate feature="social_viral_analyzer"><TitleTester /></FeatureGate></section>
       <section className="workspace-card space-y-3"><h3 className="font-semibold">Video Benchmarking</h3><FeatureGate feature="social_competitor_intel"><Benchmarks /></FeatureGate></section>
     </div>
-    <TitleLab lab={lab} onClose={() => setLab(null)} />
+    {/* Each tested title gets fresh save state, rather than inheriting the previous title's success. */}
+    <TitleLab key={lab?.run ?? "closed"} lab={lab} onClose={() => setLab(null)} />
   </section>;
 }
