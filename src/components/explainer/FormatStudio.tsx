@@ -20,13 +20,14 @@ import { useQuery } from "@tanstack/react-query";
 import { fetchProject, updateProject, type ProjectSlot, type StoryProject } from "@/components/projects/storyProjects";
 import { saveStatusLabel, useProjectAutosave, type SaveStatus } from "@/components/projects/useProjectAutosave";
 import { Button } from "@/components/ui/button";
+import { Progress } from "@/components/ui/progress";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger } from "@/components/ui/select";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { useAuth } from "@/contexts/AuthContext";
 import { supabase } from "@/integrations/supabase/client";
-import { Film, ArrowRight, BookOpen, Images, Clapperboard, Download } from "lucide-react";
-import { CardHead, Pill, Kv, EmptyState, pad2 } from "@/components/dashboard/WorkspaceUI";
+import { Film, ArrowRight, BookOpen, Images, Clapperboard, Download, LoaderCircle } from "lucide-react";
+import { CardHead, Pill, Kv, EmptyState, pad2, clock } from "@/components/dashboard/WorkspaceUI";
 import { formats } from "./explainerTypes";
 import CharacterFilm from "./CharacterFilm";
 import StoryFramesPage from "@/components/dashboard/StoryFramesPage";
@@ -182,7 +183,16 @@ function ExportForm({owner,format,project,projectTitle,stage}:{owner:string;form
   const [sending,setSending]=useState(false);
   const [drafting,setDrafting]=useState(false);
   const [draftProgress,setDraftProgress]=useState("");
+  const [draftedScenes,setDraftedScenes]=useState<ManuscriptScene[]>([]);
+  const [draftElapsed,setDraftElapsed]=useState(0);
   const draftController=useRef<AbortController|null>(null);
+  useEffect(()=>{
+    if(!drafting)return;
+    const started=Date.now();
+    setDraftElapsed(0);
+    const timer=window.setInterval(()=>setDraftElapsed(Math.floor((Date.now()-started)/1000)),1000);
+    return ()=>window.clearInterval(timer);
+  },[drafting]);
   const [file,setFile]=useState("");
   const pending=useRef({signature:"",id:""});
   const table=supabase.from("explainer_exports");
@@ -216,6 +226,8 @@ function ExportForm({owner,format,project,projectTitle,stage}:{owner:string;form
   const manuscriptValid = manuscript?.scenes.length === count && manuscript.scenes.every(scene =>
     isPlannedScene(scene) && scene.line.length <= 1000 && (scene.direction?.sound === "silence" || countSpokenWords(scene.line) > 0));
   const words = manuscript?.scenes.reduce((total, scene) => total + (scene.direction?.sound === "silence" ? 0 : countSpokenWords(scene.line)), 0) ?? 0;
+  const draftedWords = draftedScenes.reduce((total, scene) => total + (scene.direction?.sound === "silence" ? 0 : countSpokenWords(scene.line)), 0);
+  const draftPercent = Math.min(100, Math.round((draftedScenes.length / count) * 100));
 
   async function suggestTitle(signal?: AbortSignal) {
     const { data, error } = await supabase.functions.invoke("explainer-ideas", { body: { prompt, format }, ...(signal ? { signal } : {}) });
@@ -231,14 +243,16 @@ function ExportForm({owner,format,project,projectTitle,stage}:{owner:string;form
     setDrafting(true);
     setSending(true);
     setDraftProgress("Preparing manuscript…");
+    setDraftedScenes([]);
+    setDraftElapsed(0);
     setError("");
     try {
       const title = topic.trim() || await suggestTitle(controller.signal);
       const scenes: ManuscriptScene[] = [];
       let musicBrief: string | undefined;
       while (!controller.signal.aborted && scenes.length < count) {
-        setDraftProgress(`Drafting manuscript · ${scenes.length} of ${count} scenes`);
         const sceneCount = Math.min(6, count - scenes.length);
+        setDraftProgress(`Writing scenes ${scenes.length + 1}–${scenes.length + sceneCount} of ${count}…`);
         const context = planContext(scenes, count, seconds);
         const { data, error } = await supabase.functions.invoke("generate-script", { body: {
           explainerBrief: [title, prompt.trim()].filter(Boolean).join("\n"), format, pacing, sceneCount,
@@ -254,6 +268,7 @@ function ExportForm({owner,format,project,projectTitle,stage}:{owner:string;form
         if (!context.production && data.production) data.scenes[0].production = data.production;
         musicBrief ??= data.music_brief;
         scenes.push(...data.scenes);
+        setDraftedScenes([...scenes]);
       }
       if (!controller.signal.aborted) setManuscript({ signature: planSignature(title), scenes, musicBrief });
     } catch (error) {
@@ -334,6 +349,22 @@ function ExportForm({owner,format,project,projectTitle,stage}:{owner:string;form
         </section>
         <section className="workspace-card space-y-4">
           <CardHead step={2} title="Manuscript" action={drafting?<Button size="sm" variant="outline" onClick={()=>draftController.current?.abort()}>Stop drafting</Button>:<Button size="sm" disabled={sending||!(topic.trim()||prompt.trim())} onClick={draftManuscript}>{manuscript?"Redraft manuscript":"Draft Manuscript"}</Button>}>Every scene's spoken words, ready to edit before any picture is made.</CardHead>
+          {(drafting||draftProgress)&&<div className="space-y-3 rounded-xl border border-primary/30 bg-primary/5 p-4" data-testid="manuscript-draft-progress">
+            {drafting?<>
+              <div className="flex items-start justify-between gap-3">
+                <div className="flex items-start gap-2">
+                  <LoaderCircle aria-hidden className="mt-0.5 size-4 shrink-0 animate-spin text-primary"/>
+                  <div>
+                    <p role="status" aria-live="polite" className="text-sm font-medium">{draftProgress}</p>
+                    <p className="text-xs text-muted-foreground">{draftedScenes.length} of {count} scenes · {draftedWords} words written</p>
+                  </div>
+                </div>
+                <span className="ws-mono text-xs text-muted-foreground" aria-label={`Elapsed time ${clock(draftElapsed)}`}>{clock(draftElapsed)}</span>
+              </div>
+              <Progress value={draftPercent} className="h-2" aria-label="Manuscript drafting progress" aria-valuenow={draftPercent} aria-valuetext={`${draftedScenes.length} of ${count} scenes drafted`}/>
+              <p className="text-xs text-muted-foreground">{draftPercent}% complete · Word count updates as each batch finishes. You can stop at any time.</p>
+            </>:<p role="status" className="text-sm">{draftProgress}</p>}
+          </div>}
           {!!manuscript?.scenes.length && <nav aria-label="Scene outline" className="flex flex-wrap gap-2">{manuscript.scenes.map((scene,index)=><button key={index} type="button" className="stage-chip" onClick={()=>document.getElementById(`manuscript-scene-${index}`)?.scrollIntoView({block:"center"})}><span className="ws-mono text-primary">{pad2(index+1)}</span>{scene.label}</button>)}</nav>}
           {manuscript ? <section aria-label="Manuscript review" className="space-y-3"><p className="text-xs text-muted-foreground">{words} spoken words · ~{Math.round(words*60/135)}s of speech at 135 words/min</p>
             {!draftIsCurrent&&<p role="status" className="ws-note">The planning settings changed. Draft a new manuscript or restore the earlier settings.</p>}
@@ -393,7 +424,7 @@ function ExportForm({owner,format,project,projectTitle,stage}:{owner:string;form
           <div><Kv label="Type">{formats[format][1]}</Kv><Kv label="Title">{topic||"Untitled video"}</Kv><Kv label="Completed">{jobs.filter(job=>job.output_path).length} on this page</Kv></div></section>
       </aside>
     </div>
-    {draftProgress&&<p role="status" className="ws-note">{draftProgress}</p>}{error&&<p role="alert" className="ws-note text-destructive">{error}</p>}
+    {error&&<p role="alert" className="ws-note text-destructive">{error}</p>}
     <footer className="explainer-stage-footer"><span className="text-xs text-muted-foreground">Your settings stay in place when you switch steps.</span>{next&&<Button asChild variant="outline"><Link to={goTo(next.id)}>Continue to {next.label}<ArrowRight size={14}/></Link></Button>}</footer>
     <AlertDialog open={!!deleteCandidate} onOpenChange={open=>!open&&setDeleteCandidate(null)}><AlertDialogContent><AlertDialogHeader><AlertDialogTitle>Delete this video?</AlertDialogTitle><AlertDialogDescription>This removes the video, its saved scenes and previous takes. A running export will stop. This cannot be undone.</AlertDialogDescription></AlertDialogHeader><AlertDialogFooter><AlertDialogCancel>Keep video</AlertDialogCancel><AlertDialogAction className="bg-destructive text-destructive-foreground hover:bg-destructive/90" disabled={managing} onClick={e=>{e.preventDefault();if(deleteCandidate)void manage("delete",deleteCandidate);}}>Delete video</AlertDialogAction></AlertDialogFooter></AlertDialogContent></AlertDialog>
     <AlertDialog open={!!retryCandidate} onOpenChange={open=>!open&&setRetryCandidate(null)}><AlertDialogContent><AlertDialogHeader><AlertDialogTitle>Retry this video?</AlertDialogTitle><AlertDialogDescription>The previous provider call may already have been charged, but its result was not saved. Retrying can incur another charge. Saved scenes and clips will be reused.</AlertDialogDescription></AlertDialogHeader><AlertDialogFooter><AlertDialogCancel>Cancel</AlertDialogCancel><AlertDialogAction disabled={managing} onClick={e=>{e.preventDefault();if(retryCandidate)void manage("retry",retryCandidate,true);}}>Retry anyway</AlertDialogAction></AlertDialogFooter></AlertDialogContent></AlertDialog>

@@ -92,3 +92,30 @@ it("stops manuscript drafting without replacing the existing manuscript", async 
   expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   expect(db.invoke.mock.calls.filter(([name]) => name === "generate-script")).toHaveLength(2);
 });
+
+it("shows real scene progress and word count while later batches are still drafting", async () => {
+  let batch = 0;
+  db.invoke.mockImplementation(async (name, options) => {
+    if (name !== "generate-script") return { data: { voices: [] } };
+    batch += 1;
+    if (batch > 1) return new Promise((_resolve, reject) => {
+      options.signal.addEventListener("abort", () => reject(new Error("The request was aborted")));
+    });
+    return { data: {
+      scenes: Array.from({ length: 6 }, () => ({ line: "One two three.", prompt: "Draw a telephone", label: "Telephone" })),
+    } };
+  });
+  render(<MemoryRouter initialEntries={["/?format=illustrated"]}><FormatStudio /></MemoryRouter>);
+  fireEvent.change(screen.getByLabelText("Title"), { target: { value: "Telecom" } });
+  fireEvent.change(screen.getByLabelText("Prompt"), { target: { value: "Explain its growth." } });
+  fireEvent.change(screen.getByLabelText("Length"), { target: { value: "180" } });
+  fireEvent.click(screen.getByRole("button", { name: "Draft Manuscript" }));
+
+  const meter = await screen.findByRole("progressbar", { name: "Manuscript drafting progress" });
+  await waitFor(() => expect(meter).toHaveAttribute("aria-valuenow", "33"));
+  expect(screen.getByText("6 of 18 scenes · 18 words written")).toBeInTheDocument();
+  expect(screen.getByText("Writing scenes 7–12 of 18…")).toBeInTheDocument();
+
+  fireEvent.click(screen.getByRole("button", { name: "Stop drafting" }));
+  expect(await screen.findByText("Drafting cancelled. Your existing manuscript is unchanged.")).toBeInTheDocument();
+});
