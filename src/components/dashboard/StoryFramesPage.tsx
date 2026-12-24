@@ -41,13 +41,13 @@ const STORY_PROMPT_SUGGESTIONS = [
 ];
 
 /** Visual Director flow: plan → chained keyframes → one clip per start/end pair → joined film. */
-export default function StoryFramesPage({ project, stickMode = false, videoTitle = "", workspaceStage }: { project?: ProjectSlot; stickMode?: boolean; videoTitle?: string; workspaceStage?: string } = {}) {
+export default function StoryFramesPage({ project, stickMode = false, videoTitle = "", workspaceStage, seedScript = !project }: { project?: ProjectSlot; stickMode?: boolean; videoTitle?: string; workspaceStage?: string; seedScript?: boolean } = {}) {
   const { scriptSections, voice, setVoice, voiceEmotion, setVoiceEmotion } = useProject();
-  // Inside a project the page starts from what was saved; without one it works as a scratch pad.
+  // The page starts from what its project saved; inside a Director film a new story starts from the film's script.
   const storySlot = stickMode ? "stickStory" : "story";
   const [saved] = useState<Partial<SavedStory>>(() => project?.state?.[storySlot] ?? {});
   const [stickFigures, setStickFigures] = useState<StickFigures>(saved.stickFigures ?? defaultStickFigures);
-  const [narration, setNarration] = useState(() => saved.narration ?? (project ? "" : scriptSections.map((s) => s.text).join(" ")));
+  const [narration, setNarration] = useState(() => saved.narration ?? (seedScript ? scriptSections.map((s) => s.text).join(" ") : ""));
   const [imageStyle, setImageStyle] = useState<CharacterImageStyleId>(saved.imageStyle && characterImageStyle(saved.imageStyle) ? saved.imageStyle : "cinematic");
   const [audioMode, setAudioMode] = useState<StoryAudioMode>(saved.audioMode ?? "narration");
   const [voiceoverUrl, setVoiceoverUrl] = useState(saved.voiceoverUrl ?? "");

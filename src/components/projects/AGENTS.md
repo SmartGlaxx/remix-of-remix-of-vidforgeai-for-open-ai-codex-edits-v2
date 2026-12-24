@@ -5,3 +5,4 @@
 - One Director film is open at a time: `DirectorProjects` loads its state into `ProjectProvider` (remounted on open) and saves later changes; the first persist after load is skipped so a stale device copy cannot overwrite the saved project.
 - Story Frames clips keep their job and request IDs in the saved state and resume by polling, because resubmitting an in-flight clip after a reload pays twice.
 - Character Animation captions are closed captions built in the browser (`closedCaptions.ts`: player track + SRT), not burned in; the stitch service contract is unchanged.
+- Video-making pages render `ProjectNameGate` until a named project exists (Explainer without `?project=`, Director pages without an open film); Story Frames inside a Director film saves through the film's `storyFrames` state, so no page keeps unsaved scratch work.

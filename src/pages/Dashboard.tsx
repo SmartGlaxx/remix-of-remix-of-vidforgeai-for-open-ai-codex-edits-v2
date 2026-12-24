@@ -8,7 +8,7 @@ import StudioClipPlayer from "@/components/dashboard/StudioClipPlayer";
 import "@/components/dashboard/workspace.css";
 import { ThemeProvider, useTheme } from "next-themes";
 import { WorkspaceAppearanceProvider, useWorkspaceAppearance } from "@/contexts/WorkspaceAppearance";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, NavLink, Navigate, useLocation, useNavigate } from "react-router-dom";
 import { Sparkles, FolderKanban, BookOpen, GitBranch, Images, Clapperboard, Check, Beaker, Film, Download, Boxes, Activity, Settings, MoreHorizontal, X, ArrowRight, Sun, Moon, Music2, PanelLeftClose, PanelLeftOpen, ChevronRight, Plus, Image as ImageIcon } from "lucide-react";
 import { stages, stageOf, stagePath, nextStage } from "@/components/dashboard/workflow";
@@ -22,7 +22,9 @@ import StudioSequencePanel from "@/components/dashboard/StudioSequencePanel";
 import { useProject } from "@/contexts/ProjectContext";
 import ProjectsPage from "@/components/projects/ProjectsPage";
 import NewProjectButton from "@/components/projects/NewProjectButton";
-import { DirectorProjects, useDirectorProjects } from "@/components/projects/DirectorProjects";
+import ProjectNameGate from "@/components/projects/ProjectNameGate";
+import { createProject, type ProjectSlot } from "@/components/projects/storyProjects";
+import { DirectorProjects, useDirectorProjects, directorProgress, hasFilmContent, readDeviceFilm } from "@/components/projects/DirectorProjects";
 import { saveStatusLabel } from "@/components/projects/useProjectAutosave";
 import { MusicStudioPage, StoryCanvasPage, ShotLabPage, AssetsPage, ProductionPage, SettingsPage } from "@/components/dashboard/WorkflowPages";
 
@@ -62,12 +64,18 @@ function DashboardInner() {
   const [visited, setVisited] = useState<string[]>([]);
   const scroll = useRef<HTMLDivElement>(null);
   const { topic, selectedTitle, studioClips, studioSequence, scriptSections, visualScenes, setStudioDraft,
-    watermark, setWatermark, exportResolution, setExportResolution, studioBusy, sequenceBusy } = useProject();
+    watermark, setWatermark, exportResolution, setExportResolution, studioBusy, sequenceBusy, storyFrames, setStoryFrames } = useProject();
   const exportBranding = useWatermarkPreview(watermark);
   const brandingShot = studioClips.find(shot => activeTake(shot)?.status === "passed" && activeTake(shot)?.videoUrl);
   const brandingClip = brandingShot && activeTake(brandingShot)?.videoUrl;
   const navigate = useNavigate();
   const director = useDirectorProjects();
+  // Story Frames made inside a Director film are saved with that film; the saved copy is only read when the page opens.
+  const storySlot = useMemo<ProjectSlot | undefined>(() => director.activeId ? {
+    id: director.activeId, state: storyFrames, caption_config: storyFrames.captions ?? null,
+    save: (slice, value, extra) => setStoryFrames(saved => ({ ...saved, [slice]: value, ...(extra?.caption_config ? { captions: extra.caption_config } : {}) })),
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- a fresh slot per open film is enough
+  } : undefined, [director.activeId]);
   useEffect(() => {
     if (page) setVisited((items) => items.includes(page.id) ? items : [...items, page.id]);
     scroll.current?.scrollTo({ top: 0, behavior: "auto" });
@@ -78,6 +86,17 @@ function DashboardInner() {
   // Explainer projects and the project list name themselves; the header names the open Director film elsewhere.
   const filmPage = workspacePages.some(item => item.id === page.id && item.id !== "projects");
   const isExplainer = page.id === "explainer";
+  // A film page is never usable without a named, saved project, or its work would be kept nowhere.
+  const needsName = filmPage && !director.activeId;
+  const shown = (id: string) => !needsName && visited.includes(id);
+  const nameFilm = async (name: string) => {
+    const film = readDeviceFilm();
+    if (hasFilmContent(film)) {
+      // Work already on this device moves into the newly named film without interrupting it.
+      const project = await createProject({ title: name, category: "director", state: film, progress: directorProgress(film) });
+      director.adopt(project.id);
+    } else director.open(await createProject({ title: name, category: "director" }));
+  };
   const explainerParams = new URLSearchParams(search);
   const stage = isExplainer ? stages.find(item => item.id === explainerParams.get("stage")) || stages[0] : stageOf(page.id);
   const workflowHref = (item: typeof stages[number]) => {
@@ -102,7 +121,7 @@ function DashboardInner() {
               <ChevronRight size={15} className="strip-trail" aria-hidden />
               <span className="strip-page">{page.label}</span>
             </div> : <span className="strip-global">{page.id === "create" ? "Creation workspace" : page.label}</span>}
-            {filmPage && <span role="status" className="header-project-status"><Pill tone={director.status === "error" ? "warn" : "ok"}>{director.activeId ? saveStatusLabel[director.status] : "Saved on this device"}</Pill></span>}
+            {filmPage && <span role="status" className="header-project-status"><Pill tone={director.status === "error" || !director.activeId ? "warn" : "ok"}>{director.activeId ? saveStatusLabel[director.status] : "Not named yet"}</Pill></span>}
           </div>
           <div className="flex items-center gap-3">
             {!["projects", "create"].includes(page.id) && <NewProjectButton compact />}
@@ -118,7 +137,8 @@ function DashboardInner() {
         <div ref={scroll} className="workspace-scroll flex-1 overflow-y-auto px-4 py-5 pb-24 md:px-5 md:py-5 lg:pb-7" data-workspace-scroll data-page={page.id}>
           <div className="mx-auto w-full">
             {/* Keep visited tools mounted so navigation cannot interrupt in-flight work. */}
-            {visited.includes("script") && <div hidden={page.id !== "script"}>
+            {needsName && <ProjectNameGate kind="film" initialTitle={topic || selectedTitle || new URLSearchParams(search).get("title") || ""} onSubmit={nameFilm} />}
+            {shown("script") && <div hidden={page.id !== "script"}>
               <div className="workspace-page-head"><div><h2>Script</h2><p>The words every shot is built from. Each scene becomes a run of shots on the Storyboard.</p></div><Button asChild><NavLink to="/dashboard/storyboard">Continue to Storyboard</NavLink></Button></div>
               <div className="ws-split">
                 <Panel title="Scenes" action={<span className="ws-mono text-muted-foreground">{scriptSections.length}</span>}><div className="ws-pad ws-stack" style={{ gap: 4 }}>
@@ -136,9 +156,9 @@ function DashboardInner() {
             {page.id === "explainer" && <Explainer />}
             {page.id === "create" && <CreatePage />}
             {page.id === "projects" && <ProjectsPage />}
-            {page.id === "story-canvas" && <StoryCanvasPage />}
-            {visited.includes("story-frames") && <div hidden={page.id !== "story-frames"}><StoryFramesPage /></div>}
-            {visited.includes("storyboard") && <div hidden={page.id !== "storyboard"}>
+            {!needsName && page.id === "story-canvas" && <StoryCanvasPage />}
+            {shown("story-frames") && <div hidden={page.id !== "story-frames"}><StoryFramesPage project={storySlot} videoTitle={title} seedScript /></div>}
+            {shown("storyboard") && <div hidden={page.id !== "storyboard"}>
               <div className="workspace-page-head"><div><h2>Storyboard</h2><p>Every shot in story order. Each shot begins on its start frame and arrives at its end frame — both are needed before directing.</p></div><Button asChild><NavLink to="/dashboard/director"><Plus size={15} />New shot</NavLink></Button></div><section className="mb-5">
                 {visualScenes.length > 1 ? <div className="shot-grid">{visualScenes.slice(0, -1).map((scene, index) => { const end = visualScenes[index + 1]; const shot = studioClips.find(item => item.firstFrame === scene.imageUrl && scene.imageUrl); const done = shot && activeTake(shot)?.status === "passed"; const ready = scene.imageUrl && end.imageUrl; return <article key={scene.id} className="ws-panel shot-board">
                   <div className="flex items-center justify-between gap-2"><h3>Shot {pad2(index + 1)}</h3>{shot && <span className="ws-mono text-muted-foreground">{clock(shot.durationSeconds)}</span>}</div>
@@ -148,13 +168,13 @@ function DashboardInner() {
                   <Button size="sm" variant="outline" className="w-full" onClick={() => { setStudioDraft((draft) => ({ ...draft, startFrame: scene.imageUrl || "", endFrame: end.imageUrl || "", prompt: scene.prompt || scene.text })); navigate("/dashboard/director"); }}><Clapperboard size={15} />Direct this shot</Button></article>; })}</div> : <div className="ws-panel"><EmptyState icon={<Images />} title="No shots yet">Generate at least two storyboard frames to create a start/end pair for a shot.</EmptyState></div>}
               </section><details className="workspace-card" open={visualScenes.length < 2}><summary className="cursor-pointer font-bold">Create and manage storyboard frames</summary><div className="mt-5"><VisualsStep /></div></details>
             </div>}
-            {visited.includes("director") && <div className="director-page" hidden={page.id !== "director"}><StudioClipPanel visible={page.id === "director"} includeSequence={false} requestedShotId={new URLSearchParams(search).get("shot")} /></div>}
-            {page.id === "shot-lab" && <ShotLabPage />}
-            {visited.includes("music") && <div hidden={page.id !== "music"}><MusicStudioPage /></div>}
-            {visited.includes("final-cut") && <div hidden={page.id !== "final-cut"}>
+            {shown("director") && <div className="director-page" hidden={page.id !== "director"}><StudioClipPanel visible={page.id === "director"} includeSequence={false} requestedShotId={new URLSearchParams(search).get("shot")} /></div>}
+            {!needsName && page.id === "shot-lab" && <ShotLabPage />}
+            {shown("music") && <div hidden={page.id !== "music"}><MusicStudioPage /></div>}
+            {shown("final-cut") && <div hidden={page.id !== "final-cut"}>
               <StudioSequencePanel />
             </div>}
-            {visited.includes("export") && <div hidden={page.id !== "export"} className="space-y-5">
+            {shown("export") && <div hidden={page.id !== "export"} className="space-y-5">
               <div className="workspace-page-head"><div><h2>Export</h2><p>The stitched sequence, ready for delivery. Your export is exactly the Final cut — the same takes, order and stitch job.</p></div></div>
               <div className="ws-twocol">
                 <Panel title="Output preview" action={<Pill tone={studioSequence ? "ok" : "warn"}>{studioSequence ? "Ready" : "Missing input"}</Pill>}><div className="ws-pad">{studioSequence ? <StudioClipPlayer label="Export preview" videoUrl={studioSequence.videoUrl} saved={studioSequence.saved} /> : <div className="draft-viewport"><div className="preview-placeholder"><Film className="mx-auto mb-4" size={32} /><h3>Your finished film will appear here</h3><p>Stitch your approved shots in Final cut to prepare your download.</p></div></div>}</div></Panel>

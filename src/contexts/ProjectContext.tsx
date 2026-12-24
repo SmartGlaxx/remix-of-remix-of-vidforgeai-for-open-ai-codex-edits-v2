@@ -118,6 +118,9 @@ export type ProjectState = {
   watermark: WatermarkConfig;
   setWatermark: (value: WatermarkConfig) => void;
   exportResolution: "720p" | "4k";
+  /** Story Frames work made inside this film, saved with it. */
+  storyFrames: Record<string, any>;
+  setStoryFrames: React.Dispatch<React.SetStateAction<Record<string, any>>>;
   setExportResolution: (value: "720p" | "4k") => void;
   studioSequence: StudioSequence | null;
   setStudioSequence: (sequence: StudioSequence | null) => void;
@@ -236,6 +239,7 @@ export const ProjectProvider = ({ children, onPersist }: { children: ReactNode; 
   const [watermark, setWatermark] = useState<WatermarkConfig>(saved.watermark ?? defaultWatermark);
   const [exportResolution, setExportResolution] = useState<"720p" | "4k">(saved.exportResolution === "4k" ? "4k" : "720p");
   const [studioSequence, setStudioSequence] = useState<StudioSequence | null>(saved.studioSequence ?? null);
+  const [storyFrames, setStoryFrames] = useState<Record<string, any>>(saved.storyFrames ?? {});
   const [soundtrackTracks, setSoundtrackTracks] = useState<SoundtrackTrack[]>(() =>
     (saved.soundtrackTracks ?? []).map((track) => track.status === "generating"
       ? { ...track, status: "error", error: "Generation was interrupted. Check the saved library before generating again." }
@@ -275,6 +279,7 @@ export const ProjectProvider = ({ children, onPersist }: { children: ReactNode; 
     setStudioSequence(null);
     setWatermark(defaultWatermark);
     setExportResolution("720p");
+    setStoryFrames({});
     setSoundtrackTracks([]); setVoiceoverTracks([]); setSequenceVoiceover("");
     setAudioDuration(0);
     try { window.localStorage.removeItem(STORAGE_KEY); } catch {}
@@ -288,18 +293,18 @@ export const ProjectProvider = ({ children, onPersist }: { children: ReactNode; 
       visualScenes, visualBible, visualCount, visualStyle, visualAspectRatio, visualQuality, visualMotion,
       visualAmbiance, visualCamera, visualEngine, visualPalette,
       imagePrompt, musicPrompt, voice, voiceEmotion, videoUrl, soundtrackTracks,
-      audioDuration, studioClips, studioSequence, watermark, exportResolution,
+      audioDuration, studioClips, studioSequence, watermark, exportResolution, storyFrames,
     };
     window.localStorage.setItem(STORAGE_KEY, JSON.stringify(snapshot));
     // What was just loaded is already saved; only later changes go to the open project.
     if (loaded.current) onPersist?.(snapshot); else loaded.current = true;
-  }, [studioDraft, scriptDraft, musicDraft, poolRate, sequenceSoundtrack, sequenceVoiceover, voiceoverTracks, topic, customTitle, titles, seo, selectedTitle, scriptSections, scriptMeta, visualScenes, visualBible, visualCount, visualStyle, visualAspectRatio, visualQuality, visualMotion, visualAmbiance, visualCamera, visualEngine, visualPalette, imagePrompt, musicPrompt, voice, voiceEmotion, videoUrl, soundtrackTracks, audioDuration, studioClips, studioSequence, watermark, exportResolution]);
+  }, [studioDraft, scriptDraft, musicDraft, poolRate, sequenceSoundtrack, sequenceVoiceover, voiceoverTracks, topic, customTitle, titles, seo, selectedTitle, scriptSections, scriptMeta, visualScenes, visualBible, visualCount, visualStyle, visualAspectRatio, visualQuality, visualMotion, visualAmbiance, visualCamera, visualEngine, visualPalette, imagePrompt, musicPrompt, voice, voiceEmotion, videoUrl, soundtrackTracks, audioDuration, studioClips, studioSequence, watermark, exportResolution, storyFrames]);
 
   return (
     <Ctx.Provider value={{
       studioDraft, setStudioDraft, scriptDraft, setScriptDraft, musicDraft, setMusicDraft, poolRate, setPoolRate,
       sequenceSoundtrack, setSequenceSoundtrack, studioBusy, setStudioBusy, sequenceBusy, setSequenceBusy,
-      studioClips, setStudioClips, studioSequence, setStudioSequence, watermark, setWatermark, exportResolution, setExportResolution,
+      studioClips, setStudioClips, studioSequence, setStudioSequence, watermark, setWatermark, exportResolution, setExportResolution, storyFrames, setStoryFrames,
       topic, setTopic, customTitle, setCustomTitle, titles, setTitles, seo, setSeo,
       selectedTitle, setSelectedTitle,
       scriptSections, setScriptSections, scriptMeta, setScriptMeta,

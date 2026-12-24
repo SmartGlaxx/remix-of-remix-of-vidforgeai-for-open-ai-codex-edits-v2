@@ -24,6 +24,8 @@ vi.mock("@/components/projects/storyProjects", async (original) => ({
 }));
 beforeEach(() => {
   localStorage.clear();
+  // Film pages only open inside a named, saved film.
+  localStorage.setItem("vidforge_active_director_project", "saved-project");
   vi.mocked(supabase.functions.invoke).mockReset();
   Element.prototype.scrollTo = vi.fn();
 });
@@ -238,4 +240,15 @@ it("opens the director tools from inside their workflow step", async () => {
   fireEvent.click(screen.getByRole("link", { name: "Next: Generate" }));
   expect(await screen.findByLabelText("Shot description")).toBeInTheDocument();
   expect(within(screen.getByRole("navigation", { name: "Generate tools" })).getByRole("link", { name: /Shot Lab/ })).toHaveAttribute("href", "/dashboard/shot-lab");
+});
+
+it("asks for a video name before any film page can be used, then saves the film under it", async () => {
+  localStorage.removeItem("vidforge_active_director_project");
+  render(<QueryClientProvider client={new QueryClient()}><MemoryRouter initialEntries={["/dashboard/script"]}><Dashboard /></MemoryRouter></QueryClientProvider>);
+  expect(screen.getByRole("heading", { name: "Name your video first" })).toBeInTheDocument();
+  expect(screen.queryByRole("heading", { name: "Script" })).not.toBeInTheDocument();
+  fireEvent.change(screen.getByLabelText("Video name"), { target: { value: "The Cedar Crossing" } });
+  fireEvent.click(screen.getByRole("button", { name: "Save and continue" }));
+  expect(await screen.findByRole("heading", { name: "Script" })).toBeInTheDocument();
+  expect(localStorage.getItem("vidforge_active_director_project")).toBe("saved-project");
 });
