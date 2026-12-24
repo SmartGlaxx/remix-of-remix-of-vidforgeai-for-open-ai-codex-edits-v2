@@ -3,6 +3,7 @@ import { useNavigate, useSearchParams } from "react-router-dom";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { Film, LayoutGrid, List, Play, Search, Trash2 } from "lucide-react";
 import { EmptyState, Pill } from "@/components/dashboard/WorkspaceUI";
+import { timeAgo } from "@/lib/relativeTime";
 import { projectArtwork } from "./projectArt";
 import { Button } from "@/components/ui/button";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
@@ -15,11 +16,6 @@ import { createProject, deleteProject, fetchProject, listProjects, projectPath, 
 
 const PAGE = 24;
 let adopting = false;
-const ago = (iso: string) => {
-  const minutes = Math.round((Date.parse(iso) - Date.now()) / 60000);
-  const format = new Intl.RelativeTimeFormat(undefined, { numeric: "auto" });
-  return Math.abs(minutes) < 60 ? format.format(minutes, "minute") : Math.abs(minutes) < 1440 ? format.format(Math.round(minutes / 60), "hour") : format.format(Math.round(minutes / 1440), "day");
-};
 
 const kinds: { id: "" | ProjectCategory; label: string }[] = [{ id: "", label: "All types" }, { id: "director", label: "Director films" }, { id: "explainer", label: "Explainers" }];
 const directorStages = ["Script in draft", "storyboard frames", "shots directed"];
@@ -91,7 +87,7 @@ export default function ProjectsPage() {
     {latest && <section className="ws-feature" aria-label="Continue editing">
       <img src={projectArtwork(latest)} alt="" />
       <div className="ws-feature-content"><span className="kicker">Continue editing</span><h3>{latest.title}</h3>
-        <div className="ws-feature-meta"><span>{kindName(latest)}</span><span>·</span><span>{latest.progress || "Not started"}</span><span>·</span><span>Saved {ago(latest.updated_at)}</span></div>
+        <div className="ws-feature-meta"><span>{kindName(latest)}</span><span>·</span><span>{latest.progress || "Not started"}</span><span>·</span><span>Saved {timeAgo(latest.updated_at)}</span></div>
         <Button className="ws-feature-resume" disabled={!!opening} onClick={() => void openProject(latest)}><Play size={15} />{opening === latest.id ? "Opening…" : "Resume"}</Button></div>
       <span className="ws-feature-index ws-mono">{formatName(latest)}</span>
     </section>}
@@ -115,7 +111,7 @@ export default function ProjectsPage() {
         <div className="video-card-body">
           <div className="video-card-row"><button type="button" className="video-card-title" disabled={!!opening} onClick={() => void openProject(project)}>{opening === project.id ? "Opening…" : project.title}</button>
             <Button variant="ghost" size="icon" className="size-8 shrink-0" aria-label={`Delete ${project.title}`} disabled={!!opening} onClick={() => setRemoving(project)}><Trash2 size={15} /></Button></div>
-          <div className="video-card-row video-card-attrs"><span className="truncate">{formatName(project)}</span><span className="shrink-0">Saved {ago(project.updated_at)}</span></div>
+          <div className="video-card-row video-card-attrs"><span className="truncate">{formatName(project)}</span><span className="shrink-0">Saved {timeAgo(project.updated_at)}</span></div>
           <div className="video-card-row video-card-stage"><Pill tone={status.tone}>{status.label}</Pill>
             <div className="flex min-w-0 items-center gap-2"><span className="truncate">{project.progress || "Not started"}</span>{status.share > 0 && <div className="line-meter" role="progressbar" aria-label="Production stages" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(status.share * 100)}><span style={{ width: `${Math.round(status.share * 100)}%` }} /></div>}</div></div>
         </div>
