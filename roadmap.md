@@ -1,3 +1,8 @@
+# Video viewing modes
+
+- [ ] Add shared normal, widescreen and pop-out controls across playable videos, with scroll-triggered mini playback.
+- [ ] Verify mode switching, uninterrupted playback and scroll behavior with tests and browser checks.
+
 # Explainer workspace redesign
 
 ## Current request: image corrections and production progress
