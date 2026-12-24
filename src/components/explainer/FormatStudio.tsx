@@ -180,7 +180,9 @@ function ExportForm({owner,format,project,projectTitle,stage}:{owner:string;form
   const [hand,setHand]=useState<HandTone>("white");
   const [voice,setVoice]=useState(defaultVoice);
   const [sending,setSending]=useState(false);
+  const [drafting,setDrafting]=useState(false);
   const [draftProgress,setDraftProgress]=useState("");
+  const draftController=useRef<AbortController|null>(null);
   const [file,setFile]=useState("");
   const pending=useRef({signature:"",id:""});
   const table=supabase.from("explainer_exports");
@@ -215,8 +217,8 @@ function ExportForm({owner,format,project,projectTitle,stage}:{owner:string;form
     isPlannedScene(scene) && scene.line.length <= 1000 && (scene.direction?.sound === "silence" || countSpokenWords(scene.line) > 0));
   const words = manuscript?.scenes.reduce((total, scene) => total + (scene.direction?.sound === "silence" ? 0 : countSpokenWords(scene.line)), 0) ?? 0;
 
-  async function suggestTitle() {
-    const { data, error } = await supabase.functions.invoke("explainer-ideas", { body: { prompt, format } });
+  async function suggestTitle(signal?: AbortSignal) {
+    const { data, error } = await supabase.functions.invoke("explainer-ideas", { body: { prompt, format }, ...(signal ? { signal } : {}) });
     if (error || data?.error) throw new Error(data?.error || error?.message);
     setTopic(data.title);
     return data.title as string;
@@ -224,20 +226,24 @@ function ExportForm({owner,format,project,projectTitle,stage}:{owner:string;form
 
   async function draftManuscript() {
     if (sending || !(topic.trim() || prompt.trim())) return;
+    const controller = new AbortController();
+    draftController.current = controller;
+    setDrafting(true);
     setSending(true);
+    setDraftProgress("Preparing manuscript…");
     setError("");
     try {
-      const title = topic.trim() || await suggestTitle();
+      const title = topic.trim() || await suggestTitle(controller.signal);
       const scenes: ManuscriptScene[] = [];
       let musicBrief: string | undefined;
-      while (scenes.length < count) {
+      while (!controller.signal.aborted && scenes.length < count) {
         setDraftProgress(`Drafting manuscript · ${scenes.length} of ${count} scenes`);
         const sceneCount = Math.min(6, count - scenes.length);
         const context = planContext(scenes, count, seconds);
         const { data, error } = await supabase.functions.invoke("generate-script", { body: {
           explainerBrief: [title, prompt.trim()].filter(Boolean).join("\n"), format, pacing, sceneCount,
           productionContext: context, defaultEmotion: emotion, ...(format === "data" ? { dataLook: look } : {}),
-        } });
+        }, signal: controller.signal });
         if (error || data?.error) {
           const details = await error?.context?.json?.().catch(() => null);
           throw new Error(data?.error || details?.error || error?.message || "The manuscript could not be drafted.");
@@ -249,12 +255,14 @@ function ExportForm({owner,format,project,projectTitle,stage}:{owner:string;form
         musicBrief ??= data.music_brief;
         scenes.push(...data.scenes);
       }
-      setManuscript({ signature: planSignature(title), scenes, musicBrief });
+      if (!controller.signal.aborted) setManuscript({ signature: planSignature(title), scenes, musicBrief });
     } catch (error) {
-      setError((error as Error).message);
+      if (!controller.signal.aborted) setError((error as Error).message);
     } finally {
-      setDraftProgress("");
+      setDraftProgress(controller.signal.aborted ? "Drafting cancelled. Your existing manuscript is unchanged." : "");
+      setDrafting(false);
       setSending(false);
+      if (draftController.current === controller) draftController.current = null;
     }
   }
 
@@ -325,7 +333,7 @@ function ExportForm({owner,format,project,projectTitle,stage}:{owner:string;form
           </div>
         </section>
         <section className="workspace-card space-y-4">
-          <CardHead step={2} title="Manuscript" action={<Button size="sm" disabled={sending||!(topic.trim()||prompt.trim())} onClick={draftManuscript}>{manuscript?"Redraft manuscript":"Draft Manuscript"}</Button>}>Every scene's spoken words, ready to edit before any picture is made.</CardHead>
+          <CardHead step={2} title="Manuscript" action={drafting?<Button size="sm" variant="outline" onClick={()=>draftController.current?.abort()}>Stop drafting</Button>:<Button size="sm" disabled={sending||!(topic.trim()||prompt.trim())} onClick={draftManuscript}>{manuscript?"Redraft manuscript":"Draft Manuscript"}</Button>}>Every scene's spoken words, ready to edit before any picture is made.</CardHead>
           {!!manuscript?.scenes.length && <nav aria-label="Scene outline" className="flex flex-wrap gap-2">{manuscript.scenes.map((scene,index)=><button key={index} type="button" className="stage-chip" onClick={()=>document.getElementById(`manuscript-scene-${index}`)?.scrollIntoView({block:"center"})}><span className="ws-mono text-primary">{pad2(index+1)}</span>{scene.label}</button>)}</nav>}
           {manuscript ? <section aria-label="Manuscript review" className="space-y-3"><p className="text-xs text-muted-foreground">{words} spoken words · ~{Math.round(words*60/135)}s of speech at 135 words/min</p>
             {!draftIsCurrent&&<p role="status" className="ws-note">The planning settings changed. Draft a new manuscript or restore the earlier settings.</p>}

@@ -62,3 +62,33 @@ it("drafts in worker-sized batches, inserts at the cursor, and saves the edited 
     production: { world: "Telephone network" },
   });
 });
+
+it("stops manuscript drafting without replacing the existing manuscript", async () => {
+  let hangNextDraft = false;
+  db.invoke.mockImplementation(async (name, options) => {
+    if (name !== "generate-script") return { data: { voices: [] } };
+    if (hangNextDraft) return new Promise((_resolve, reject) => {
+      options.signal.addEventListener("abort", () => reject(new Error("The request was aborted")));
+    });
+    return { data: {
+      scenes: Array.from({ length: options.body.sceneCount }, () => ({ line: "Original scene.", prompt: "Draw a telephone", label: "Telephone" })),
+    } };
+  });
+  render(<MemoryRouter initialEntries={["/?format=illustrated"]}><FormatStudio /></MemoryRouter>);
+  fireEvent.change(screen.getByLabelText("Title"), { target: { value: "Telecom" } });
+  fireEvent.change(screen.getByLabelText("Prompt"), { target: { value: "Explain its growth." } });
+  fireEvent.click(screen.getByRole("button", { name: "Draft Manuscript" }));
+  expect(await screen.findByLabelText("Scene 1 narration")).toHaveValue("Original scene.");
+
+  hangNextDraft = true;
+  fireEvent.change(screen.getByLabelText("Prompt"), { target: { value: "I started this by mistake." } });
+  fireEvent.click(screen.getByRole("button", { name: "Redraft manuscript" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Stop drafting" }));
+
+  const redraft = await screen.findByRole("button", { name: "Redraft manuscript" });
+  await waitFor(() => expect(redraft).toBeEnabled());
+  expect(screen.getByText("Drafting cancelled. Your existing manuscript is unchanged.")).toBeInTheDocument();
+  expect(screen.getByLabelText("Scene 1 narration")).toHaveValue("Original scene.");
+  expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  expect(db.invoke.mock.calls.filter(([name]) => name === "generate-script")).toHaveLength(2);
+});
