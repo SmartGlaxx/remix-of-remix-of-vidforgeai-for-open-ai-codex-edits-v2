@@ -18,7 +18,7 @@ import SocialReadinessPage from "@/components/social/SocialReadinessPage";
 
 function show(plan: string) {
   const user = { app_metadata: { plan_tier: plan } } as never;
-  return render(<AuthContext.Provider value={{ user, session: null, loading: false, signOut: async () => {} }}>
+  return render(<AuthContext.Provider value={{ user, session: null, loading: false, isAdmin: false, planTier: plan as never, signOut: async () => {} }}>
     <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
       <MemoryRouter><SocialReadinessPage /></MemoryRouter>
     </QueryClientProvider>

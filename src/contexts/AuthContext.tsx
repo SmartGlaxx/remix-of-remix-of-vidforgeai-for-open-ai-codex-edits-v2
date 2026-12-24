@@ -1,11 +1,24 @@
 import { useContext, useEffect, useState, ReactNode } from "react";
+import { useQuery } from "@tanstack/react-query";
 import type { Session } from "@supabase/supabase-js";
 import { supabase } from "@/integrations/supabase/client";
 import { AuthContext } from "./authState";
+import { accountTier } from "@/lib/tierEntitlements";
 
 export const AuthProvider = ({ children }: { children: ReactNode }) => {
   const [session, setSession] = useState<Session | null>(null);
   const [loading, setLoading] = useState(true);
+  const user = session?.user ?? null;
+  const { data: isAdmin = false } = useQuery({
+    queryKey: ["account-admin-role", user?.id],
+    enabled: !!user,
+    staleTime: 5 * 60 * 1000,
+    queryFn: async () => {
+      const { data, error } = await supabase.rpc("has_role", { _user_id: user!.id, _role: "admin" });
+      if (error) throw error;
+      return data === true;
+    },
+  });
 
   useEffect(() => {
     const { data: sub } = supabase.auth.onAuthStateChange((_event, s) => {
@@ -23,7 +36,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
   };
 
   return (
-    <AuthContext.Provider value={{ user: session?.user ?? null, session, loading, signOut }}>
+    <AuthContext.Provider value={{ user, session, loading, isAdmin, planTier: isAdmin ? "premium" : accountTier(user), signOut }}>
       {children}
     </AuthContext.Provider>
   );

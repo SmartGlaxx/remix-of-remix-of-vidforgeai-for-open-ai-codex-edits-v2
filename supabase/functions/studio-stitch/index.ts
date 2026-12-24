@@ -1,7 +1,7 @@
 import { corsHeaders } from "npm:@supabase/supabase-js@2/cors";
 import { createClient } from "npm:@supabase/supabase-js@2";
 import { renderWatermark } from "../_shared/exportBranding.ts";
-import { accountTier } from "../_shared/tierEntitlements.ts";
+import { resolveAccountTier } from "../_shared/accountAccess.ts";
 import { exportResolution } from "../_shared/watermark.ts";
 import { z } from "npm:zod@3";
 import { STITCH_ENDPOINT, stitchEnvelope } from "./contract.ts";
@@ -33,7 +33,11 @@ Deno.serve(async (req) => {
     if (!token) return json({ error: "Sign in to export a video." }, 401);
     const { data: { user } } = await admin.auth.getUser(token);
     if (!user) return json({ error: "Sign in to export a video." }, 401);
-    const tier = accountTier(user);
+    const caller = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_ANON_KEY")!, {
+      global: { headers: { Authorization: `Bearer ${token}` } },
+      auth: { persistSession: false },
+    });
+    const tier = await resolveAccountTier(caller, user);
     const key = Deno.env.get("RUNPOD_API_KEY");
     if (!key) return json({ error: "Stitch service not configured" }, 500);
     const parsed = Request.safeParse(await req.json());

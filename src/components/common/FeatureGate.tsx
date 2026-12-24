@@ -11,7 +11,8 @@ const features: Record<FeatureKey, string> = {
 };
 
 export function usePlanTier(): PlanTier {
-  return accountTier(useContext(AuthContext)?.user);
+  const auth = useContext(AuthContext);
+  return auth?.planTier ?? accountTier(auth?.user);
 }
 
 export function UpgradeModal({ plan, feature }: { plan: PlanTier; feature: FeatureKey }) {

@@ -2,7 +2,7 @@
 // EXPLAINER_WORKER_TOKEN; the service-role key never leaves Lovable Cloud.
 import { createClient } from "npm:@supabase/supabase-js@2";
 import { renderWatermark } from "../_shared/exportBranding.ts";
-import { accountTier } from "../_shared/tierEntitlements.ts";
+import { resolveAccountTier } from "../_shared/accountAccess.ts";
 import { exportResolution } from "../_shared/watermark.ts";
 import { z } from "npm:zod@3";
 
@@ -79,7 +79,8 @@ Deno.serve(async (req) => {
       db.from("explainer_exports").select("watermark_config,export_resolution").eq("id",job.id).single(),
     ]);
     if (account.error || settings.error) return json({ error: "Could not verify export branding permissions." }, 503);
-    const tier = accountTier(account.data.user);
+    // The worker is not the owner; resolve the owner's server-side role for branding.
+    const tier = await resolveAccountTier(db, account.data.user);
     return json({
       watermark: await renderWatermark(db.storage, job.owner_id, tier, settings.data.watermark_config),
       resolution: exportResolution(tier, settings.data.export_resolution === "4k" ? "3840x2160" : undefined),
