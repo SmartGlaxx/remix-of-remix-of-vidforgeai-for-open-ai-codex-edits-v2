@@ -1,3 +1,4 @@
+import AdaptiveVideo from "@/components/common/VideoViewport";
 import { narrationEmotions, type NarrationEmotion } from "../../../supabase/functions/_shared/narrationEmotion";
 import { arrangeScenes, boardDescription, previousPlate } from "./sceneEditing.mjs";
 import { HandSelect } from "./HandSelect";
@@ -190,6 +191,6 @@ function Builder({storageKey,format: choice}: {storageKey: string;format:FormatC
       <p className="text-sm">{draft.scenes[selected].line}</p><p className="text-xs text-muted-foreground">{draft.scenes[selected].transitionText}</p></div>
       <div className="flex gap-2">{[draft.scenes[selected].image,draft.scenes[selected].endImage].map((url,i)=>url && <figure key={i} className="min-w-0 flex-1"><img className="aspect-video w-full rounded-md object-cover" src={url} alt={i?"Ending illustration":"Scene illustration"}/><figcaption className="text-xs text-muted-foreground">{i?"End frame":format==="whiteboard"?"Drawing":"Start frame"}</figcaption></figure>)}</div>
     </section>}
-    {result && <><video src={result.url} controls playsInline className="w-full rounded-xl"/><a className="underline" href={result.url} download={"explainer."+result.ext}>Download video</a>{result.subtitles && <a download="subtitles.srt" href={"data:text/plain;charset=utf-8,"+encodeURIComponent(result.subtitles)}>Download SRT</a>}</>}
+    {result && <><AdaptiveVideo src={result.url} controls playsInline className="w-full rounded-xl"/><a className="underline" href={result.url} download={"explainer."+result.ext}>Download video</a>{result.subtitles && <a download="subtitles.srt" href={"data:text/plain;charset=utf-8,"+encodeURIComponent(result.subtitles)}>Download SRT</a>}</>}
   </section>;
 }

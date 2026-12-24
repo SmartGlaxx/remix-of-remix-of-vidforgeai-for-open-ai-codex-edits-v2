@@ -1,7 +1,7 @@
 # Video viewing modes
 
-- [ ] Add shared normal, widescreen and pop-out controls across playable videos, with scroll-triggered mini playback.
-- [ ] Verify mode switching, uninterrupted playback and scroll behavior with tests and browser checks.
+- [x] Add shared normal, widescreen and pop-out controls across playable videos, with scroll-triggered mini playback.
+- [x] 57 focused tests pass; browser checked all 11 worker-format views, scroll pop-out, return, Escape, same-element playback and phone sizing using intercepted records and local sample media. No generation or saved-video changes.
 
 # Explainer workspace redesign
 

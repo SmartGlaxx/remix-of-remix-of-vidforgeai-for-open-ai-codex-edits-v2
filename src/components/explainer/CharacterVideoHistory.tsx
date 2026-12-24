@@ -1,3 +1,4 @@
+import AdaptiveVideo from "@/components/common/VideoViewport";
 import { useEffect, useState } from "react";
 import { Download, Film, Pencil, Play, RefreshCw, Trash2 } from "lucide-react";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
@@ -109,7 +110,7 @@ export default function CharacterVideoHistory({ owner, currentFilm, onChanged, o
         </select>
       </label>
     </div>
-    {media && <video key={media.url} src={media.url} aria-label={media.title} controls playsInline className="aspect-video w-full rounded-xl bg-black" />}
+    {media && <AdaptiveVideo key={media.url} src={media.url} aria-label={media.title} controls playsInline className="aspect-video w-full rounded-xl bg-black" />}
     {listError && <p role="alert">{listError}</p>}
     {error && !manageTarget && <p role="alert">{error}</p>}
     {loading ? <p role="status" className="text-sm text-muted-foreground">Loading saved films…</p> :

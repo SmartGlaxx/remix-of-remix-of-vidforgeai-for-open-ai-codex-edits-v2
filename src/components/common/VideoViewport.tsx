@@ -1,4 +1,5 @@
-import { forwardRef, useEffect, useId, useRef, useState, type ReactNode, type VideoHTMLAttributes } from "react";
+import { forwardRef, useEffect, useLayoutEffect, useId, useRef, useState, type ReactNode, type VideoHTMLAttributes } from "react";
+import { createPortal } from "react-dom";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 
@@ -15,6 +16,14 @@ export function VideoViewport({ children, label = "Video", active = true }: { ch
   const [playing, setPlaying] = useState(false);
   const [suppressed, setSuppressed] = useState(false);
   const [height, setHeight] = useState(0);
+  const [portalHost] = useState(() => document.createElement("div"));
+
+  // Reparent the stable portal host, not the video: playback survives mode changes
+  // and floating players escape scroll containers and CSS containment.
+  useLayoutEffect(() => {
+    (mode === "normal" ? anchor.current : document.body)?.appendChild(portalHost);
+  }, [mode, portalHost]);
+  useEffect(() => () => { portalHost.remove(); }, [portalHost]);
 
   useEffect(() => {
     if (!anchor.current || typeof IntersectionObserver === "undefined") return;
@@ -62,7 +71,7 @@ export function VideoViewport({ children, label = "Video", active = true }: { ch
   }, [mode]);
 
   return <div ref={anchor} className="w-full" style={mode !== "normal" ? { height } : undefined}>
-    <div ref={surface} role="region" aria-label={`${label} viewing options`} data-view-mode={mode}
+    {createPortal(<div ref={surface} role="region" aria-label={`${label} viewing options`} data-view-mode={mode}
       onPlayCapture={() => setPlaying(true)} onPauseCapture={() => setPlaying(false)} onEndedCapture={() => setPlaying(false)}
       className={cn("min-w-0", mode !== "normal" && "fixed z-[70] overflow-auto rounded-xl border border-border bg-card p-2 shadow-2xl [&_video]:!max-h-[70vh] [&_video]:!w-full [&_video]:!object-contain",
         mode === "popout" && "bottom-4 right-4 w-[min(360px,calc(100vw-2rem))] max-h-[calc(100dvh-2rem)]",
@@ -73,7 +82,7 @@ export function VideoViewport({ children, label = "Video", active = true }: { ch
         <Button size="sm" variant={mode === "wide" ? "secondary" : "ghost"} aria-pressed={mode === "wide"} onClick={() => choose("wide")}>Widescreen</Button>
         <Button size="sm" variant={mode === "popout" ? "secondary" : "ghost"} aria-pressed={mode === "popout"} onClick={() => choose("popout")}>Pop-out</Button>
       </div>
-    </div>
+    </div>, portalHost)}
   </div>;
 }
 

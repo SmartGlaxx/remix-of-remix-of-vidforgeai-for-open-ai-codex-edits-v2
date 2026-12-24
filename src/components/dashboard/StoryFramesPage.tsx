@@ -1,3 +1,4 @@
+import AdaptiveVideo from "@/components/common/VideoViewport";
 import { useEffect, useRef, useState } from "react";
 import { Loader2, Shuffle } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
@@ -334,7 +335,7 @@ export default function StoryFramesPage({ project, stickMode = false, videoTitle
           <Button hidden={workspaceStage === "edit"} onClick={animate} disabled={!!busy || !!allClipsReady || castNeedsPlan}>{clips.some((c) => !c.video && c.jobId && !done(c.state)) ? "Continue animating" : "Animate clips"}</Button></div>
         <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">{clips.map((c) => <article key={`${c.start}-${c.end}`} className="rounded-xl border border-border p-3 text-sm space-y-2">
           <p className="font-semibold">Picture {c.start} → {c.end} · {c.state}</p>
-          {c.video ? <video src={c.video} controls className="w-full rounded-lg" /> : <div className="grid grid-cols-2 gap-2"><img src={frames[c.start].url} alt="Start" className="h-auto w-full rounded" /><img src={frames[c.end].url} alt="End" className="h-auto w-full rounded" /></div>}
+          {c.video ? <AdaptiveVideo src={c.video} controls className="w-full rounded-lg" /> : <div className="grid grid-cols-2 gap-2"><img src={frames[c.start].url} alt="Start" className="h-auto w-full rounded" /><img src={frames[c.end].url} alt="End" className="h-auto w-full rounded" /></div>}
           {c.error && <p className="text-destructive text-xs">{c.error}</p>}
         </article>)}</div>
         {readyClips >= 2 && <div hidden={workspaceStage === "generate"} data-video-stage="edit" className="flex flex-wrap items-center gap-3">
@@ -343,7 +344,7 @@ export default function StoryFramesPage({ project, stickMode = false, videoTitle
         </div>}
       </section>}
       {film && <section data-story-stage="edit export" data-video-stage="export" className="workspace-card space-y-3"><h3 className="font-bold">4 · Film</h3>
-        <video src={film} controls className="w-full rounded-lg">{cues.length > 0 && <CaptionTrack cues={cues} />}</video>
+        <AdaptiveVideo src={film} controls className="w-full rounded-lg">{cues.length > 0 && <CaptionTrack cues={cues} />}</AdaptiveVideo>
         {cues.length > 0 && <CaptionDownload cues={cues} />}</section>}
       {workspaceStage === "generate" && !allFrames && <section className="ws-panel"><div className="ws-panel-head"><h3>Generation room</h3></div><div className="ws-empty"><h3>Prepare your pictures first</h3><p>Open Visuals to plan and draw the start and end pictures for your clips. Saved pictures and completed clips are reused.</p></div></section>}
       {workspaceStage === "edit" && !allFrames && <section className="ws-panel"><div className="ws-panel-head"><h3>Film review</h3></div><div className="ws-empty"><h3>No clips to review yet</h3><p>Prepare your pictures in Visuals, then animate them in Generate. Your clips will appear here for review and joining.</p></div></section>}

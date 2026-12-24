@@ -1,3 +1,4 @@
+import AdaptiveVideo from "@/components/common/VideoViewport";
 import FallbackNotice from "./FallbackNotice";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { referencePng } from "./referencePng";
@@ -92,7 +93,7 @@ export default function AnimateImage() {
       <div className="min-w-0 space-y-4">
         <FallbackNotice reason={job?.settings?.failover?.reason} ready={job?.state==="ready"}/>
         <div role="status" className="flex items-center gap-2 text-sm">{loading?<><Loader2 className="h-4 w-4 animate-spin"/>Loading saved takes</>:job?<><span className={job.state==="ready"?"text-primary":""}>{labels[job.state] ?? job.state}</span> · {new Date(job.created_at).toLocaleString()}</>:"No takes yet"}</div>
-        {job?.video_url?<video key={job.video_url} controls playsInline preload="metadata" src={job.video_url} className="max-h-96 w-full rounded-lg bg-muted object-contain" aria-label="Generated character clip" onError={()=>setError("The saved clip could not play. Try downloading it.")}/>:<div className="grid aspect-video place-items-center rounded-lg bg-muted text-muted-foreground"><Film className="h-12 w-12"/></div>}
+        {job?.video_url?<AdaptiveVideo key={job.video_url} controls playsInline preload="metadata" src={job.video_url} className="max-h-96 w-full rounded-lg bg-muted object-contain" aria-label="Generated character clip" onError={()=>setError("The saved clip could not play. Try downloading it.")}/>:<div className="grid aspect-video place-items-center rounded-lg bg-muted text-muted-foreground"><Film className="h-12 w-12"/></div>}
         {job?.error&&<p role="alert" className="text-sm text-destructive">{job.error}</p>}
         {job?.state==="save_failed"&&<Button variant="outline" onClick={()=>call({action:"status",id:job.id}).then(r=>merge(r.job)).catch(e=>setError(e.message))}><RefreshCw className="mr-2 h-4 w-4"/>Retry saving video</Button>}
         {job?.video_url&&<Button variant="outline" disabled={downloading} onClick={download}><Download className="mr-2 h-4 w-4"/>{downloading?"Downloading…":"Download clip"}</Button>}

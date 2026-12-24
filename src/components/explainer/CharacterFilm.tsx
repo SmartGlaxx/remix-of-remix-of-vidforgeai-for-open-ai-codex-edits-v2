@@ -1,3 +1,4 @@
+import AdaptiveVideo from "@/components/common/VideoViewport";
 import { countSpokenWords } from "../../../supabase/functions/_shared/narrationPerformance";
 import { VoiceSettings, defaultVoice, narrationVoice } from "./VoiceSettings";
 import type { NarrationEmotion } from "../../../supabase/functions/_shared/narrationEmotion";
@@ -490,7 +491,7 @@ function Builder({ owner,simple }: { owner: string; simple:boolean }) {
       detail={`${view.progress.completed ?? view.progress.saved} of ${view.progress.clips ?? view.progress.total} clips saved · Chapter ${view.progress.chapter} of ${view.progress.chapters}`}
       status={view.film.error ? "Paused — saved clips are kept." : busy || view.progress.phase} />}
     <p role="status">{busy||view?.film.error||view?.progress.phase}</p>{view?.film.preparation?.phase==="ready" && <p className="text-sm text-muted-foreground">Planned runtime · {view.film.planned_seconds ?? view.shots.reduce((total, shot) => total + shot.duration, 0)} seconds</p>}{error&&<p role="alert">{error}</p>}
-    {view?.film.final_video_url&&<><video controls src={view.film.final_video_url} className="w-full">{captionCues.length>0&&<CaptionTrack cues={captionCues}/>}</video><div className="flex flex-wrap gap-2"><Button onClick={download}>Download MP4</Button>{editToggle}</div>{captionControls}</>}
+    {view?.film.final_video_url&&<><AdaptiveVideo controls src={view.film.final_video_url} className="w-full">{captionCues.length>0&&<CaptionTrack cues={captionCues}/>}</AdaptiveVideo><div className="flex flex-wrap gap-2"><Button onClick={download}>Download MP4</Button>{editToggle}</div>{captionControls}</>}
     {!view?.film.final_video_url && editToggle}{editor}
     {view?.film.preparation?.style === "mixed" && view.film.preparation.phase === "ready" && <p className="text-sm text-muted-foreground">Planned mix · {displaySeconds(plannedAnimation)}s animated · {displaySeconds(plannedIllustrated)}s illustrated</p>}
     {view?.film.preparation?.master_components && <details className="rounded-xl border p-3 text-sm">
@@ -604,7 +605,7 @@ function Builder({ owner,simple }: { owner: string; simple:boolean }) {
 
         {view?.film.final_video_url
           ? <div className="space-y-2">
-            <video key={view.film.final_video_url} controls playsInline preload="metadata" src={view.film.final_video_url} className="max-h-96 w-full rounded-lg bg-muted object-contain" aria-label="Finished film" onError={() => setError("The finished film could not play. Try downloading it.")}>{captionCues.length>0&&<CaptionTrack cues={captionCues}/>}</video>
+            <AdaptiveVideo key={view.film.final_video_url} controls playsInline preload="metadata" src={view.film.final_video_url} className="max-h-96 w-full rounded-lg bg-muted object-contain" aria-label="Finished film" onError={() => setError("The finished film could not play. Try downloading it.")}>{captionCues.length>0&&<CaptionTrack cues={captionCues}/>}</AdaptiveVideo>
             <div className="flex flex-wrap items-center gap-3"><Button variant="outline" disabled={downloading} onClick={download}><Download className="mr-2 h-4 w-4" />{downloading ? "Downloading…" : "Download film"}</Button>{editToggle}<span className="text-xs text-muted-foreground">{view.film.planned_seconds ?? view.film.seconds}s planned · US${Number(view.film.estimated_usd).toFixed(2)} video generation</span></div>
             {captionControls}
           </div>

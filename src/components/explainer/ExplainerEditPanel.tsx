@@ -1,3 +1,4 @@
+import AdaptiveVideo from "@/components/common/VideoViewport";
 import { ManuscriptLine } from "./ManuscriptTagBar";
 import { countSpokenWords } from "../../../supabase/functions/_shared/narrationPerformance";
 import { EmotionSelect } from "./VoiceSettings";
@@ -80,8 +81,8 @@ export default function ExplainerEditPanel({job,onChanged}:{job:EditableExport;o
       </button>)}
     </div>
     {scene&&<div className="grid gap-3 sm:grid-cols-2">
-      <div><p className="mb-1 text-xs font-medium uppercase tracking-wide text-muted-foreground">In the film</p>{urls.active?<video key={current} src={urls.active} controls className="aspect-video w-full rounded-lg bg-black"/>:<p className="grid aspect-video place-items-center rounded-lg bg-muted text-sm">Earlier clips recover on your first edit.</p>}</div>
-      {candidate&&<div><p className="mb-1 text-xs font-medium uppercase tracking-wide text-primary">Replacement to review</p>{urls.candidate&&<video key={candidate} src={urls.candidate} controls className="aspect-video w-full rounded-lg bg-black"/>}</div>}
+      <div><p className="mb-1 text-xs font-medium uppercase tracking-wide text-muted-foreground">In the film</p>{urls.active?<AdaptiveVideo key={current} src={urls.active} controls className="aspect-video w-full rounded-lg bg-black"/>:<p className="grid aspect-video place-items-center rounded-lg bg-muted text-sm">Earlier clips recover on your first edit.</p>}</div>
+      {candidate&&<div><p className="mb-1 text-xs font-medium uppercase tracking-wide text-primary">Replacement to review</p>{urls.candidate&&<AdaptiveVideo key={candidate} src={urls.candidate} controls className="aspect-video w-full rounded-lg bg-black"/>}</div>}
     </div>}
     {edit?.kind==="retake"&&job.state==="attention"?<Button onClick={()=>action("discard")}>Discard failed replacement</Button>:edit?.kind==="retake"&&edit.stage!=="ready"?<p role="status" className="text-sm">Creating the replacement. The original remains in the film.</p>:candidate?<div className="flex flex-wrap gap-2"><Button disabled={busy} onClick={()=>action("accept",{request_id:crypto.randomUUID()})}>Use replacement in film</Button><Button variant="outline" disabled={busy} onClick={()=>action("discard")}>Discard replacement</Button></div>:<div className="space-y-2">
       <label className="block text-sm font-medium">Direction for the replacement<Input value={instruction} maxLength={600} onChange={e=>setInstruction(e.target.value)} placeholder="Change the scene's visual treatment…"/></label>

@@ -1,3 +1,4 @@
+import AdaptiveVideo from "@/components/common/VideoViewport";
 import { useState } from "react";
 import { NavLink, useNavigate, useSearchParams } from "react-router-dom";
 import { Film, Check, X, RotateCcw, Clapperboard, Image as ImageIcon, Search, Music2, Activity, Minus, Plus } from "lucide-react";
@@ -105,7 +106,7 @@ export function AssetsPage() {
   ];
   const list = assets.filter((asset) => (filter === "All" || asset.kind === filter) && asset.title.toLowerCase().includes(search.toLowerCase()));
   const selected = assets.find((asset) => asset.id === params.get("asset")) ?? list[0];
-  const preview = (asset: typeof assets[number], controls = false) => asset.kind === "Images" ? <img src={asset.url} alt={controls ? asset.title : ""} loading="lazy" /> : asset.kind === "Video" ? <video src={asset.url} muted={!controls} controls={controls} preload="metadata" aria-label={controls ? asset.title : undefined} /> : <Music2 size={20} />;
+  const preview = (asset: typeof assets[number], controls = false) => asset.kind === "Images" ? <img src={asset.url} alt={controls ? asset.title : ""} loading="lazy" /> : asset.kind === "Video" ? controls ? <AdaptiveVideo src={asset.url} controls preload="metadata" aria-label={asset.title} /> : <video src={asset.url} muted={!controls} controls={controls} preload="metadata" aria-label={controls ? asset.title : undefined} /> : <Music2 size={20} />;
   return <div><div className="workspace-page-head"><div><h2>Assets</h2><p>{topic || selectedTitle || "Untitled project"} — saved frames, generated clips and music.</p></div><Button asChild variant="outline"><NavLink to="/dashboard/storyboard"><Plus size={15} />Add frames</NavLink></Button></div>
     <div className="ws-twocol">
       <Panel title="Video assets" action={<span className="ws-mono text-muted-foreground">{list.length}</span>}>

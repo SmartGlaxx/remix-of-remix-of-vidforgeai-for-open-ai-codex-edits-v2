@@ -1,3 +1,4 @@
+import AdaptiveVideo from "@/components/common/VideoViewport";
 import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { useAuth } from "@/contexts/AuthContext";
@@ -75,7 +76,7 @@ function Editor({storageKey}: {storageKey: string}) {
     <div hidden={mode!=="Recorded actions"}>
     <div className="grid gap-4 lg:grid-cols-[2fr_1fr]">
       <div className="workspace-card space-y-3">
-        {current ? <video key={index+current} ref={player} controls playsInline preload="auto" className="aspect-video w-full rounded-lg bg-black object-contain" src={clip(current)} aria-label={actions[current].name}
+        {current ? <AdaptiveVideo key={index+current} ref={player} controls playsInline preload="auto" className="aspect-video w-full rounded-lg bg-black object-contain" src={clip(current)} aria-label={actions[current].name}
           onError={() => {setPlaying(false); setError("This action could not be loaded.");}}
           onEnded={() => {if (playing && index+1 < sequence.length) setIndex(index+1); else setPlaying(false);}}/> :
           <div className="grid aspect-video place-items-center rounded-lg bg-muted">Add an action to start.</div>}

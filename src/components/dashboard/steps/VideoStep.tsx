@@ -1,3 +1,4 @@
+import AdaptiveVideo from "@/components/common/VideoViewport";
 import { VoiceSettings } from "@/components/explainer/VoiceSettings";
 import { useState, useMemo, useEffect, useRef } from "react";
 import { Download, Wand2, Loader2, AlertCircle } from "lucide-react";
@@ -311,7 +312,7 @@ const VideoStep = () => {
       {videoUrl && (
         <div className="glass-card p-6 space-y-4">
           <h3 className="font-display font-semibold text-foreground">Your Video</h3>
-          <video
+          <AdaptiveVideo
             src={videoUrl}
             controls
             className="w-full rounded-xl border border-border bg-black aspect-video"

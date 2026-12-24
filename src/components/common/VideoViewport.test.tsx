@@ -10,11 +10,11 @@ describe("video viewing modes", () => {
     const video = screen.getByLabelText("Finished film");
     (video as HTMLVideoElement).currentTime = 12;
     const region = screen.getByRole("region");
-    fireEvent.click(screen.getByRole("button", { name: "Widescreen", exact: true }));
+    fireEvent.click(screen.getByRole("button", { name: "Widescreen" }));
     expect(region).toHaveAttribute("data-view-mode", "wide");
-    fireEvent.click(screen.getByRole("button", { name: "Pop-out", exact: true }));
+    fireEvent.click(screen.getByRole("button", { name: "Pop-out" }));
     expect(region).toHaveAttribute("data-view-mode", "popout");
-    fireEvent.click(screen.getByRole("button", { name: "Normal size", exact: true }));
+    fireEvent.click(screen.getByRole("button", { name: "Normal size" }));
     expect(region).toHaveAttribute("data-view-mode", "normal");
     expect(screen.getByLabelText("Finished film")).toBe(video);
     expect((video as HTMLVideoElement).currentTime).toBe(12);
@@ -30,7 +30,7 @@ describe("video viewing modes", () => {
     expect(region).toHaveAttribute("data-view-mode", "normal");
     fireEvent.play(screen.getByLabelText("Film"));
     expect(region).toHaveAttribute("data-view-mode", "popout");
-    fireEvent.click(screen.getByRole("button", { name: "Normal size", exact: true }));
+    fireEvent.click(screen.getByRole("button", { name: "Normal size" }));
     expect(region).toHaveAttribute("data-view-mode", "normal");
     scroll(false); scroll(true);
     expect(region).toHaveAttribute("data-view-mode", "popout");
