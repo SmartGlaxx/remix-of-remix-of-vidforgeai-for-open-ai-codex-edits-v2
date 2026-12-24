@@ -94,17 +94,31 @@ FPS = 24
 # "ModelPaths.video_vae_path is required but missing (mode='split')"
 # (proven by backup validation job 4156824c, 2026-10-26). The two flag sets
 # are mutually exclusive (the CLI aborts if combined).
+LTX25_MODEL = {
+    "base": "ltx25",
+    "args": {
+        "transformer": "diffusion_models/ltx-2.5-22b-distilled-transformer-bf16.safetensors",
+        "text_encoder": "text_encoders/gemma4-12b-with-proj-ltx-2.5-bf16.safetensors",
+        "video_vae": "vae/ltx-2.5-video-vae-bf16.safetensors",
+        "audio_vae": "vae/ltx-2.5-audio-vae-bf16.safetensors",
+        "duration_head": "model_patches/ltx-2.5-duration-head-bf16.safetensors",
+        "upscaler": "latent_upscale_models/ltx-2.5-latent-spatial-upscaler-x2-bf16-1.0.safetensors",
+    },
+}
+
 MODELS = {
-    "ltx-2.5": {
-        "base": "ltx25",
+    "ltx-2.5": LTX25_MODEL,
+    "ltx-2.5-nvfp4": {
+        **LTX25_MODEL,
         "args": {
-            "transformer": "diffusion_models/ltx-2.5-22b-distilled-transformer-bf16.safetensors",
-            "text_encoder": "text_encoders/gemma4-12b-with-proj-ltx-2.5-bf16.safetensors",
-            "video_vae": "vae/ltx-2.5-video-vae-bf16.safetensors",
-            "audio_vae": "vae/ltx-2.5-audio-vae-bf16.safetensors",
-            "duration_head": "model_patches/ltx-2.5-duration-head-bf16.safetensors",
-            "upscaler": "latent_upscale_models/ltx-2.5-latent-spatial-upscaler-x2-bf16-1.0.safetensors",
+            **LTX25_MODEL["args"],
+            "transformer": "diffusion_models/ltx-2.5-22b-distilled-transformer-nvfp4.safetensors",
         },
+        "extra_args": ("--quantization", "nvfp4-prequant"),
+    },
+    "ltx-2.5-fp8": {
+        **LTX25_MODEL,
+        "extra_args": ("--quantization", "fp8-cast"),
     },
     "ltx-2.3": {
         "base": "ltx23",
@@ -321,8 +335,7 @@ def compose_prompt(params):
 
 
 def build_pipeline_cmd(model_cfg, paths, opts, work_dir):
-    """Build the distilled-pipeline command. All flag spellings are
-    overridable via PIPELINE_FLAG_* env (see header)."""
+    """Build a distilled-pipeline command with the selected model's extra flags."""
     cmd = ["python", "-m", PIPELINE_MODULE]
     for key, path in paths.items():
         cmd += [flag(key), path]
@@ -349,6 +362,7 @@ def build_pipeline_cmd(model_cfg, paths, opts, work_dir):
         # clip is generated between the start and end images (start+end
         # workflow). Frame indices run 0..num_frames-1.
         cmd += [IMAGE_ARG, opts["last_frame_path"], str(opts["num_frames"] - 1), "1.0"]
+    cmd.extend(model_cfg.get("extra_args", ()))
     return cmd
 
 
