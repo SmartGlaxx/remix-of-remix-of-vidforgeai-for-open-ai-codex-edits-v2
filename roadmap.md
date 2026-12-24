@@ -1,5 +1,11 @@
 # Explainer workspace redesign
 
+## Current request: image corrections and production progress
+
+- [x] Improve the existing three-attempt layout retry with explicit correction instructions; preserve image allowances and uncertain-request safeguards.
+- [x] Show saved-step video progress in all Explainer production views, including simple and classic Character Animation.
+- [x] All 92 focused tests pass; deployed generate-visual, visual-director, character-film and character-film-worker. Browser verified the real paused Whiteboard job and all 13 format views with mock inputs; no paid generation or retry was started.
+
 - [x] Replace the stacked Explainer form with Script / Visuals / Generate / Edit / Export panels matching the reference workspace.
 - [x] Stage the Character Animation and Stick Figures tools without discarding saved pictures or in-flight work.
 - [x] Verified all five steps, project-preserving navigation and mobile layout without paid generation or live writes; 54 focused tests passed.

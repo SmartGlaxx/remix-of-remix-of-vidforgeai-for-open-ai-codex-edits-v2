@@ -1,4 +1,4 @@
-import { singleFramePrompt, verifyVideoFrame, rerollRejectedFrame } from "./videoFrameComposition.ts";
+import { singleFramePrompt, verifyVideoFrame, rerollRejectedFrame, layoutCorrectionPrompt } from "./videoFrameComposition.ts";
 import { admin } from "./filmRuntime.ts";
 import { IMAGE_MODEL, IMAGE_QUALITY } from "./openai-image.ts";
 import { ownsImage } from "./prunaContract.ts";
@@ -68,6 +68,7 @@ Focus the change in the box starting ${percent(region.x)} from the left and ${pe
     if (!layoutError) break;
     if (!rerollRejectedFrame(layoutError, attempt)) throw new Error(layoutError);
     await beforeLayoutRetry?.();
+    form.set("prompt", layoutCorrectionPrompt(singleFramePrompt(brief)));
     attempt++;
   }
   // Only the accepted edit supplies the provenance and bytes for this target.

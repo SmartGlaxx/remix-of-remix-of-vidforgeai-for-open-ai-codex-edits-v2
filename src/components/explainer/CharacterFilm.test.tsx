@@ -32,6 +32,15 @@ const view = {
 beforeEach(() => { localStorage.clear(); window.history.replaceState(null,"","/"); upload.mockReset(); convert.mockReset(); convert.mockResolvedValue(new Blob(["png"], { type: "image/png" })); invoke.mockReset(); invoke.mockResolvedValue({ data: view, error: null }); });
 afterEach(cleanup);
 
+it.each([true, false])("shows saved clip progress in the Character Animation view (simple=%s)", async simple => {
+  window.history.replaceState(null, "", "/?film=film-1");
+  invoke.mockResolvedValue({ data: { ...view, progress: { ...view.progress, saved: 1, total: 2 } }, error: null });
+  render(<CharacterFilm simple={simple} />);
+  const meter = await screen.findByRole("progressbar", { name: "Video production progress" });
+  expect(meter).toHaveAttribute("aria-valuenow", "47");
+  expect(screen.getByText("1 of 2 clips saved · Chapter 1 of 1")).toBeInTheDocument();
+});
+
 it("opens a planned 30-second, three-shot film costing US$0.24", async () => {
   render(<CharacterFilm />);
   expect(await screen.findByRole("heading", { name: "Create a film" })).toBeInTheDocument();

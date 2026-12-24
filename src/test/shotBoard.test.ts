@@ -3,7 +3,7 @@ import { expect, it, vi } from "vitest";
 import ts from "typescript";
 import { validRegion } from "../../supabase/functions/_shared/frameMask";
 import { requirePng } from "../../supabase/functions/_shared/pngSignature";
-import { singleFramePrompt, verifyVideoFrame, rerollRejectedFrame } from "../../supabase/functions/_shared/videoFrameComposition";
+import { singleFramePrompt, verifyVideoFrame, rerollRejectedFrame, layoutCorrectionPrompt } from "../../supabase/functions/_shared/videoFrameComposition";
 import { ownsImage } from "../../supabase/functions/_shared/prunaContract";
 import { addImageReferences, imageStyleInstructions } from "../../supabase/functions/_shared/imageStyleReference";
 
@@ -46,10 +46,10 @@ it.each(["SINGLE", "GRID", "BORDER", "LAYERED", "DIVIDED", "BORDER_THEN_SINGLE"]
   });
   const read = vi.fn(() => { throw new Error("PNG decoding must not run in drawFrame"); });
   const drawFrame = new Function("admin", "IMAGE_MODEL", "IMAGE_QUALITY", "ownsImage", "Deno", "Buffer", "PNG",
-    "validRegion", "requirePng", "fetch", "Blob", "FormData", "crypto", "singleFramePrompt", "verifyVideoFrame", "rerollRejectedFrame", "addImageReferences", "imageStyleInstructions", code + "\nreturn drawFrame;")(
+    "validRegion", "requirePng", "fetch", "Blob", "FormData", "crypto", "singleFramePrompt", "verifyVideoFrame", "rerollRejectedFrame", "addImageReferences", "imageStyleInstructions", "layoutCorrectionPrompt", code + "\nreturn drawFrame;")(
     { storage: { from: () => bucket } }, "image-model", "medium", ownsImage, { env: { get: () => "test-key" } },
     Buffer, { sync: { read } }, validRegion, requirePng, fetch, Blob, FormData, { subtle: { digest: async () => new ArrayBuffer(32) } },
-    singleFramePrompt, (key: string, image: string) => verifyVideoFrame(key, image, fetch), rerollRejectedFrame, addImageReferences, imageStyleInstructions,
+    singleFramePrompt, (key: string, image: string) => verifyVideoFrame(key, image, fetch), rerollRejectedFrame, addImageReferences, imageStyleInstructions, layoutCorrectionPrompt,
   );
   const result = drawFrame("owner", "owner/start.png", "owner/end.png", "Hold camera fixed.",
     { x: 0.165, y: 0.63, width: 0.109, height: 0.36 });

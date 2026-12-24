@@ -1,5 +1,5 @@
 import { Buffer } from "node:buffer";
-import { singleFramePrompt, verifyVideoFrame, rerollRejectedFrame, maxLayoutAttempts } from "./videoFrameComposition.ts";
+import { singleFramePrompt, verifyVideoFrame, rerollRejectedFrame, maxLayoutAttempts, layoutCorrectionPrompt } from "./videoFrameComposition.ts";
 import { requirePng } from "./pngSignature.ts";
 import { createClient } from "npm:@supabase/supabase-js@2";
 import { addImageReferences, imageStyleInstructions, type ImageStyleReference } from "./imageStyleReference.ts";
@@ -36,7 +36,7 @@ export async function generateAndStore(prompt: string, aspectRatio: string, buck
   let rerolled = false;
   let providerFailures = 0;
   while (providerFailures < 6) {
-    const fields = { model, prompt: imagePrompt, size: openaiSize(aspectRatio), quality };
+    const fields = { model, prompt: rerolled ? layoutCorrectionPrompt(imagePrompt, whiteboard) : imagePrompt, size: openaiSize(aspectRatio), quality };
     const headers = new Headers({ Authorization: `Bearer ${key}` });
     let payload: FormData | string;
     if (reference || style) {
@@ -77,7 +77,7 @@ export async function generateAndStore(prompt: string, aspectRatio: string, buck
       bytes = candidate;
       break;
     }
-    // A re-roll uses the accepted provider parameters once. A timeout or
+    // A re-roll preserves model, quality and references but corrects layout. A timeout or
     // provider error after dispatch is not a confirmed layout rejection.
     if (rerolled || (reviewLayout && generationAttempts >= maxLayoutAttempts)) break;
     const attempt = providerFailures++;

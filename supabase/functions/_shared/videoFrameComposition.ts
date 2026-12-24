@@ -22,6 +22,12 @@ const gridRejected = "The generated image was a grid or split-screen. Use a sing
 const frameRejected = "The generated image had a border, layered pictures, or dividing lines/boxes. No image was accepted. Use one borderless full-frame scene.";
 export const maxLayoutAttempts = 3;
 
+export function layoutCorrectionPrompt(original: string, whiteboard = false) {
+  const correction = "LAYOUT CORRECTION: The previous output was rejected. Redraw as ONE borderless, edge-to-edge scene. Remove outer borders, inset or layered pictures, split views and panel divider lines. Do not reproduce multiple moments or poses. " +
+    (whiteboard ? "Use one continuous whiteboard; keep ordinary diagram symbols and connecting arrows, but never enclose separate pictures in panels." : "Keep the requested subjects together in one shared space and one camera view.");
+  return correction + "\n\n" + original.slice(0, 32000 - correction.length - 2);
+}
+
 export function rerollRejectedFrame(error: string, attempt: number) {
   if (attempt >= maxLayoutAttempts || (error !== gridRejected && error !== frameRejected)) return false;
   console.warn(`Layout review flagged defect (${error}). Automatically re-rolling attempt ${attempt + 1} of ${maxLayoutAttempts}...`);

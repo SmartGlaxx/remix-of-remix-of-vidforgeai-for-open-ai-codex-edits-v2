@@ -22,6 +22,8 @@ import { clipAudioEnabled, needsNarration, type StoryAudioMode } from "./storyAu
 import { CaptionDownload, CaptionTrack, ClosedCaptionToggle } from "@/components/explainer/ClosedCaptions";
 import { spreadCues } from "@/components/explainer/closedCaptions";
 import type { ProjectSlot } from "@/components/projects/storyProjects";
+import ProductionProgress from "@/components/explainer/ProductionProgress";
+import { clipProductionProgress } from "@/components/explainer/productionProgress";
 
 type Frame = { path: string; url: string };
 type Clip = { start: number; end: number; prompt: string; state: string; video?: string; error?: string; jobId?: string; requestId?: string };
@@ -302,6 +304,9 @@ export default function StoryFramesPage({ project, stickMode = false, videoTitle
         </div>
       </section>
       {busy && <p role="status" className="flex items-center gap-2 text-sm"><Loader2 className="h-4 w-4 animate-spin" />{busy}</p>}
+      {plan && <ProductionProgress percent={clipProductionProgress(drawn + readyClips + (voiceoverUrl ? 1 : 0), plan.shots.length + keyframeClips(plan).length + (needsNarration(audioMode) ? 1 : 0), !!film)}
+        detail={`${drawn} of ${plan.shots.length} pictures · ${readyClips} of ${keyframeClips(plan).length} clips saved`}
+        status={error ? "Paused — review the error below. Saved work is kept." : busy || (film ? "Film ready" : allClipsReady ? "Ready to join clips" : "Waiting for the next production step")} />}
       {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
       {plan && <section data-story-stage="visuals" data-video-stage="visuals" className="workspace-card space-y-3">
         <div className="flex items-center justify-between gap-3"><h3 className="font-bold">2 · Picture plan · {plan.shots.length} pictures · {planStyleName}</h3>

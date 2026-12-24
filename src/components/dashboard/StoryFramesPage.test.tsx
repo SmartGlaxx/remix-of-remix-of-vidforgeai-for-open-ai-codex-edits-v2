@@ -20,6 +20,18 @@ const picturePlan = { title: "Study", visual_style: "Watercolor storybook", shot
   delta_action: { relative_distance: "At the table" }, image_prompt: "A study.",
 })) };
 
+it.each([false, true])("shows real picture-production progress (stick figures=%s)", async stickMode => {
+  db.invoke.mockImplementation(async (_name, { body }) => ({ data: body.action === "plan" ? { plan: { ...picturePlan, ...(body.stick_figures ? { stick_figures: body.stick_figures } : {}) } }
+    : { path: `picture-${body.shot}.png`, url: `https://image.test/${body.shot}.png` } }));
+  render(<StoryFramesPage stickMode={stickMode} />);
+  fireEvent.click(screen.getByRole("button", { name: "Plan the pictures" }));
+  const meter = await screen.findByRole("progressbar", { name: "Video production progress" });
+  expect(meter).toHaveAttribute("aria-valuenow", "0");
+  fireEvent.click(screen.getByRole("button", { name: "Draw the pictures" }));
+  await waitFor(() => expect(meter).toHaveAttribute("aria-valuenow", "47"));
+  expect(screen.getByText("3 of 3 pictures · 0 of 2 clips saved")).toBeInTheDocument();
+});
+
 async function openPictureEditor() {
   db.invoke.mockImplementation(async (_name, { body }) => ({ data: body.action === "plan" ? { plan: picturePlan }
     : body.action === "revise_image" ? { path: "revised.png", url: "https://image.test/revised.png" }

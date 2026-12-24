@@ -27,6 +27,8 @@ import { defaultParallelShots } from "../../../supabase/functions/_shared/filmLi
 import { filmPresets, planCharacterFilm } from "../../../supabase/functions/_shared/characterFilmPlan";
 import { ESTIMATED_COST, imageError } from "../../../supabase/functions/character-animation/contract";
 import { automaticBudget, openingImageEstimate, singleOpening, type Preparation, type SceneRecord, type EventDirection, type FrameCheck } from "../../../supabase/functions/_shared/automaticDirection";
+import ProductionProgress from "./ProductionProgress";
+import { clipProductionProgress } from "./productionProgress";
 
 type Shot = { fallback?:string; direction?:EventDirection;frame_check?:FrameCheck;board_start_path?:string;board_end_path?:string; id: string; index: number; chapter: number; duration: number; line: string; purpose: string; visual: string; action: string; transition: "cut" | "continue"; state: string; error: string | null; video_path: string | null; video_url?: string | null };
 type Chapter = { key: string; indices: number[]; state: string; error?: string };
@@ -484,6 +486,9 @@ function Builder({ owner,simple }: { owner: string; simple:boolean }) {
       {!!view.film.cap_cents && <p>Reserved US${((view.film.reserved_cents ?? 0)/100).toFixed(2)} of US${(view.film.cap_cents/100).toFixed(2)}</p>}
     </div>}
     {view?.film.preparation?.auto_adjusted_seconds && <p className="text-sm text-muted-foreground">Target length extended from {view.film.preparation.requested_seconds}s to {view.film.seconds}s to fit the written story. A longer film may cost more. Your spending limit remains in place.</p>}
+    {view && <ProductionProgress percent={clipProductionProgress(view.progress.completed ?? view.progress.saved, view.progress.clips ?? view.progress.total, !!view.film.final_video_url)}
+      detail={`${view.progress.completed ?? view.progress.saved} of ${view.progress.clips ?? view.progress.total} clips saved · Chapter ${view.progress.chapter} of ${view.progress.chapters}`}
+      status={view.film.error ? "Paused — saved clips are kept." : busy || view.progress.phase} />}
     <p role="status">{busy||view?.film.error||view?.progress.phase}</p>{view?.film.preparation?.phase==="ready" && <p className="text-sm text-muted-foreground">Planned runtime · {view.film.planned_seconds ?? view.shots.reduce((total, shot) => total + shot.duration, 0)} seconds</p>}{error&&<p role="alert">{error}</p>}
     {view?.film.final_video_url&&<><video controls src={view.film.final_video_url} className="w-full">{captionCues.length>0&&<CaptionTrack cues={captionCues}/>}</video><div className="flex flex-wrap gap-2"><Button onClick={download}>Download MP4</Button>{editToggle}</div>{captionControls}</>}
     {!view?.film.final_video_url && editToggle}{editor}
@@ -590,6 +595,9 @@ function Builder({ owner,simple }: { owner: string; simple:boolean }) {
       </div>
 
       <div className="min-w-0 space-y-4">
+        {view && <ProductionProgress percent={clipProductionProgress(view.progress.completed ?? view.progress.saved, view.progress.clips ?? view.progress.total, !!view.film.final_video_url)}
+          detail={`${view.progress.completed ?? view.progress.saved} of ${view.progress.clips ?? view.progress.total} clips saved · Chapter ${view.progress.chapter} of ${view.progress.chapters}`}
+          status={view.film.error ? "Paused — saved clips are kept." : busy || view.progress.phase} />}
         <div role="status" className="flex flex-wrap items-center gap-2 text-sm">
           {view ? <><span className={view.film.state === "ready" ? "text-primary" : ""}>{view.progress.phase}</span><span className="text-muted-foreground">Chapter {view.progress.chapter} of {view.progress.chapters} · {view.progress.saved} of {view.progress.total} clips saved</span></> : <span>Opening the film builder…</span>}
         </div>

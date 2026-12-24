@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it, vi, afterEach } from "vitest";
 import ts from "typescript";
-import { singleFramePrompt, verifyVideoFrame, rerollRejectedFrame, maxLayoutAttempts } from "../../supabase/functions/_shared/videoFrameComposition";
+import { singleFramePrompt, verifyVideoFrame, rerollRejectedFrame, maxLayoutAttempts, layoutCorrectionPrompt } from "../../supabase/functions/_shared/videoFrameComposition";
 import { addImageReferences, imageStyleInstructions } from "../../supabase/functions/_shared/imageStyleReference";
 import { characterStyleReference } from "../../supabase/functions/_shared/characterStyleReference";
 
@@ -9,8 +9,8 @@ const source = readFileSync("supabase/functions/_shared/openai-image.ts", "utf8"
   .replace(/^import .*;\n/gm, "").replace(/^export /gm, "");
 const code = ts.transpile(source, { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.None });
 function loadImageGenerator(createClient = vi.fn(() => { throw new Error("No storage expected for rejected requests"); })) {
-  return new Function("createClient", "singleFramePrompt", "verifyVideoFrame", "rerollRejectedFrame", "maxLayoutAttempts", "addImageReferences", "imageStyleInstructions", code + "\nreturn { generateAndStore, IMAGE_MODELS, IMAGE_QUALITY };")(
-    createClient, singleFramePrompt, verifyVideoFrame, rerollRejectedFrame, maxLayoutAttempts, addImageReferences, imageStyleInstructions,
+  return new Function("createClient", "singleFramePrompt", "verifyVideoFrame", "rerollRejectedFrame", "maxLayoutAttempts", "addImageReferences", "imageStyleInstructions", "layoutCorrectionPrompt", code + "\nreturn { generateAndStore, IMAGE_MODELS, IMAGE_QUALITY };")(
+    createClient, singleFramePrompt, verifyVideoFrame, rerollRejectedFrame, maxLayoutAttempts, addImageReferences, imageStyleInstructions, layoutCorrectionPrompt,
   );
 }
 
@@ -130,7 +130,7 @@ describe("video artwork composition", () => {
   });
 });
 
-it("re-rolls a rejected frame with identical parameters and saves only the accepted bytes", async () => {
+it("re-rolls a rejected frame with corrective layout instructions and saves only the accepted bytes", async () => {
   vi.stubGlobal("Deno", { env: { get: () => "test-only-key" } });
   const image = (bytes: string) => Response.json({ data: [{ b64_json: btoa(bytes) }] });
   const review = (verdict: string) => Response.json({ choices: [{ message: { content: verdict } }] });
@@ -145,7 +145,10 @@ it("re-rolls a rejected frame with identical parameters and saves only the accep
   await expect(generateAndStore("One scene", "16:9", "visuals", "test", "low", undefined, undefined, undefined,
     { beforeLayoutRetry })).resolves.toEqual({ ok: true, url: "https://saved.test/accepted.png" });
   expect(fetcher).toHaveBeenCalledTimes(4);
-  expect(fetcher.mock.calls[0][1].body).toBe(fetcher.mock.calls[2][1].body);
+  const initial = JSON.parse(fetcher.mock.calls[0][1].body);
+  const retry = JSON.parse(fetcher.mock.calls[2][1].body);
+  expect(retry).toMatchObject({model: initial.model, quality: initial.quality, size: initial.size});
+  expect(retry.prompt).toBe(layoutCorrectionPrompt(initial.prompt));
   expect(beforeLayoutRetry).toHaveBeenCalledOnce();
   expect(upload).toHaveBeenCalledOnce();
   expect(Array.from(upload.mock.calls[0][1])).toEqual(Array.from(new TextEncoder().encode("accepted")));
@@ -176,5 +179,27 @@ it("counts a model fallback toward the three-request cap", async () => {
   vi.stubGlobal("fetch", fetcher);
   await expect(generateAndStore("One scene", "16:9", "visuals", "test", "low")).resolves.toMatchObject({ ok: false, status: 422 });
   expect(fetcher.mock.calls.filter(([url]) => url.endsWith("/images/generations"))).toHaveLength(3);
-  expect(fetcher.mock.calls[1][1].body).toBe(fetcher.mock.calls[3][1].body);
+  expect(JSON.parse(fetcher.mock.calls[3][1].body).prompt).toBe(layoutCorrectionPrompt(JSON.parse(fetcher.mock.calls[1][1].body).prompt));
+});
+
+it("does not replay an uncertain provider failure after a confirmed layout retry", async () => {
+  vi.stubGlobal("Deno", { env: { get: () => "test-only-key" } });
+  const fetcher = vi.fn()
+    .mockResolvedValueOnce(Response.json({ data: [{ b64_json: btoa("rejected") }] }))
+    .mockResolvedValueOnce(Response.json({ choices: [{ message: { content: "BORDER" } }] }))
+    .mockRejectedValueOnce(new Error("Lost provider response"));
+  vi.stubGlobal("fetch", fetcher);
+  await expect(generateAndStore("One scene", "16:9", "visuals", "test", "low")).rejects.toThrow("Lost provider response");
+  expect(fetcher).toHaveBeenCalledTimes(3);
+});
+
+it("reserves the extra image allowance before buying a layout retry", async () => {
+  vi.stubGlobal("Deno", { env: { get: () => "test-only-key" } });
+  const fetcher = vi.fn()
+    .mockResolvedValueOnce(Response.json({ data: [{ b64_json: btoa("rejected") }] }))
+    .mockResolvedValueOnce(Response.json({ choices: [{ message: { content: "BORDER" } }] }));
+  vi.stubGlobal("fetch", fetcher);
+  await expect(generateAndStore("One scene", "16:9", "visuals", "test", "low", undefined, undefined, undefined,
+    { beforeLayoutRetry: async () => { throw new Error("Image allowance reached"); } })).rejects.toThrow("Image allowance reached");
+  expect(fetcher).toHaveBeenCalledTimes(2);
 });
