@@ -1,4 +1,5 @@
 import { useContext, useEffect, useState, ReactNode } from "react";
+import { flushProjectSaves } from "@/components/projects/useProjectAutosave";
 import { useQuery } from "@tanstack/react-query";
 import type { Session } from "@supabase/supabase-js";
 import { supabase } from "@/integrations/supabase/client";
@@ -32,6 +33,8 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
   }, []);
 
   const signOut = async () => {
+    // Changes still waiting to be saved are written while the account can still save them.
+    await flushProjectSaves();
     await supabase.auth.signOut();
   };
 

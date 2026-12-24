@@ -48,6 +48,21 @@ export async function updateProject(id: string, patch: { project_type?: string; 
   if (error) throw new Error(error.message);
 }
 
+let accessToken = "";
+supabase.auth?.onAuthStateChange?.((_event, session) => { accessToken = session?.access_token ?? ""; });
+const KEEPALIVE_LIMIT = 60_000; // browsers refuse larger keepalive bodies
+
+/** Saves while the page is closing: a keepalive request finishes after the tab is gone, where an ordinary one is cancelled. */
+export async function updateProjectOnLeave(id: string, patch: Parameters<typeof updateProject>[1]) {
+  const body = JSON.stringify(patch);
+  if (!accessToken || new Blob([body]).size > KEEPALIVE_LIMIT) return updateProject(id, patch);
+  const response = await fetch(`${import.meta.env.VITE_SUPABASE_URL}/rest/v1/story_projects?id=eq.${encodeURIComponent(id)}`, {
+    method: "PATCH", keepalive: true, body,
+    headers: { apikey: import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY, Authorization: `Bearer ${accessToken}`, "Content-Type": "application/json", Prefer: "return=minimal" },
+  });
+  if (!response.ok) throw new Error("The project could not be saved.");
+}
+
 export async function deleteProject(id: string) {
   const { error } = await supabase.from("story_projects").delete().eq("id", id);
   if (error) throw new Error(error.message);

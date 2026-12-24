@@ -6,9 +6,9 @@ import StoryFramesPage from "./StoryFramesPage";
 
 const render = (ui: ReactElement) => renderUI(<MemoryRouter>{ui}</MemoryRouter>);
 
-const db = vi.hoisted(() => ({ invoke: vi.fn() }));
+const db = vi.hoisted(() => ({ invoke: vi.fn(), setVoice: vi.fn(), setVoiceEmotion: vi.fn() }));
 vi.mock("@/integrations/supabase/client", () => ({ supabase: { functions: { invoke: db.invoke } } }));
-vi.mock("@/contexts/ProjectContext", () => ({ useProject: () => ({ scriptSections: [{ text: "My exact finished narration." }], voice: "eleven_test_voice", setVoice: vi.fn(), voiceEmotion: "neutral", setVoiceEmotion: vi.fn() }) }));
+vi.mock("@/contexts/ProjectContext", () => ({ useProject: () => ({ scriptSections: [{ text: "My exact finished narration." }], voice: "eleven_test_voice", setVoice: db.setVoice, voiceEmotion: "neutral", setVoiceEmotion: db.setVoiceEmotion }) }));
 vi.mock("@/components/explainer/VoiceSettings", () => ({ VoiceSettings: () => <div>Voice settings</div> }));
 
 afterEach(() => { cleanup(); vi.clearAllMocks(); });
@@ -218,4 +218,13 @@ it("stops writing narration and preserves the existing narration", async () => {
   fireEvent.click(screen.getByRole("button", { name: "Use my narration" }));
   expect(screen.getByLabelText("Narration")).toHaveValue("My exact finished narration.");
   expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+});
+
+it("restores an explainer project's saved narrator and saves the narrator with later changes", async () => {
+  const save = vi.fn();
+  render(<StoryFramesPage project={{ id: "p", caption_config: null, save, state: { story: { narration: "Saved words.", voice: "saved_voice", voiceEmotion: "excited" } } }} />);
+  expect(db.setVoice).toHaveBeenCalledWith("saved_voice");
+  expect(db.setVoiceEmotion).toHaveBeenCalledWith("excited");
+  fireEvent.change(screen.getByDisplayValue("Saved words."), { target: { value: "New words." } });
+  await waitFor(() => expect(save).toHaveBeenLastCalledWith("story", expect.objectContaining({ narration: "New words.", voice: "eleven_test_voice", voiceEmotion: "neutral" }), expect.anything()));
 });

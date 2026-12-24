@@ -179,3 +179,25 @@ it("auto-saves a completed batch before the next finishes, reopens it, and resum
   expect(screen.getByLabelText("Scene 1 narration")).toHaveValue("Saved opening.");
   expect(screen.getByLabelText("Scene 18 narration")).toHaveValue("Continued scene.");
 });
+
+it("reopens a project on the step it was left on with its saved voice, host and music choices, and saves changes to them", async () => {
+  db.invoke.mockResolvedValue({ data: { voices: [] } });
+  db.fetchProject.mockResolvedValue({ id: "project", title: "Telecom", category: "explainer", project_type: "illustrated", progress: "Draft in progress", caption_config: null,
+    state: { stage: "visuals", form: { topic: "Telecom", prompt: "", seconds: 60, voice: "saved-voice", mode: "illustrated_host", host: "finance", music: false } } });
+  const view = render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+    <MemoryRouter initialEntries={["/?project=project"]}><FormatStudio /></MemoryRouter>
+  </QueryClientProvider>);
+  // No step in the link: the project opens on Visuals, where it was left.
+  expect(await screen.findByRole("heading", { level: 2, name: "Visuals" })).toBeInTheDocument();
+  expect(screen.getByLabelText("Host")).toHaveValue("finance");
+  expect(screen.getByLabelText("Generate background music")).not.toBeChecked();
+
+  fireEvent.change(screen.getByLabelText("Host"), { target: { value: "studio" } });
+  fireEvent.click(screen.getByLabelText("Generate background music"));
+  fireEvent.click(screen.getByRole("link", { name: "Continue to Generate" }));
+  // Leaving the page writes what is still waiting.
+  view.unmount();
+  await waitFor(() => expect(db.updateProject).toHaveBeenLastCalledWith("project", expect.objectContaining({
+    state: expect.objectContaining({ stage: "generate", form: expect.objectContaining({ voice: "saved-voice", mode: "illustrated_host", host: "studio", music: true }) }),
+  })));
+});

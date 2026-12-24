@@ -1,5 +1,6 @@
 import AdaptiveVideo from "@/components/common/VideoViewport";
 import { useEffect, useRef, useState } from "react";
+import type { NarrationEmotion } from "../../../supabase/functions/_shared/narrationEmotion";
 import { Loader2, Shuffle } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
 import { Button } from "@/components/ui/button";
@@ -29,7 +30,7 @@ import { clipProductionProgress } from "@/components/explainer/productionProgres
 type Frame = { path: string; url: string };
 type Clip = { start: number; end: number; prompt: string; state: string; video?: string; error?: string; jobId?: string; requestId?: string };
 type SavedStory = { narration: string; storyPrompt: string; inputMode: "write" | "paste"; targetMode: "words" | "seconds"; targetValue: number; imageStyle: CharacterImageStyleId;
-  stickFigures?: StickFigures; audioMode: StoryAudioMode; voiceoverUrl: string; plan: VisualDirectorPlan | null; frames: Record<number, Frame>; clips: Clip[]; film: string };
+  stickFigures?: StickFigures; audioMode: StoryAudioMode; voice?: string; voiceEmotion?: NarrationEmotion; voiceoverUrl: string; plan: VisualDirectorPlan | null; frames: Record<number, Frame>; clips: Clip[]; film: string };
 const CLIP_SECONDS = 5;
 const WRITING_NARRATION = "Writing your narration…";
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -50,6 +51,14 @@ export default function StoryFramesPage({ project, stickMode = false, videoTitle
   // The page starts from what its project saved; inside a Director film a new story starts from the film's script.
   const storySlot = stickMode ? "stickStory" : "story";
   const [saved] = useState<Partial<SavedStory>>(() => project?.state?.[storySlot] ?? {});
+  // An explainer project keeps its own narrator; a Director film keeps the film's narrator instead.
+  const ownsVoice = !!project && !seedScript;
+  useEffect(() => {
+    if (!ownsVoice) return;
+    if (saved.voice) setVoice(saved.voice);
+    if (saved.voiceEmotion) setVoiceEmotion(saved.voiceEmotion);
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- restored once when the project opens
+  }, []);
   const [stickFigures, setStickFigures] = useState<StickFigures>(saved.stickFigures ?? defaultStickFigures);
   const [narration, setNarration] = useState(() => saved.narration ?? (seedScript ? scriptSections.map((s) => s.text).join(" ") : ""));
   const [imageStyle, setImageStyle] = useState<CharacterImageStyleId>(saved.imageStyle && characterImageStyle(saved.imageStyle) ? saved.imageStyle : "cinematic");
@@ -214,7 +223,7 @@ export default function StoryFramesPage({ project, stickMode = false, videoTitle
   const cues = captions && plan ? spreadCues(plan.shots.map((s) => s.narration_line), captionSeconds) : [];
   const drawn = Object.keys(frames).length;
   const progress = film ? "Film ready" : readyClips ? `${readyClips} clips animated` : plan ? `${drawn} of ${plan.shots.length} pictures drawn` : narration.trim() ? "Narration written" : "Not started";
-  const story: SavedStory = { narration, storyPrompt, inputMode, targetMode, targetValue, imageStyle, ...(stickMode ? { stickFigures } : {}), audioMode, voiceoverUrl, plan, frames, clips, film };
+  const story: SavedStory = { narration, storyPrompt, inputMode, targetMode, targetValue, imageStyle, ...(stickMode ? { stickFigures } : {}), audioMode, ...(ownsVoice ? { voice, voiceEmotion } : {}), voiceoverUrl, plan, frames, clips, film };
   const snapshot = JSON.stringify([story, captions, progress]);
   const loadedSnapshot = useRef(snapshot);
   useEffect(() => {

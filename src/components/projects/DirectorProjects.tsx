@@ -1,7 +1,7 @@
-import { createContext, useCallback, useContext, useRef, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { ProjectProvider, PROJECT_STORAGE_KEY } from "@/contexts/ProjectContext";
-import { updateProject } from "./storyProjects";
-import type { SaveStatus } from "./useProjectAutosave";
+import { updateProject, updateProjectOnLeave } from "./storyProjects";
+import { registerSaveFlusher, type SaveStatus } from "./useProjectAutosave";
 
 const ACTIVE_KEY = "vidforge_active_director_project";
 type Opened = { id: string; title: string; state: Record<string, any> };
@@ -26,15 +26,16 @@ export function DirectorProjects({ children }: { children: ReactNode }) {
   const active = useRef(activeId); active.current = activeId;
   const pending = useRef<{ id: string; state: Record<string, any> } | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout>>();
-  const flush = useCallback(async () => {
+  const flush = useCallback(async (leaving = false) => {
     clearTimeout(timer.current);
     const next = pending.current;
     if (!next) return;
     pending.current = null;
     setStatus("saving");
-    try { await updateProject(next.id, { state: next.state, progress: directorProgress(next.state) }); if (!pending.current) setStatus("saved"); }
+    try { await (leaving ? updateProjectOnLeave : updateProject)(next.id, { state: next.state, progress: directorProgress(next.state) }); if (!pending.current) setStatus("saved"); }
     catch { setStatus("error"); }
   }, []);
+  useEffect(() => registerSaveFlusher((leaving) => flush(leaving)), [flush]);
   const persist = useCallback((state: Record<string, any>) => {
     if (!active.current) return;
     pending.current = { id: active.current, state };

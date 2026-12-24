@@ -9,7 +9,7 @@ import TitleField from "@/components/social/TitleField";
 import type { NarrationEmotion } from "../../../supabase/functions/_shared/narrationEmotion";
 import type { TablesInsert } from "@/integrations/supabase/types";
 import { HandSelect } from "./HandSelect";
-import type { HandTone } from "./drawingHand";
+import { handTones, type HandTone } from "./drawingHand";
 import { VoiceSettings, defaultVoice } from "./VoiceSettings";
 import { CaptionSettings } from "./CaptionSettings";
 import { defaultCaptions } from "./captions";
@@ -88,6 +88,19 @@ function Studio({project,onType,typeError,status}:{project?:{id:string;title:str
   const [SelectedIcon, selectedName] = formats[format];
   const {user} = useAuth();
   const stage = stages.find(item => item.id === params.get("stage")) || stages[0];
+  // A project reopens on the step it was left on, and remembers each step that is visited.
+  const stageParam = params.get("stage");
+  const savedStage = project?.slot.state?.stage;
+  const saveSlice = project?.slot.save;
+  useEffect(()=>{
+    if(!saveSlice)return;
+    if(!stageParam){
+      if(savedStage!=="script"&&stages.some(item=>item.id===savedStage))setParams(previous=>{const next=new URLSearchParams(previous);next.set("stage",savedStage);return next;},{replace:true});
+      return;
+    }
+    if(stageParam!==savedStage&&stages.some(item=>item.id===stageParam))saveSlice("stage",stageParam);
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- only the step and its saved value decide this
+  },[saveSlice,stageParam,savedStage]);
   const canvas = useRef<HTMLElement>(null);
   const animated = format === "character" || format === "stick-figure";
   const stageGuidance = animated ? {
@@ -148,14 +161,17 @@ function Studio({project,onType,typeError,status}:{project?:{id:string;title:str
 function ExportForm({owner,format,project,projectTitle,stage}:{owner:string;format:Exclude<Format,"character" | "stick-figure">;project?:ProjectSlot;projectTitle?:string;stage:string}) {
   const [params,setParams] = useSearchParams();
   const tier = usePlanTier();
-  const [mode,setMode]=useState(format==="whiteboard"?"voice_only":"illustrated_host");
+  const savedSettings=project?.state?.form ?? {};
+  const [mode,setMode]=useState<string>(format==="whiteboard"?"voice_only":savedSettings.mode==="voice_only"?"voice_only":"illustrated_host");
+  const [hand,setHand]=useState<HandTone>(handTones.some(tone=>tone.id===savedSettings.hand)?savedSettings.hand:"white");
+  const [voice,setVoice]=useState<string>(typeof savedSettings.voice==="string"&&savedSettings.voice?savedSettings.voice:defaultVoice);
   const [topic,setTopic]=useState<string>(project?.state?.form?.topic ?? (projectTitle && projectTitle !== "Untitled project" ? projectTitle : ""));
   const [prompt,setPrompt]=useState<string>(project?.state?.form?.prompt ?? "");
   const [ideas,setIdeas]=useState<string[]>([]);
-  const [music,setMusic]=useState(true);
+  const [music,setMusic]=useState<boolean>(savedSettings.music!==false);
   const [pacing,setPacing]=useState<string>(project?.state?.form?.pacing ?? "adaptive");
   const [seconds,setSeconds]=useState<number>(project?.state?.form?.seconds ?? 60);
-  const [host,setHost]=useState("auto");
+  const [host,setHost]=useState<string>(["auto","studio","finance","none"].includes(savedSettings.host)?savedSettings.host:"auto");
   const [jobs,setJobs]=useState<Job[]>([]);
   const [page,setPage]=useState(0);
   const [pageSize,setPageSize]=useState(10);
@@ -174,16 +190,14 @@ function ExportForm({owner,format,project,projectTitle,stage}:{owner:string;form
   const [emotion,setEmotion]=useState<NarrationEmotion>(project?.state?.form?.emotion ?? "neutral");
   const [watermark,setWatermark]=useState<WatermarkConfig>(project?.state?.form?.watermark ?? defaultWatermark);
   const [resolution,setResolution]=useState<"720p" | "4k">(project?.state?.form?.resolution === "4k" ? "4k" : "720p");
-  const formSnapshot=JSON.stringify([topic,prompt,captions,look,manuscript,pacing,seconds,emotion,watermark,resolution]);
+  const formSnapshot=JSON.stringify([topic,prompt,captions,look,manuscript,pacing,seconds,emotion,watermark,resolution,voice,mode,host,hand,music]);
   const savedForm=useRef(formSnapshot);
   useEffect(()=>{
     if(!project || formSnapshot===savedForm.current)return;
     savedForm.current=formSnapshot;
-    project.save("form",{topic,prompt,manuscript,pacing,seconds,emotion,watermark,resolution,...(format==="data"?{look}:{})},{caption_config:captions,progress:topic.trim()||prompt.trim()?"Draft in progress":"Not started"});
+    project.save("form",{topic,prompt,manuscript,pacing,seconds,emotion,watermark,resolution,voice,mode,host,music,...(format==="whiteboard"?{hand}:{}),...(format==="data"?{look}:{})},{caption_config:captions,progress:topic.trim()||prompt.trim()?"Draft in progress":"Not started"});
   // eslint-disable-next-line react-hooks/exhaustive-deps -- the snapshot covers every saved value
   },[formSnapshot]);
-  const [hand,setHand]=useState<HandTone>("white");
-  const [voice,setVoice]=useState(defaultVoice);
   const [sending,setSending]=useState(false);
   const [drafting,setDrafting]=useState(false);
   const [draftProgress,setDraftProgress]=useState("");
