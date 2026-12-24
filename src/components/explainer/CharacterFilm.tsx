@@ -82,6 +82,7 @@ function Builder({ owner,simple }: { owner: string; simple:boolean }) {
   const [emotion,setEmotion] = useState<NarrationEmotion>("neutral");
   const [audioMode, setAudioMode] = useState<"native" | "uploaded">("native");
   const [busy, setBusy] = useState("");
+  const scriptController = useRef<AbortController | null>(null);
   const [captions,setCaptions]=useState(false);
   const [error, setError] = useState("");
   const [selected, setSelected] = useState(0);
@@ -232,18 +233,21 @@ function Builder({ owner,simple }: { owner: string; simple:boolean }) {
   }
 
   async function writeScript() {
-    if (!topic.trim()&&!prompt.trim()) return;
+    if (busy || (!topic.trim()&&!prompt.trim())) return;
+    const controller = new AbortController();
+    scriptController.current = controller;
     setBusy("Writing"); setError("");
     try {
-      const { data, error: failed } = await supabase.functions.invoke("generate-script", { body: { characterScript:true, title: [topic.trim(),prompt.trim()].filter(Boolean).join("\nCreative direction: "), duration: `${seconds} seconds`, tone: "Warm and clear", hook: "Plain opening", language: "English" } });
+      const { data, error: failed } = await supabase.functions.invoke("generate-script", { body: { characterScript:true, title: [topic.trim(),prompt.trim()].filter(Boolean).join("\nCreative direction: "), duration: `${seconds} seconds`, tone: "Warm and clear", hook: "Plain opening", language: "English" }, signal: controller.signal });
       if (failed || data?.error) throw new Error(data?.error ?? failed?.message ?? "The writer is unavailable.");
+      if (controller.signal.aborted) return;
       const text = assembleScript(data.sections);
       if (!text.trim()) throw new Error("The writer returned no script.");
       setScript(text.trim());
       if (Number.isInteger(data.adjustedSeconds) && data.adjustedSeconds >= seconds && data.adjustedSeconds <= 1800)
         setSeconds(data.adjustedSeconds);
-    } catch (e) { setError(e instanceof Error ? e.message : "Could not write a script."); }
-    finally { setBusy(""); }
+    } catch (e) { if (!controller.signal.aborted) setError(e instanceof Error ? e.message : "Could not write a script."); }
+    finally { if (scriptController.current === controller) scriptController.current = null; setBusy(""); }
   }
 
   async function plan() {
@@ -512,7 +516,7 @@ function Builder({ owner,simple }: { owner: string; simple:boolean }) {
           <Label htmlFor="film-topic">Topic</Label>
           <div className="flex gap-2">
             <Input id="film-topic" value={topic} maxLength={300} disabled={!!busy || running} placeholder="Why saving $5 a day changes a year" onChange={e => {setTopic(e.target.value);if(e.target.value.trim())setScript("");}} />
-            <Button variant="outline" disabled={!!busy || running || !topic.trim()} onClick={writeScript}><Wand2 className="mr-2 h-4 w-4" />Write</Button>
+            {busy === "Writing" ? <Button variant="outline" onClick={() => scriptController.current?.abort()}>Stop writing</Button> : <Button variant="outline" disabled={!!busy || running || !topic.trim()} onClick={writeScript}><Wand2 className="mr-2 h-4 w-4" />Write</Button>}
           </div>
         </div>
 

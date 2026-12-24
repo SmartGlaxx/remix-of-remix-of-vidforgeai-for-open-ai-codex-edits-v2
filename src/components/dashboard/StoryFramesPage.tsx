@@ -28,6 +28,7 @@ type Clip = { start: number; end: number; prompt: string; state: string; video?:
 type SavedStory = { narration: string; storyPrompt: string; inputMode: "write" | "paste"; targetMode: "words" | "seconds"; targetValue: number; imageStyle: CharacterImageStyleId;
   stickFigures?: StickFigures; audioMode: StoryAudioMode; voiceoverUrl: string; plan: VisualDirectorPlan | null; frames: Record<number, Frame>; clips: Clip[]; film: string };
 const CLIP_SECONDS = 5;
+const WRITING_NARRATION = "Writing your narration…";
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const done = (s: string) => ["ready", "failed", "save_failed"].includes(s);
 
@@ -62,6 +63,7 @@ export default function StoryFramesPage({ project, stickMode = false, videoTitle
   const [clips, setClips] = useState<Clip[]>(saved.clips ?? []);
   const [film, setFilm] = useState(saved.film ?? "");
   const [busy, setBusy] = useState("");
+  const narrationController = useRef<AbortController | null>(null);
   const [error, setError] = useState("");
   const [editingPicture, setEditingPicture] = useState<number | null>(null);
   const [imageChanges, setImageChanges] = useState("");
@@ -90,8 +92,8 @@ export default function StoryFramesPage({ project, stickMode = false, videoTitle
     return () => { active = false; };
   }, [project, saved]);
 
-  async function call(name: string, body: unknown) {
-    const { data, error } = await supabase.functions.invoke(name, { body });
+  async function call(name: string, body: unknown, signal?: AbortSignal) {
+    const { data, error } = await supabase.functions.invoke(name, { body, ...(signal ? { signal } : {}) });
     if (error || data?.error) {
       let msg = data?.error;
       try { msg ??= (await (error as any)?.context?.json())?.error; } catch { /* keep default */ }
@@ -99,9 +101,9 @@ export default function StoryFramesPage({ project, stickMode = false, videoTitle
     }
     return data;
   }
-  async function run(label: string, task: () => Promise<void>) {
+  async function run(label: string, task: () => Promise<void>, signal?: AbortSignal) {
     setBusy(label); setError("");
-    try { await task(); } catch (e) { setError(e instanceof Error ? e.message : String(e)); } finally { setBusy(""); }
+    try { await task(); } catch (e) { if (!signal?.aborted) setError(e instanceof Error ? e.message : String(e)); } finally { setBusy(""); }
   }
 
   const clearPlannedWork = () => { setPlan(null); setFrames({}); setClips([]); setFilm(""); };
@@ -110,12 +112,17 @@ export default function StoryFramesPage({ project, stickMode = false, videoTitle
   const castNeedsPlan = !!(stickMode && plan && stickSettingsSignature(plan.stick_figures) !== stickSettingsSignature(stickFigures));
   const namedCast = stickFigures.cast.map(person => person.name.trim().toLowerCase());
   const invalidCast = stickMode && (namedCast.some(name => !name) || new Set(namedCast).size !== namedCast.length);
-  const writeNarration = () => run("Writing your narration…", async () => {
-    const data = await call("visual-director", { action: "write_narration", prompt: storyPrompt, target: { mode: targetMode, value: targetValue } });
-    setNarration(data.narration);
-    setInputMode("paste");
-    clearPlannedWork(); setVoiceoverUrl("");
-  });
+  const writeNarration = () => {
+    const controller = new AbortController();
+    narrationController.current = controller;
+    return run(WRITING_NARRATION, async () => {
+      const data = await call("visual-director", { action: "write_narration", prompt: storyPrompt, target: { mode: targetMode, value: targetValue } }, controller.signal);
+      if (controller.signal.aborted) return;
+      setNarration(data.narration);
+      setInputMode("paste");
+      clearPlannedWork(); setVoiceoverUrl("");
+    }, controller.signal).finally(() => { if (narrationController.current === controller) narrationController.current = null; });
+  };
   const makePlan = () => run("Planning the story…", async () => {
     const style = `${selectedStyle.name}. ${selectedStyle.direction}`;
     const data = await call("visual-director", { action: "plan", narration, audio_mode: audioMode,
@@ -250,7 +257,7 @@ export default function StoryFramesPage({ project, stickMode = false, videoTitle
             </label>
             {validTarget && <p className="pb-2 text-sm text-muted-foreground">About {targetWordCount({ mode: targetMode, value: targetValue })} words · {formatNarrationDuration(estimatedNarrationSeconds(targetWordCount({ mode: targetMode, value: targetValue })))}</p>}
           </div>
-          <Button onClick={writeNarration} disabled={!!busy || !storyPrompt.trim() || !validTarget}>Write narration</Button>
+          {busy === WRITING_NARRATION ? <Button type="button" variant="outline" onClick={() => narrationController.current?.abort()}>Stop writing</Button> : <Button onClick={writeNarration} disabled={!!busy || !storyPrompt.trim() || !validTarget}>Write narration</Button>}
         </div> : <Textarea aria-label="Narration" rows={6} value={narration} onChange={(e) => { setNarration(e.target.value); clearPlannedWork(); setVoiceoverUrl(""); }} placeholder="Paste your finished narration here, or write it in your own words." />}
       </section>
       <section data-story-stage="visuals" className="workspace-card space-y-4"><div className="ws-panel-head"><h3>Visual direction</h3><span className="ws-mono text-xs text-muted-foreground">STYLE & CONTINUITY</span></div>

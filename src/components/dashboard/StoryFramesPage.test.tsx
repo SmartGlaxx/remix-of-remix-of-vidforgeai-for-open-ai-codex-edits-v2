@@ -141,7 +141,7 @@ it("expands a prompt to the exact requested word count and leaves the result edi
   fireEvent.change(screen.getByLabelText("Story prompt"), { target: { value: "A story about learning to save money" } });
   fireEvent.change(screen.getByLabelText("Word count"), { target: { value: "90" } });
   fireEvent.click(screen.getByRole("button", { name: "Write narration" }));
-  await waitFor(() => expect(db.invoke).toHaveBeenCalledWith("visual-director", { body: { action: "write_narration", prompt: "A story about learning to save money", target: { mode: "words", value: 90 } } }));
+  await waitFor(() => expect(db.invoke).toHaveBeenCalledWith("visual-director", { body: { action: "write_narration", prompt: "A story about learning to save money", target: { mode: "words", value: 90 } }, signal: expect.any(AbortSignal) }));
   expect(screen.getByLabelText("Narration")).toHaveValue("A finished story with exactly ninety words.");
   expect(db.invoke).toHaveBeenCalledTimes(1);
 });
@@ -163,7 +163,7 @@ it("expands a prompt using the requested video length", async () => {
   fireEvent.change(screen.getByLabelText("Narration length type"), { target: { value: "seconds" } });
   fireEvent.change(screen.getByLabelText("Video length in seconds"), { target: { value: "60" } });
   fireEvent.click(screen.getByRole("button", { name: "Write narration" }));
-  await waitFor(() => expect(db.invoke).toHaveBeenCalledWith("visual-director", { body: { action: "write_narration", prompt: "A morning routine", target: { mode: "seconds", value: 60 } } }));
+  await waitFor(() => expect(db.invoke).toHaveBeenCalledWith("visual-director", { body: { action: "write_narration", prompt: "A morning routine", target: { mode: "seconds", value: 60 } }, signal: expect.any(AbortSignal) }));
   expect(screen.getByLabelText("Narration")).toHaveValue("A one minute story.");
 });
 
@@ -190,4 +190,20 @@ it("submits the selected Stick Figures style and recurring cast and keeps the ol
   fireEvent.click(screen.getByRole("button", { name: "Chalk Glyphs" }));
   expect(draw).toBeDisabled();
   expect(screen.getByText(/updated stick figure settings/)).toBeInTheDocument();
+});
+
+it("stops writing narration and preserves the existing narration", async () => {
+  db.invoke.mockImplementation((_name, options) => new Promise((_resolve, reject) => {
+    options.signal.addEventListener("abort", () => reject(new Error("The request was aborted")));
+  }));
+  render(<StoryFramesPage />);
+  fireEvent.click(screen.getByRole("button", { name: "Write from a prompt" }));
+  fireEvent.change(screen.getByLabelText("Story prompt"), { target: { value: "I started this by mistake" } });
+  fireEvent.click(screen.getByRole("button", { name: "Write narration" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Stop writing" }));
+  const write = await screen.findByRole("button", { name: "Write narration" });
+  await waitFor(() => expect(write).toBeEnabled());
+  fireEvent.click(screen.getByRole("button", { name: "Use my narration" }));
+  expect(screen.getByLabelText("Narration")).toHaveValue("My exact finished narration.");
+  expect(screen.queryByRole("alert")).not.toBeInTheDocument();
 });

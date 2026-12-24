@@ -272,3 +272,22 @@ it("shows an adjusted non-preset runtime and enables rendering after polling com
  expect(screen.getByText(/extended from 30s to 70s/)).toBeInTheDocument();
  expect(screen.getByRole("button",{name:/Generate video/})).toBeEnabled();
 });
+
+it("stops script writing and returns the form to an editable state", async () => {
+  invoke.mockImplementation((name, options) => {
+    if (name === "generate-script") return new Promise((_resolve, reject) => {
+      options.signal.addEventListener("abort", () => reject(new Error("The request was aborted")));
+    });
+    return Promise.resolve({ data: view, error: null });
+  });
+  render(<CharacterFilm />);
+  const topic = await screen.findByLabelText("Topic");
+  await waitFor(() => expect(topic).toBeEnabled());
+  fireEvent.change(topic, { target: { value: "A story I started by mistake" } });
+  fireEvent.click(screen.getByRole("button", { name: "Write" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Stop writing" }));
+  await waitFor(() => expect(screen.getByRole("button", { name: "Write" })).toBeEnabled());
+  expect(screen.getByLabelText("Topic")).toBeEnabled();
+  expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  expect(invoke.mock.calls.filter(([name]) => name === "generate-script")).toHaveLength(1);
+});

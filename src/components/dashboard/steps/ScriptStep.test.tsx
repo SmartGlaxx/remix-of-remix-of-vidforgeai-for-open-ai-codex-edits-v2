@@ -24,7 +24,7 @@ it("sends the trimmed topic and saves returned script sections", async () => {
   render(<ProjectProvider><ScriptStep /></ProjectProvider>);
   fireEvent.change(screen.getByLabelText("Title / topic"), { target: { value: "  How rain forms  " } });
   fireEvent.click(screen.getByRole("button", { name: "Generate Script" }));
-  await waitFor(() => expect(invoke).toHaveBeenCalledWith("generate-script", { body: expect.objectContaining({ title: "How rain forms" }) }));
+  await waitFor(() => expect(invoke).toHaveBeenCalledWith("generate-script", expect.objectContaining({ body: expect.objectContaining({ title: "How rain forms" }) })));
   expect(await screen.findByLabelText("Script section 1")).toHaveValue("Rain begins with evaporation.");
 });
 it("shows only spoken words when the writer nests dialogue inside a section", async () => {
@@ -33,4 +33,19 @@ it("shows only spoken words when the writer nests dialogue inside a section", as
   fireEvent.change(screen.getByLabelText("Title / topic"), { target: { value: "How rain forms" } });
   fireEvent.click(screen.getByRole("button", { name: "Generate Script" }));
   expect(await screen.findByLabelText("Script section 1")).toHaveValue("Clouds gather. Rain falls.");
+});
+
+it("stops script generation and keeps the saved draft", async () => {
+  localStorage.setItem("vidforge_project_state_v1", JSON.stringify({
+    topic: "How rain forms", scriptSections: [{ section: "Opening", text: "Keep this draft." }],
+  }));
+  invoke.mockImplementation((_name, options) => new Promise((_resolve, reject) => {
+    options.signal.addEventListener("abort", () => reject(new Error("The request was aborted")));
+  }));
+  render(<ProjectProvider><ScriptStep /></ProjectProvider>);
+  fireEvent.click(screen.getByRole("button", { name: /^Regenerate$/ }));
+  fireEvent.click(await screen.findByRole("button", { name: "Stop script generation" }));
+  await waitFor(() => expect(screen.getByRole("button", { name: /^Regenerate$/ })).toBeEnabled());
+  expect(screen.getByLabelText("Script section 1")).toHaveValue("Keep this draft.");
+  expect(invoke).toHaveBeenCalledTimes(1);
 });

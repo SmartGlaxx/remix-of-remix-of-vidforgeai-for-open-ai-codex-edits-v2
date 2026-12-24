@@ -1,9 +1,9 @@
 import { ViralTitleDrawer } from "@/components/social/SocialReadinessPage";
 import { readFunctionError } from "@/lib/functionError";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import {
   Wand2, BookOpen, Clock, Hash, Sparkles, RotateCw,
-  Copy, Download, AlertCircle, Lightbulb, Loader2,
+  Copy, Download, AlertCircle, Lightbulb,
 } from "lucide-react";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
@@ -31,6 +31,7 @@ const ScriptStep = () => {
   const [language, setLanguage] = useDraftField(scriptDraft, setScriptDraft, "language");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const generation = useRef<AbortController | null>(null);
   const title = topic.trim() || selectedTitle?.trim() || "";
 
   const generate = async () => {
@@ -38,21 +39,26 @@ const ScriptStep = () => {
       toast({ title: "Title or topic required", description: "Enter a title or topic above.", variant: "destructive" });
       return;
     }
+    const controller = new AbortController();
+    generation.current = controller;
     setLoading(true);
     setError(null);
     try {
       const { data, error } = await supabase.functions.invoke("generate-script", {
-        body: { title, tone: tones[selectedTone].label, duration, hook, language },
+        body: { title, tone: tones[selectedTone].label, duration, hook, language }, signal: controller.signal,
       });
       if (error) throw new Error(await readFunctionError(error));
       if (data?.error) throw new Error(data.error);
+      if (controller.signal.aborted) return;
       setScriptSections(spokenSections(data?.sections));
       setScriptMeta(data?.meta ?? null);
     } catch (e) {
+      if (controller.signal.aborted) return;
       const msg = (e as Error).message;
       setError(msg);
       toast({ title: "Script generation failed", description: msg, variant: "destructive" });
     } finally {
+      if (generation.current === controller) generation.current = null;
       setLoading(false);
     }
   };
@@ -80,8 +86,8 @@ const ScriptStep = () => {
         <div className="flex items-center justify-between mb-4">
           <h3 className="font-display font-semibold text-foreground">Script draft</h3>
           <div className="flex items-center gap-1.5">
-            <Button variant="ghost" size="sm" className="h-7 text-xs text-muted-foreground" onClick={generate} disabled={loading || !title}>
-              <RotateCw className="w-3 h-3 mr-1" /> Regenerate
+            <Button variant="ghost" size="sm" className="h-7 text-xs text-muted-foreground" aria-label={loading ? "Stop script generation" : undefined} onClick={loading ? () => generation.current?.abort() : generate} disabled={!loading && !title}>
+              {loading ? "Stop generating" : <><RotateCw className="w-3 h-3 mr-1" /> Regenerate</>}
             </Button>
             <Button variant="ghost" size="sm" className="h-7 text-xs text-muted-foreground" onClick={copyAll}>
               <Copy className="w-3 h-3 mr-1" /> Copy
@@ -187,9 +193,8 @@ const ScriptStep = () => {
           </div>
         </div>
 
-        <Button className="w-full glow-sm h-11" onClick={generate} disabled={loading || !title}>
-          {loading ? <Loader2 className="w-4 h-4 mr-2 animate-spin" /> : <Wand2 className="w-4 h-4 mr-2" />}
-          {loading ? "Generating…" : scriptSections.length ? "Regenerate Script" : "Generate Script"}
+        <Button className="w-full glow-sm h-11" variant={loading ? "outline" : "default"} onClick={loading ? () => generation.current?.abort() : generate} disabled={!loading && !title}>
+          {loading ? "Stop generating" : <><Wand2 className="w-4 h-4 mr-2" />{scriptSections.length ? "Regenerate Script" : "Generate Script"}</>}
         </Button>
         {error && (
           <div className="flex items-start gap-2 text-xs text-destructive bg-destructive/10 border border-destructive/20 rounded-lg p-3 mt-3">
