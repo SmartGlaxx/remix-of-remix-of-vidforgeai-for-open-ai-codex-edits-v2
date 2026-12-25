@@ -179,8 +179,8 @@ it("saves and reopens the full narration, then resumes interrupted scene mapping
   expect(screen.getByLabelText("Scene 1 narration")).toHaveValue("Saved opening.");
 });
 
-const openProject = (state: Record<string, unknown>, entry = "/?project=project") => {
-  db.fetchProject.mockResolvedValue({ id: "project", title: "Telecom", category: "explainer", project_type: "illustrated", progress: "Draft in progress", caption_config: null, state });
+const openProject = (state: Record<string, unknown>, entry = "/?project=project", format = "illustrated") => {
+  db.fetchProject.mockResolvedValue({ id: "project", title: "Telecom", category: "explainer", project_type: format, progress: "Draft in progress", caption_config: null, state });
   return render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
     <MemoryRouter initialEntries={[entry]}><FormatStudio /></MemoryRouter>
   </QueryClientProvider>);
@@ -349,3 +349,35 @@ it("keeps the clean video snapshot across reopening and detects visual direction
   expect(await screen.findByRole("heading",{level:2,name:"Generate"})).toBeInTheDocument();
   expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
 });
+
+
+it("shows saved whiteboard choices in Video details and reverts changes to both settings", async () => {
+  db.invoke.mockResolvedValue({ data: { voices: [] } });
+  db.range.mockResolvedValue({ data: [madeVideo({ format: "whiteboard", whiteboard_style: "bw-photo", whiteboard_transition: "soft_dissolve" })], count: 1 });
+  const state = { form: { topic: "Telecom", prompt: "Explain its growth.", seconds: 60,
+    whiteboardStyle: "bw-photo", whiteboardTransition: "soft_dissolve" }, video: { ids: ["video-1"], signature: "" } };
+  const view = openProject(state, "/?project=project", "whiteboard");
+  await screen.findByRole("link", { name: "Continue to Visuals" });
+  fireEvent.click(screen.getByRole("link", { name: "Continue to Visuals" }));
+  expect(screen.getByRole("button", { name: "Black & white studio photo" })).toHaveAttribute("aria-pressed", "true");
+  expect(screen.getByLabelText("Scene transitions")).toHaveValue("soft_dissolve");
+  fireEvent.click(screen.getByRole("link", { name: "Continue to Generate" }));
+  const card = await screen.findByRole("article", { name: "Video: Telecom" });
+  fireEvent.click(within(card).getByRole("button", { name: "View details" }));
+  const details = await screen.findByRole("dialog", { name: "Video details" });
+  expect(details).toHaveTextContent("Black & white studio photo");
+  expect(details).toHaveTextContent("Soft dissolve");
+  fireEvent.click(within(details).getByRole("button", { name: "Close" }));
+  fireEvent.click(within(screen.getByRole("region", { name: "Draft summary" })).getAllByRole("link", { name: "Edit in Visuals" })[0]);
+  fireEvent.click(screen.getByRole("button", { name: "Charcoal drawing" }));
+  fireEvent.change(screen.getByLabelText("Scene transitions"), { target: { value: "cut" } });
+  fireEvent.click(screen.getByRole("link", { name: "Continue to Generate" }));
+  const dialog = await screen.findByRole("alertdialog", { name: "Keep the previous version?" });
+  fireEvent.click(within(dialog).getByRole("button", { name: "Revert last change" }));
+  expect(screen.getByRole("button", { name: "Black & white studio photo" })).toHaveAttribute("aria-pressed", "true");
+  expect(screen.getByLabelText("Scene transitions")).toHaveValue("soft_dissolve");
+  view.unmount();
+  await waitFor(() => expect(db.updateProject).toHaveBeenLastCalledWith("project", expect.objectContaining({
+    state: expect.objectContaining({ form: expect.objectContaining({ whiteboardStyle: "bw-photo", whiteboardTransition: "soft_dissolve" }) }),
+  })));
+}, 10_000);

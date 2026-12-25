@@ -139,24 +139,35 @@ export function drawHand(ctx: CanvasRenderingContext2D, x: number, y: number, mo
   ctx.restore();
 }
 
+let eraserSprite: HTMLCanvasElement | undefined;
 export function drawEraser(ctx: CanvasRenderingContext2D, x: number, y: number, band: number, direction: number, opacity: number) {
+  if (!eraserSprite) {
+    const sprite = document.createElement("canvas");
+    const width = 54, height = 204;
+    sprite.width = width;
+    sprite.height = height;
+    const paint = sprite.getContext("2d");
+    if (!paint) return;
+    paint.fillStyle = "#393532";
+    paint.beginPath();
+    paint.roundRect(0, 4, width, height - 4, 10);
+    paint.fill();
+    const handle = paint.createLinearGradient(0, 0, width, 0);
+    handle.addColorStop(0, "#5b554f");
+    handle.addColorStop(.52, "#877a6e");
+    handle.addColorStop(1, "#524b45");
+    paint.fillStyle = handle;
+    paint.beginPath();
+    paint.roundRect(width * .07, 0, width * .86, height - 4, 11);
+    paint.fill();
+    eraserSprite = sprite;
+  }
   const width = band * .27, height = band * 1.015;
   ctx.save();
-  ctx.globalAlpha = opacity;
+  ctx.globalAlpha *= opacity;
   contactShadow(ctx, x - 5 * direction, y + 5, width * .86, height * .54, .24);
   ctx.translate(x - 9 * direction, y);
   ctx.rotate(.12 * direction);
-  ctx.fillStyle = "#393532";
-  ctx.beginPath();
-  ctx.roundRect(-width / 2, -height / 2 + 4, width, height, 10);
-  ctx.fill();
-  const handle = ctx.createLinearGradient(-width / 2, 0, width / 2, 0);
-  handle.addColorStop(0, "#5b554f");
-  handle.addColorStop(.52, "#877a6e");
-  handle.addColorStop(1, "#524b45");
-  ctx.fillStyle = handle;
-  ctx.beginPath();
-  ctx.roundRect(-width * .43, -height / 2, width * .86, height, 11);
-  ctx.fill();
+  ctx.drawImage(eraserSprite, -width / 2, -height / 2, width, height);
   ctx.restore();
 }
