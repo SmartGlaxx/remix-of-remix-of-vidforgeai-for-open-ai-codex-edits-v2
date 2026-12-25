@@ -18,7 +18,7 @@ import { dataLookId, type DataLook } from "../../../supabase/functions/_shared/d
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
-import { fetchProject, updateProject, type ProjectSlot, type StoryProject } from "@/components/projects/storyProjects";
+import { createVersion, fetchProject, updateProject, type ProjectSlot, type StoryProject } from "@/components/projects/storyProjects";
 import { saveStatusLabel, useProjectAutosave, type SaveStatus } from "@/components/projects/useProjectAutosave";
 import { Button } from "@/components/ui/button";
 import { Progress } from "@/components/ui/progress";
@@ -27,7 +27,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger } from "@/components/u
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { useAuth } from "@/contexts/AuthContext";
 import { supabase } from "@/integrations/supabase/client";
-import { Film, ArrowRight, BookOpen, Images, Clapperboard, Download, LoaderCircle } from "lucide-react";
+import { Film, ArrowRight, BookOpen, Images, Clapperboard, LoaderCircle, PencilLine } from "lucide-react";
 import { CardHead, Pill, Kv, EmptyState, pad2, clock } from "@/components/dashboard/WorkspaceUI";
 import { formats } from "./explainerTypes";
 import CharacterFilm from "./CharacterFilm";
@@ -39,10 +39,14 @@ import ExplainerEditPanel, { type EditableExport } from "./ExplainerEditPanel";
 import ProductionProgress from "./ProductionProgress";
 import { exportProductionProgress } from "./productionProgress";
 import { timeAgo } from "@/lib/relativeTime";
+import ProjectVideoDetails from "./ProjectVideoDetails";
+import { VIDEO_COLUMNS, draftFingerprint, formFromVideo, planSignature as signPlan, retrySummary, videoStateLabel, type VideoRecord } from "./projectVideo";
 
 
 type Format = keyof typeof formats;
-type Job = EditableExport & { topic:string; progress:string; error:string|null; operation?:string|null; created_at:string; caption_config?: {enabled?:boolean} | null };
+type Job = EditableExport & VideoRecord;
+type VideoLink = { ids:string[]; signature:string };
+type Decision = { go?:string; generate?:boolean };
 type ManuscriptScene = {
   line: string;
   label: string;
@@ -88,19 +92,6 @@ function Studio({project,onType,typeError,status}:{project?:{id:string;title:str
   const [SelectedIcon, selectedName] = formats[format];
   const {user} = useAuth();
   const stage = stages.find(item => item.id === params.get("stage")) || stages[0];
-  // A project reopens on the step it was left on, and remembers each step that is visited.
-  const stageParam = params.get("stage");
-  const savedStage = project?.slot.state?.stage;
-  const saveSlice = project?.slot.save;
-  useEffect(()=>{
-    if(!saveSlice)return;
-    if(!stageParam){
-      if(savedStage!=="script"&&stages.some(item=>item.id===savedStage))setParams(previous=>{const next=new URLSearchParams(previous);next.set("stage",savedStage);return next;},{replace:true});
-      return;
-    }
-    if(stageParam!==savedStage&&stages.some(item=>item.id===stageParam))saveSlice("stage",stageParam);
-  // eslint-disable-next-line react-hooks/exhaustive-deps -- only the step and its saved value decide this
-  },[saveSlice,stageParam,savedStage]);
   const canvas = useRef<HTMLElement>(null);
   const animated = format === "character" || format === "stick-figure";
   const stageGuidance = animated ? {
@@ -112,22 +103,22 @@ function Studio({project,onType,typeError,status}:{project?:{id:string;title:str
   } : {
     script: "Enter your brief, choose a voice and draft an editable manuscript.",
     visuals: "Choose the visual look, presenter and pacing before generation.",
-    generate: "Generate your reviewed manuscript and follow its progress in the generation queue.",
-    edit: "Open a completed video’s edit controls to adjust scenes and narration.",
-    export: "Preview or download completed videos, and set branding and resolution for your next generation.",
+    generate: "Check what will be made, generate it, and follow or resume this project’s video.",
+    edit: "Replace scenes, retake narration and add music to this project’s finished video.",
+    export: "Play and download this project’s finished video, and set branding and resolution for its next version.",
   };
   const upcoming = stages[stages.indexOf(stage)+1];
   const stageLink = (id:string) => {const next=new URLSearchParams(params);next.set("stage",id);return `?${next}`;};
   const heading = project ? <div className="space-y-1"><Link to="/dashboard/projects" className="text-sm text-muted-foreground hover:text-foreground">‹ Projects</Link><h2 className="text-3xl font-semibold tracking-tight">{project.title}</h2><p className="text-xs text-muted-foreground" role="status">Explainer project · {saveStatusLabel[status ?? "idle"]}</p>{typeError && <p role="alert" className="text-sm text-destructive">{typeError}</p>}</div>
     : <><h2 className="text-3xl font-semibold tracking-tight">Explainer Studio</h2><p className="rounded-xl border border-border bg-muted/30 p-3 text-sm text-muted-foreground">Work here is not kept after you leave. <Link to="/dashboard/projects" className="font-medium text-primary underline">Start a project</Link> to save it and continue later.</p></>;
   if(project && !known)return <section ref={canvas} className="mx-auto w-full max-w-7xl space-y-6 p-3 sm:p-6">{heading}
-    <div className="space-y-3"><h3 className="text-xl font-semibold">Choose the explainer type</h3><p className="text-sm text-muted-foreground">This decides which studio page the project opens. You can change it later.</p>
+    <div className="space-y-3"><h3 className="text-xl font-semibold">Choose the explainer type</h3><p className="text-sm text-muted-foreground">Each project makes one type of video, so pick the one this video should be.</p>
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">{Object.entries(formats).map(([id,[Icon,name,description]])=><button key={id} type="button" onClick={()=>pick(id)} className="flex items-start gap-3 rounded-2xl border border-border bg-card p-4 text-left transition-colors hover:border-primary/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"><Icon aria-hidden className="mt-0.5 size-5 shrink-0 text-primary"/><span><strong className="block">{name}</strong><span className="block text-xs text-muted-foreground">{description}</span></span></button>)}</div></div>
   </section>;
   return <section className="explainer-workspace">
     <div className="explainer-project-head">{heading}<Pill tone="iris">{selectedName}</Pill></div>
     <div className="explainer-stage-head"><div><span className="ws-mono text-xs text-primary">{pad2(stages.indexOf(stage)+1)} / 05 · EXPLAINER</span><h2>{stage.label}</h2><p>{stageGuidance[stage.id]}</p></div>
-    <div className="explainer-type-control">
+    {!project && <div className="explainer-type-control">
       <label htmlFor="explainer-video-type" className="block font-medium">Video type</label>
       <Select value={format} onValueChange={pick}>
         <SelectTrigger id="explainer-video-type" className="bg-card text-left hover:border-primary/50">
@@ -147,7 +138,7 @@ function Studio({project,onType,typeError,status}:{project?:{id:string;title:str
           ))}
         </SelectContent>
       </Select>
-    </div></div>
+    </div>}</div>
     {format === "character" || format === "stick-figure" ?
       <div className="space-y-8">
         <section>
@@ -179,7 +170,7 @@ function ExportForm({owner,format,project,projectTitle,stage}:{owner:string;form
   const [deleteCandidate,setDeleteCandidate]=useState<Job|null>(null);
   const [retryCandidate,setRetryCandidate]=useState<Job|null>(null);
   const [managing,setManaging]=useState(false);
-  const [voiceCatalog,setVoiceCatalog]=useState<{id:string;gender?:"male"|"female"}[]>([]);
+  const [voiceCatalog,setVoiceCatalog]=useState<{id:string;name?:string;gender?:"male"|"female"}[]>([]);
   const [editorId,setEditorId]=useState<string|null>(null);
   const [refreshKey,setRefreshKey]=useState(0);
   const [error,setError]=useState("");
@@ -187,15 +178,47 @@ function ExportForm({owner,format,project,projectTitle,stage}:{owner:string;form
   const [captions,setCaptions]=useState({...defaultCaptions,...project?.caption_config});
   const [look,setLook]=useState<DataLook>(dataLookId(project?.state?.form?.look) ?? "mixed");
   const [manuscript,setManuscript]=useState<Manuscript | null>(project?.state?.form?.manuscript ?? null);
+  const [alternates,setAlternates]=useState<Manuscript[]>(Array.isArray(savedSettings.alternates)?savedSettings.alternates:[]);
+  const savedLink=project?.state?.video;
+  const [link,setLink]=useState<VideoLink>({ids:Array.isArray(savedLink?.ids)?savedLink.ids.filter((id:unknown)=>typeof id==="string"):[],signature:typeof savedLink?.signature==="string"?savedLink.signature:""});
+  const [decision,setDecision]=useState<Decision|null>(null);
+  const [deciding,setDeciding]=useState(false);
+  const [detailsId,setDetailsId]=useState<string|null>(null);
+  const [loadCandidate,setLoadCandidate]=useState<Job|null>(null);
+  const [notice,setNotice]=useState("");
+  const [film,setFilm]=useState("");
   const [emotion,setEmotion]=useState<NarrationEmotion>(project?.state?.form?.emotion ?? "neutral");
   const [watermark,setWatermark]=useState<WatermarkConfig>(project?.state?.form?.watermark ?? defaultWatermark);
   const [resolution,setResolution]=useState<"720p" | "4k">(project?.state?.form?.resolution === "4k" ? "4k" : "720p");
-  const formSnapshot=JSON.stringify([topic,prompt,captions,look,manuscript,pacing,seconds,emotion,watermark,resolution,voice,mode,host,hand,music]);
+  // A project holds one video: the newest it made. Its state names what the library shows for the project.
+  const video=project?jobs[0]:undefined;
+  const progressLabel=video?(video.state==="done"&&video.output_path?"Video finished":video.state==="attention"?"Video paused":"Video in production"):topic.trim()||prompt.trim()?"Draft in progress":"Not started";
+  const formValue={topic,prompt,manuscript,alternates,pacing,seconds,emotion,watermark,resolution,voice,mode,host,music,...(format==="whiteboard"?{hand}:{}),...(format==="data"?{look}:{})};
+  const formSnapshot=JSON.stringify([topic,prompt,captions,look,manuscript,pacing,seconds,emotion,watermark,resolution,voice,mode,host,hand,music,alternates]);
+  // What the video is made from. A project asks before a changed draft replaces the video it already has.
+  const fingerprint=draftFingerprint([topic.trim(),prompt.trim(),seconds,pacing,emotion,format==="data"?look:null,voice,mode,host,format==="whiteboard"?hand:null,music,captions,watermark,resolution,manuscript?.scenes.map(scene=>[scene.line,scene.prompt,scene.label])??null]);
+  // Judged from the saved link, not the loaded row, so a change made in the first moments still asks.
+  const changed=!!project&&link.ids.length>0&&!!link.signature&&fingerprint!==link.signature;
+  useEffect(()=>{
+    // A video opened in the editor, just submitted or adopted from before projects becomes the baseline for later changes.
+    if(link.ids.length&&!link.signature)setLink(current=>current.signature?current:{...current,signature:fingerprint});
+  },[link,fingerprint]);
+  const linkSnapshot=JSON.stringify(link);
+  const savedLinkSnapshot=useRef(linkSnapshot+progressLabel);
+  useEffect(()=>{
+    if(!project||loading||linkSnapshot+progressLabel===savedLinkSnapshot.current)return;
+    const linkChanged=!savedLinkSnapshot.current.startsWith(linkSnapshot);
+    const first=savedLinkSnapshot.current===linkSnapshot+(topic.trim()||prompt.trim()?"Draft in progress":"Not started");
+    savedLinkSnapshot.current=linkSnapshot+progressLabel;
+    // Opening a project only reads its video; the state is written when something really changed.
+    if(linkChanged||!first)project.save("video",link,{progress:progressLabel});
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- the snapshots cover every saved value
+  },[linkSnapshot,progressLabel,loading]);
   const savedForm=useRef(formSnapshot);
   useEffect(()=>{
     if(!project || formSnapshot===savedForm.current)return;
     savedForm.current=formSnapshot;
-    project.save("form",{topic,prompt,manuscript,pacing,seconds,emotion,watermark,resolution,voice,mode,host,music,...(format==="whiteboard"?{hand}:{}),...(format==="data"?{look}:{})},{caption_config:captions,progress:topic.trim()||prompt.trim()?"Draft in progress":"Not started"});
+    project.save("form",formValue,{caption_config:captions,progress:progressLabel});
   // eslint-disable-next-line react-hooks/exhaustive-deps -- the snapshot covers every saved value
   },[formSnapshot]);
   const [sending,setSending]=useState(false);
@@ -217,10 +240,13 @@ function ExportForm({owner,format,project,projectTitle,stage}:{owner:string;form
   useEffect(()=>{
     let active=true;
     async function refresh(){
-      const response=await supabase.from("explainer_exports").select("id,topic,seconds,state,progress,output_path,error,operation,created_at,voice,caption_config,scenes,edit_request,music_path,output_history",{count:"exact"}).eq("owner_id",owner).eq("format",format).order("created_at",{ascending:false}).range(page*pageSize,(page+1)*pageSize-1);
+      // Inside a project only its own video is read; other videos of the same type belong to other projects.
+      if(project&&!link.ids.length){if(active){setJobs([]);setLoading(false);}return;}
+      const rows=supabase.from("explainer_exports").select(VIDEO_COLUMNS,{count:"exact"}).eq("owner_id",owner);
+      const response=await (project?rows.in("id",link.ids).order("created_at",{ascending:false}).range(0,link.ids.length-1):rows.eq("format",format).order("created_at",{ascending:false}).range(page*pageSize,(page+1)*pageSize-1));
       if(active)setLoading(false);
-      if(active && response.data)setJobs(response.data as Job[]);
-      if(active && response.count!==null && response.count!==undefined){
+      if(active && response.data)setJobs(response.data as unknown as Job[]);
+      if(active && !project && response.count!==null && response.count!==undefined){
         setTotal(response.count);
         if(page>0 && page*pageSize>=response.count)setPage(Math.max(0,Math.ceil(response.count/pageSize)-1));
       }
@@ -228,7 +254,16 @@ function ExportForm({owner,format,project,projectTitle,stage}:{owner:string;form
     }
     void refresh(); const timer=setInterval(refresh,5000);
     return ()=>{active=false;clearInterval(timer);};
-  },[owner,format,refreshKey,page,pageSize]);
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- the project's video list is identified by its ids
+  },[owner,format,refreshKey,page,pageSize,link.ids.join()]);
+  const filmPath=video?.state==="done"?video.output_path:null;
+  useEffect(()=>{
+    let live=true;
+    setFilm("");
+    if(!filmPath)return;
+    void supabase.storage.from("film-media").createSignedUrl(filmPath,3600).then(({data})=>{if(live&&data?.signedUrl)setFilm(data.signedUrl);});
+    return()=>{live=false;};
+  },[filmPath]);
   async function suggest(){
     setSending(true);setError("");
     try{
@@ -239,7 +274,7 @@ function ExportForm({owner,format,project,projectTitle,stage}:{owner:string;form
     }catch(e){setError((e as Error).message);}finally{setSending(false);}
   }
   const count = plannedSceneCount(format, seconds);
-  const planSignature = (title: string) => JSON.stringify([title, prompt.trim(), format, seconds, pacing, emotion, format === "data" ? look : null]);
+  const planSignature = (title: string) => signPlan({ title, prompt, format, seconds, pacing, emotion, look });
   const draftIsCurrent = manuscript?.signature === planSignature(topic.trim());
   const canResumeDraft = draftIsCurrent && !!manuscript?.scenes.length && manuscript.scenes.length < count;
   const manuscriptValid = manuscript?.scenes.length === count && manuscript.scenes.every(scene =>
@@ -255,15 +290,18 @@ function ExportForm({owner,format,project,projectTitle,stage}:{owner:string;form
     return data.title as string;
   }
 
-  async function draftManuscript() {
-    if (sending || !(topic.trim() || prompt.trim())) return;
+  /** Drafts the manuscript. `fresh` starts over instead of resuming; `keep` stores the current script as an alternative once the new one has scenes. */
+  async function draftManuscript(options: { fresh?: boolean; keep?: Manuscript } = {}) {
+    if (sending || !(topic.trim() || prompt.trim())) return false;
+    const resume = canResumeDraft && !options.fresh;
+    let kept = false;
     const controller = new AbortController();
     draftController.current = controller;
     setDrafting(true);
     setSending(true);
     setDraftProgress("Preparing manuscript…");
-    const scenes: ManuscriptScene[] = canResumeDraft ? [...manuscript!.scenes] : [];
-    let musicBrief = canResumeDraft ? manuscript?.musicBrief : undefined;
+    const scenes: ManuscriptScene[] = resume ? [...manuscript!.scenes] : [];
+    let musicBrief = resume ? manuscript?.musicBrief : undefined;
     setDraftedScenes([...scenes]);
     setDraftElapsed(0);
     setError("");
@@ -290,10 +328,13 @@ function ExportForm({owner,format,project,projectTitle,stage}:{owner:string;form
         scenes.push(...data.scenes);
         setDraftedScenes([...scenes]);
         // Checkpoint every validated batch through the project's existing autosave.
+        if (options.keep && !kept) { kept = true; const earlier = options.keep; setAlternates(current => [...current, earlier].slice(-3)); }
         setManuscript({ signature: planSignature(title), scenes: [...scenes], musicBrief });
       }
+      return !controller.signal.aborted && scenes.length === count;
     } catch (error) {
       if (!controller.signal.aborted) setError((error as Error).message);
+      return false;
     } finally {
       setDraftProgress(controller.signal.aborted ? (scenes.length ? "Drafting stopped. Your completed scenes are kept. Resume drafting to finish the manuscript." : "Drafting cancelled. Your existing manuscript is unchanged.") : "");
       setDrafting(false);
@@ -302,8 +343,10 @@ function ExportForm({owner,format,project,projectTitle,stage}:{owner:string;form
     }
   }
 
-  async function create(){
+  async function create(decided=false){
     if(sending||!(topic.trim()||prompt.trim()) || (manuscript && (!draftIsCurrent || !manuscriptValid)))return;
+    // A project keeps one video: a changed draft first asks what happens to the video it already has.
+    if(project&&link.ids.length&&!decided){if(changed)setDecision({generate:true});return;}
     if(!manuscript && topic.trim()&&!prompt.trim()){await suggest();setParams(previous=>{const next=new URLSearchParams(previous);next.set("stage","script");return next;});return;}
     setSending(true);setError("");
     try{
@@ -328,7 +371,10 @@ function ExportForm({owner,format,project,projectTitle,stage}:{owner:string;form
       const submission:TablesInsert<"explainer_exports">={...input,...captionOptions,...draftedInput,...brandingInput,id};
       const {error}=await table.insert(submission);
       if(error && error.code!=="23505")throw error;
-      pending.current={signature:"",id:""};setTopic("");setPrompt("");setIdeas([]);setManuscript(null);
+      pending.current={signature:"",id:""};setIdeas([]);
+      // A project keeps its draft beside the video it made; the video joins this project and no other.
+      if(project){setLoading(true);setLink({ids:[id],signature:""});}
+      else{setTopic("");setPrompt("");setManuscript(null);}
       setPage(0);setRefreshKey(v=>v+1);
     }catch(e){setError((e as Error).message);}finally{setSending(false);}
   }
@@ -347,7 +393,7 @@ function ExportForm({owner,format,project,projectTitle,stage}:{owner:string;form
         const details=error?.context && typeof error.context.json==="function" ? await error.context.json().catch(()=>null) : null;
         throw new Error(data?.error||details?.error||error?.message||"Video action failed.");
       }
-      if(action==="delete"){setDeleteCandidate(null);setEditorId(null);setFile("");}
+      if(action==="delete"){setDeleteCandidate(null);setEditorId(null);setFile("");setDetailsId(null);setLink(current=>({ids:current.ids.filter(id=>id!==job.id),signature:""}));}
       if(action==="retry")setRetryCandidate(null);
       setRefreshKey(v=>v+1);
     }catch(e){setError((e as Error).message);}finally{setManaging(false);}
@@ -355,6 +401,71 @@ function ExportForm({owner,format,project,projectTitle,stage}:{owner:string;form
   const reviewStage = ["generate", "edit", "export"].includes(stage);
   const next = stages[stages.findIndex(item => item.id === stage) + 1];
   const goTo = (id:string) => { const next = new URLSearchParams(params); next.set("stage", id); return `?${next}`; };
+  const visit = (id:string) => setParams(previous=>{const next=new URLSearchParams(previous);next.set("stage",id);return next;});
+  const staleScript = !!manuscript && !draftIsCurrent;
+  // Leaving a step with changes that outdate earlier progress asks first what should happen to that progress.
+  const mustDecide = !!project && (changed || staleScript);
+  const expectedScenes = (job:Job) => plannedSceneCount(format,job.seconds);
+  const voiceName = (id?:string|null) => voiceCatalog.find(item=>item.id===id)?.name;
+  const detailsVideo = jobs.find(job=>job.id===detailsId);
+
+  async function resolveDecision(keep:boolean){
+    const chosen=decision;
+    if(!chosen||!project||deciding)return;
+    setDeciding(true);setError("");setNotice("");
+    try{
+      const replaced=changed?video:undefined;
+      if(keep){
+        // The earlier version becomes its own project: the video with its saved script, or the manuscript with the brief it was drafted for.
+        const [title,brief,,length,pace,feeling,chartLook]=manuscript?JSON.parse(manuscript.signature) as [string,string,string,number,string,NarrationEmotion,DataLook|null]:[topic,prompt,format,seconds,pacing,emotion,look];
+        const state=replaced
+          ?{form:{...formValue,alternates:[],...formFromVideo(replaced,format).form},video:{ids:[replaced.id],signature:""}}
+          :{form:{...formValue,alternates:[],topic:title,prompt:brief,seconds:length,pacing:pace,emotion:feeling,...(format==="data"&&chartLook?{look:chartLook}:{})}};
+        const copy=await createVersion({title:projectTitle||"Untitled project",project_type:format,state,caption_config:replaced?.caption_config??captions,progress:replaced?"Earlier version":"Earlier script"});
+        setNotice(`Your previous version is kept as “${copy.title}” in Projects.`);
+      }else if(replaced){
+        const {data,error}=await supabase.functions.invoke("explainer-manage",{body:{action:"delete",export_id:replaced.id}});
+        if(error||data?.error)throw new Error(data?.error||"The previous video could not be removed. Check your connection and try again.");
+      }
+      if(replaced){setLink({ids:[],signature:""});setJobs([]);setFilm("");}
+      setDecision(null);
+      if(staleScript&&!await draftManuscript({fresh:true}))return;
+      if(chosen.generate)await create(true);
+      else if(chosen.go)visit(chosen.go);
+    }catch(e){setError((e as Error).message);}finally{setDeciding(false);}
+  }
+  function loadIntoEditor(job:Job){
+    const saved=formFromVideo(job,format);
+    const draft=saved.form;
+    setTopic(draft.topic);setPrompt(draft.prompt);setSeconds(draft.seconds);setPacing(draft.pacing);setEmotion(draft.emotion as NarrationEmotion);
+    if(draft.voice)setVoice(draft.voice);
+    setMode(format==="whiteboard"?"voice_only":draft.mode);setHost(draft.host);setMusic(draft.music);
+    if(draft.hand&&handTones.some(tone=>tone.id===draft.hand))setHand(draft.hand as HandTone);
+    if(draft.look)setLook(dataLookId(draft.look)??"mixed");
+    setResolution(draft.resolution==="4k"?"4k":"720p");
+    if(saved.captions)setCaptions({...defaultCaptions,...saved.captions});
+    if(draft.manuscript)setManuscript(draft.manuscript as Manuscript);
+    // What was loaded is what the video was made from, so it becomes the baseline for later changes.
+    setLink(current=>({...current,signature:""}));
+    setLoadCandidate(null);setDetailsId(null);setNotice("");
+    visit("script");
+  }
+  const openInEditor = (job:Job) => changed&&(topic.trim()||prompt.trim()||manuscript) ? setLoadCandidate(job) : loadIntoEditor(job);
+  const subtitles = async (job:Job) => {const path=job.output_path!.replace(/final(?:-[0-9a-f-]{36})?\.mp4$/,"subtitles.srt");const {data,error}=await supabase.storage.from("film-media").createSignedUrl(path,3600,{download:"subtitles.srt"});if(error)setError(error.message);else location.assign(data.signedUrl);};
+  const statusCard = (job:Job) => <article key={job.id} className="explainer-job space-y-2" aria-label={`Video: ${job.topic}`}>
+    <div className="flex flex-wrap items-center gap-2"><Pill tone={job.state==="done"&&job.output_path?"ok":job.state==="attention"?"warn":"iris"}>{videoStateLabel(job)}</Pill><time className="text-xs text-muted-foreground">Started {timeAgo(job.created_at)}</time></div>
+    <strong className="block">{job.topic}</strong>
+    {(job.error||job.progress)&&<p className="text-sm">{job.error||job.progress}</p>}
+    {!(job.state==="done"&&job.output_path)&&<ProductionProgress {...exportProductionProgress({...job,format},expectedScenes(job))} status={job.state==="attention"?"Paused — saved work is kept.":job.state==="queued"?"Waiting for a production worker":job.progress}/>}
+    {job.state==="attention"&&<p className="text-sm text-muted-foreground">{retrySummary({...job,format},expectedScenes(job))}</p>}
+    <div className="flex flex-wrap gap-2">
+      {job.state==="attention"&&<Button disabled={managing} onClick={()=>job.operation?setRetryCandidate(job):manage("retry",job)}>Retry</Button>}
+      <Button variant="outline" onClick={()=>setDetailsId(job.id)}>View details</Button>
+      {job.output_path&&<><Button variant="outline" asChild><Link to={goTo("edit")}>Edit scenes &amp; music</Link></Button><Button variant="outline" onClick={()=>open(job.output_path!,true)}>Download MP4</Button></>}
+      <Button variant="outline" disabled={managing} onClick={()=>setDeleteCandidate(job)}>Delete</Button>
+    </div>
+  </article>;
+  const noVideo = (text:string) => <EmptyState icon={<Film size={24}/>} title={loading&&link.ids.length?"Loading this project’s video…":"No video yet"} action={!(loading&&link.ids.length)&&stage!=="generate"?<Button asChild variant="outline"><Link to={goTo("generate")}>Go to Generate</Link></Button>:undefined}>{loading&&link.ids.length?"":text}</EmptyState>;
   return <div className="explainer-stage-content">
     <div hidden={stage!=="script"} className="stage-grid" data-layout="split">
       <div className="stage-column">
@@ -369,7 +480,7 @@ function ExportForm({owner,format,project,projectTitle,stage}:{owner:string;form
           </div>
         </section>
         <section className="workspace-card space-y-4">
-          <CardHead step={2} title="Manuscript" action={drafting?<Button size="sm" variant="outline" onClick={()=>draftController.current?.abort()}>Stop drafting</Button>:<Button size="sm" disabled={sending||!(topic.trim()||prompt.trim())} onClick={draftManuscript}>{canResumeDraft?"Resume drafting":manuscript?"Redraft manuscript":"Draft Manuscript"}</Button>}>Every scene's spoken words, ready to edit before any picture is made.</CardHead>
+          <CardHead step={2} title="Manuscript" action={drafting?<Button size="sm" variant="outline" onClick={()=>draftController.current?.abort()}>Stop drafting</Button>:<span className="flex flex-wrap justify-end gap-2">{manuscript&&manuscriptValid&&draftIsCurrent&&<Button size="sm" variant="outline" disabled={sending} onClick={()=>void draftManuscript({fresh:true,keep:manuscript})}>Draft an alternative</Button>}<Button size="sm" disabled={sending||!(topic.trim()||prompt.trim())} onClick={()=>void draftManuscript()}>{canResumeDraft?"Resume drafting":manuscript?"Redraft manuscript":"Draft Manuscript"}</Button></span>}>Every scene's spoken words, ready to edit before any picture is made.</CardHead>
           {(drafting||draftProgress)&&<div className="space-y-3 rounded-xl border border-primary/30 bg-primary/5 p-4" data-testid="manuscript-draft-progress">
             {drafting?<>
               <div className="flex items-start justify-between gap-3">
@@ -386,10 +497,13 @@ function ExportForm({owner,format,project,projectTitle,stage}:{owner:string;form
               <p className="text-xs text-muted-foreground">{draftPercent}% complete · Word count updates as each batch finishes. {project?"Completed batches auto-save to this project.":"Start a project to auto-save completed batches."} You can stop at any time.</p>
             </>:<p role="status" className="text-sm">{draftProgress}</p>}
           </div>}
+          {!!alternates.length&&<section aria-label="Alternative scripts" className="space-y-2 rounded-xl border border-border p-3"><h4 className="text-sm font-semibold">Alternative scripts you kept</h4><p className="text-xs text-muted-foreground">Switching keeps the script you are leaving as an alternative.</p>
+            {alternates.map((alternate,index)=><div key={index} className="flex flex-wrap items-center justify-between gap-2 text-sm"><span className="min-w-0 truncate">Alternative {index+1} · {alternate.scenes.length} scenes · opens with “{alternate.scenes[0]?.label}”</span><span className="flex gap-2"><Button size="sm" variant="outline" disabled={sending} onClick={()=>{setAlternates(current=>manuscript?current.map((item,i)=>i===index?manuscript:item):current.filter((_,i)=>i!==index));setManuscript(alternate);}}>Use this script</Button><Button size="sm" variant="ghost" disabled={sending} onClick={()=>setAlternates(current=>current.filter((_,i)=>i!==index))}>Remove</Button></span></div>)}
+          </section>}
           {!!manuscript?.scenes.length && <nav aria-label="Scene outline" className="flex flex-wrap gap-2">{manuscript.scenes.map((scene,index)=><button key={index} type="button" className="stage-chip" onClick={()=>document.getElementById(`manuscript-scene-${index}`)?.scrollIntoView({block:"center"})}><span className="ws-mono text-primary">{pad2(index+1)}</span>{scene.label}</button>)}</nav>}
           {manuscript ? <section aria-label="Manuscript review" className="space-y-3"><p className="text-xs text-muted-foreground">{words} spoken words · ~{Math.round(words*60/135)}s of speech at 135 words/min</p>
             {canResumeDraft&&!drafting&&<p role="status" className="ws-note">{manuscript.scenes.length} of {count} scenes drafted. Resume drafting before generating your video.</p>}
-            {!draftIsCurrent&&<p role="status" className="ws-note">The planning settings changed. Draft a new manuscript or restore the earlier settings.</p>}
+            {!draftIsCurrent&&<p role="status" className="ws-note">Your title, prompt, length, pacing or emotion changed since this manuscript was drafted. Use Continue below to regenerate it, or restore the earlier settings.</p>}
             {manuscript.scenes.map((scene,index)=><div id={`manuscript-scene-${index}`} key={index} className="explainer-manuscript-scene"><h4><span className="ws-mono text-primary">{pad2(index+1)}</span> {scene.label}</h4>{scene.direction?.sound==="silence"?<p className="text-sm text-muted-foreground">Silent visual beat</p>:<ManuscriptLine label={`Scene ${index+1} narration`} line={scene.line} disabled={sending} onChange={line=>setManuscript(current=>current&&({...current,scenes:current.scenes.map((item,i)=>i===index?{...item,line}:item)}))}/>}</div>)}
           </section>:<EmptyState icon={<BookOpen size={24}/>} title="Your words, before the pictures">Describe your video above, then draft an editable scene-by-scene manuscript. Add performance cues before generating.</EmptyState>}
         </section>
@@ -421,17 +535,55 @@ function ExportForm({owner,format,project,projectTitle,stage}:{owner:string;form
     </div>
     <div hidden={stage!=="generate"} className="stage-grid">
       <section className="workspace-card space-y-4">
-        <CardHead step={3} title="Generation setup" action={<Pill tone="iris">{sending?"Working":"Ready when you are"}</Pill>}>Check the summary, then generate. Finished and running videos appear in the queue below.</CardHead>
+        <CardHead step={3} title="Generation setup" action={<Pill tone="iris">{sending?"Working":"Ready when you are"}</Pill>}>Check the summary, then generate. This project’s video and its progress appear below.</CardHead>
         <div className="space-y-4 rounded-xl border border-border p-4">
       <div className="explainer-summary"><Kv label="Format">{formats[format][1]}</Kv><Kv label="Length">{seconds/60} min</Kv><Kv label="Manuscript">{manuscript?`${manuscript.scenes.length} scenes`:"Automatic planning"}</Kv></div>
       <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={music} onChange={e=>setMusic(e.target.checked)}/>Generate background music</label>
-      <Button disabled={sending||!(topic.trim()||prompt.trim())||!!manuscript&&(!draftIsCurrent||!manuscriptValid)} onClick={create}><Clapperboard size={15}/>{manuscript?"Generate Video with Manuscript":"Generate video"}</Button>
+      <Button disabled={sending||!(topic.trim()||prompt.trim())||!!manuscript&&(!draftIsCurrent||!manuscriptValid)||!!video&&!changed||!!project&&loading&&!!link.ids.length} onClick={()=>void create()}><Clapperboard size={15}/>{manuscript?"Generate Video with Manuscript":"Generate video"}</Button>
       <p className="text-xs text-muted-foreground">Generating uses credits. Review your script, visuals and delivery settings first.</p>
+      {video&&!changed&&!staleScript&&<p role="status" className="text-sm text-muted-foreground">This project’s video is made from this draft{video.state==="attention"?" — use Retry below to continue it":""}. Change the script, visuals or settings to make a new version.</p>}
+      {video&&changed&&<p role="status" className="text-sm text-muted-foreground">You changed the draft since this project’s video was made. Generating asks whether to keep that version separately.</p>}
       {manuscript&&(!draftIsCurrent||!manuscriptValid)&&<p role="status" className="text-sm text-warning">Return to Script to review or redraft your manuscript before generating.</p>}
         </div>
       </section>
+      <section className="workspace-card space-y-4" aria-label="Draft summary"><div className="ws-panel-head"><h3>Draft summary</h3><span className="ws-mono text-xs text-muted-foreground">WHAT WILL BE MADE</span></div>
+        <div className="space-y-2"><div className="flex items-center justify-between gap-2"><h4 className="font-semibold">Manuscript</h4><Button asChild size="sm" variant="ghost"><Link to={goTo("script")}><PencilLine size={14}/>Edit in Script</Link></Button></div>
+          {manuscript?.scenes.length?<details className="rounded-xl border border-border p-3"><summary className="cursor-pointer text-sm">{manuscript.scenes.length} of {count} scenes · {words} spoken words</summary><ol className="mt-3 max-h-72 space-y-2 overflow-y-auto pr-1">{manuscript.scenes.map((scene,index)=><li key={index} className="text-sm"><strong><span className="ws-mono text-primary">{pad2(index+1)}</span> {scene.label}</strong><p className="text-muted-foreground">{scene.direction?.sound==="silence"?"Silent visual beat":scene.line}</p></li>)}</ol></details>
+            :<div className="rounded-xl border border-dashed border-border p-4 text-sm"><p className="text-muted-foreground">No manuscript has been drafted yet. Draft one in Script to review every scene before generating.</p><Button asChild className="mt-3" variant="outline"><Link to={goTo("script")}><BookOpen size={15}/>Go to Script to draft</Link></Button></div>}</div>
+        <div className="space-y-2"><div className="flex items-center justify-between gap-2"><h4 className="font-semibold">Visual direction</h4><Button asChild size="sm" variant="ghost"><Link to={goTo("visuals")}><PencilLine size={14}/>Edit in Visuals</Link></Button></div>
+          <div className="explainer-summary"><Kv label="Visual pacing">{({adaptive:"Automatic",very_fast:"Very fast",fast:"Fast",balanced:"Balanced",relaxed:"Relaxed",cinematic:"Cinematic"} as Record<string,string>)[pacing]}</Kv><Kv label="Presenter">{mode==="illustrated_host"?"Illustrated host":"Voice only"}</Kv>{format==="whiteboard"&&<Kv label="Drawing hand">{handTones.find(tone=>tone.id===hand)?.label??hand}</Kv>}{format==="data"&&<Kv label="Animation look">{look}</Kv>}<Kv label="Narrator">{voiceName(voice)??"Selected voice"} · {emotion}</Kv><Kv label="Captions">{captions.enabled?"On":"Off"}</Kv></div></div>
+        <div className="space-y-2"><div className="flex items-center justify-between gap-2"><h4 className="font-semibold">Scene visual guides</h4><Button asChild size="sm" variant="ghost"><Link to={goTo("visuals")}><PencilLine size={14}/>Edit in Visuals</Link></Button></div>
+          {manuscript?.scenes.length?<details className="rounded-xl border border-border p-3"><summary className="cursor-pointer text-sm">{manuscript.scenes.length} picture descriptions</summary><ol className="mt-3 max-h-72 space-y-2 overflow-y-auto pr-1">{manuscript.scenes.map((scene,index)=><li key={index} className="text-sm"><strong><span className="ws-mono text-primary">{pad2(index+1)}</span> {scene.label}</strong><p className="text-muted-foreground">{scene.prompt}</p></li>)}</ol></details>
+            :<p className="text-sm text-muted-foreground">Scene guides come from the manuscript.</p>}</div>
+      </section>
     </div>
-    <div className="stage-grid" data-layout="split" hidden={!reviewStage}>
+    {project&&<div hidden={stage!=="generate"} className="stage-grid">
+      <section className="workspace-card min-w-0 space-y-4" aria-label="This project’s video"><div className="ws-panel-head"><h3>This project’s video</h3><span className="ws-mono text-xs text-muted-foreground">{video?videoStateLabel(video).toUpperCase():"NOT STARTED"}</span></div>
+        {jobs.length?jobs.map(statusCard):noVideo("Generate when your draft is ready. Progress, Retry and details for this project’s video appear here.")}
+      </section>
+    </div>}
+    {project&&<div hidden={stage!=="edit"} className="stage-grid">
+      <section className="workspace-card min-w-0 space-y-4">
+        {video?.output_path?<ExplainerEditPanel job={video} onChanged={()=>setRefreshKey(v=>v+1)}/>
+          :video?<><div className="ws-panel-head"><h3>Edit scenes &amp; music</h3></div><p className="text-sm text-muted-foreground">Scene and music editing opens here as soon as this project’s video is finished. {video.state==="attention"?"It is paused right now — retry it to continue from the saved scenes.":"It is still being made."}</p>{statusCard(video)}</>
+          :<><div className="ws-panel-head"><h3>Edit scenes &amp; music</h3></div>{noVideo("Once this project’s video is generated, you can replace scenes, retake narration and add music here.")}</>}
+      </section>
+    </div>}
+    {project&&<div hidden={stage!=="export"} className="stage-grid" data-layout="split">
+      <section className="workspace-card min-w-0 space-y-4"><div className="ws-panel-head"><h3>Delivery</h3><span className="ws-mono text-xs text-muted-foreground">{video?videoStateLabel(video).toUpperCase():"NOT STARTED"}</span></div>
+        {video?.state==="done"&&video.output_path?<>
+          {film?<AdaptiveVideo src={film} controls aria-label="Finished video" className="aspect-video w-full rounded-lg bg-black"/>:<div className="explainer-monitor"><Film size={26}/><h4>Loading your video…</h4></div>}
+          <div className="flex flex-wrap gap-2"><Button onClick={()=>open(video.output_path!,true)}>Download MP4</Button>{video.caption_config?.enabled&&<Button variant="outline" onClick={()=>void subtitles(video)}>Download SRT</Button>}<Button variant="outline" onClick={()=>setDetailsId(video.id)}>View details</Button></div>
+        </>:video?<><div className="explainer-monitor"><Film size={26}/><h4>{video.state==="attention"?"This video is paused":"This video is still being made"}</h4><p>The finished film appears here, ready to download.</p></div>{statusCard(video)}</>
+          :noVideo("The finished film appears here, ready to download.")}
+      </section>
+      <aside className="stage-column">
+        <section className="workspace-card space-y-4"><div className="ws-panel-head"><h3>Delivery settings</h3><span className="ws-mono text-xs text-muted-foreground">NEXT VERSION</span></div>
+          <div><WatermarkSettings config={watermark} onChange={setWatermark} resolution={resolution} onResolution={setResolution} disabled={sending}/><p className="mt-3 text-xs text-muted-foreground">Branding and resolution are set when a video is generated, so changes here apply to the next version you generate.</p></div></section>
+      </aside>
+    </div>}
+    {notice&&<p role="status" className="ws-note">{notice} <Link to="/dashboard/projects" className="font-medium text-primary underline">Open Projects</Link></p>}
+    {!project&&<div className="stage-grid" data-layout="split" hidden={!reviewStage}>
       <section className="workspace-card min-w-0 space-y-4"><div className="ws-panel-head"><h3>{stage==="generate"?"Generation queue":stage==="export"?"Delivery & export history":"Review & edit"}</h3><label className="text-xs text-muted-foreground">Per page <select aria-label="Videos per page" className="ml-1 rounded-md border bg-background p-2 text-foreground" value={pageSize} onChange={e=>{setPage(0);setPageSize(Number(e.target.value));}}>{[10,20,30,40,50].map(size=><option key={size} value={size}>{size}</option>)}</select></label></div>
     {!file && stage!=="generate" && <div className="explainer-monitor"><Film size={26}/><h4>{jobs.some(job=>job.output_path)?"Choose a video to preview":"Your video preview"}</h4><p>{jobs.some(job=>job.output_path)?"Use Play on a completed video below. Scene changes keep your current film available.":"Completed videos will appear here. Start in Script, choose your visuals, then generate."}</p></div>}
     {file && <AdaptiveVideo src={file} controls aria-label="Video preview" className="aspect-video w-full rounded-lg bg-black"/>}
@@ -445,10 +597,19 @@ function ExportForm({owner,format,project,projectTitle,stage}:{owner:string;form
         <section className="workspace-card space-y-3"><div className="ws-panel-head"><h3>Video details</h3></div>
           <div><Kv label="Type">{formats[format][1]}</Kv><Kv label="Title">{topic||"Untitled video"}</Kv><Kv label="Completed">{jobs.filter(job=>job.output_path).length} on this page</Kv></div></section>
       </aside>
-    </div>
+    </div>}
     {error&&<p role="alert" className="ws-note text-destructive">{error}</p>}
-    <footer className="explainer-stage-footer"><span className="text-xs text-muted-foreground">Your settings stay in place when you switch steps.</span>{next&&<Button asChild variant="outline"><Link to={goTo(next.id)}>Continue to {next.label}<ArrowRight size={14}/></Link></Button>}</footer>
+    <footer className="explainer-stage-footer"><span className="text-xs text-muted-foreground">Your settings stay in place when you switch steps.</span>{next&&<Button asChild variant="outline"><Link to={goTo(next.id)} onClick={event=>{if(mustDecide){event.preventDefault();setDecision({go:next.id});}}}>Continue to {next.label}<ArrowRight size={14}/></Link></Button>}</footer>
+    {detailsVideo&&<ProjectVideoDetails video={detailsVideo} format={format} formatName={formats[format][1]} expected={expectedScenes(detailsVideo)} voiceName={voiceName(detailsVideo.voice)} open onOpenChange={open=>!open&&setDetailsId(null)} onOpenInEditor={()=>openInEditor(detailsVideo)} managing={managing} onRetry={()=>detailsVideo.operation?setRetryCandidate(detailsVideo):void manage("retry",detailsVideo)}/>}
+    <AlertDialog open={!!decision} onOpenChange={open=>!open&&!deciding&&setDecision(null)}><AlertDialogContent><AlertDialogHeader><AlertDialogTitle>{changed?"Keep the previous version?":"Your brief changed"}</AlertDialogTitle>
+      <AlertDialogDescription>{changed
+        ?`You changed this project after its video was made. Keep that video and its script as a separate project, or remove the previous progress and continue with your changes.${staleScript?" A new manuscript is then drafted for your changes.":""}`
+        :"This manuscript was drafted for an earlier title, prompt or settings. Regenerating replaces it with a new manuscript for your changes. You can keep the earlier one as a separate project first."}</AlertDialogDescription></AlertDialogHeader>
+      <AlertDialogFooter className="gap-2 sm:flex-wrap"><AlertDialogCancel disabled={deciding}>Go back</AlertDialogCancel>
+        <Button variant="outline" disabled={deciding||changed&&!video} onClick={()=>void resolveDecision(true)}>Keep previous version separate</Button>
+        <Button variant={changed?"destructive":"default"} disabled={deciding||changed&&!video} onClick={()=>void resolveDecision(false)}>{deciding?"Working…":changed?"Remove previous progress":"Regenerate manuscript"}</Button></AlertDialogFooter></AlertDialogContent></AlertDialog>
+    <AlertDialog open={!!loadCandidate} onOpenChange={open=>!open&&setLoadCandidate(null)}><AlertDialogContent><AlertDialogHeader><AlertDialogTitle>Replace your current draft?</AlertDialogTitle><AlertDialogDescription>Opening this video in the editor replaces the draft now in Script and Visuals with the video’s saved manuscript, scene guides and settings.</AlertDialogDescription></AlertDialogHeader><AlertDialogFooter><AlertDialogCancel>Keep my draft</AlertDialogCancel><AlertDialogAction onClick={()=>loadCandidate&&loadIntoEditor(loadCandidate)}>Replace draft</AlertDialogAction></AlertDialogFooter></AlertDialogContent></AlertDialog>
     <AlertDialog open={!!deleteCandidate} onOpenChange={open=>!open&&setDeleteCandidate(null)}><AlertDialogContent><AlertDialogHeader><AlertDialogTitle>Delete this video?</AlertDialogTitle><AlertDialogDescription>This removes the video, its saved scenes and previous takes. A running export will stop. This cannot be undone.</AlertDialogDescription></AlertDialogHeader><AlertDialogFooter><AlertDialogCancel>Keep video</AlertDialogCancel><AlertDialogAction className="bg-destructive text-destructive-foreground hover:bg-destructive/90" disabled={managing} onClick={e=>{e.preventDefault();if(deleteCandidate)void manage("delete",deleteCandidate);}}>Delete video</AlertDialogAction></AlertDialogFooter></AlertDialogContent></AlertDialog>
-    <AlertDialog open={!!retryCandidate} onOpenChange={open=>!open&&setRetryCandidate(null)}><AlertDialogContent><AlertDialogHeader><AlertDialogTitle>Retry this video?</AlertDialogTitle><AlertDialogDescription>The previous provider call may already have been charged, but its result was not saved. Retrying can incur another charge. Saved scenes and clips will be reused.</AlertDialogDescription></AlertDialogHeader><AlertDialogFooter><AlertDialogCancel>Cancel</AlertDialogCancel><AlertDialogAction disabled={managing} onClick={e=>{e.preventDefault();if(retryCandidate)void manage("retry",retryCandidate,true);}}>Retry anyway</AlertDialogAction></AlertDialogFooter></AlertDialogContent></AlertDialog>
+    <AlertDialog open={!!retryCandidate} onOpenChange={open=>!open&&setRetryCandidate(null)}><AlertDialogContent><AlertDialogHeader><AlertDialogTitle>Retry this video?</AlertDialogTitle><AlertDialogDescription>The previous provider call may already have been charged, but its result was not saved. Retrying can incur another charge. {retryCandidate?retrySummary({...retryCandidate,format},expectedScenes(retryCandidate)):"Saved scenes and clips will be reused."}</AlertDialogDescription></AlertDialogHeader><AlertDialogFooter><AlertDialogCancel>Cancel</AlertDialogCancel><AlertDialogAction disabled={managing} onClick={e=>{e.preventDefault();if(retryCandidate)void manage("retry",retryCandidate,true);}}>Retry anyway</AlertDialogAction></AlertDialogFooter></AlertDialogContent></AlertDialog>
   </div>;
 }

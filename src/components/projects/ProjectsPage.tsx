@@ -11,6 +11,7 @@ import { useProject } from "@/contexts/ProjectContext";
 import { explainerTypeName } from "@/components/explainer/explainerTypes";
 import ProjectComponentsInspector from "@/components/dashboard/ProjectComponentsInspector";
 import NewProjectButton from "./NewProjectButton";
+import EarlierVideos from "./EarlierVideos";
 import { directorProgress, hasFilmContent, readDeviceFilm, useDirectorProjects } from "./DirectorProjects";
 import { createProject, deleteProject, fetchProject, listProjects, projectPath, type ProjectCategory, type StoryProjectSummary } from "./storyProjects";
 
@@ -118,9 +119,10 @@ export default function ProjectsPage() {
       </article>;
     })}</div>
     {projects.length < total && <Button className="mt-4" variant="outline" disabled={query.isFetching} onClick={() => setLimit((n) => n + PAGE)}>Show more videos</Button>}
+    {kind !== "director" && !term.trim() && <EarlierVideos />}
     <div className="mt-6"><ProjectComponentsInspector title={topic || selectedTitle || "Untitled film"} /></div>
     <AlertDialog open={!!removing} onOpenChange={(open) => { if (!open) setRemoving(null); }}><AlertDialogContent>
-      <AlertDialogHeader><AlertDialogTitle>Delete “{removing?.title}”?</AlertDialogTitle><AlertDialogDescription>This removes the project and its saved progress. Finished videos already listed under Your videos are not removed. This cannot be undone.</AlertDialogDescription></AlertDialogHeader>
+      <AlertDialogHeader><AlertDialogTitle>Delete “{removing?.title}”?</AlertDialogTitle><AlertDialogDescription>This removes the project and its saved progress. An explainer video it made stays in your account and is listed again under Videos made before projects. This cannot be undone.</AlertDialogDescription></AlertDialogHeader>
       <AlertDialogFooter><AlertDialogCancel>Keep project</AlertDialogCancel><AlertDialogAction className="bg-destructive text-destructive-foreground hover:bg-destructive/90" onClick={(e) => { e.preventDefault(); void remove(); }}>Delete project</AlertDialogAction></AlertDialogFooter>
     </AlertDialogContent></AlertDialog>
   </div>;

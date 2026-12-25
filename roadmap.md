@@ -1,3 +1,13 @@
+# Project resume flow
+
+- [x] Projects always open on Script; the type dropdown is gone once a type is chosen; each project reads only its own video (linked by ID in project state).
+- [x] Video details (film or placeholder, manuscript, scene guides with saved marks, settings, why it paused, what Retry reuses) with Open in editor landing on Script.
+- [x] Changed drafts ask before moving on or generating: remove previous progress, or keep it as a separate project named name-2; alternative scripts can be kept beside the current one.
+- [x] Generate shows a Draft summary with links back; Edit is the redesigned scene and music editor; Export plays and downloads the project's film.
+- [x] Videos made before projects are listed on Projects and open as a project. The owner's paused 60-scene Whiteboard video was opened as a project this way.
+- [x] 724 tests pass. Live check as the owner with generation, retry and edits blocked; two temporary projects for the finished "banks" video were removed afterwards.
+- [ ] Not done: Character Animation and Stick Figures keep their own picture-by-picture flow; they gained only the Script landing and the hidden type dropdown. Version copies and Video details there need a separate pass.
+
 # Video viewing modes
 
 - [x] Add shared normal, widescreen and pop-out controls across playable videos, with scroll-triggered mini playback.

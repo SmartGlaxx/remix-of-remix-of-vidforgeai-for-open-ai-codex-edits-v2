@@ -187,7 +187,7 @@ it("shows distinct steps and keeps edited fields while moving through the workfl
   fireEvent.click(screen.getByRole("radio",{name:/Network/}));
   visit("generate");
   expect(screen.getByRole("button",{name:"Generate video"})).toBeEnabled();
-  expect(screen.queryByRole("heading",{name:"Visual direction"})).toBeNull();
+  expect(screen.queryByRole("combobox",{name:"Visual pacing"})).toBeNull();
   visit("edit");expect(screen.getByRole("heading",{name:"Review & edit"})).toBeVisible();
   visit("export");expect(screen.getByRole("heading",{name:"Delivery settings"})).toBeVisible();
   visit("script");expect(screen.getByLabelText("Title")).toHaveValue("Saved telecom story");

@@ -35,12 +35,30 @@ export async function fetchProject(id: string) {
   return data as StoryProject | null;
 }
 
-export async function createProject(input: { title: string; category: ProjectCategory; state?: Record<string, unknown>; progress?: string }) {
+export async function createProject(input: { title: string; category: ProjectCategory; state?: Record<string, unknown>; progress?: string; project_type?: string | null; caption_config?: unknown }) {
   const { data, error } = await supabase.from("story_projects")
-    .insert({ title: input.title.trim().slice(0, 200), category: input.category, state: (input.state ?? {}) as Json, progress: input.progress ?? "" })
+    .insert({ title: input.title.trim().slice(0, 200), category: input.category, state: (input.state ?? {}) as Json, progress: input.progress ?? "",
+      ...(input.project_type ? { project_type: input.project_type } : {}), ...(input.caption_config ? { caption_config: input.caption_config as Json } : {}) })
     .select(`${SUMMARY},state,caption_config`).single();
   if (error) throw new Error(error.message);
   return data as StoryProject;
+}
+
+/** The name a separately kept version gets: "Launch" becomes "Launch-2", then "Launch-3", skipping names already used. */
+export function versionTitle(title: string, taken: string[]) {
+  const base = (title.trim().replace(/-\d+$/, "") || "Untitled project").slice(0, 190);
+  const used = new Set(taken.map((name) => name.trim().toLowerCase()));
+  let n = 2;
+  while (used.has(`${base}-${n}`.toLowerCase())) n++;
+  return `${base}-${n}`;
+}
+
+/** Keeps a version of a project as its own project, named after the original. */
+export async function createVersion(source: { title: string; project_type: string | null; state: Record<string, unknown>; caption_config?: unknown; progress?: string }) {
+  const base = source.title.trim().replace(/-\d+$/, "") || "Untitled project";
+  const { data, error } = await supabase.from("story_projects").select("title").ilike("title", `${base.replace(/[\\%_]/g, "\\$&")}%`).order("title").range(0, 499);
+  if (error) throw new Error(error.message);
+  return createProject({ title: versionTitle(source.title, (data ?? []).map((row) => row.title)), category: "explainer", project_type: source.project_type, state: source.state, caption_config: source.caption_config, progress: source.progress ?? "Earlier version" });
 }
 
 export async function updateProject(id: string, patch: { project_type?: string; progress?: string; state?: unknown; caption_config?: unknown }) {

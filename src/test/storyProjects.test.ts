@@ -1,6 +1,6 @@
 import { expect, it, vi } from "vitest";
 vi.mock("@/integrations/supabase/client", () => ({ supabase: {} }));
-import { projectPath } from "@/components/projects/storyProjects";
+import { projectPath, versionTitle } from "@/components/projects/storyProjects";
 import { directorProgress, hasFilmContent } from "@/components/projects/DirectorProjects";
 
 it("opens a Director project at its script and an Explainer project in its own studio", () => {
@@ -20,4 +20,11 @@ it("reports the furthest stage a Director film has reached", () => {
   expect(directorProgress({ scriptSections: [{}] })).toBe("Script in draft");
   expect(directorProgress({ scriptSections: [{}], visualScenes: [{ imageUrl: "a" }, {}] })).toBe("1 storyboard frames");
   expect(directorProgress({ visualScenes: [{ imageUrl: "a" }], studioClips: [{}, {}] })).toBe("2 shots directed");
+});
+
+it("names a separately kept version after its project, counting up past names already used", () => {
+  expect(versionTitle("Launch", ["Launch"])).toBe("Launch-2");
+  expect(versionTitle("Launch", ["Launch", "launch-2", "Launch-3"])).toBe("Launch-4");
+  // A copy of a copy continues the same series instead of becoming "Launch-2-2".
+  expect(versionTitle("Launch-2", ["Launch", "Launch-2"])).toBe("Launch-3");
 });

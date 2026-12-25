@@ -13,9 +13,11 @@ const db = vi.hoisted(() => ({
   eq: vi.fn().mockReturnThis(),
   order: vi.fn().mockReturnThis(),
   range: vi.fn().mockResolvedValue({ data: [], count: 0 }),
+  in: vi.fn().mockReturnThis(),
+  createVersion: vi.fn(),
 }));
 vi.mock("@/contexts/AuthContext", () => ({ useAuth: () => ({ user: { id: "owner" } }) }));
-vi.mock("@/integrations/supabase/client", () => ({ supabase: { from: () => db, functions: { invoke: db.invoke } } }));
+vi.mock("@/integrations/supabase/client", () => ({ supabase: { from: () => db, functions: { invoke: db.invoke }, storage: { from: () => ({ createSignedUrl: async () => ({ data: { signedUrl: "https://example.test/film.mp4" } }) }) } } }));
 vi.mock("@/components/dashboard/StoryFramesPage", () => ({ default: () => null }));
 vi.mock("@/components/explainer/CharacterFilm", () => ({ default: () => null }));
 vi.mock("@/components/explainer/DataLookPicker", () => ({ DataLookPicker: () => null }));
@@ -23,6 +25,7 @@ vi.mock("@/components/projects/storyProjects", async (original) => ({
   ...await original<typeof import("@/components/projects/storyProjects")>(),
   fetchProject: db.fetchProject,
   updateProject: db.updateProject,
+  createVersion: db.createVersion,
 }));
 
 afterEach(() => {
@@ -56,7 +59,7 @@ it("drafts in worker-sized batches, inserts at the cursor, and saves the edited 
   fireEvent.click(card.getByRole("button", { name: "[sigh]" }));
   expect(textarea).toHaveValue("Start [sigh] and end there.");
   await waitFor(() => expect(textarea.selectionStart).toBe(12));
-  expect(screen.getByText(/89 spoken words/)).toBeInTheDocument();
+  expect(within(screen.getByRole("region", { name: "Manuscript review" })).getByText(/89 spoken words/)).toBeInTheDocument();
   fireEvent.click(screen.getByRole("link", { name: "Continue to Visuals" }));
   fireEvent.click(screen.getByRole("link", { name: "Continue to Generate" }));
   fireEvent.click(screen.getByRole("button", { name: "Generate Video with Manuscript" }));
@@ -180,24 +183,91 @@ it("auto-saves a completed batch before the next finishes, reopens it, and resum
   expect(screen.getByLabelText("Scene 18 narration")).toHaveValue("Continued scene.");
 });
 
-it("reopens a project on the step it was left on with its saved voice, host and music choices, and saves changes to them", async () => {
-  db.invoke.mockResolvedValue({ data: { voices: [] } });
-  db.fetchProject.mockResolvedValue({ id: "project", title: "Telecom", category: "explainer", project_type: "illustrated", progress: "Draft in progress", caption_config: null,
-    state: { stage: "visuals", form: { topic: "Telecom", prompt: "", seconds: 60, voice: "saved-voice", mode: "illustrated_host", host: "finance", music: false } } });
-  const view = render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
-    <MemoryRouter initialEntries={["/?project=project"]}><FormatStudio /></MemoryRouter>
+const openProject = (state: Record<string, unknown>, entry = "/?project=project") => {
+  db.fetchProject.mockResolvedValue({ id: "project", title: "Telecom", category: "explainer", project_type: "illustrated", progress: "Draft in progress", caption_config: null, state });
+  return render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+    <MemoryRouter initialEntries={[entry]}><FormatStudio /></MemoryRouter>
   </QueryClientProvider>);
-  // No step in the link: the project opens on Visuals, where it was left.
-  expect(await screen.findByRole("heading", { level: 2, name: "Visuals" })).toBeInTheDocument();
+};
+const savedScenes = Array.from({ length: 6 }, (_, i) => ({ line: `Line ${i + 1}.`, prompt: `Picture ${i + 1}`, label: `Scene ${i + 1}` }));
+const madeVideo = (extra: Record<string, unknown> = {}) => ({ id: "video-1", format: "illustrated", topic: "Telecom", prompt: "Explain its growth.", seconds: 60, state: "attention", progress: "Paused", error: "The picture service stopped.",
+  created_at: new Date().toISOString(), output_path: null, voice: "saved-voice", presenter_mode: "voice_only", host: "none", music_config: { enabled: true },
+  scenes: savedScenes.map((scene, i) => i < 2 ? { ...scene, saved: true, image: "a.png", audio: "a.mp3", clip_path: "a.mp4" } : scene), ...extra });
+
+it("always opens a project on Script, without a list of other video types, and keeps its saved choices", async () => {
+  db.invoke.mockResolvedValue({ data: { voices: [] } });
+  const view = openProject({ stage: "visuals", form: { topic: "Telecom", prompt: "", seconds: 60, voice: "saved-voice", mode: "illustrated_host", host: "finance", music: false } });
+  // The project was left on Visuals; it still opens on Script.
+  expect(await screen.findByRole("heading", { level: 2, name: "Script" })).toBeInTheDocument();
+  expect(screen.queryByRole("combobox", { name: "Video type" })).toBeNull();
   expect(screen.getByLabelText("Host")).toHaveValue("finance");
   expect(screen.getByLabelText("Generate background music")).not.toBeChecked();
 
   fireEvent.change(screen.getByLabelText("Host"), { target: { value: "studio" } });
   fireEvent.click(screen.getByLabelText("Generate background music"));
-  fireEvent.click(screen.getByRole("link", { name: "Continue to Generate" }));
   // Leaving the page writes what is still waiting.
   view.unmount();
   await waitFor(() => expect(db.updateProject).toHaveBeenLastCalledWith("project", expect.objectContaining({
-    state: expect.objectContaining({ stage: "generate", form: expect.objectContaining({ voice: "saved-voice", mode: "illustrated_host", host: "studio", music: true }) }),
+    state: expect.objectContaining({ form: expect.objectContaining({ voice: "saved-voice", mode: "illustrated_host", host: "studio", music: true }) }),
   })));
+});
+
+it("shows only the project's own video, with its saved details and what Retry reuses, and opens it in the editor on Script", async () => {
+  db.invoke.mockResolvedValue({ data: { voices: [] } });
+  db.range.mockResolvedValue({ data: [madeVideo()], count: 1 });
+  openProject({ form: { topic: "Telecom", prompt: "Explain its growth.", seconds: 60 }, video: { ids: ["video-1"], signature: "" } }, "/?project=project&stage=generate");
+  const card = await screen.findByRole("article", { name: "Video: Telecom" });
+  expect(db.in).toHaveBeenCalledWith("id", ["video-1"]);
+  expect(db.eq).not.toHaveBeenCalledWith("format", "illustrated");
+  expect(within(card).getByText("Retry reuses 2 finished scenes and finishes the other 4.")).toBeInTheDocument();
+
+  fireEvent.click(within(card).getByRole("button", { name: "View details" }));
+  const details = await screen.findByRole("dialog", { name: "Video details" });
+  expect(within(details).getByRole("img", { name: "Video placeholder" })).toBeInTheDocument();
+  expect(within(details).getByText("The picture service stopped.")).toBeInTheDocument();
+  expect(within(within(details).getByRole("region", { name: "Saved manuscript" })).getByText("Line 6.")).toBeInTheDocument();
+  expect(within(within(details).getByRole("region", { name: "Saved scene visual guides" })).getByText("Picture 6")).toBeInTheDocument();
+
+  fireEvent.click(within(details).getByRole("button", { name: "Open in editor" }));
+  expect(await screen.findByRole("heading", { level: 2, name: "Script" })).toBeInTheDocument();
+  expect(screen.getByLabelText("Scene 6 narration")).toHaveValue("Line 6.");
+});
+
+it("asks before a changed draft replaces the project's video and keeps the previous version as a separate project", async () => {
+  db.invoke.mockResolvedValue({ data: { voices: [] } });
+  db.range.mockResolvedValue({ data: [madeVideo({ state: "done", output_path: "owner/video-1/final.mp4", error: null })], count: 1 });
+  db.createVersion.mockResolvedValue({ id: "copy", title: "Telecom-2" });
+  const view = openProject({ form: { topic: "Telecom", prompt: "Explain its growth.", seconds: 60 }, video: { ids: ["video-1"], signature: "" } }, "/?project=project&stage=visuals");
+  await waitFor(() => expect(db.in).toHaveBeenCalled());
+  // Nothing changed yet: moving on does not ask.
+  await screen.findByRole("link", { name: "Continue to Generate" });
+  fireEvent.change(screen.getByLabelText("Visual pacing"), { target: { value: "fast" } });
+  fireEvent.click(screen.getByRole("link", { name: "Continue to Generate" }));
+  const dialog = await screen.findByRole("alertdialog", { name: "Keep the previous version?" });
+  fireEvent.click(within(dialog).getByRole("button", { name: "Keep previous version separate" }));
+  await waitFor(() => expect(db.createVersion).toHaveBeenCalledWith(expect.objectContaining({
+    title: "Telecom", project_type: "illustrated",
+    state: expect.objectContaining({ video: { ids: ["video-1"], signature: "" }, form: expect.objectContaining({ pacing: "adaptive", topic: "Telecom" }) }),
+  })));
+  expect(await screen.findByText(/kept as “Telecom-2” in Projects/)).toBeInTheDocument();
+  expect(await screen.findByRole("heading", { level: 2, name: "Generate" })).toBeInTheDocument();
+  expect(db.invoke).not.toHaveBeenCalledWith("explainer-manage", expect.anything());
+  view.unmount();
+  // This project continues with the change and no longer holds the earlier video.
+  await waitFor(() => expect(db.updateProject).toHaveBeenLastCalledWith("project", expect.objectContaining({
+    state: expect.objectContaining({ video: { ids: [], signature: "" }, form: expect.objectContaining({ pacing: "fast" }) }),
+  })));
+});
+
+it("keeps the current script as an alternative while drafting another", async () => {
+  db.invoke.mockImplementation(async (name, options) => name !== "generate-script" ? { data: { voices: [] } }
+    : { data: { scenes: Array.from({ length: options.body.sceneCount }, () => ({ line: "A new take.", prompt: "New picture", label: "New" })) } });
+  const signature = JSON.stringify(["Telecom", "Explain its growth.", "illustrated", 60, "adaptive", "neutral", null]);
+  openProject({ form: { topic: "Telecom", prompt: "Explain its growth.", seconds: 60, manuscript: { signature, scenes: savedScenes } } });
+  fireEvent.click(await screen.findByRole("button", { name: "Draft an alternative" }));
+  await waitFor(() => expect(screen.getByLabelText("Scene 1 narration")).toHaveValue("A new take."));
+  const kept = within(screen.getByRole("region", { name: "Alternative scripts" }));
+  expect(kept.getByText(/Alternative 1 · 6 scenes/)).toBeInTheDocument();
+  fireEvent.click(kept.getByRole("button", { name: "Use this script" }));
+  expect(screen.getByLabelText("Scene 1 narration")).toHaveValue("Line 1.");
 });

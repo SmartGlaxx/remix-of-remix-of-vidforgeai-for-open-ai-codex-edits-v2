@@ -3,14 +3,17 @@ import { ManuscriptLine } from "./ManuscriptTagBar";
 import { countSpokenWords } from "../../../supabase/functions/_shared/narrationPerformance";
 import { EmotionSelect } from "./VoiceSettings";
 import { normalizeNarrationEmotion, type NarrationEmotion } from "../../../supabase/functions/_shared/narrationEmotion";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { Download, Music2, Play, Search } from "lucide-react";
+import { Pill, pad2, clock } from "@/components/dashboard/WorkspaceUI";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { supabase } from "@/integrations/supabase/client";
 
-type Scene = { label?:string; line?:string; clip_path?:string; previous_clips?:string[]; direction?:{emotion?:NarrationEmotion;voice?:string;sound?:string} };
+type Scene = { label?:string; line?:string; clip_path?:string; previous_clips?:string[]; timelineSeconds?:number; narration_seconds?:number; direction?:{emotion?:NarrationEmotion;voice?:string;sound?:string} };
+type SceneFilter = "all"|"edited"|"spoken"|"silent";
 export type EditableExport = {
-  id:string; seconds:number; state:string; voice?:string; output_path:string|null; scenes?:Scene[];
+  id:string; seconds:number; state:string; progress?:string; voice?:string; output_path:string|null; scenes?:Scene[];
   edit_request?:{kind:string;stage?:string;index?:number;candidate_path?:string}|null;
   music_path?:string|null; output_history?:string[];
 };
@@ -22,6 +25,13 @@ export default function ExplainerEditPanel({job,onChanged}:{job:EditableExport;o
   const [script,setScript]=useState<{index:number;original:string;line:string}>();
   const [music,setMusic]=useState<File|null>(null);
   const [urls,setUrls]=useState<{active?:string;candidate?:string}>({});
+  const [film,setFilm]=useState("");
+  const [musicUrl,setMusicUrl]=useState("");
+  const [search,setSearch]=useState("");
+  const [filter,setFilter]=useState<SceneFilter>("all");
+  const filmPlayer=useRef<HTMLVideoElement>(null);
+  const picked=useMemo(()=>music&&typeof URL.createObjectURL==="function"?URL.createObjectURL(music):"",[music]);
+  useEffect(()=>()=>{if(picked)URL.revokeObjectURL(picked);},[picked]);
   const [busy,setBusy]=useState(false);
   const [error,setError]=useState("");
   const scenes=job.scenes??[];
@@ -42,6 +52,13 @@ export default function ExplainerEditPanel({job,onChanged}:{job:EditableExport;o
     });
     return()=>{live=false;};
   },[current,candidate]);
+  useEffect(()=>{
+    let live=true;
+    setFilm("");setMusicUrl("");
+    const sign=async(path?:string|null)=>path?(await supabase.storage.from("film-media").createSignedUrl(path,3600)).data?.signedUrl??"":"";
+    void Promise.all([sign(job.output_path),sign(job.music_path)]).then(([video,audio])=>{if(live){setFilm(video);setMusicUrl(audio);}});
+    return()=>{live=false;};
+  },[job.output_path,job.music_path]);
   async function action(name:string,extras:Record<string,unknown>={}){
     setBusy(true);setError("");
     try{
@@ -72,39 +89,80 @@ export default function ExplainerEditPanel({job,onChanged}:{job:EditableExport;o
   }
   if(!scenes.length)return <p className="text-sm text-muted-foreground">Scene details will appear after planning finishes.</p>;
   const ready=job.state==="done";
-  return <section className="space-y-4 border-t pt-4" aria-label="Edit video scenes">
-    <div><h4 className="font-semibold">Edit scenes</h4><p className="text-sm text-muted-foreground">Select a scene. Your current film stays available while a replacement renders.</p></div>
-    <div className="grid max-h-44 grid-cols-2 gap-2 overflow-y-auto rounded-xl border bg-muted/20 p-2 sm:grid-cols-3" role="group" aria-label="Scenes">
-      {scenes.map((item,i)=><button type="button" key={i} aria-pressed={selected===i} onClick={()=>setSelected(i)} className="rounded-lg border bg-background p-2 text-left text-sm transition hover:border-primary/60 aria-pressed:border-primary aria-pressed:bg-primary/10">
-        <span className="block font-medium">Scene {i+1} <span className="text-muted-foreground">· ~{Math.round(job.seconds/scenes.length)}s</span></span>
-        <span className="line-clamp-1 text-xs text-muted-foreground">{item.label||item.line||"Visual scene"}</span>
-      </button>)}
+  const even=job.seconds/scenes.length;
+  const lengths=scenes.map(item=>item.timelineSeconds??item.narration_seconds??even);
+  const starts=lengths.map((_,i)=>lengths.slice(0,i).reduce((sum,value)=>sum+value,0));
+  const wordsOf=(item:Scene)=>item.direction?.sound==="silence"?0:countSpokenWords(item.line??"");
+  const term=search.trim().toLowerCase();
+  const visible=scenes.map((item,i)=>({item,i})).filter(({item,i})=>
+    (!term||`${i+1} ${item.label??""} ${item.line??""}`.toLowerCase().includes(term))
+    &&(filter==="all"||filter==="edited"&&!!item.previous_clips?.length||filter==="silent"&&item.direction?.sound==="silence"||filter==="spoken"&&item.direction?.sound!=="silence"));
+  const rendering=edit?.kind==="retake"&&edit.stage!=="ready"&&job.state!=="attention";
+  const status=job.state==="attention"?"Needs attention":rendering?"Replacement rendering":candidate||edit?.kind==="retake"&&edit.stage==="ready"?"Replacement ready to review":ready?"Ready to edit":"Updating your film";
+  function playFromScene(){
+    const player=filmPlayer.current;
+    if(!player)return;
+    player.currentTime=starts[selected];
+    void player.play?.()?.catch?.(()=>undefined);
+    player.scrollIntoView?.({block:"center",behavior:"smooth"});
+  }
+  return <section className="space-y-5" aria-label="Edit video scenes">
+    <div className="flex flex-wrap items-center justify-between gap-3"><div><h4 className="text-lg font-semibold">Edit scenes</h4><p className="text-sm text-muted-foreground">Select a scene. Your current film stays available while a replacement renders.</p></div>
+      <div role="status" className="flex items-center gap-2 text-sm"><Pill tone={job.state==="attention"?"warn":ready&&!edit?"ok":"iris"}>{status}</Pill>{!ready&&job.progress&&<span className="text-muted-foreground">{job.progress}</span>}</div></div>
+    <div className="grid gap-4 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
+      <div className="space-y-2">
+        <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">Current film · {scenes.length} scenes · {clock(job.seconds)}</p>
+        {film?<AdaptiveVideo ref={filmPlayer} src={film} controls aria-label="Current film" className="aspect-video w-full rounded-xl bg-black"/>:<p className="grid aspect-video place-items-center rounded-xl bg-muted text-sm text-muted-foreground">Loading your film…</p>}
+        <div className="flex flex-wrap gap-2"><Button size="sm" variant="outline" disabled={!film} onClick={playFromScene}><Play size={14}/>Play film from scene {selected+1}</Button>{job.output_path&&<Button size="sm" variant="outline" onClick={()=>open(job.output_path!)}><Download size={14}/>Download film</Button>}</div>
+      </div>
+      <div className="flex min-h-0 flex-col gap-2 rounded-xl border bg-muted/20 p-3">
+        <div className="flex gap-2"><label className="relative flex-1"><span className="sr-only">Search scenes</span><Search size={14} className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-muted-foreground" aria-hidden/><Input className="pl-8" type="search" value={search} onChange={e=>setSearch(e.target.value)} placeholder="Search scenes"/></label>
+          <select aria-label="Show scenes" className="rounded-md border bg-background px-2 text-sm" value={filter} onChange={e=>setFilter(e.target.value as SceneFilter)}><option value="all">All</option><option value="edited">Edited</option><option value="spoken">Narrated</option><option value="silent">Silent</option></select></div>
+        <div className="grid max-h-80 grid-cols-1 gap-2 overflow-y-auto pr-1 sm:grid-cols-2 lg:grid-cols-1" role="group" aria-label="Scenes">
+          {visible.map(({item,i})=><button type="button" key={i} aria-pressed={selected===i} onClick={()=>setSelected(i)} className="rounded-lg border bg-background p-2 text-left text-sm transition hover:border-primary/60 aria-pressed:border-primary aria-pressed:bg-primary/10">
+            <span className="flex items-center justify-between gap-2"><span className="font-medium"><span className="ws-mono text-primary">{pad2(i+1)}</span> Scene {i+1}</span><span className="ws-mono text-xs text-muted-foreground">{clock(starts[i])} · ~{Math.round(lengths[i])}s · {wordsOf(item)}w</span></span>
+            <span className="line-clamp-1 text-xs text-muted-foreground">{item.label||item.line||"Visual scene"}</span>
+            {(!!item.previous_clips?.length||edit?.kind==="retake"&&edit.index===i)&&<span className="mt-1 flex flex-wrap gap-1">{edit?.kind==="retake"&&edit.index===i&&<Pill tone="iris">{edit.stage==="ready"?"Review replacement":"Rendering"}</Pill>}{!!item.previous_clips?.length&&<Pill>{item.previous_clips.length} earlier {item.previous_clips.length===1?"take":"takes"}</Pill>}</span>}
+          </button>)}
+          {!visible.length&&<p className="p-3 text-sm text-muted-foreground">No scenes match. Clear the search or filter.</p>}
+        </div>
+      </div>
     </div>
-    {scene&&<div className="grid gap-3 sm:grid-cols-2">
-      <div><p className="mb-1 text-xs font-medium uppercase tracking-wide text-muted-foreground">In the film</p>{urls.active?<AdaptiveVideo key={current} src={urls.active} controls className="aspect-video w-full rounded-lg bg-black"/>:<p className="grid aspect-video place-items-center rounded-lg bg-muted text-sm">Earlier clips recover on your first edit.</p>}</div>
-      {candidate&&<div><p className="mb-1 text-xs font-medium uppercase tracking-wide text-primary">Replacement to review</p>{urls.candidate&&<AdaptiveVideo key={candidate} src={urls.candidate} controls className="aspect-video w-full rounded-lg bg-black"/>}</div>}
-    </div>}
-    {edit?.kind==="retake"&&job.state==="attention"?<Button onClick={()=>action("discard")}>Discard failed replacement</Button>:edit?.kind==="retake"&&edit.stage!=="ready"?<p role="status" className="text-sm">Creating the replacement. The original remains in the film.</p>:candidate?<div className="flex flex-wrap gap-2"><Button disabled={busy} onClick={()=>action("accept",{request_id:crypto.randomUUID()})}>Use replacement in film</Button><Button variant="outline" disabled={busy} onClick={()=>action("discard")}>Discard replacement</Button></div>:<div className="space-y-2">
-      <label className="block text-sm font-medium">Direction for the replacement<Input value={instruction} maxLength={600} onChange={e=>setInstruction(e.target.value)} placeholder="Change the scene's visual treatment…"/></label>
-      <Button variant="outline" disabled={!ready||busy||!!edit} onClick={()=>action("retake",{index:selected,request_id:crypto.randomUUID(),prompt:instruction.trim()||"Create a distinct visual take of this scene"})}>Regenerate this scene</Button>
-      <p className="text-xs text-muted-foreground">Artwork retakes keep the saved narration and may use image credits.</p>
-      {canRetakeNarration && <div className="space-y-2 border-t pt-3">
-        <ManuscriptLine label="Scene narration" line={line} disabled={!ready||busy||!!edit}
-          onChange={line=>setScript({index:selected,original:originalLine,line})} />
-        <EmotionSelect value={emotion} onChange={emotion=>setDelivery({index:selected,emotion})} disabled={!ready||busy||!!edit} />
-        <Button variant="outline" disabled={!ready||busy||!!edit||!countSpokenWords(line)}
-          onClick={()=>action("retake",{index:selected,request_id:crypto.randomUUID(),prompt:"Keep the scene and replace its narration",emotion,
-            ...(line.trim()!==originalLine.trim()?{line:line.trim()}:{})})}>Regenerate narration</Button>
-        <p className="text-xs text-muted-foreground">Uses the same voice and saved scene artwork. Review the replacement before applying it. Uses narration credits.</p>
+    {scene&&<div className="space-y-3 rounded-xl border p-4">
+      <h5 className="font-semibold"><span className="ws-mono text-primary">{pad2(selected+1)}</span> {scene.label||`Scene ${selected+1}`} <span className="text-sm font-normal text-muted-foreground">· starts at {clock(starts[selected])} · ~{Math.round(lengths[selected])}s · {wordsOf(scene)} words</span></h5>
+      <div className="grid gap-3 sm:grid-cols-2">
+        <div><p className="mb-1 text-xs font-medium uppercase tracking-wide text-muted-foreground">In the film</p>{urls.active?<AdaptiveVideo key={current} src={urls.active} controls className="aspect-video w-full rounded-lg bg-black"/>:<p className="grid aspect-video place-items-center rounded-lg bg-muted text-sm">Earlier clips recover on your first edit.</p>}</div>
+        {candidate&&<div><p className="mb-1 text-xs font-medium uppercase tracking-wide text-primary">Replacement to review</p>{urls.candidate&&<AdaptiveVideo key={candidate} src={urls.candidate} controls className="aspect-video w-full rounded-lg bg-black"/>}</div>}
+      </div>
+      {edit?.kind==="retake"&&job.state==="attention"?<Button onClick={()=>action("discard")}>Discard failed replacement</Button>:edit?.kind==="retake"&&edit.stage!=="ready"?<p role="status" className="text-sm">Creating the replacement{edit.index!==undefined?` for scene ${edit.index+1}`:""}. The original remains in the film.</p>:candidate?<div className="flex flex-wrap gap-2"><Button disabled={busy} onClick={()=>action("accept",{request_id:crypto.randomUUID()})}>Use replacement in film</Button><Button variant="outline" disabled={busy} onClick={()=>action("discard")}>Discard replacement</Button></div>:<div className="grid gap-4 md:grid-cols-2">
+        <div className="space-y-2 rounded-lg bg-muted/30 p-3"><h6 className="text-sm font-semibold">Picture</h6>
+          <label className="block text-sm font-medium">Direction for the replacement<Input value={instruction} maxLength={600} onChange={e=>setInstruction(e.target.value)} placeholder="Change the scene's visual treatment…"/></label>
+          <Button variant="outline" disabled={!ready||busy||!!edit} onClick={()=>action("retake",{index:selected,request_id:crypto.randomUUID(),prompt:instruction.trim()||"Create a distinct visual take of this scene"})}>Regenerate this scene</Button>
+          <p className="text-xs text-muted-foreground">Artwork retakes keep the saved narration and may use image credits.</p></div>
+        {canRetakeNarration?<div className="space-y-2 rounded-lg bg-muted/30 p-3"><h6 className="text-sm font-semibold">Narration</h6>
+          <ManuscriptLine label="Scene narration" line={line} disabled={!ready||busy||!!edit}
+            onChange={line=>setScript({index:selected,original:originalLine,line})} />
+          <EmotionSelect value={emotion} onChange={emotion=>setDelivery({index:selected,emotion})} disabled={!ready||busy||!!edit} />
+          <Button variant="outline" disabled={!ready||busy||!!edit||!countSpokenWords(line)}
+            onClick={()=>action("retake",{index:selected,request_id:crypto.randomUUID(),prompt:"Keep the scene and replace its narration",emotion,
+              ...(line.trim()!==originalLine.trim()?{line:line.trim()}:{})})}>Regenerate narration</Button>
+          <p className="text-xs text-muted-foreground">Uses the same voice and saved scene artwork. Review the replacement before applying it. Uses narration credits.</p>
+        </div>:<p className="rounded-lg bg-muted/30 p-3 text-sm text-muted-foreground">This is a silent visual beat, so it has no narration to retake.</p>}
       </div>}
+      {!!edit&&edit.kind==="retake"&&edit.index!==selected&&<p className="text-xs text-muted-foreground">Scene {(edit.index??0)+1} has a replacement in progress. Finish it before changing another scene.</p>}
+      {!!scene.previous_clips?.length&&<details className="rounded-lg border p-3"><summary className="cursor-pointer text-sm">Previous takes ({scene.previous_clips.length})</summary><div className="mt-2 space-y-2">{scene.previous_clips.map((path,i)=><div key={path} className="flex flex-wrap items-center gap-2"><span className="text-xs text-muted-foreground">Take {i+1}</span><Button size="sm" variant="outline" onClick={()=>open(path)}>Download previous</Button><Button size="sm" variant="outline" disabled={!ready||busy||!!edit} onClick={()=>action("restore_previous",{index:selected,path,request_id:crypto.randomUUID()})}>Restore</Button><Button size="sm" variant="ghost" disabled={!ready||busy||!!edit} onClick={()=>action("discard_previous",{index:selected,path})}>Discard permanently</Button></div>)}</div></details>}
     </div>}
-    {!!scene?.previous_clips?.length&&<details className="rounded-lg border p-3"><summary className="cursor-pointer text-sm">Previous takes ({scene.previous_clips.length})</summary><div className="mt-2 space-y-2">{scene.previous_clips.map(path=><div key={path} className="flex flex-wrap gap-2"><Button size="sm" variant="outline" onClick={()=>open(path)}>Download previous</Button><Button size="sm" variant="outline" disabled={!ready||busy||!!edit} onClick={()=>action("restore_previous",{index:selected,path,request_id:crypto.randomUUID()})}>Restore</Button><Button size="sm" variant="ghost" disabled={!ready||busy||!!edit} onClick={()=>action("discard_previous",{index:selected,path})}>Discard permanently</Button></div>)}</div></details>}
-    <div className="space-y-2 rounded-xl border bg-muted/20 p-3"><h4 className="font-medium">Background music</h4><p className="text-xs text-muted-foreground">Upload your own MP3, WAV, or M4A. Music plays softly beneath narration across the finished film.</p>
-      <input aria-label="Music file" type="file" accept=".mp3,.wav,.m4a,audio/mpeg,audio/wav,audio/mp4" onChange={e=>setMusic(e.target.files?.[0]??null)}/>
-      <div className="flex flex-wrap gap-2"><Button variant="outline" disabled={!ready||busy||!music||!!edit} onClick={addMusic}>Add music to film</Button>{job.music_path&&<Button variant="ghost" disabled={!ready||busy||!!edit} onClick={()=>action("music",{request_id:crypto.randomUUID(),path:null})}>Remove music</Button>}</div>
-      {job.music_path&&<p className="text-xs text-primary">Music added · {job.music_path.split("/").pop()}</p>}
+    <div className="grid gap-4 md:grid-cols-2">
+      <div className="space-y-2 rounded-xl border bg-muted/20 p-4"><h4 className="flex items-center gap-2 font-medium"><Music2 size={16} aria-hidden/>Background music</h4><p className="text-xs text-muted-foreground">Upload your own MP3, WAV, or M4A. Music plays softly beneath narration across the finished film.</p>
+        {job.music_path&&<div className="space-y-1"><p className="text-xs text-primary">Music added · {job.music_path.split("/").pop()}</p>{musicUrl&&<audio controls src={musicUrl} aria-label="Current music" className="w-full"/>}</div>}
+        <input aria-label="Music file" type="file" accept=".mp3,.wav,.m4a,audio/mpeg,audio/wav,audio/mp4" onChange={e=>setMusic(e.target.files?.[0]??null)}/>
+        {picked&&<audio controls src={picked} aria-label="Preview of the chosen music" className="w-full"/>}
+        <div className="flex flex-wrap gap-2"><Button variant="outline" disabled={!ready||busy||!music||!!edit} onClick={addMusic}>Add music to film</Button>{job.music_path&&<Button variant="ghost" disabled={!ready||busy||!!edit} onClick={()=>action("music",{request_id:crypto.randomUUID(),path:null})}>Remove music</Button>}</div>
+      </div>
+      <div className="space-y-2 rounded-xl border bg-muted/20 p-4"><h4 className="font-medium">Earlier finished films</h4>
+        {job.output_history?.length?<><p className="text-xs text-muted-foreground">Every edit keeps the film it replaced.</p><div className="flex flex-wrap gap-2">{job.output_history.map((path,i)=><Button key={path+i} size="sm" variant="outline" onClick={()=>open(path)}>Download version {i+1}</Button>)}</div></>:<p className="text-sm text-muted-foreground">No earlier versions yet. Each accepted change keeps the film it replaced here.</p>}
+      </div>
     </div>
-    {!!job.output_history?.length&&<details><summary className="cursor-pointer text-sm">Earlier finished films ({job.output_history.length})</summary><div className="mt-2 flex flex-wrap gap-2">{job.output_history.map((path,i)=><Button key={path+i} size="sm" variant="outline" onClick={()=>open(path)}>Download version {i+1}</Button>)}</div></details>}
     {error&&<p role="alert" className="text-sm text-destructive">{error}</p>}
   </section>;
 }
