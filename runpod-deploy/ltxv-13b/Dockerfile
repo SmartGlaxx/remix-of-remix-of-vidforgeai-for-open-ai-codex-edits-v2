@@ -1,25 +1,8 @@
-FROM runpod/pytorch:2.4.0-py3.11-cuda12.4.1-devel-ubuntu22.04
-
+FROM pytorch/pytorch:2.7.1-cuda12.8-cudnn9-runtime
+ENV HF_HUB_OFFLINE=1
 WORKDIR /app
-
-RUN apt-get update && apt-get install -y ffmpeg git && rm -rf /var/lib/apt/lists/*
-
-# upgrade pytorch and remove incompatible torchao
-RUN pip install --no-cache-dir torch==2.5.1 torchvision torchaudio --index-url https://download.pytorch.org/whl/cu124
-RUN pip uninstall -y torchao || true
-
-COPY requirements.txt /app/
-RUN pip install --no-cache-dir -r requirements.txt
-
-# need latest diffusers for LTXConditionPipeline
-RUN pip install --no-cache-dir git+https://github.com/huggingface/diffusers
-
-# quick import check
-RUN python3 -c "\
-from transformers import T5EncoderModel, T5TokenizerFast; print('T5EncoderModel OK'); \
-from diffusers import LTXConditionPipeline; print('LTXConditionPipeline OK'); \
-import sentencepiece; print('sentencepiece OK')"
-
-COPY handler.py /app/
-
-CMD ["python3", "-u", "/app/handler.py"]
+COPY ltxv-13b/requirements.txt ./
+RUN pip install --no-cache-dir -r requirements.txt && \
+    python -c 'from diffusers import LTXConditionPipeline, LTXVideoTransformer3DModel; from diffusers.pipelines.ltx.pipeline_ltx_condition import LTXVideoCondition; from diffusers.utils import export_to_video; assert hasattr(LTXVideoTransformer3DModel, "enable_layerwise_casting"); LTXVideoCondition(image=None, frame_index=0, strength=1)'
+COPY benchmark_video.py ltxv-13b/handler.py ./
+CMD ["python", "-u", "handler.py"]

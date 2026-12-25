@@ -1,4 +1,4 @@
-transformers>=4.52.0
+transformers==4.55.4
 sentencepiece>=0.1.99
 protobuf>=3.20.0
 accelerate>=0.30.0
@@ -11,3 +11,4 @@ imageio-ffmpeg>=0.4.9
 runpod>=1.4.0
 requests>=2.31.0
 boto3>=1.34.0
+diffusers==0.35.2

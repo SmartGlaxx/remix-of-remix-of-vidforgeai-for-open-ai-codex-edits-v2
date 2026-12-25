@@ -1,186 +1,108 @@
-import runpod
-import torch
+import math
 import os
-import uuid
-import requests
-import tempfile
-from io import BytesIO
+from pathlib import Path
 
-# pre-import transformers
-try:
-    from transformers import T5EncoderModel, T5TokenizerFast
-    print("T5EncoderModel imported successfully")
-except Exception as e:
-    print(f"WARNING: Failed to import T5: {e}")
-    import traceback
-    traceback.print_exc()
+from benchmark_video import common_inputs, integer, run_video, seconds
 
-pipe = None
-fp8_enabled = False
-
-MODEL_PATH = os.environ.get("MODEL_PATH", "/runpod-volume/ltxv-13b-distilled")
+MODEL = "Lightricks/LTX-Video-0.9.8-13B-distilled"
+MODEL_PATH = os.getenv("MODEL_PATH", "/runpod-volume/ltxv-13b-distilled")
+_loaded = None
 
 
-def load_models():
-    global pipe, fp8_enabled
+def parse_input(inputs):
+    params = common_inputs(inputs)
+    fps = integer(inputs, "fps", 24, 1, 60)
+    if "duration_seconds" in inputs and "num_frames" in inputs:
+        raise ValueError("Choose duration_seconds or num_frames.")
+    if "num_frames" in inputs:
+        requested = integer(inputs, "num_frames", 97, 9, 3600)
+        frames = ((requested - 1) // 8) * 8 + 1
+    else:
+        frames = seconds(inputs) * fps
+    strength = inputs.get("image_strength", 1.0)
+    if type(strength) not in (int, float) or not 0 <= strength <= 1:
+        raise ValueError("image_strength must be between 0 and 1.")
+    guidance = inputs.get("guidance_scale", 1.0)
+    if type(guidance) not in (int, float) or not math.isfinite(guidance) or guidance < 1:
+        raise ValueError("guidance_scale must be finite and at least 1.")
+    return {
+        **params, "fps": fps, "frames": frames,
+        "sampling_frames": ((frames + 6) // 8) * 8 + 1,
+        "width": (integer(inputs, "width", 1280, 32, 1920) // 32) * 32,
+        "height": (integer(inputs, "height", 720, 32, 1920) // 32) * 32,
+        "image_strength": strength,
+        "steps": integer(inputs, "num_inference_steps", 8, 1, 100),
+        "guidance": guidance,
+        "negative_prompt": inputs.get("negative_prompt", "inconsistent motion, blurry, jittery, distorted"),
+    }
 
-    if pipe is not None:
-        return
 
+def load_models(offload):
+    global _loaded
+    import torch
     from diffusers import LTXConditionPipeline
 
-    print(f"Loading model from {MODEL_PATH}...")
-
-    pipe = LTXConditionPipeline.from_pretrained(
-        MODEL_PATH,
-        torch_dtype=torch.bfloat16,
-        local_files_only=True,
-    )
-
-    # cpu offload for memory saving
-    pipe.enable_sequential_cpu_offload()
-    pipe.vae.enable_tiling()
+    if _loaded is not None and _loaded[0] == offload:
+        return _loaded[1:]
+    if _loaded is not None:
+        _loaded = None
+        torch.cuda.empty_cache()
+    path = Path(MODEL_PATH)
+    if not (path / "model_index.json").is_file():
+        raise FileNotFoundError(f"Missing local {MODEL} Diffusers weights at {path}.")
+    pipe = LTXConditionPipeline.from_pretrained(path, torch_dtype=torch.bfloat16, local_files_only=True)
+    # FP8 transformer weight storage, with BF16 compute. Leave T5 and VAE in BF16.
     fp8_enabled = False
+    if torch.cuda.get_device_capability() >= (8, 9):
+        pipe.transformer.enable_layerwise_casting(
+            storage_dtype=torch.float8_e4m3fn, compute_dtype=torch.bfloat16, non_blocking=False,
+        )
+        fp8_enabled = any(weight.dtype == torch.float8_e4m3fn for weight in pipe.transformer.parameters())
+        if not fp8_enabled:
+            raise RuntimeError("FP8 casting was requested but no transformer weights were cast.")
+    if offload:
+        pipe.enable_model_cpu_offload()
+    else:
+        pipe.to("cuda")
+    pipe.vae.enable_tiling()
+    _loaded = (offload, pipe, fp8_enabled)
+    return pipe, fp8_enabled
 
-    print("Model loaded successfully!")
 
+def generate(state, params, image, path):
+    import torch
+    from diffusers.pipelines.ltx.pipeline_ltx_condition import LTXVideoCondition
+    from diffusers.utils import export_to_video
 
-def download_image(url):
-    from PIL import Image
-
-    response = requests.get(url, timeout=30)
-    response.raise_for_status()
-
-    content_type = response.headers.get("content-type", "")
-    if not content_type.startswith("image/"):
-        raise ValueError(f"URL does not point to an image: {content_type}")
-
-    if len(response.content) > 20 * 1024 * 1024:
-        raise ValueError("Image too large (max 20MB)")
-
-    return Image.open(BytesIO(response.content)).convert("RGB")
+    pipe, fp8_enabled = state
+    conditions = None
+    if image is not None:
+        conditions = [LTXVideoCondition(image=image, frame_index=0, strength=params["image_strength"])]
+    frames = pipe(
+        prompt=params["prompt"], negative_prompt=params["negative_prompt"],
+        width=params["width"], height=params["height"], num_frames=params["sampling_frames"],
+        num_inference_steps=params["steps"], guidance_scale=params["guidance"],
+        decode_timestep=0.05, image_cond_noise_scale=0.025, conditions=conditions,
+        generator=torch.Generator(device="cuda").manual_seed(params["seed"]), output_type="pil",
+    ).frames[0]
+    if len(frames) < params["frames"]:
+        raise RuntimeError(f"LTX returned {len(frames)} frames, expected at least {params['frames']}.")
+    export_to_video(frames[:params["frames"]], str(path), fps=params["fps"], macro_block_size=1)
+    return {"fp8_enabled": fp8_enabled, "sampling_frames": params["sampling_frames"]}
 
 
 def handler(job):
     try:
-        job_input = job["input"]
-
-        prompt = job_input.get("prompt")
-        if not prompt:
-            return {"error": "Missing required field: prompt"}
-
-        load_models()
-
-        negative_prompt = job_input.get("negative_prompt", "worst quality, inconsistent motion, blurry, jittery, distorted")
-        height = job_input.get("height", 480)
-        width = job_input.get("width", 832)
-        num_frames = job_input.get("num_frames", 97)
-        num_inference_steps = job_input.get("num_inference_steps", 8)
-        guidance_scale = job_input.get("guidance_scale", 1.0)
-        fps = job_input.get("fps", 24)
-        seed = job_input.get("seed", None)
-
-        # align dimensions
-        height = (height // 32) * 32
-        width = (width // 32) * 32
-
-        # Align frames (must be divisible by 8 + 1)
-        num_frames = ((num_frames - 1) // 8) * 8 + 1
-
-        generator = None
-        if seed is not None and seed >= 0:
-            generator = torch.Generator(device="cuda").manual_seed(seed)
-
-        # check for reference image
-        image_url = job_input.get("image_url")
-        reference_images = job_input.get("reference_images", [])
-
-        conditions = None
-        inference_type = "text-to-video"
-
-        if image_url or reference_images:
-            from diffusers.pipelines.ltx.pipeline_ltx_condition import LTXVideoCondition
-            from diffusers.utils import export_to_video, load_video
-
-            img_url = image_url if image_url else reference_images[0]
-            image = download_image(img_url)
-
-            # convert image to video condition
-            video_frames = export_to_video([image])
-            video = load_video(video_frames)
-            conditions = [LTXVideoCondition(video=video, frame_index=0)]
-            inference_type = "image-to-video"
-
-        # run inference
-        pipe_kwargs = dict(
-            prompt=prompt,
-            negative_prompt=negative_prompt,
-            width=width,
-            height=height,
-            num_frames=num_frames,
-            num_inference_steps=num_inference_steps,
-            guidance_scale=guidance_scale,
-            decode_timestep=0.05,
-            image_cond_noise_scale=0.025,
-            generator=generator,
-            output_type="pil",
-        )
-
-        if conditions is not None:
-            pipe_kwargs["conditions"] = conditions
-
-        output = pipe(**pipe_kwargs).frames[0]
-
-        # Save video
-        from diffusers.utils import export_to_video
-
-        output_filename = f"{uuid.uuid4().hex}.mp4"
-        output_path = os.path.join(tempfile.gettempdir(), output_filename)
-        export_to_video(output, output_path, fps=fps)
-
-        # upload to filebase
-        import boto3
-        from botocore.config import Config
-
-        s3 = boto3.client(
-            "s3",
-            endpoint_url=os.environ.get("BUCKET_ENDPOINT_URL"),
-            aws_access_key_id=os.environ.get("BUCKET_ACCESS_KEY_ID"),
-            aws_secret_access_key=os.environ.get("BUCKET_SECRET_ACCESS_KEY"),
-            config=Config(signature_version="s3v4"),
-            region_name="us-east-1",
-        )
-        bucket = os.environ.get("BUCKET_NAME")
-        key = f"ltxv/{output_filename}"
-        s3.upload_file(output_path, bucket, key)
-        head = s3.head_object(Bucket=bucket, Key=key)
-        cid = head.get("Metadata", {}).get("Cid", "") or head.get("Metadata", {}).get("cid", "")
-        video_url = f"https://ipfs.filebase.io/ipfs/{cid}" if cid else f"https://{bucket}.s3.filebase.com/{key}"
-
-        if os.path.exists(output_path):
-            os.remove(output_path)
-
-        duration = num_frames / fps
-
-        return {
-            "status": "success",
-            "output": {
-                "url": video_url,
-                "duration": round(duration, 2),
-                "format": "mp4",
-                "resolution": f"{width}x{height}",
-                "frames": num_frames,
-                "fps": fps,
-                "inference_type": inference_type,
-                "seed": seed,
-                "fp8_enabled": fp8_enabled,
-            },
-        }
-
-    except Exception as e:
-        import traceback
-        traceback.print_exc()
-        return {"status": "error", "error": str(e)}
+        inputs = job["input"]
+        params = parse_input(inputs)
+        references = inputs.get("reference_images", [])
+        image_url = inputs.get("image_url") or (references[0] if references else None)
+        return run_video("ltxv-13b", MODEL, params, image_url, load_models, generate)
+    except Exception as error:
+        return {"status": "error", "error": str(error)}
 
 
-runpod.serverless.start({"handler": handler})
+if __name__ == "__main__":
+    import runpod
+
+    runpod.serverless.start({"handler": handler})
