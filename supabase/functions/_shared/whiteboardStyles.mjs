@@ -1,6 +1,6 @@
-export const whiteboardStyleCategories = ["Realistic & 3D", "Black & White", "Illustration & Print"];
+export const whiteboardStyleCategories = ["Realistic & 3D", "Illustration & Print", "Black & White"];
 
-const [realistic, monochrome, illustration] = whiteboardStyleCategories;
+const [realistic, illustration, monochrome] = whiteboardStyleCategories;
 const isolated = "Use a pure blank white background (#FFFFFF): uniform solid white in every corner and between subjects, with generous white margins. Keep the foreground subjects and ink islands distinct and self-contained. No scenery, environment, sky, horizon, room, walls, floor, landscape, borders, outer frame, vignette, or cast/drop shadows. Leave the drawing hand and marker out of the artwork.";
 export const classicWhiteboardDirection = "One clipart composition on uniform #FFFFFF paper, including every corner and all gaps between subjects. Preserve generous white margins on every side. Use smooth closed contours, flat solid colors, and consistent dark outlines. Draw clear faces and hands with readable silhouettes. Stage one concept as distinct ink islands separated by generous pure-white gaps. Arrange subjects and props in explanation order. Keep each object self-contained so its outline and fill can be revealed before the next object. Leave the drawing hand and marker out of the artwork. No background tint, vignette, drop shadow, ground plane, paper texture, gradients, pencil hatching, watercolor washes, or text.";
 

@@ -2,7 +2,7 @@ import { Link, useSearchParams } from "react-router-dom";
 import { Clapperboard, Film, Play, Plus } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import NewProjectButton from "@/components/projects/NewProjectButton";
-import { formats } from "@/components/explainer/explainerTypes";
+import { formats, type ExplainerType } from "@/components/explainer/explainerTypes";
 import { typeArtwork as artwork, directorArtwork, explainerArtwork } from "@/components/projects/projectArt";
 
 const filters = ["All types", "Story", "Educate"] as const;
@@ -12,12 +12,13 @@ export default function CreatePage() {
   const [params, setParams] = useSearchParams();
   const filter = filters.find(item => item === params.get("category")) ?? "All types";
   const cards = [
-    { id: "director", name: "Short Film", description: "Scenes, dialogue, and cinematic shots.", category: "Story", image: directorArtwork, Icon: Clapperboard },
-    { id: "explainer", name: "Explainer", description: "Narration-led visuals and clear ideas.", category: "Educate", image: explainerArtwork, Icon: Film },
-    ...Object.entries(formats).map(([id, [Icon, name, description]]) => ({
-      id, name: id === "character" ? "Animation" : name, description,
-      category: storyTypes.has(id) ? "Story" : "Educate", image: artwork[id], Icon,
-    })),
+    { id: "director" as const, name: "Short Film", description: "Scenes, dialogue, and cinematic shots.", category: "Story", image: directorArtwork, Icon: Clapperboard },
+    { id: "explainer" as const, name: "Explainer", description: "Narration-led visuals and clear ideas.", category: "Educate", image: explainerArtwork, Icon: Film },
+    ...(Object.keys(formats) as ExplainerType[]).map(id => {
+      const [Icon, name, description] = formats[id];
+      return { id, name: id === "character" ? "Animation" : name, description,
+        category: storyTypes.has(id) ? "Story" : "Educate", image: artwork[id], Icon };
+    }),
   ].filter(card => filter === "All types" || card.category === filter);
 
   const chosenTitle = (params.get("title") ?? "").trim();
@@ -44,11 +45,13 @@ export default function CreatePage() {
       </div>
     </div>
     <div className="create-type-grid">
-      {cards.map(({ id, name, description, image, Icon }) => <NewProjectButton key={id} label={`Create ${name}`} className="create-type-card">
+      {cards.map(({ id, name, description, image, Icon }) => <NewProjectButton key={id} label={`Create ${name}`} className="create-type-card"
+        initialCategory={id === "director" ? "director" : "explainer"}
+        initialType={id === "director" || id === "explainer" ? undefined : id}>
         <span className="create-type-art"><img src={image} alt="" loading="lazy" decoding="async" width={420} height={280} /><span className="create-type-icon"><Icon size={16} /></span></span>
         <span className="create-type-body"><span className="flex items-center justify-between gap-2"><strong>{name}</strong><Plus size={15} className="shrink-0 text-muted-foreground" /></span><span className="create-type-description">{description}</span></span>
       </NewProjectButton>)}
     </div>
-    <p className="mt-5 text-xs text-muted-foreground">Each video is a saved project. Choose Director or Explainer when you start, then select your format inside the project.</p>
+    <p className="mt-5 text-xs text-muted-foreground">Choose your video type before creating a project. Resume your work anytime from Projects.</p>
   </div>;
 }

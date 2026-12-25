@@ -35,10 +35,12 @@ export async function fetchProject(id: string) {
   return data as StoryProject | null;
 }
 
-export async function createProject(input: { title: string; category: ProjectCategory; state?: Record<string, unknown>; progress?: string; project_type?: string | null; caption_config?: unknown }) {
+type ProjectKind = { category: "director"; project_type?: never } | { category: "explainer"; project_type: string };
+
+export async function createProject(input: ProjectKind & { title: string; state?: Record<string, unknown>; progress?: string; caption_config?: unknown }) {
   const { data, error } = await supabase.from("story_projects")
     .insert({ title: input.title.trim().slice(0, 200), category: input.category, state: (input.state ?? {}) as Json, progress: input.progress ?? "",
-      ...(input.project_type ? { project_type: input.project_type } : {}), ...(input.caption_config ? { caption_config: input.caption_config as Json } : {}) })
+      ...(input.category === "explainer" ? { project_type: input.project_type } : {}), ...(input.caption_config ? { caption_config: input.caption_config as Json } : {}) })
     .select(`${SUMMARY},state,caption_config`).single();
   if (error) throw new Error(error.message);
   return data as StoryProject;
@@ -54,7 +56,7 @@ export function versionTitle(title: string, taken: string[]) {
 }
 
 /** Keeps a version of a project as its own project, named after the original. */
-export async function createVersion(source: { title: string; project_type: string | null; state: Record<string, unknown>; caption_config?: unknown; progress?: string }) {
+export async function createVersion(source: { title: string; project_type: string; state: Record<string, unknown>; caption_config?: unknown; progress?: string }) {
   const base = source.title.trim().replace(/-\d+$/, "") || "Untitled project";
   const { data, error } = await supabase.from("story_projects").select("title").ilike("title", `${base.replace(/[\\%_]/g, "\\$&")}%`).order("title").range(0, 499);
   if (error) throw new Error(error.message);

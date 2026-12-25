@@ -3,13 +3,12 @@ import { afterEach, expect, it, vi } from "vitest";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import ProjectNameGate from "./ProjectNameGate";
 import Explainer from "@/pages/Explainer";
-import { createProject, updateProject } from "./storyProjects";
+import { createProject } from "./storyProjects";
 
 vi.mock("@/components/explainer/FormatStudio", () => ({ default: () => <div>Explainer studio</div> }));
 vi.mock("@/components/social/titleIdeas", () => ({ listSavedTitles: vi.fn(), saveTitle: vi.fn() }));
 vi.mock("./storyProjects", () => ({
   createProject: vi.fn(async () => ({ id: "new-video" })),
-  updateProject: vi.fn(async () => undefined),
 }));
 afterEach(() => { cleanup(); vi.clearAllMocks(); });
 
@@ -35,7 +34,21 @@ it("asks for a name before the Explainer studio opens, then saves the video and 
   fireEvent.change(screen.getByLabelText("Video name"), { target: { value: "How rain forms" } });
   fireEvent.click(screen.getByRole("button", { name: "Save and continue" }));
   expect(await screen.findByText("Explainer studio")).toBeInTheDocument();
-  expect(createProject).toHaveBeenCalledWith({ title: "How rain forms", category: "explainer" });
-  expect(updateProject).toHaveBeenCalledWith("new-video", { project_type: "whiteboard" });
+  expect(createProject).toHaveBeenCalledExactlyOnceWith({ title: "How rain forms", category: "explainer", project_type: "whiteboard" });
   expect(screen.getByRole("status")).toHaveTextContent("?stage=generate&project=new-video");
+});
+
+
+it("asks for the format on the direct Explainer page before it creates the project", async () => {
+  render(<MemoryRouter initialEntries={["/dashboard/explainer?title=The%20arrival"]}><Explainer /></MemoryRouter>);
+  expect(screen.getByLabelText("Video name")).toHaveValue("The arrival");
+  const save = screen.getByRole("button", { name: "Save and continue" });
+  expect(save).toBeDisabled();
+  fireEvent.submit(save.closest("form")!);
+  expect(createProject).not.toHaveBeenCalled();
+
+  fireEvent.click(screen.getByRole("radio", { name: "Illustrated Stories" }));
+  fireEvent.click(save);
+  expect(await screen.findByText("Explainer studio")).toBeInTheDocument();
+  expect(createProject).toHaveBeenCalledExactlyOnceWith({ title: "The arrival", category: "explainer", project_type: "illustrated" });
 });
