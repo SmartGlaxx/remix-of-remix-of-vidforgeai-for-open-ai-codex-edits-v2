@@ -22,7 +22,7 @@ const Body = z.discriminatedUnion("action", [
     story_draft: z.record(z.any()).optional(),
     scenes: z.array(z.any()).max(400).optional(), progress: z.string().max(200).optional(),
     operation: z.string().max(200).nullable().optional(), state: z.enum(["running", "done", "attention"]).optional(),
-    error: z.string().max(500).optional(), output_path: path.optional(),
+    error: z.string().max(500).optional(), output_path: path.optional(), thumbnail_path: path.nullable().optional(),
     edit_request: z.record(z.any()).nullable().optional(),
     output_history: z.array(path).max(100).optional(),
   }).strict() }),
@@ -112,6 +112,9 @@ Deno.serve(async (req) => {
     return json({ok:true,retained:true});
   }
   if (b.action === "save") {
+    if (b.patch.thumbnail_path && !b.patch.thumbnail_path.startsWith(`${job.owner_id}/${job.id}/`)) {
+      return json({ error: "Path outside job" }, 403);
+    }
     const patch = b.patch.scenes ? { ...b.patch, scenes: keepSavedWork(job.scenes, b.patch.scenes) } : b.patch;
     const { data, error } = await db.from("explainer_exports")
       .update({ ...patch, lease_until: new Date(Date.now() + 300000).toISOString() })

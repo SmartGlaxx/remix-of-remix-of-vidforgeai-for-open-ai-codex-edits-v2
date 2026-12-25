@@ -26,7 +26,7 @@ async function runPlanner(plans: unknown[], sceneCount = 1, format = "illustrate
   const fetchMock = vi.fn();
   for (const plan of plans) fetchMock.mockResolvedValueOnce(new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify(plan) } }] })));
   new Function("countSpokenWords", "narrationTokens", "performanceTagBrief", "narrationEmotions", "normalizeNarrationEmotion", "emotionDirection", "defaultDeliveryBrief", "Deno", "z", "corsHeaders", "directingBrief", "performanceBrief", "paceBeats", "treatments", "resolveTreatment", "reconcileSceneDirection", "pacingBrief", "whiteboardTransitionModes", "fetch", plannerCode)(
-    countSpokenWords, narrationTokens, performanceTagBrief, narrationEmotions, normalizeNarrationEmotion, emotionDirection, defaultDeliveryBrief, { env: { get: () => "test-only-not-a-key" }, serve: (fn: typeof handler) => { handler = fn; } },
+    countSpokenWords, narrationTokens, performanceTagBrief, narrationEmotions, normalizeNarrationEmotion, emotionDirection, defaultDeliveryBrief, { env: { get: (name: string) => name === "OPENAI_API_KEY" ? "test-only-not-a-key" : undefined }, serve: (fn: typeof handler) => { handler = fn; } },
     z, {}, directingBrief, performanceBrief, paceBeats, treatments, resolveTreatment, reconcileSceneDirection, pacingBrief, whiteboardTransitionModes, fetchMock,
   );
   if (!handler) throw new Error("Planner handler not installed");
@@ -78,6 +78,7 @@ describe("Explainer direction reconciliation through the actual planner", () => 
     const { response, fetchMock } = await runPlanner([batch(count)], count, "silhouette");
     expect(response.status).toBe(200);
     const request = JSON.parse(String(fetchMock.mock.calls[0][1]?.body));
+    expect(request).toMatchObject({ model: "gpt-6.2-sol", reasoning_effort: "low", max_completion_tokens: 24_000 });
     expect(request.response_format.type).toBe("json_schema");
     expect(request.response_format.json_schema.strict).toBe(true);
     expect(request.response_format.json_schema.schema.properties.scenes).toMatchObject({ minItems: count, maxItems: count });

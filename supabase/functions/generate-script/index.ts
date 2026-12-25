@@ -336,6 +336,9 @@ Chapter context: ${JSON.stringify(visualContext?.success ? visualContext.data : 
     // Strict outputs enforce the chained shot count so short narration cannot collapse into too few clips.
     if (speedShots) Object.assign(plannerOutput.properties.shots as Record<string,unknown>, {minItems:shotAllowance,maxItems:shotAllowance});
     if (shotGoal) Object.assign((plannerOutput as unknown as { properties: { shots: Record<string, unknown> } }).properties.shots, { minItems: shotGoal.minimum, maxItems: shotAllowance });
+    // A fixed visual pass and directed shots already receive narration.
+    const narrationModel = !directing && !fixedLines ? Deno.env.get("EXPLAINER_PROSE_OPENAI_MODEL")?.trim() || "gpt-6.2-sol" : undefined;
+    const solNarration = narrationModel === "gpt-6.2-sol" || narrationModel?.startsWith("gpt-6.2-sol-");
     async function completion(options: {messages?: typeof messages; schema?: unknown; timeoutMs?: number; stage?: string} = {}){
       // Bound each completion by the time left before the platform's 150s idle limit.
       const remaining = 135_000 - (Date.now() - startTime);
@@ -349,7 +352,8 @@ Chapter context: ${JSON.stringify(visualContext?.success ? visualContext.data : 
       method: "POST",
       headers: { "Content-Type": "application/json", Authorization: `Bearer ${LOVABLE_API_KEY}` },
       body: JSON.stringify({
-        model: "gpt-4.1-mini",
+        model: narrationModel ?? "gpt-4.1-mini",
+        ...(solNarration ? { reasoning_effort: "low", max_completion_tokens: 24_000 } : {}),
         messages: options.messages ?? (stage && chainMode ? spatialMessages(stage, sceneRecords[0], slots, chainMode, defaultEmotion) : messages),
         response_format: automatic ? { type: "json_schema", json_schema: {
           name: "character_shot_plan", strict: true, schema: options.schema ?? (stage && chainMode ? spatialWire(slots.length, !stage.master_components, chainMode, stage.master_components) : plannerOutput),
@@ -371,6 +375,7 @@ Chapter context: ${JSON.stringify(visualContext?.success ? visualContext.data : 
     try { data = await r.json(); } catch (e) { clearTimeout(timer); console.error("Planner response read failed:", e); return json({ error: "The planner ran out of time for this chapter. Nothing was charged for video; please retry." }, 504); }
     clearTimeout(timer);
     if(options.stage) console.info("Spatial planner stage", {stage:options.stage,elapsedMs:Date.now()-callStartedAt,outputTokens:data?.usage?.completion_tokens ?? null});
+    if (data?.choices?.[0]?.finish_reason === "length") return json({ error: "The planner did not finish the script. Try again with a shorter brief." }, 502);
     const content: string = data?.choices?.[0]?.message?.content ?? "{}";
     let parsed: unknown;
     try {

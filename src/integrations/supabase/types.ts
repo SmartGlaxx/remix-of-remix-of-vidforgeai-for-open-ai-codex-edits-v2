@@ -381,6 +381,7 @@ export type Database = {
           seconds: number
           state: string
           story_draft: Json | null
+          thumbnail_path: string | null
           topic: string
           voice: string
           voice_emotion: string | null
@@ -424,6 +425,7 @@ export type Database = {
           seconds: number
           state?: string
           story_draft?: Json | null
+          thumbnail_path?: string | null
           topic: string
           voice?: string
           voice_emotion?: string | null
@@ -466,6 +468,7 @@ export type Database = {
           seconds?: number
           state?: string
           story_draft?: Json | null
+          thumbnail_path?: string | null
           topic?: string
           voice?: string
           voice_emotion?: string | null
@@ -624,6 +627,10 @@ export type Database = {
           isOneToOne: false
           isSetofReturn: true
         }
+      }
+      project_preview_media: {
+        Args: { project_ids?: string[]; export_ids?: string[]; character_ids?: string[] }
+        Returns: { kind: string; id: string; scene: string | null; scene_bucket: string | null; poster: string | null; video: string | null }[]
       }
       has_role: {
         Args: {

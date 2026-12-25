@@ -8,17 +8,20 @@ import { Download, Music2, Play, Search } from "lucide-react";
 import { Pill, pad2, clock } from "@/components/dashboard/WorkspaceUI";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { ProjectThumbnail } from "@/components/projects/ProjectThumbnail";
+import { projectArtwork } from "@/components/projects/projectArt";
+import { useProjectThumbnails } from "@/components/projects/projectThumbnail";
 import { supabase } from "@/integrations/supabase/client";
 
 type Scene = { label?:string; line?:string; clip_path?:string; previous_clips?:string[]; timelineSeconds?:number; narration_seconds?:number; direction?:{emotion?:NarrationEmotion;voice?:string;sound?:string} };
 type SceneFilter = "all"|"edited"|"spoken"|"silent";
 export type EditableExport = {
-  id:string; seconds:number; state:string; progress?:string; voice?:string; output_path:string|null; scenes?:Scene[];
+  id:string; format?:string; seconds:number; state:string; progress?:string; voice?:string; output_path:string|null; scenes?:Scene[];
   edit_request?:{kind:string;stage?:string;index?:number;candidate_path?:string}|null;
   music_path?:string|null; output_history?:string[];
 };
 
-export default function ExplainerEditPanel({job,onChanged}:{job:EditableExport;onChanged:()=>void}){
+export default function ExplainerEditPanel({job,onChanged,owner}:{job:EditableExport;onChanged:()=>void;owner?:string}){
   const [selected,setSelected]=useState(0);
   const [instruction,setInstruction]=useState("");
   const [delivery,setDelivery]=useState<{index:number;emotion:NarrationEmotion}>();
@@ -35,6 +38,10 @@ export default function ExplainerEditPanel({job,onChanged}:{job:EditableExport;o
   const [busy,setBusy]=useState(false);
   const [error,setError]=useState("");
   const scenes=job.scenes??[];
+  const archiveThumbnails = useProjectThumbnails(owner, "export", [], (job.output_history ?? []).map(path => ({
+    kind: "export", id: path, scene: null, scene_bucket: null, poster: path.replace(/\.mp4$/, "-poster.jpg"), video: path,
+  })));
+  const fallback = projectArtwork({ category: "explainer", project_type: job.format ?? null });
   const scene=scenes[selected];
   const emotion=delivery?.index===selected ? delivery.emotion : normalizeNarrationEmotion(scene?.direction?.emotion);
   const originalLine=scene?.line ?? "";
@@ -160,7 +167,7 @@ export default function ExplainerEditPanel({job,onChanged}:{job:EditableExport;o
         <div className="flex flex-wrap gap-2"><Button variant="outline" disabled={!ready||busy||!music||!!edit} onClick={addMusic}>Add music to film</Button>{job.music_path&&<Button variant="ghost" disabled={!ready||busy||!!edit} onClick={()=>action("music",{request_id:crypto.randomUUID(),path:null})}>Remove music</Button>}</div>
       </div>
       <div className="space-y-2 rounded-xl border bg-muted/20 p-4"><h4 className="font-medium">Earlier finished films</h4>
-        {job.output_history?.length?<><p className="text-xs text-muted-foreground">Every edit keeps the film it replaced.</p><div className="flex flex-wrap gap-2">{job.output_history.map((path,i)=><Button key={path+i} size="sm" variant="outline" onClick={()=>open(path)}>Download version {i+1}</Button>)}</div></>:<p className="text-sm text-muted-foreground">No earlier versions yet. Each accepted change keeps the film it replaced here.</p>}
+        {job.output_history?.length?<><p className="text-xs text-muted-foreground">Every edit keeps the film it replaced.</p><div className="flex flex-wrap gap-2">{job.output_history.map((path,i)=><Button key={path+i} className="h-auto min-h-8 justify-start gap-2" size="sm" variant="outline" onClick={()=>open(path)}><ProjectThumbnail className="aspect-video w-14 rounded" fallback={fallback} candidates={archiveThumbnails[path]} />Download version {i+1}</Button>)}</div></>:<p className="text-sm text-muted-foreground">No earlier versions yet. Each accepted change keeps the film it replaced here.</p>}
       </div>
     </div>
     {error&&<p role="alert" className="text-sm text-destructive">{error}</p>}

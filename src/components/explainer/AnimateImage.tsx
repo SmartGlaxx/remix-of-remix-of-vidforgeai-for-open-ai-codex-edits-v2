@@ -7,6 +7,9 @@ import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { ProjectThumbnail } from "@/components/projects/ProjectThumbnail";
+import { typeArtwork } from "@/components/projects/projectArt";
+import { useProjectThumbnails } from "@/components/projects/projectThumbnail";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/contexts/AuthContext";
 import { imageError, VIDEO_MODELS, type VideoModel } from "../../../supabase/functions/character-animation/contract";
@@ -70,6 +73,9 @@ export default function AnimateImage() {
   }
   const job=jobs.find(j=>j.id===selected) ?? jobs[0];
   const active=jobs.some(j=>!["ready","failed","save_failed"].includes(j.state));
+  const thumbnails = useProjectThumbnails(user?.id, "character", [], jobs.map(take => ({
+    kind: "character", id: take.id, scene: take.image_path || take.image_url, scene_bucket: "character-inputs", poster: null, video: take.video_url,
+  })));
   async function download() {
     if(!job?.video_url)return;setDownloading(true);setError("");
     try{const response=await fetch(job.video_url);if(!response.ok)throw new Error("Could not download clip.");const blob=await response.blob();const link=document.createElement("a");link.href=URL.createObjectURL(blob);link.download=`character-${job.id}.mp4`;link.click();setTimeout(()=>URL.revokeObjectURL(link.href),1000);}catch(e){setError(e instanceof Error?e.message:"Download failed.");}finally{setDownloading(false);}
@@ -97,7 +103,7 @@ export default function AnimateImage() {
         {job?.error&&<p role="alert" className="text-sm text-destructive">{job.error}</p>}
         {job?.state==="save_failed"&&<Button variant="outline" onClick={()=>call({action:"status",id:job.id}).then(r=>merge(r.job)).catch(e=>setError(e.message))}><RefreshCw className="mr-2 h-4 w-4"/>Retry saving video</Button>}
         {job?.video_url&&<Button variant="outline" disabled={downloading} onClick={download}><Download className="mr-2 h-4 w-4"/>{downloading?"Downloading…":"Download clip"}</Button>}
-        {!!jobs.length&&<div className="space-y-2"><h4 className="font-semibold">Previous takes</h4><ul className="space-y-2">{jobs.map((j,i)=><li key={j.id}><Button variant="outline" aria-pressed={job?.id===j.id} className="h-auto w-full justify-between gap-3 whitespace-normal py-3 text-left" onClick={()=>{setSelected(j.id);if(!active){setPrompt(j.prompt);setPath(j.image_path);setImage(j.image_url);setRequest(undefined);}}}><span className="min-w-0 break-words">Take {jobs.length-i} · {j.prompt.slice(0,90)}</span><span className="shrink-0 text-xs">{labels[j.state]}</span></Button></li>)}</ul></div>}
+        {!!jobs.length&&<div className="space-y-2"><h4 className="font-semibold">Previous takes</h4><ul className="space-y-2">{jobs.map((j,i)=><li key={j.id}><Button variant="outline" aria-pressed={job?.id===j.id} className="h-auto w-full justify-between gap-3 whitespace-normal py-3 text-left" onClick={()=>{setSelected(j.id);if(!active){setPrompt(j.prompt);setPath(j.image_path);setImage(j.image_url);setRequest(undefined);}}}><span className="flex min-w-0 items-center gap-2"><ProjectThumbnail className="aspect-video w-16 shrink-0 rounded" fallback={typeArtwork.character} candidates={thumbnails[j.id]} /><span className="min-w-0 break-words">Take {jobs.length-i} · {j.prompt.slice(0,90)}</span></span><span className="shrink-0 text-xs">{labels[j.state]}</span></Button></li>)}</ul></div>}
       </div>
     </div>
   </section>;

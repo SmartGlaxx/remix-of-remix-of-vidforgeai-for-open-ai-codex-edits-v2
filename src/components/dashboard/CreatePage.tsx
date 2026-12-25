@@ -45,7 +45,7 @@ export default function CreatePage() {
     </div>
     <div className="create-type-grid">
       {cards.map(({ id, name, description, image, Icon }) => <NewProjectButton key={id} label={`Create ${name}`} className="create-type-card">
-        <span className="create-type-art"><img src={image} alt="" loading="lazy" /><span className="create-type-icon"><Icon size={16} /></span></span>
+        <span className="create-type-art"><img src={image} alt="" loading="lazy" decoding="async" width={420} height={280} /><span className="create-type-icon"><Icon size={16} /></span></span>
         <span className="create-type-body"><span className="flex items-center justify-between gap-2"><strong>{name}</strong><Plus size={15} className="shrink-0 text-muted-foreground" /></span><span className="create-type-description">{description}</span></span>
       </NewProjectButton>)}
     </div>
