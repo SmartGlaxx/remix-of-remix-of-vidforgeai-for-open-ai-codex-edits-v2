@@ -5,7 +5,7 @@ import { Film, Check, X, RotateCcw, Clapperboard, Image as ImageIcon, Search, Mu
 import { Panel, Pill, Kv, EmptyState, pad2, clock } from "./WorkspaceUI";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { workspaceAccents, useWorkspaceAppearance } from "@/contexts/WorkspaceAppearance";
+import { workspaceAccents, workspaceFonts, useWorkspaceAppearance } from "@/contexts/WorkspaceAppearance";
 import { useTheme } from "next-themes";
 import { useProject } from "@/contexts/ProjectContext";
 import { activeTake, approveTake, rejectTake, sequenceSummary, takeCost } from "./studioClipUtils";
@@ -145,7 +145,7 @@ export function ProductionPage() {
 
 export function SettingsPage() {
   const { theme, setTheme } = useTheme();
-  const { accent, setAccent } = useWorkspaceAppearance();
+  const { accent, setAccent, fontFamily, setFontFamily } = useWorkspaceAppearance();
   const { poolRate, setPoolRate } = useProject();
   return <div><div className="workspace-page-head"><div><h2>Settings</h2><p>Manage your sign-in methods, appearance and workspace preferences.</p></div></div>
     <div className="ws-twocol">
@@ -160,6 +160,15 @@ export function SettingsPage() {
         <div className="ws-actions">{["dark", "light", "system"].map((mode) => <Button key={mode} size="sm" variant={theme === mode ? "default" : "outline"} onClick={() => setTheme(mode)}>{mode === "system" ? "Device" : mode === "dark" ? "Dark" : "Light"}</Button>)}</div>
         <span className="text-xs text-muted-foreground">Accent colour</span>
         <div className="ws-stack" style={{ gap: 4 }}>{workspaceAccents.map((item) => <button key={item.id} type="button" className="outline-entry" aria-pressed={accent === item.id} aria-label={`${item.name} ${item.description}`} onClick={() => setAccent(item.id)}><i className="size-4 shrink-0 rounded-full" style={{ background: item.color }} /><span className="grow">{item.name}</span><span className="ws-mono">{item.description}</span></button>)}</div>
+        <fieldset className="grid gap-1">
+          <legend className="mb-2 text-xs text-muted-foreground">Font family</legend>
+          {workspaceFonts.map(item => <button key={item.id} type="button" className="outline-entry flex-wrap"
+            data-font-family={item.id} aria-pressed={fontFamily === item.id} aria-label={item.name}
+            onClick={() => setFontFamily(item.id)}>
+            <span className="workspace-font-preview mr-auto font-medium">{item.name}</span>
+            <span className="text-xs text-muted-foreground">{item.description}</span>
+          </button>)}
+        </fieldset>
         <Kv label="Video working state">Saved as you work</Kv>
       </div></Panel>
     </div>

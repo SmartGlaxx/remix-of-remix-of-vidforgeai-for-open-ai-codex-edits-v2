@@ -287,7 +287,8 @@ it("reverts a changed video draft, preserves progress and stops asking on Contin
   const narration=await screen.findByLabelText("Scene 1 narration");
   fireEvent.change(narration,{target:{value:"Changed narration."}});
   fireEvent.change(screen.getByLabelText("Prompt"),{target:{value:"Changed brief."}});
-  fireEvent.click(screen.getByRole("link",{name:"Continue to Visuals"}));
+  expect(screen.getByRole("button",{name:"Continue to Visuals"})).toBeDisabled();
+  fireEvent.click(screen.getByRole("button",{name:"Review changes"}));
   const dialog=await screen.findByRole("alertdialog",{name:"Keep the previous version?"});
   fireEvent.click(within(dialog).getByRole("button",{name:"Revert last change"}));
   expect(narration).toHaveValue("Line 1.");
@@ -312,7 +313,8 @@ it("restores a manuscript's earlier brief without redrafting and recognizes manu
   openProject({form:{topic:"Telecom",prompt:"Explain its growth.",seconds:60,manuscript:{signature,scenes:savedScenes}}});
   const prompt=await screen.findByLabelText("Prompt");
   fireEvent.change(prompt,{target:{value:"Different brief"}});
-  fireEvent.click(screen.getByRole("link",{name:"Continue to Visuals"}));
+  expect(screen.getByRole("button",{name:"Continue to Visuals"})).toBeDisabled();
+  fireEvent.click(screen.getByRole("button",{name:"Review changes"}));
   fireEvent.click(within(await screen.findByRole("alertdialog",{name:"Your brief changed"})).getByRole("button",{name:"Revert last change"}));
   expect(prompt).toHaveValue("Explain its growth.");
   fireEvent.change(prompt,{target:{value:"Different brief"}});
@@ -353,7 +355,8 @@ it("keeps the clean video snapshot across reopening and detects visual direction
   const saved=db.updateProject.mock.calls.at(-1)![1].state;
   expect(saved.video.baseline.form.pacing).toBe("adaptive");
   openProject(saved,"/?project=project&stage=visuals");
-  fireEvent.click(await screen.findByRole("link",{name:"Continue to Generate"}));
+  expect(await screen.findByRole("button",{name:"Continue to Generate"})).toBeDisabled();
+  fireEvent.click(screen.getByRole("button",{name:"Review changes"}));
   fireEvent.click(within(await screen.findByRole("alertdialog",{name:"Keep the previous version?"})).getByRole("button",{name:"Revert last change"}));
   expect(screen.getByLabelText("Visual pacing")).toHaveValue("adaptive");
   fireEvent.click(screen.getByRole("link",{name:"Continue to Generate"}));

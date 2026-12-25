@@ -50,7 +50,7 @@ export const supportingPages = [
 ];
 
 function DashboardInner() {
-  const { accent } = useWorkspaceAppearance();
+  const { accent, fontFamily } = useWorkspaceAppearance();
   const { resolvedTheme, setTheme } = useTheme();
   const { pathname, search } = useLocation();
   const currentPath = pathname.replace(/\/$/, "").split("/").at(-1);
@@ -110,7 +110,7 @@ function DashboardInner() {
   const scriptWords = scriptSections.reduce((sum, scene) => sum + words(scene.text), 0);
   const focusScene = (index: number) => { const field = document.querySelector<HTMLElement>(`[aria-label="Script section ${index + 1}"]`); field?.scrollIntoView?.({ block: "center" }); field?.focus(); };
   return (
-    <div data-accent={accent} className="director-shell flex h-screen overflow-hidden bg-background">
+    <div data-accent={accent} data-font-family={fontFamily} className="director-shell flex h-screen overflow-hidden bg-background">
       <Sidebar collapsed={collapsed} explainerSearch={isExplainer ? search : undefined} />
       <main className="flex min-w-0 flex-1 flex-col overflow-hidden">
         <header className="director-header flex flex-wrap items-center justify-between gap-4 border-b border-border px-5 py-4 md:px-8">

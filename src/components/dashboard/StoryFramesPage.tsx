@@ -46,7 +46,10 @@ const STORY_PROMPT_SUGGESTIONS = [
 ];
 
 /** Visual Director flow: plan → chained keyframes → one clip per start/end pair → joined film. */
-export default function StoryFramesPage({ project, stickMode = false, videoTitle = "", workspaceStage, seedScript = !project }: { project?: ProjectSlot; stickMode?: boolean; videoTitle?: string; workspaceStage?: string; seedScript?: boolean } = {}) {
+export default function StoryFramesPage({ project, stickMode = false, videoTitle = "", workspaceStage, seedScript = !project, renderStageFooter }: {
+  project?: ProjectSlot; stickMode?: boolean; videoTitle?: string; workspaceStage?: string; seedScript?: boolean;
+  renderStageFooter?: (progress: { busy: boolean; narration: boolean; pictures: boolean; clips: boolean; film: boolean }) => React.ReactNode;
+} = {}) {
   const { scriptSections, voice, setVoice, voiceEmotion, setVoiceEmotion } = useProject();
   // The page starts from what its project saved; inside a Director film a new story starts from the film's script.
   const storySlot = stickMode ? "stickStory" : "story";
@@ -394,6 +397,10 @@ export default function StoryFramesPage({ project, stickMode = false, videoTitle
           {viewing && <img src={viewing.url} alt={`${viewing.label} full size`} className="mx-auto h-auto max-h-[82vh] w-auto max-w-full rounded-lg" />}
         </DialogContent>
       </Dialog>
+      {renderStageFooter?.({
+        busy: !!busy, narration: !!narration.trim(), pictures: !!allFrames && !castNeedsPlan,
+        clips: !!allFrames && readyClips >= 2, film: !!film,
+      })}
     </div>
   );
 }
