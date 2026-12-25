@@ -3,7 +3,7 @@ import { ManuscriptLine } from "./ManuscriptTagBar";
 import { countSpokenWords } from "../../../supabase/functions/_shared/narrationPerformance";
 import { EmotionSelect } from "./VoiceSettings";
 import { normalizeNarrationEmotion, type NarrationEmotion } from "../../../supabase/functions/_shared/narrationEmotion";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { Download, Music2, Play, Search } from "lucide-react";
 import { Pill, pad2, clock } from "@/components/dashboard/WorkspaceUI";
 import { Button } from "@/components/ui/button";
@@ -12,18 +12,29 @@ import { ProjectThumbnail } from "@/components/projects/ProjectThumbnail";
 import { projectArtwork } from "@/components/projects/projectArt";
 import { useProjectThumbnails } from "@/components/projects/projectThumbnail";
 import { supabase } from "@/integrations/supabase/client";
+import ExplainerPictureRetake from "./ExplainerPictureRetake";
+import { pictureTypes, scenePicture, supportsPictureReferences } from "../../../supabase/functions/_shared/explainerPictures.mjs";
 
-type Scene = { label?:string; line?:string; clip_path?:string; previous_clips?:string[]; timelineSeconds?:number; narration_seconds?:number; direction?:{emotion?:NarrationEmotion;voice?:string;sound?:string} };
+type Scene = { image?:string; image_url?:string; image_path?:string; label?:string; line?:string; clip_path?:string; previous_clips?:string[]; timelineSeconds?:number; narration_seconds?:number; direction?:{emotion?:NarrationEmotion;voice?:string;sound?:string} };
 type SceneFilter = "all"|"edited"|"spoken"|"silent";
 export type EditableExport = {
   id:string; format?:string; seconds:number; state:string; progress?:string; voice?:string; output_path:string|null; scenes?:Scene[];
-  edit_request?:{kind:string;stage?:string;index?:number;candidate_path?:string}|null;
+  edit_request?:{kind:string;stage?:string;index?:number;candidate_path?:string;image?:string}|null;
   music_path?:string|null; output_history?:string[];
 };
 
+function PictureDownload({ available, replacement, onClick }: { available: boolean; replacement?: boolean; onClick: () => void }) {
+  const hint = useId();
+  return <div className="mt-2 space-y-1">
+    <Button variant="outline" size="sm" disabled={!available} aria-describedby={!available ? hint : undefined} onClick={onClick}>
+      <Download size={14}/>{replacement ? "Download replacement image" : "Download image"}
+    </Button>
+    {!available && <p id={hint} className="text-xs text-muted-foreground">There is no saved image for this {replacement ? "replacement" : "scene"}.</p>}
+  </div>;
+}
+
 export default function ExplainerEditPanel({job,onChanged,owner}:{job:EditableExport;onChanged:()=>void;owner?:string}){
   const [selected,setSelected]=useState(0);
-  const [instruction,setInstruction]=useState("");
   const [delivery,setDelivery]=useState<{index:number;emotion:NarrationEmotion}>();
   const [script,setScript]=useState<{index:number;original:string;line:string}>();
   const [music,setMusic]=useState<File|null>(null);
@@ -49,6 +60,9 @@ export default function ExplainerEditPanel({job,onChanged,owner}:{job:EditableEx
   const canRetakeNarration=!!scene?.line?.trim() && scene.direction?.sound!=="silence";
   const edit=job.edit_request;
   const candidate=edit?.kind==="retake"&&edit.index===selected&&edit.stage==="ready"?edit.candidate_path:undefined;
+  const pictureOwner = owner ?? job.output_path?.split("/")[0] ?? "";
+  const pictureFor = (saved?: { image?: string; image_url?: string; image_path?: string }) =>
+    scenePicture(saved, pictureOwner, job.id, import.meta.env.VITE_SUPABASE_URL);
   const current=scene?.clip_path??`${job.output_path?.split("/").slice(0,2).join("/")}/scene-${selected}.mp4`;
   useEffect(()=>{
     let live=true;
@@ -66,13 +80,43 @@ export default function ExplainerEditPanel({job,onChanged,owner}:{job:EditableEx
     void Promise.all([sign(job.output_path),sign(job.music_path)]).then(([video,audio])=>{if(live){setFilm(video);setMusicUrl(audio);}});
     return()=>{live=false;};
   },[job.output_path,job.music_path]);
-  async function action(name:string,extras:Record<string,unknown>={}){
+  async function action(name:string,extras:Record<string,unknown>|(()=>Promise<Record<string,unknown>>)={}){
     setBusy(true);setError("");
     try{
-      const {data,error}=await supabase.functions.invoke("explainer-edit",{body:{action:name,export_id:job.id,...extras}});
-      if(error||data?.error)throw new Error(data?.error??error?.message??"The edit could not be saved.");
+      const details = typeof extras === "function" ? await extras() : extras;
+      const {data,error}=await supabase.functions.invoke("explainer-edit",{body:{action:name,export_id:job.id,...details}});
+      if(error||data?.error) {
+        const payload = await error?.context?.json?.().catch(() => null);
+        throw new Error(data?.error??payload?.error??error?.message??"The edit could not be saved.");
+      }
       onChanged();
     }catch(e){setError((e as Error).message);}finally{setBusy(false);}
+  }
+  function retakePicture(prompt: string, reference: File | null) {
+    return action("retake", async () => {
+      const request_id = crypto.randomUUID();
+      if (!reference) return { index: selected, request_id, prompt };
+      const extension = pictureTypes[reference.type];
+      const reference_path = `${pictureOwner}/${job.id}/ref-${request_id}.${extension}`;
+      const { error } = await supabase.storage.from("film-media").upload(reference_path, reference, { contentType: reference.type });
+      if (error) throw error;
+      return { index: selected, request_id, prompt, reference_path };
+    });
+  }
+  async function downloadPicture(candidate: boolean) {
+    setError("");
+    const { data, error } = await supabase.functions.invoke("explainer-edit", {
+      body: { action: "download_picture", export_id: job.id, index: selected, candidate },
+    });
+    if (error || !data?.download_url) {
+      const payload = await error?.context?.json?.().catch(() => null);
+      setError(payload?.error ?? "The saved picture could not be downloaded.");
+      return;
+    }
+    const link = document.createElement("a");
+    link.href = data.download_url;
+    link.download = "";
+    link.click();
   }
   async function open(path:string){
     const {data,error}=await supabase.storage.from("film-media").createSignedUrl(path,3600,{download:"explainer.mp4"});
@@ -138,14 +182,16 @@ export default function ExplainerEditPanel({job,onChanged,owner}:{job:EditableEx
     {scene&&<div className="space-y-3 rounded-xl border p-4">
       <h5 className="font-semibold"><span className="ws-mono text-primary">{pad2(selected+1)}</span> {scene.label||`Scene ${selected+1}`} <span className="text-sm font-normal text-muted-foreground">· starts at {clock(starts[selected])} · ~{Math.round(lengths[selected])}s · {wordsOf(scene)} words</span></h5>
       <div className="grid gap-3 sm:grid-cols-2">
-        <div><p className="mb-1 text-xs font-medium uppercase tracking-wide text-muted-foreground">In the film</p>{urls.active?<AdaptiveVideo key={current} src={urls.active} controls className="aspect-video w-full rounded-lg bg-black"/>:<p className="grid aspect-video place-items-center rounded-lg bg-muted text-sm">Earlier clips recover on your first edit.</p>}</div>
-        {candidate&&<div><p className="mb-1 text-xs font-medium uppercase tracking-wide text-primary">Replacement to review</p>{urls.candidate&&<AdaptiveVideo key={candidate} src={urls.candidate} controls className="aspect-video w-full rounded-lg bg-black"/>}</div>}
+        <div><p className="mb-1 text-xs font-medium uppercase tracking-wide text-muted-foreground">In the film</p>{urls.active?<AdaptiveVideo key={current} src={urls.active} controls className="aspect-video w-full rounded-lg bg-black"/>:<p className="grid aspect-video place-items-center rounded-lg bg-muted text-sm">Earlier clips recover on your first edit.</p>}
+          <PictureDownload available={!!pictureFor(scene)} onClick={() => void downloadPicture(false)}/></div>
+        {candidate&&<div><p className="mb-1 text-xs font-medium uppercase tracking-wide text-primary">Replacement to review</p>{urls.candidate&&<AdaptiveVideo key={candidate} src={urls.candidate} controls className="aspect-video w-full rounded-lg bg-black"/>}
+          <PictureDownload replacement available={!!pictureFor(edit ?? undefined)} onClick={() => void downloadPicture(true)}/></div>}
       </div>
       {edit?.kind==="retake"&&job.state==="attention"?<Button onClick={()=>action("discard")}>Discard failed replacement</Button>:edit?.kind==="retake"&&edit.stage!=="ready"?<p role="status" className="text-sm">Creating the replacement{edit.index!==undefined?` for scene ${edit.index+1}`:""}. The original remains in the film.</p>:candidate?<div className="flex flex-wrap gap-2"><Button disabled={busy} onClick={()=>action("accept",{request_id:crypto.randomUUID()})}>Use replacement in film</Button><Button variant="outline" disabled={busy} onClick={()=>action("discard")}>Discard replacement</Button></div>:<div className="grid gap-4 md:grid-cols-2">
-        <div className="space-y-2 rounded-lg bg-muted/30 p-3"><h6 className="text-sm font-semibold">Picture</h6>
-          <label className="block text-sm font-medium">Direction for the replacement<Input value={instruction} maxLength={600} onChange={e=>setInstruction(e.target.value)} placeholder="Change the scene's visual treatment…"/></label>
-          <Button variant="outline" disabled={!ready||busy||!!edit} onClick={()=>action("retake",{index:selected,request_id:crypto.randomUUID(),prompt:instruction.trim()||"Create a distinct visual take of this scene"})}>Regenerate this scene</Button>
-          <p className="text-xs text-muted-foreground">Artwork retakes keep the saved narration and may use image credits.</p></div>
+        <ExplainerPictureRetake key={`${job.id}-${selected}`} allowReferences={supportsPictureReferences(scene, job.format)}
+          scenes={scenes.map(item => ({ label: item.label || "Visual scene", picture: pictureFor(item) }))}
+          disabled={busy ? "Wait for the current edit to finish." : !ready || edit ? "Finish the current replacement first." : undefined}
+          onRetake={(prompt, reference) => void retakePicture(prompt, reference)}/>
         {canRetakeNarration?<div className="space-y-2 rounded-lg bg-muted/30 p-3"><h6 className="text-sm font-semibold">Narration</h6>
           <ManuscriptLine label="Scene narration" line={line} disabled={!ready||busy||!!edit}
             onChange={line=>setScript({index:selected,original:originalLine,line})} />

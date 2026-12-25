@@ -1,3 +1,4 @@
+import { normalizePictureMentions, pictureRetakeRequest } from "../supabase/functions/_shared/explainerPictures.mjs";
 import { brandExport } from "./watermark.mjs";
 import { stripPerformanceTags } from "../supabase/functions/_shared/narrationPerformance.ts";
 import { savedNarrationSceneCount } from "../supabase/functions/_shared/explainerPlan.ts";
@@ -369,15 +370,19 @@ async function work(job,token){
         await save({edit_request:{...edit,stage:"ready",candidate_path:path},state:"done",progress:`Narration for scene ${i+1} ready for review`,operation:null});
         return;
       }
-      const candidate={...original,previousPlate:previousPlate(scenes,i),prompt:(original.prompt+" "+edit.prompt).slice(0,2200)};
+      const pictures = pictureRetakeRequest(job, edit);
+      const artworkReferences = pictures.picture_retake ? pictures : referenceOptions(job.format, scenes);
+      const candidate={...original,previousPlate:previousPlate(scenes,i),
+        prompt:`Replacement direction: ${normalizePictureMentions(edit.prompt)}. Original scene: ${original.prompt ?? ""}`.slice(0,2200)};
+
       if(original.technical){candidate.direction={...original.direction,treatment:["assemble","cutaway","flow"].find(t=>t!==original.direction?.treatment)};}
-      else if(original.depth){candidate.direction={...original.direction,treatment:["push_depth","lateral_depth","reveal_depth"].find(t=>t!==original.direction?.treatment)};}
+      else if(original.depth && !pictures.picture_retake){candidate.direction={...original.direction,treatment:["push_depth","lateral_depth","reveal_depth"].find(t=>t!==original.direction?.treatment)};}
       else if(original.chart && original.presentation?.family!=="illustration"){
         candidate.presentation={...original.presentation,variant:(original.presentation?.variant??0)+1};
       }
       else if(!edit.image){
         const result=await operation("Generating replacement artwork",()=>invoke("generate-visual",{
-          ...referenceOptions(job.format,scenes),...(job.format==="whiteboard"?{format:"whiteboard"}:{}),image_quality:"low",use_prompt_as_is:true,prompt:artPrompt(candidate.prompt)
+          ...artworkReferences,image_quality:"low",use_prompt_as_is:true,prompt:artPrompt(candidate.prompt)
         }));
         if(!result.image_url)throw new Error("Replacement artwork was not returned.");
         edit.image=result.image_url;await save({edit_request:edit,operation:null});
@@ -385,7 +390,7 @@ async function work(job,token){
       if(edit.image){candidate.image=edit.image;candidate.endImage=undefined;}
       if(job.format==="comic" && edit.image && !edit.endImage){
         const result=await operation("Generating replacement comic panel",()=>invoke("generate-visual",{
-          ...referenceOptions(job.format,scenes),image_quality:"low",use_prompt_as_is:true,prompt:artPrompt("Same cast and scene, a later instant. "+candidate.prompt)
+          ...artworkReferences,image_quality:"low",use_prompt_as_is:true,prompt:artPrompt("Same cast and scene, a later instant. "+candidate.prompt)
         }));
         if(!result.image_url)throw new Error("Replacement panel was not returned.");
         edit.endImage=result.image_url;await save({edit_request:edit,operation:null});

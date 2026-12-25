@@ -88,3 +88,60 @@ it("Director's selected Anime style is not replaced by the generic cinematic sam
   expect(reference.direction).toContain("Anime");
   expect(Buffer.from(await bytes(reference.image)).toString("base64")).toBe(characterStyleSample("anime"));
 });
+
+it("authorizes the worker before resolving private retake pictures and keeps its selected Whiteboard style", async () => {
+  const { pictureUuid } = await import("../../supabase/functions/_shared/explainerPictures.mjs");
+  const { loadPictureRetake } = await import("../../supabase/functions/_shared/explainerPictureStorage");
+  const { Blob: NodeBlob } = await import("node:buffer");
+  const owner = "11111111-1111-4111-8111-111111111111";
+  const export_id = "22222222-2222-4222-8222-222222222222";
+  const request_id = "33333333-3333-4333-8333-333333333333";
+  const reference_path = `${owner}/${export_id}/ref-${request_id}.jpg`;
+  const picturePath = "generated/123-aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa.png";
+  const download = vi.fn(async (path: string) => ({ data: new NodeBlob([
+    new Uint8Array(path === reference_path ? [255,216,255,0] : [137,80,78,71,13,10,26,10]),
+  ]) }));
+  const job = {
+    id: export_id, owner_id: owner,
+    scenes: [{}, { image: `https://project.test/storage/v1/object/public/visuals/${picturePath}` }],
+    edit_request: { kind: "retake", request_id, reference_path, picture_indices: [2] },
+  };
+  const createClient = vi.fn(() => ({
+    from: () => ({ select: () => ({ eq: () => ({ maybeSingle: async () => ({ data: job }) }) }) }),
+    storage: { from: () => ({ download }) },
+  }));
+  const gen = vi.fn(async (..._args: any[]) => ({ ok:true, url:"https://example.test/art.png" }));
+  let handler: (req: Request) => Promise<Response>;
+  vi.stubGlobal("Deno", {
+    serve: (fn: typeof handler) => { handler = fn; },
+    env: { get: (key: string) => key === "SUPABASE_URL" ? "https://project.test" : "service-test-key" },
+  });
+  const source = readFileSync("supabase/functions/generate-visual/index.ts","utf8").replace(/^import .*;\n/gm, "");
+  const code = ts.transpile(source, { target:ts.ScriptTarget.ES2022, module:ts.ModuleKind.None });
+  const dependencies = { corsHeaders: {}, generateAndStore: gen, videoStyleReference, createClient, pictureUuid, loadPictureRetake };
+  new Function(...Object.keys(dependencies), code)(...Object.values(dependencies));
+  const request = (key:string) => new Request("https://project.test", { method:"POST", headers:{ Authorization:"Bearer "+key },
+    body: JSON.stringify({ prompt:"Reuse @picture2 with the uploaded prop", format:"whiteboard", whiteboard_style:"bw-photo",
+      use_prompt_as_is:true, picture_retake:{ export_id, request_id } }) });
+  expect((await handler!(request("ordinary-user-key"))).status).toBe(403);
+  expect(createClient).not.toHaveBeenCalled();
+  expect(download).not.toHaveBeenCalled();
+  expect((await handler!(request("service-test-key"))).status).toBe(200);
+  expect(download.mock.calls.map(([path]) => path)).toEqual([reference_path, picturePath]);
+  expect(gen.mock.lastCall![7].direction).toContain("Black & white");
+  expect(gen.mock.lastCall![8].subjects.map(({ label, image })=>[label, image.type])).toEqual([
+    ["the uploaded subject reference", "image/jpeg"], ["@picture2 (scene 2)", "image/png"],
+  ]);
+});
+
+it("sends the saved retake request ID with artwork calls without exposing uploaded paths", async () => {
+  const { pictureRetakeRequest, normalizePictureMentions } = await import("../../supabase/functions/_shared/explainerPictures.mjs");
+  expect(normalizePictureMentions("Use @PICTURE05")).toBe("Use @picture5");
+  const job = { id:"export", scenes: [{}, {}, {}, {}, { image:"saved-art" }] };
+  expect(pictureRetakeRequest(job, { request_id:"replacement", reference_path:"owner/export/ref-x.png", picture_indices:[5] }))
+    .toEqual({ picture_retake: { export_id:"export", request_id:"replacement" } });
+  expect(() => pictureRetakeRequest(job, { request_id:"replacement", picture_indices:[4] })).toThrow("Scene 4 has no saved image");
+  const worker = readFileSync("explainer-worker/worker.mjs", "utf8");
+  expect(worker).toContain("pictureRetakeRequest(job, edit)");
+  expect(worker.match(/\.\.\.artworkReferences,/g)).toHaveLength(2);
+});

@@ -245,3 +245,27 @@ describe("whiteboard image layout", () => {
       .resolves.toMatch(/could not confirm/);
   });
 });
+
+it("sends an uploaded picture and a numbered scene as content before the locked style sample", async () => {
+  vi.stubGlobal("Deno", { env: { get: () => "test-only-key" } });
+  const fetcher = vi.fn(async (url: string, _request: RequestInit) => url.endsWith("/chat/completions")
+    ? Response.json({ choices: [{ message: { content: "SINGLE" } }] })
+    : Response.json({ data: [{ b64_json: btoa("replacement") }] }));
+  vi.stubGlobal("fetch", fetcher);
+  const api = loadImageGenerator(vi.fn(() => ({
+    storage: { from: () => ({ upload: async () => ({ error: null }), getPublicUrl: () => ({ data: { publicUrl: "https://test.invalid/generated.png" } }) }) },
+  })));
+  const style = characterStyleReference("watercolor");
+  await api.generateAndStore("Reuse the person from @picture5 in the uploaded hat.", "16:9", "visuals", "generated", "low",
+    undefined, undefined, style, { format: "whiteboard", subjects: [
+      { name: "subject-1.jpg", label: "the uploaded subject reference", image: new Blob(["hat"], { type: "image/jpeg" }) },
+      { name: "subject-2.png", label: "@picture5 (scene 5)", image: new Blob(["person"], { type: "image/png" }) },
+    ] });
+  const [url, { body }] = fetcher.mock.calls[0];
+  expect(url).toMatch(/\/images\/edits$/);
+  const data = body as FormData;
+  expect(data.getAll("image[]").map(file => (file as File).name)).toEqual(["subject-1.jpg", "subject-2.png", "visual-style.webp"]);
+  expect(data.get("prompt")).toContain("Image 2 is @picture5 (scene 5)");
+  expect(data.get("prompt")).toContain("Image 3 is the visual style sample");
+  expect(data.get("prompt")).toContain("Reuse the person from @picture5 in the uploaded hat.");
+});
