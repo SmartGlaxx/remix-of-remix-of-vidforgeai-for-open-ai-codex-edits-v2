@@ -309,6 +309,13 @@
       "when": 1798145792405,
       "tag": "0043_add_owner_admin_roles",
       "breakpoints": true
+    },
+    {
+      "idx": 44,
+      "version": "7",
+      "when": 1798163385274,
+      "tag": "0044_save_explainer_scene",
+      "breakpoints": true
     }
   ]
 }

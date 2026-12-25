@@ -63,3 +63,43 @@ describe("presenter bridge authorization", () => {
     expect(bridge.invoke).toHaveBeenCalledWith("generate-speech", { headers: { Authorization: `Bearer ${serverKey}` }, body: { text: "Hello" } });
   });
 });
+describe("saving progress through the bridge", () => {
+  const stored = [{ line: "one", image: "one.png", audio: "one.mp3", saved: true, clip_path: "clip-0" }, { line: "two", image: "two.png" }];
+  function saver(lease_until = new Date(Date.now() + 60000).toISOString()) {
+    const updates: any[] = [];
+    const rpc = vi.fn().mockResolvedValue({ data: true, error: null });
+    const job = { id: exportId, owner_id: owner, lease: token, lease_until, scenes: stored };
+    const read: any = { select: () => read, eq: () => read, maybeSingle: async () => ({ data: job }) };
+    const write: any = { eq: () => write, select: () => write, maybeSingle: async () => ({ data: { id: exportId }, error: null }) };
+    let handler: ((req: Request) => Promise<Response>) | undefined;
+    new Function("createClient", "z", "Deno", code)(
+      () => ({ rpc, from: () => ({ ...read, update: (patch: unknown) => { updates.push(patch); return write; } }) }), z,
+      { env: { get: (name: string) => ({ SUPABASE_URL: "https://example.test", SUPABASE_SERVICE_ROLE_KEY: serverKey, EXPLAINER_WORKER_TOKEN: workerKey })[name] }, serve: (fn: typeof handler) => { handler = fn; } },
+    );
+    const call = (body: Record<string, unknown>) => handler!(new Request("https://example.test", { method: "POST", headers: { Authorization: `Bearer ${workerKey}`, "Content-Type": "application/json" }, body: JSON.stringify({ id: exportId, token, ...body }) }));
+    return { call, rpc, updates };
+  }
+  it("saves one finished item into its own scene without sending the scene list", async () => {
+    const bridge = saver();
+    const response = await bridge.call({ action: "save_scene", index: 1, patch: { audio: "two.mp3" }, operation: null });
+    expect(response.status).toBe(200);
+    expect(bridge.rpc).toHaveBeenCalledExactlyOnceWith("save_explainer_scene", { p_id: exportId, p_token: token, p_index: 1, p_patch: { audio: "two.mp3" }, p_progress: null, p_operation: null, p_set_operation: true });
+    expect(bridge.updates).toEqual([]);
+  });
+  it("never lets an older copy of the scene list erase saved pictures, narration or clips", async () => {
+    const bridge = saver();
+    await bridge.call({ action: "save", patch: { scenes: [{ line: "one" }] } });
+    expect(bridge.updates[0].scenes).toEqual([stored[0], stored[1]]);
+    await bridge.call({ action: "save", patch: { scenes: [{ line: "one", timelineSeconds: 9 }, { line: "two", audio: "two.mp3" }, { line: "three" }] } });
+    expect(bridge.updates[1].scenes).toEqual([{ ...stored[0], timelineSeconds: 9 }, { ...stored[1], audio: "two.mp3" }, { line: "three" }]);
+  });
+  it("still accepts a finished item when a long step outlasted the lease and nobody took the job over", async () => {
+    const bridge = saver(new Date(Date.now() - 60000).toISOString());
+    expect((await bridge.call({ action: "save_scene", index: 0, patch: { image: "late.png" } })).status).toBe(200);
+  });
+  it("reports a lost lease when another worker holds the job", async () => {
+    const bridge = saver();
+    bridge.rpc.mockResolvedValue({ data: false, error: null });
+    expect((await bridge.call({ action: "save_scene", index: 0, patch: { image: "late.png" } })).status).toBe(409);
+  });
+});

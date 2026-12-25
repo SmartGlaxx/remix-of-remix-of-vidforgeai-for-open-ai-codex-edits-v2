@@ -15,9 +15,12 @@ export function retakeNarrationScene(scene, edit) {
   };
 }
 
+const sharedSource = scene => (scene.boardRange ?? scene.cameraRange)?.source;
+
 // One durable operation field protects a bounded batch of billable submissions.
-// Save each receipt and its remaining ambiguous requests together, in completion order.
-async function runBatch(tasks, scenes, save, operation) {
+// Each result is saved into its own scene the moment it arrives, together with the
+// requests that are still ambiguous. The rest of the scene list is never rewritten.
+async function runBatch(tasks, scenes, saveScene, operation) {
   const pending = new Set(tasks.filter(task => task.billable).map(task => task.label));
   const marker = () => pending.size ? [...pending].join(", ") : null;
   let checkpoint = Promise.resolve();
@@ -28,7 +31,16 @@ async function runBatch(tasks, scenes, save, operation) {
       checkpoint = checkpoint.then(async () => {
         Object.assign(task.scene, patch);
         pending.delete(task.label);
-        await save({ scenes, operation: marker() });
+        // A narration part lives inside its scene, so that scene's parts are saved.
+        await saveScene(task.index, task.part ? { voiceParts: scenes[task.index].voiceParts } : patch, { operation: marker() });
+        if (task.part || !patch.image) return;
+        // Scenes drawn on the same picture receive it at once, not after the batch.
+        for (const [i, scene] of scenes.entries()) {
+          if (i > task.index && sharedSource(scene) === task.index && !scene.saved && !scene.image) {
+            scene.image = patch.image;
+            await saveScene(i, { image: patch.image });
+          }
+        }
       });
       await checkpoint;
     }));
@@ -40,11 +52,11 @@ async function runBatch(tasks, scenes, save, operation) {
   else await dispatch();
 }
 
-export async function prepareSceneAssets({ scenes, lockArtwork = false, data = false, comic, image, speech, save, operation, wait }) {
+export async function prepareSceneAssets({ scenes, lockArtwork = false, data = false, comic, image, speech, saveScene, operation, wait }) {
   const tasks = [];
   function imageTask(scene, number, secondPanel) {
     return {
-      scene, billable: true, label: (secondPanel ? "Panel " : "Image ") + number,
+      scene, index: number - 1, billable: true, label: (secondPanel ? "Panel " : "Image ") + number,
       async request() {
         const { image_url } = await image(scene, secondPanel);
         if (!image_url) throw new Error("Missing illustration for scene " + number);
@@ -54,7 +66,7 @@ export async function prepareSceneAssets({ scenes, lockArtwork = false, data = f
   }
   function speechTask(scene, number, parent) {
     return {
-      scene, billable: !scene.job_id, label: "Voice " + number,
+      scene, index: parseInt(number, 10) - 1, part: !!parent, billable: !scene.job_id, label: "Voice " + number,
       async request() {
         const result = parent ? await speech(scene, parent) : await speech(scene);
         if (result.audio_url) return {
@@ -77,7 +89,7 @@ export async function prepareSceneAssets({ scenes, lockArtwork = false, data = f
   }
   const first = scenes[0];
   if (lockArtwork && first && !first.saved && !first.image && !first.image_url) {
-    await runBatch([imageTask(first, 1, false)], scenes, save, operation);
+    await runBatch([imageTask(first, 1, false)], scenes, saveScene, operation);
   }
   for (const [index, scene] of scenes.entries()) {
     if (scene.saved) continue;
@@ -91,7 +103,7 @@ export async function prepareSceneAssets({ scenes, lockArtwork = false, data = f
   async function run(tasks) {
     const concurrency = 4;
     for (let i = 0; i < tasks.length; i += concurrency) {
-      await runBatch(tasks.slice(i, i + concurrency), scenes, save, operation);
+      await runBatch(tasks.slice(i, i + concurrency), scenes, saveScene, operation);
     }
   }
   await run(tasks);
@@ -100,7 +112,7 @@ export async function prepareSceneAssets({ scenes, lockArtwork = false, data = f
     if (!scene.saved && !scene.image && shared && shared.source<i) {
       scene.image = scenes[shared.source].image;
       if(!scene.image)throw new Error("Missing shared scene illustration");
-      await save({scenes,operation:null});
+      await saveScene(i, { image: scene.image });
     }
   }
   for (;;) {
@@ -108,9 +120,11 @@ export async function prepareSceneAssets({ scenes, lockArtwork = false, data = f
     if (!polls.length) {
       // The renderer consumes each part. audio remains the first URL for
       // compatibility with asset checks on resumed jobs.
-      const completed = scenes.filter(scene => !scene.audio && scene.voiceParts?.length && scene.voiceParts.every(part=>part.audio));
-      for (const scene of completed) scene.audio = scene.voiceParts[0].audio;
-      if (completed.length) await save({scenes, operation:null});
+      for (const [i, scene] of scenes.entries()) {
+        if (scene.audio || !scene.voiceParts?.length || !scene.voiceParts.every(part=>part.audio)) continue;
+        scene.audio = scene.voiceParts[0].audio;
+        await saveScene(i, { audio: scene.audio });
+      }
       return;
     }
     await wait(3000);

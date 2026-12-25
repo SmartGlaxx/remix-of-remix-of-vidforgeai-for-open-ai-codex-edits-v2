@@ -33,7 +33,7 @@ describe("Explainer production decisions",()=>{
     paceBeats(beats,30);
     expect(beats.map(b=>b.seconds)).toEqual([10,20]);
     const speech=vi.fn();
-    await prepareSceneAssets({scenes:[{direction:beat,image:"cached"}],speech,save:vi.fn(),operation:vi.fn(),wait:vi.fn()});
+    await prepareSceneAssets({scenes:[{direction:beat,image:"cached"}],speech,saveScene:vi.fn(),operation:vi.fn(),wait:vi.fn()});
     expect(speech).not.toHaveBeenCalled();
   });
   it("reveals ink around the specified origin without modifying saved strokes",()=>{

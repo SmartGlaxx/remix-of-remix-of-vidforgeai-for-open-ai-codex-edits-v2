@@ -16,3 +16,7 @@ The worker reaches the backend only through the authenticated explainer-bridge f
 Before enabling paid work, verify the container startup log, backend connection, claim RPC, lease renewal, private film-media uploads and the three provider functions. Then authorize one real 30-second job, close the browser, confirm it finishes, reopen the job and play its final MP4. A working claim RPC or saved held test job alone does not prove the export worker is deployed or the factory is complete.
 
 Animated presenter exports use the existing Character Animation RunPod integration (LTX-2.5, with LTX-2.3 backup). Apply the presenter migration and deploy explainer-bridge and the frontend before deploying this worker. It calls the bridge with the existing worker token. FFmpeg composites the saved presenter alongside the artwork using the narration audio. No new container packages or environment variables are required. Native presenter motion is not synchronized lip animation.
+
+## Saving progress
+
+Each finished picture, narration track and clip is saved into its own scene through the bridge `save_scene` action (database function `save_explainer_scene`). Deploy explainer-bridge and that migration before this worker image. Saves retry on network or 5xx failures; a lost lease is final. On restart, a clip already at `scene-N.mp4` in storage is validated and kept instead of rendered again.

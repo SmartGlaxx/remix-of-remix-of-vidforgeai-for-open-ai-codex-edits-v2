@@ -25,6 +25,9 @@ const Body = z.discriminatedUnion("action", [
     edit_request: z.record(z.any()).nullable().optional(),
     output_history: z.array(path).max(100).optional(),
   }).strict() }),
+  // One finished picture, narration track or clip, merged into its own scene only.
+  z.object({ action: z.literal("save_scene"), id, token: id, index: z.number().int().min(0).max(399),
+    patch: z.record(z.any()), progress: z.string().max(200).optional(), operation: z.string().max(200).nullable().optional() }),
   z.object({ action: z.literal("invoke"), id, token: id, name: z.enum(["generate-script", "generate-visual", "generate-speech", "generate-music"]), body: z.record(z.any()) }),
   z.object({ action: z.literal("upload_url"), id, token: id, path }),
   z.object({ action: z.literal("download_url"), id, token: id, path }),
@@ -34,6 +37,20 @@ function safeEqual(a: string, b: string) {
   if (a.length !== b.length) return false;
   let r = 0; for (let i = 0; i < a.length; i++) r |= a.charCodeAt(i) ^ b.charCodeAt(i);
   return r === 0;
+}
+
+// A whole-list save may add or change scene details but never drops one that is
+// already stored, so an older copy of the list cannot erase finished work.
+function keepSavedWork(stored: unknown, incoming: unknown[]) {
+  const before = Array.isArray(stored) ? stored : [];
+  const merged = incoming.map((scene, i) => {
+    const kept = before[i];
+    if (!kept || typeof kept !== "object" || !scene || typeof scene !== "object") return scene ?? kept;
+    const next: Record<string, unknown> = { ...(kept as Record<string, unknown>) };
+    for (const [key, value] of Object.entries(scene as Record<string, unknown>)) if (value !== null && value !== undefined) next[key] = value;
+    return next;
+  });
+  return [...merged, ...before.slice(merged.length)];
 }
 
 async function invokeInternal(name: string, body: Record<string, unknown>) {
@@ -71,7 +88,9 @@ Deno.serve(async (req) => {
   }
   // Every other action requires the caller to hold the job's live lease.
   const { data: job } = await db.from("explainer_exports").select("id,owner_id,state,output_path,lease,lease_until,presenter_mode,presenter_reference,scenes").eq("id", b.id).maybeSingle();
-  if (!job || job.lease !== b.token || new Date(job.lease_until) < new Date()) return json({ error: "Lost export lease" }, 409);
+  // A lease that ran out but was not taken over still belongs to this worker: a long
+  // step must not throw away the item it just finished. A takeover changes the token.
+  if (!job || job.lease !== b.token) return json({ error: "Lost export lease" }, 409);
 
   if (b.action === "branding") {
     const [account, settings] = await Promise.all([
@@ -92,10 +111,20 @@ Deno.serve(async (req) => {
     return json({ok:true,retained:true});
   }
   if (b.action === "save") {
+    const patch = b.patch.scenes ? { ...b.patch, scenes: keepSavedWork(job.scenes, b.patch.scenes) } : b.patch;
     const { data, error } = await db.from("explainer_exports")
-      .update({ ...b.patch, lease_until: new Date(Date.now() + 300000).toISOString() })
+      .update({ ...patch, lease_until: new Date(Date.now() + 300000).toISOString() })
       .eq("id", b.id).eq("lease", b.token).select("id").maybeSingle();
-    return error || !data ? json({ error: "Lost export lease" }, 409) : json({ ok: true });
+    if (error) return json({ error: "Could not save progress" }, 503);
+    return data ? json({ ok: true }) : json({ error: "Lost export lease" }, 409);
+  }
+  if (b.action === "save_scene") {
+    const { data, error } = await db.rpc("save_explainer_scene", {
+      p_id: b.id, p_token: b.token, p_index: b.index, p_patch: b.patch,
+      p_progress: b.progress ?? null, p_operation: b.operation ?? null, p_set_operation: b.operation !== undefined,
+    });
+    if (error) return json({ error: "Could not save progress" }, 503);
+    return data ? json({ ok: true }) : json({ error: "Lost export lease" }, 409);
   }
   if(b.action==="presenter"){
     const scene=job.scenes?.[b.index];

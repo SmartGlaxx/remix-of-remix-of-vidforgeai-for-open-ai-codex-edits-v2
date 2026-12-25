@@ -1,3 +1,10 @@
+# Saving video progress instantly
+
+- [x] Each finished picture, narration track and clip is saved into its own scene at once; saves retry through a blip; an older scene list can no longer erase saved work; a clip already in storage is reused after a restart.
+- [x] A finished project shows Watch video and Download MP4 on every step. Checked live on the owner's finished Whiteboard video with saving and generation blocked.
+- [x] 738 tests pass, including a crash mid-run followed by a restart. The backend save step is deployed.
+- [ ] The updated explainer worker image must be rebuilt and deployed by the infrastructure owner (Muse) before live runs save one scene at a time; until then the deployed backend guard still stops older copies from erasing saved scenes.
+
 # Project resume flow
 
 - [x] Add Revert last change, persist the clean draft baseline, and recognize manual undo without a repeated prompt.

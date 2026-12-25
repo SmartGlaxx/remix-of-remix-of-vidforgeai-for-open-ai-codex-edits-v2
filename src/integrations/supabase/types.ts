@@ -347,6 +347,7 @@ export type Database = {
       }
       explainer_exports: {
         Row: {
+          assembly_retries: number | null
           caption_config: Json | null
           created_at: string
           data_look: string | null
@@ -385,6 +386,7 @@ export type Database = {
         }
         ComputedFields: never
         Insert: {
+          assembly_retries?: number | null
           caption_config?: Json | null
           created_at?: string
           data_look?: string | null
@@ -422,6 +424,7 @@ export type Database = {
           watermark_config?: Json | null
         }
         Update: {
+          assembly_retries?: number | null
           caption_config?: Json | null
           created_at?: string
           data_look?: string | null
@@ -566,6 +569,7 @@ export type Database = {
       claim_explainer_export: {
         Args: { token: string }
         Returns: {
+          assembly_retries: number | null
           caption_config: Json | null
           created_at: string
           data_look: string | null
@@ -647,6 +651,18 @@ export type Database = {
           p_token: string
         }
         Returns: undefined
+      }
+      save_explainer_scene: {
+        Args: {
+          p_id: string
+          p_index: number
+          p_operation?: string
+          p_patch: Json
+          p_progress?: string
+          p_set_operation?: boolean
+          p_token: string
+        }
+        Returns: boolean
       }
     }
     Enums: {

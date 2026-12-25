@@ -13,7 +13,7 @@ describe("narrated edits",()=>{
     arrangeScenes(scenes,"whiteboard");
     expect(boardDescription(scenes,0)).toMatch(/1\. ice; 2\. liquid; 3\. steam/);
     let calls=0;
-    const args={scenes,save:async()=>{},operation:async (_:string,fn:()=>Promise<void>)=>fn(),
+    const args={scenes,saveScene:async()=>{},operation:async (_:string,fn:()=>Promise<void>)=>fn(),
       image:async()=>({image_url:"plate-"+ ++calls}),speech:async()=>({audio_url:"voice"}),wait:async()=>{}};
     await prepareSceneAssets(args);
     await prepareSceneAssets(args);

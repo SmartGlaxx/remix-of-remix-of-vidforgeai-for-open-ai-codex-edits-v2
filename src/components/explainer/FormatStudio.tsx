@@ -498,6 +498,11 @@ function ExportForm({owner,format,project,projectTitle,stage}:{owner:string;form
   </article>;
   const noVideo = (text:string) => <EmptyState icon={<Film size={24}/>} title={loading&&link.ids.length?"Loading this project’s video…":"No video yet"} action={!(loading&&link.ids.length)&&stage!=="generate"?<Button asChild variant="outline"><Link to={goTo("generate")}>Go to Generate</Link></Button>:undefined}>{loading&&link.ids.length?"":text}</EmptyState>;
   return <div className="explainer-stage-content">
+    {/* A finished video is one click away on every step, since a project always opens on Script. */}
+    {project&&video?.state==="done"&&video.output_path&&stage!=="export"&&<section className="workspace-card flex flex-wrap items-center gap-3" aria-label="Your finished video">
+      <Pill tone="ok">Video finished</Pill><strong className="min-w-0 flex-1 truncate">{video.topic}</strong>
+      <div className="flex flex-wrap gap-2"><Button onClick={()=>setDetailsId(video.id)}><Film size={15}/>Watch video</Button><Button variant="outline" onClick={()=>open(video.output_path!,true)}>Download MP4</Button></div>
+    </section>}
     <div hidden={stage!=="script"} className="stage-grid" data-layout="split">
       <div className="stage-column">
         <section className="workspace-card space-y-4">

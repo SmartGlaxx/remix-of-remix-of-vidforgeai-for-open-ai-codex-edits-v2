@@ -127,7 +127,7 @@ it("uses the selected ElevenLabs voice for new scenes and reuses saved narration
   const { speak } = install(send);
   const scenes = [{ line: "An example.", image: "saved", direction: { voice: "af_heart", emotion: "happy" } }];
   const speech = async (part: typeof scenes[number]) => (await speak(speechRequest({ voice: "eleven_Voice123" }, part))).json();
-  const prepare = () => prepareSceneAssets({ scenes, speech, save: vi.fn(), image: vi.fn(), wait: vi.fn(), comic: false,
+  const prepare = () => prepareSceneAssets({ scenes, speech, saveScene: vi.fn(), image: vi.fn(), wait: vi.fn(), comic: false,
     operation: async (_label: string, run: () => Promise<void>) => run() });
   await prepare();
   await prepare();

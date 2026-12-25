@@ -1,16 +1,18 @@
 import { describe, expect, it, vi } from "vitest";
 import { prepareSceneAssets } from "../../explainer-worker/sceneAssets.mjs";
+import { retrySave, reuseStoredClip } from "../../explainer-worker/durableSave.mjs";
 
-type Scene = { line: string; image?: string; endImage?: string; job_id?: string; audio?: string; saved?: boolean; technical?: object };
+type Scene = { line: string; boardRange?: { source: number; from: number; to: number }; image?: string; endImage?: string; job_id?: string; audio?: string; saved?: boolean; technical?: object };
 function setup(scenes: Scene[]) {
   let stored = structuredClone(scenes), marker: string | null = null;
   const operations: string[] = [];
-  const save = vi.fn(async (patch: { scenes: Scene[]; operation: string | null }) => {
-    stored = structuredClone(patch.scenes);
-    marker = patch.operation;
+  // The store only ever receives one scene's finished item, like the real save step.
+  const save = vi.fn(async (index: number, patch: Partial<Scene>, extra?: { operation?: string | null }) => {
+    stored[index] = { ...stored[index], ...structuredClone(patch) };
+    if (extra && "operation" in extra) marker = extra.operation ?? null;
   });
   return {
-    scenes, comic: false, save,
+    scenes, comic: false, save, saveScene: save,
     operation: async (label: string, fn: () => Promise<void>) => {
       marker = label;
       operations.push(label);
@@ -126,4 +128,71 @@ it("checkpoints the visual reference before sending panel two or a later scene",
   const resumed=setup(job.stored());
   await prepareSceneAssets({...resumed,lockArtwork:true,comic:true});
   expect(resumed.image).not.toHaveBeenCalled();
+});
+
+describe("finished work is saved immediately and never lost", () => {
+  it("saves each picture and narration track into its own scene, never the whole list", async () => {
+    const job = setup(Array.from({ length: 3 }, (_, i) => ({ line: String(i) })));
+    await prepareSceneAssets(job);
+    expect(job.save).toHaveBeenCalledTimes(6);
+    for (const [index, patch] of job.save.mock.calls) {
+      expect(index).toBeGreaterThanOrEqual(0);
+      expect(patch).not.toHaveProperty("scenes");
+      expect(Object.keys(patch)).toHaveLength(1);
+    }
+  });
+
+  it("keeps every finished item after a crash and makes only the missing ones on restart", async () => {
+    const job = setup(Array.from({ length: 6 }, (_, i) => ({ line: String(i) })));
+    let made = 0;
+    job.image.mockImplementation(async (s: Scene) => {
+      if (++made > 3) throw new Error("worker stopped");
+      return { image_url: s.line + "-start" };
+    });
+    await expect(prepareSceneAssets(job)).rejects.toThrow("worker stopped");
+    const kept = job.stored();
+    const pictures = kept.filter(s => s.image).length, tracks = kept.filter(s => s.audio).length;
+    expect(pictures).toBe(3);
+    expect(tracks).toBeGreaterThanOrEqual(3);
+
+    const restarted = setup(structuredClone(kept));
+    await prepareSceneAssets(restarted);
+    expect(restarted.image).toHaveBeenCalledTimes(6 - pictures);
+    expect(restarted.speech).toHaveBeenCalledTimes(6 - tracks);
+    kept.forEach((scene, i) => {
+      if (scene.image) expect(restarted.stored()[i].image).toBe(scene.image);
+      if (scene.audio) expect(restarted.stored()[i].audio).toBe(scene.audio);
+    });
+    expect(restarted.stored().every(s => s.image && s.audio)).toBe(true);
+  });
+
+  it("saves a shared picture to every scene drawn on it as soon as it is made", async () => {
+    const range = (from: number) => ({ source: 0, from, to: from + .5 });
+    const job = setup([{ line: "a", boardRange: range(0) }, { line: "b", boardRange: range(.5) }] as Scene[]);
+    job.speech.mockImplementation(async (s: Scene) => {
+      if (s.line === "b") throw new Error("worker stopped");
+      return { audio_url: "voice" };
+    });
+    await expect(prepareSceneAssets(job)).rejects.toThrow("worker stopped");
+    expect(job.image).toHaveBeenCalledOnce();
+    expect(job.stored().map(s => s.image)).toEqual(["a-start", "a-start"]);
+  });
+
+  it("repeats a save through a blip but never after the lease is lost", async () => {
+    const wait = vi.fn(async () => {});
+    const flaky = vi.fn().mockRejectedValueOnce(new Error("fetch failed")).mockRejectedValueOnce(Object.assign(new Error("Could not save progress"), { status: 503 })).mockResolvedValue({ ok: true });
+    await expect(retrySave(flaky, { wait })).resolves.toEqual({ ok: true });
+    expect(flaky).toHaveBeenCalledTimes(3);
+    const lost = vi.fn().mockRejectedValue(Object.assign(new Error("Lost export lease"), { status: 409 }));
+    await expect(retrySave(lost, { wait })).rejects.toThrow("Lost export lease");
+    expect(lost).toHaveBeenCalledOnce();
+  });
+
+  it("reuses a clip already in storage and renders again only when it is missing or unreadable", async () => {
+    const keep = vi.fn(async () => {});
+    expect(await reuseStoredClip("clip", { download: async () => ({ data: "bytes" }), keep, check: () => {} })).toBe(true);
+    expect(keep).toHaveBeenCalledWith("bytes");
+    expect(await reuseStoredClip("clip", { download: async () => ({ error: new Error("Download HTTP 404") }), keep, check: () => {} })).toBe(false);
+    expect(await reuseStoredClip("clip", { download: async () => ({ data: "bytes" }), keep, check: () => { throw new Error("broken clip"); } })).toBe(false);
+  });
 });

@@ -3,6 +3,7 @@ import { stripPerformanceTags } from "../supabase/functions/_shared/narrationPer
 import { arrangeScenes, boardDescription, previousPlate } from "../src/components/explainer/sceneEditing.mjs";
 import { prepareMusic } from "./music.mjs";
 import { renderValidatedClip } from "./renderRetry.mjs";
+import { retrySave, reuseStoredClip } from "./durableSave.mjs";
 import { inspectExport, narrationAlignmentArgs, sceneTimingArgs, whiteboardTimeline, whiteboardVoiceFilter } from "./exportQuality.mjs";
 import { isPlannedScene, planContext, plannedSceneCount } from "./planContext.mjs";
 import { choosePresentation } from "../src/components/explainer/dataPresentation.mjs";
@@ -22,7 +23,7 @@ if(!BRIDGE||!TOKEN)throw new Error("Set EXPLAINER_BRIDGE_URL and EXPLAINER_WORKE
 async function bridge(body){
   const r=await fetch(BRIDGE,{method:"POST",headers:{"Content-Type":"application/json",Authorization:"Bearer "+TOKEN},body:JSON.stringify(body)});
   const data=await r.json().catch(()=>({}));
-  if(!r.ok||data.error)throw new Error(typeof data.error==="string"?data.error:"Bridge HTTP "+r.status);
+  if(!r.ok||data.error)throw Object.assign(new Error(typeof data.error==="string"?data.error:"Bridge HTTP "+r.status),{status:r.status});
   return data;
 }
 const art={...formatArt,whiteboard:whiteboardArt};
@@ -190,9 +191,22 @@ async function work(job,token){
       }
     } finally { clearInterval(heartbeat); }
   }
+  // Saves are merges, so a blip is retried instead of losing a finished item.
+  let lastSave=Date.now();
   async function save(patch){
-    await bridge({action:"save",id:job.id,token,patch});
+    await retrySave(()=>bridge({action:"save",id:job.id,token,patch}),{wait});
+    lastSave=Date.now();
   }
+  // One finished picture, narration track or clip goes into its own scene only.
+  async function saveScene(index,patch,extra={}){
+    await retrySave(()=>bridge({action:"save_scene",id:job.id,token,index,patch,...extra}),{wait});
+    lastSave=Date.now();
+  }
+  // Hold the job through a long step so no second worker repeats it. A worker that
+  // has saved nothing for 20 minutes stops holding it and the job can be picked up again.
+  const holding=setInterval(()=>{
+    if(Date.now()-lastSave<20*60_000)void bridge({action:"save",id:job.id,token,patch:{}}).catch(()=>{});
+  },60_000);
   async function operation(label,fn){
     // Persist intent before a billable call. A crashed submission needs reconciliation.
     await save({progress:label,operation:label});
@@ -206,7 +220,7 @@ async function work(job,token){
       const {data,error}=await bucket.download(path).catch(error=>({error}));
       if(error){if(scene.clip_path || !/not found|does not exist|404/i.test(error.message))throw error;missing.push(i);continue;}
       await writeFile(join(dir,i+".mp4"),Buffer.from(await data.arrayBuffer()));
-      if(!scene.clip_path){scene.clip_path=path;await save({scenes});}
+      if(!scene.clip_path){scene.clip_path=path;await saveScene(i,{clip_path:path});}
     }
     if(!missing.length)return;
     if(!job.output_path)throw new Error("The earlier export has no video to recover clips from.");
@@ -238,7 +252,7 @@ async function work(job,token){
         execFileSync("ffmpeg",["-loglevel","error","-y","-ss",String(start),"-i",original,"-t",String(duration),"-c:v","libx264","-preset","veryfast","-pix_fmt","yuv420p","-c:a","aac",local]);
         const path=`${job.owner_id}/${job.id}/scene-${i}-recovered.mp4`;
         const uploaded=await bucket.upload(path,await readFile(local),{contentType:"video/mp4"});if(uploaded.error)throw uploaded.error;
-        scenes[i].clip_path=path;await save({scenes});
+        scenes[i].clip_path=path;await saveScene(i,{clip_path:path});
       }
       start+=duration;
     }
@@ -383,7 +397,7 @@ async function work(job,token){
     if (!assemblyOnly) arrangeScenes(scenes,job.format);
     if (!assemblyOnly) await prepareMusic(job,{save,invoke,wait,operation});
     if (!assemblyOnly) await prepareSceneAssets({
-      scenes, lockArtwork: usesArtReference(job.format), data: job.format === "data", comic: job.format === "comic", save, operation, wait,
+      scenes, lockArtwork: usesArtReference(job.format), data: job.format === "data", comic: job.format === "comic", saveScene, operation, wait,
       image: (scene, secondPanel) => invoke("generate-visual", {
         ...referenceOptions(job.format,scenes), image_quality: "low", use_prompt_as_is: true,
         prompt: artPrompt(secondPanel ? scene.endPrompt || scene.prompt : job.format==="whiteboard" ? boardDescription(scenes,scenes.indexOf(scene)) : scene.prompt),
@@ -441,19 +455,31 @@ async function work(job,token){
           if(!result.image_url)throw new Error("Missing scene illustration");
           s.image=result.image_url;
         }
-        await save({scenes,operation:null});
+        await saveScene(i,{presentation:s.presentation,...(s.image?{image:s.image}:{})},{operation:null});
       }
       if(s.saved && job.presenter_mode==="animated_presenter" && s.direction?.sound!=="silence" && !s.presenter_url) throw new Error("Missing cached presenter for scene "+(i+1));
       if(!s.saved && s.direction?.sound!=="silence" && job.presenter_mode==="animated_presenter" && !s.presenter_url){
-        if(!s.presenter_request){s.presenter_request=crypto.randomUUID();await save({scenes});}
+        if(!s.presenter_request){s.presenter_request=crypto.randomUUID();await saveScene(i,{presenter_request:s.presenter_request});}
         for(;;){
           const result=await bridge({action:"presenter",id:job.id,token,index:i,request_id:s.presenter_request,job_id:s.presenter_id});
           const take=result.job;
           if(!take?.id || ["failed","save_failed"].includes(take.state))throw new Error(take?.error||"Presenter unavailable");
-          s.presenter_id=take.id;s.presenter_url=take.video_url;await save({scenes,progress:"Animating presenter "+(i+1)});
+          s.presenter_id=take.id;s.presenter_url=take.video_url;await saveScene(i,{presenter_id:s.presenter_id,...(s.presenter_url?{presenter_url:s.presenter_url}:{})},{progress:"Animating presenter "+(i+1)});
           if(s.presenter_url)break;
           await wait(4000);
         }
+      }
+      // A clip already in storage from before an interruption is kept, not rendered again.
+      const presenterReady=job.presenter_mode!=="animated_presenter" || s.direction?.sound==="silence" || !!s.presenter_url;
+      if(!s.saved && !s.clip_path && presenterReady && !usesDataChart(job,s) && await reuseStoredClip(clipPath,{
+        download:path=>bucket.download(path),
+        keep:async data=>writeFile(local,Buffer.from(await data.arrayBuffer())),
+        check:()=>decodeClip(local),
+      })){
+        s.saved=true;s.clip_path=clipPath;
+        await saveScene(i,{saved:true,clip_path:clipPath},{progress:"Kept saved scene "+(i+1)+" of "+count});
+        remember(s,local);
+        continue;
       }
       await save({progress:"Rendering scene "+(i+1)+" of "+count});
       const directed=s.dataBeat ? {...s,priorOperations:priorDataOperations(scenes,i)} : s;
@@ -467,7 +493,9 @@ async function work(job,token){
       const {error}=await bucket.upload(clipPath,await readFile(local),{contentType:"video/mp4",upsert:true});if(error)throw error;
       if(job.format==="whiteboard")s.narration_seconds=timing?.narrationSeconds;
       if(usesDataChart(job,s))s.data_timing=timing;
-      s.saved=true;s.clip_path=clipPath;await save({scenes});remember(s,local);
+      s.saved=true;s.clip_path=clipPath;
+      await saveScene(i,{saved:true,clip_path:clipPath,...(s.narration_seconds!==undefined?{narration_seconds:s.narration_seconds}:{}),...(s.data_timing?{data_timing:s.data_timing}:{})});
+      remember(s,local);
     }
     await save({progress:"Saving final MP4"});
     await saveSubtitles();
@@ -486,7 +514,7 @@ async function work(job,token){
       await save({state:"attention",error:detail});
     }
   }
-  finally{await browser?.close();await rm(dir,{recursive:true,force:true});}
+  finally{clearInterval(holding);await browser?.close();await rm(dir,{recursive:true,force:true});}
 }
 while(true){
   try{
