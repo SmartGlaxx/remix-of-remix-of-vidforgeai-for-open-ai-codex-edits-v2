@@ -1,8 +1,9 @@
-import { chapterContinuity, chapterProblems, explainerPassageLimit, sceneSlices, storyWarnings, type SpokenChapter, type StoryDraft, type StoryOutline } from "./explainerPlan.ts";
+import { chapterContinuity, chapterProblems, explainerPassageLimit, narrationMaxCharacters, narrationSceneCount, savedNarrationSceneCount, sceneSlices, storyWarnings, type SpokenChapter, type StoryDraft, type StoryOutline } from "./explainerPlan.ts";
+import { countSpokenWords } from "./narrationPerformance.ts";
 
 type Scene = { line: string; prompt: string; label: string; chapterIndex?: number; passageIndex?: number; narrationLead?: string; production?: unknown };
 export type ExplainerDraft<T = Scene> = { story?: StoryDraft; scenes: T[]; musicBrief?: string };
-type Reply = { outline?: StoryOutline; chapter?: SpokenChapter; scenes?: Scene[]; production?: unknown; music_brief?: string };
+type Reply = { narration?: string; chapter?: SpokenChapter; scenes?: Scene[]; production?: unknown; music_brief?: string };
 
 export async function draftExplainer<T extends Scene>(options: {
   current: ExplainerDraft<T>;
@@ -10,7 +11,7 @@ export async function draftExplainer<T extends Scene>(options: {
   count: number;
   brief: Record<string, unknown>;
   signal?: AbortSignal;
-  outlineOnly?: boolean;
+  narrationOnly?: boolean;
   progress: (label: string) => void;
   request: (body: Record<string, unknown>, label: string) => Promise<Reply>;
   checkpoint: (value: ExplainerDraft<T>) => void | Promise<void>;
@@ -30,40 +31,55 @@ export async function draftExplainer<T extends Scene>(options: {
     Object.assign(current, patch);
     await checkpoint({ ...current });
   };
-  if (!current.story) {
-    const { outline } = await request({ action: "story_outline", seconds, totalScenes: count }, "Planning the whole story…");
-    if (!outline?.chapters?.length || outline.chapters.reduce((sum, chapter) => sum + chapter.scenes, 0) !== count) {
-      throw new Error("The writer returned an incomplete story outline.");
+  let story = current.story;
+  if (!story) {
+    const { narration } = await request({ action: "story_narration", seconds }, "Writing the full narration…");
+    if (typeof narration !== "string" || !countSpokenWords(narration)) throw new Error("The writer returned an empty narration.");
+    if (narration.length > narrationMaxCharacters) throw new Error("The writer returned a narration beyond the supported length.");
+    story = { narration, sceneCount: narrationSceneCount(narration, count) };
+    await save({ story });
+  }
+  if (options.narrationOnly) return current;
+
+  let sections: { text: string; scenes: number; outline?: StoryOutline["chapters"][number] }[];
+  if (story.narration !== undefined) {
+    if (typeof story.narration !== "string" || story.narration.length > narrationMaxCharacters || !countSpokenWords(story.narration)) {
+      throw new Error("The saved narration is empty or beyond the supported length.");
     }
-    await save({ story: { outline, chapters: [] } });
-  }
-  if (options.outlineOnly) return current;
-  let { outline } = current.story!;
-  let chapters = current.story!.chapters;
-  if (!chapters.length) {
-    outline = { ...outline, chapters: outline.chapters.map(chapter => ({
-      ...chapter, beats: chapter.beats.map(beat => beat.trim()).filter(Boolean),
-    })) };
-    if (!outline.hook.trim() || !outline.takeaway.trim() || outline.chapters.some(chapter => !chapter.title.trim() || !chapter.transition.trim() || !chapter.beats.length)) {
-      throw new Error("Complete the hook, chapter titles, key points, transitions and takeaway before drafting.");
+    const sceneCount = savedNarrationSceneCount(story.sceneCount, count) ?? narrationSceneCount(story.narration, count);
+    if (sceneCount !== story.sceneCount) await save({ story: { narration: story.narration, sceneCount } });
+    sections = [{ text: story.narration, scenes: sceneCount }];
+  } else {
+    // A previously started chapter draft can finish without discarding its saved prose.
+    let { outline, chapters } = story;
+    if (!chapters.length) {
+      outline = { ...outline, chapters: outline.chapters.map(chapter => ({
+        ...chapter, beats: chapter.beats.map(beat => beat.trim()).filter(Boolean),
+      })) };
+      if (!outline.hook.trim() || !outline.takeaway.trim() || outline.chapters.some(chapter => !chapter.title.trim() || !chapter.transition.trim() || !chapter.beats.length)) {
+        throw new Error("Complete the hook, chapter titles, key points, transitions and takeaway before drafting.");
+      }
     }
+    while (chapters.length < outline.chapters.length) {
+      const chapterIndex = chapters.length;
+      const completed = chapterIndex ? ` · ${outline.chapters[chapterIndex - 1].title} complete` : "";
+      const { chapter } = await request({
+        action: "story_chapter", outline, chapterIndex, continuity: chapterContinuity(chapters),
+      }, `Drafting chapter ${chapterIndex + 1} of ${outline.chapters.length}${completed}`);
+      if (!chapter?.text) throw new Error("The writer returned an incomplete chapter.");
+      const problems = chapterProblems(chapter, chapters, outline.chapters[chapterIndex].scenes);
+      if (problems.length) throw new Error(problems[0]);
+      chapters = [...chapters, chapter];
+      await save({ story: { outline, chapters, ...(chapters.length === outline.chapters.length ? { warnings: storyWarnings(outline, chapters) } : {}) } });
+    }
+    sections = chapters.map((chapter, i) => ({ text: chapter.text, scenes: outline.chapters[i].scenes, outline: outline.chapters[i] }));
   }
-  while (chapters.length < outline.chapters.length) {
-    const chapterIndex = chapters.length;
-    const completed = chapterIndex ? ` · ${outline.chapters[chapterIndex - 1].title} complete` : "";
-    const { chapter } = await request({
-      action: "story_chapter", outline, chapterIndex, continuity: chapterContinuity(chapters),
-    }, `Drafting chapter ${chapterIndex + 1} of ${outline.chapters.length}${completed}`);
-    if (!chapter?.text) throw new Error("The writer returned an incomplete chapter.");
-    const problems = chapterProblems(chapter, chapters, outline.chapters[chapterIndex].scenes);
-    if (problems.length) throw new Error(problems[0]);
-    chapters = [...chapters, chapter];
-    await save({ story: { outline, chapters, ...(chapters.length === outline.chapters.length ? { warnings: storyWarnings(outline, chapters) } : {}) } });
-  }
+
+  const totalScenes = sections.reduce((total, section) => total + section.scenes, 0);
   let start = 0;
-  for (const [chapterIndex, chapter] of chapters.entries()) {
-    const chapterOutline = outline.chapters[chapterIndex];
-    const lines = sceneSlices(chapter.text, chapterOutline.scenes);
+  for (const [chapterIndex, chapter] of sections.entries()) {
+    const chapterOutline = chapter.outline;
+    const lines = sceneSlices(chapter.text, chapter.scenes);
     const passageIndices: number[] = [];
     const leads: string[] = [];
     let passageIndex = 0, passageLength = 0, cursor = 0;
@@ -84,13 +100,13 @@ export async function draftExplainer<T extends Scene>(options: {
     while (current.scenes.length < end) {
       const position = current.scenes.length;
       const narration = lines.slice(position - start, position - start + 6);
-      const productionContext = context(current.scenes, count, seconds);
+      const productionContext = context(current.scenes, totalScenes, seconds);
       const result = await request({
         sceneCount: narration.length, productionContext, visualLines: narration,
-        chapterContext: { title: chapterOutline.title, beats: chapterOutline.beats, transition: chapterOutline.transition, text: chapter.text },
-      }, `Mapping visuals for chapter ${chapterIndex + 1} of ${chapters.length}…`);
+        ...(chapterOutline ? { chapterContext: { title: chapterOutline.title, beats: chapterOutline.beats, transition: chapterOutline.transition, text: chapter.text } } : {}),
+      }, `Planning scenes ${position + 1}–${position + narration.length} of ${totalScenes}…`);
       if (!Array.isArray(result.scenes) || result.scenes.length !== narration.length || !result.scenes.every(isScene)) {
-        throw new Error("The visual planner returned an incomplete chapter.");
+        throw new Error("The visual planner returned an incomplete batch.");
       }
       const mapped = result.scenes.map((scene, i) => ({
         ...scene, line: narration[i], chapterIndex, passageIndex: passageIndices[position - start + i], narrationLead: leads[position - start + i],

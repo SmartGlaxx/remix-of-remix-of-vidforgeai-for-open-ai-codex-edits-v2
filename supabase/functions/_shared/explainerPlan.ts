@@ -1,6 +1,7 @@
 import { countSpokenWords, stripPerformanceTags } from "./narrationPerformance.ts";
 
 export const explainerPassageLimit = 3000;
+export const narrationMaxCharacters = 80_000;
 
 export type VoiceManifest = {
   persona: string; tone: string; rhythm: string; vocabulary: string[]; avoid: string[];
@@ -12,7 +13,13 @@ export type StoryOutline = {
   hook: string; takeaway: string; targetWords: number; voice: VoiceManifest; chapters: ChapterOutline[];
 };
 export type SpokenChapter = { text: string; summary: string; openingStrategy: string };
-export type StoryDraft = { outline: StoryOutline; chapters: SpokenChapter[]; warnings?: string[] };
+export type ChapterDraft = { outline: StoryOutline; chapters: SpokenChapter[]; warnings?: string[]; narration?: never; sceneCount?: never };
+export type NarrationDraft = { narration: string; sceneCount?: number; outline?: never; chapters?: never; warnings?: never };
+export type StoryDraft = ChapterDraft | NarrationDraft;
+
+export function narrationFromScenes(scenes: { line: string; narrationLead?: string }[]) {
+  return scenes.map((scene, i) => (i ? scene.narrationLead ?? " " : "") + scene.line).join("");
+}
 
 export function chapterBudget(sceneCount: number, seconds: number) {
   const chapters = Math.max(1, Math.ceil(sceneCount / 17));
@@ -45,6 +52,14 @@ function sentences(text: string) {
   }
   if (lead) result.push(lead);
   return result;
+}
+
+export function narrationSceneCount(text: string, target: number) {
+  return Math.max(1, Math.min(target, sentences(text).filter(sentence => countSpokenWords(sentence) > 0).length));
+}
+
+export function savedNarrationSceneCount(value: unknown, budget: number) {
+  return typeof value === "number" && Number.isInteger(value) && value > 0 && value <= budget ? value : undefined;
 }
 
 const words = (text: string) => stripPerformanceTags(text).toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
@@ -93,7 +108,7 @@ export function sceneSlices(text: string, count: number): string[] {
     }
   }
   if (!Number.isFinite(costs[count][spans.length])) {
-    throw new Error("The chapter could not be divided into the required number of complete spoken beats.");
+    throw new Error("The narration could not be divided at sentence breaks. Shorten very long sentences and try planning scenes again.");
   }
   const lines: string[] = [];
   let end = spans.length;

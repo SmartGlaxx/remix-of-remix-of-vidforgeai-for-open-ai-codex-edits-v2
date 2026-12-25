@@ -1,5 +1,6 @@
 import { brandExport } from "./watermark.mjs";
 import { stripPerformanceTags } from "../supabase/functions/_shared/narrationPerformance.ts";
+import { savedNarrationSceneCount } from "../supabase/functions/_shared/explainerPlan.ts";
 import { draftExplainer } from "../supabase/functions/_shared/explainerDraft.ts";
 import { arrangeScenes, boardDescription, previousPlate } from "../src/components/explainer/sceneEditing.mjs";
 import { prepareMusic } from "./music.mjs";
@@ -401,12 +402,13 @@ async function work(job,token){
     }
     if(job.operation)throw new Error("Interrupted during "+job.operation+". Check provider history before retrying.");
     if(job.edit_request){await editWork();return;}
-    const count = plannedSceneCount(job.format, job.seconds);
+    const sceneBudget = plannedSceneCount(job.format, job.seconds);
+    let count = savedNarrationSceneCount(job.story_draft?.sceneCount, sceneBudget) ?? sceneBudget;
     if (scenes.some(scene => !scene?.saved && !isPlannedScene(scene))) throw new Error("The saved manuscript contains an incomplete scene.");
     if (scenes.length < count && (job.story_draft || (job.continuous_narration && !scenes.length))) {
       await draftExplainer({
         current: { story: job.story_draft ?? undefined, scenes: [...scenes], musicBrief: job.music_brief ?? undefined },
-        count, seconds: job.seconds, context: planContext, isScene: isPlannedScene,
+        count: sceneBudget, seconds: job.seconds, context: planContext, isScene: isPlannedScene,
         brief: { explainerBrief: [job.topic,job.prompt].filter(Boolean).join("\n"), format: job.format,
           pacing: job.pacing, defaultEmotion: job.voice_emotion ?? undefined, ...(job.data_look ? {dataLook:job.data_look} : {}) },
         progress: () => {},
@@ -414,6 +416,8 @@ async function work(job,token){
         checkpoint: async ({ story, scenes: planned, musicBrief }) => {
           await save({ story_draft: story, scenes: planned, ...(musicBrief ? {music_brief:musicBrief} : {}), operation: null });
           scenes.splice(0, scenes.length, ...planned);
+          job.story_draft = story;
+          count = savedNarrationSceneCount(story?.sceneCount, sceneBudget) ?? sceneBudget;
           job.music_brief = musicBrief;
         },
       });

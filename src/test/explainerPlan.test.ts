@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import ts from "typescript";
 import { z } from "zod";
 import { expect, it, vi } from "vitest";
-import { chapterBudget, chapterProblems, lockedVoicePrefix, sceneSlices, storyWarnings, type StoryOutline } from "../../supabase/functions/_shared/explainerPlan";
+import { chapterBudget, chapterProblems, lockedVoicePrefix, narrationFromScenes, narrationMaxCharacters, sceneSlices, storyWarnings, type StoryOutline } from "../../supabase/functions/_shared/explainerPlan";
 import { draftExplainer, type ExplainerDraft } from "../../supabase/functions/_shared/explainerDraft";
 
 const outline: StoryOutline = {
@@ -30,10 +30,9 @@ it("maps exact text at complete sentences, including numbers and abbreviations",
 });
 
 it("keeps a locked outline and chapter memory through a stopped and resumed draft", async () => {
-  let saved: ExplainerDraft = { scenes: [] };
+  let saved: ExplainerDraft = { scenes: [], story: { outline, chapters: [] } };
   let interrupted = true;
   const request = vi.fn(async (body: Record<string, unknown>) => {
-    if (body.action === "story_outline") return { outline };
     if (body.action === "story_chapter") {
       if (body.chapterIndex === 1 && interrupted) throw new Error("Paused");
       return { chapter: chapters[body.chapterIndex as number] };
@@ -50,7 +49,7 @@ it("keeps a locked outline and chapter memory through a stopped and resumed draf
   expect(saved.scenes).toEqual([]);
   interrupted = false;
   await run();
-  expect(request.mock.calls.filter(([body])=>body.action==="story_outline")).toHaveLength(1);
+  expect(request.mock.calls.filter(([body])=>body.action==="story_narration" || body.action==="story_outline")).toHaveLength(0);
   expect(request.mock.calls.filter(([body])=>body.chapterIndex===0)).toHaveLength(1);
   const next = request.mock.calls.find(([body])=>body.chapterIndex===1)?.[0];
   expect(next).toMatchObject({outline,continuity:{
@@ -69,8 +68,8 @@ it.each([false, true])("uses the configured chapter prose provider, Claude conne
   const content = JSON.stringify(chapters[0]);
   const fetch = vi.fn().mockResolvedValue(new Response(JSON.stringify(anthropic
     ? {content:[{type:"text",text:content}]} : {choices:[{message:{content}}]})));
-  const writer = new Function("z", "chapterBudget", "lockedVoicePrefix", "sceneSlices", "fetch", "AbortSignal", code+"\nreturn writeExplainer;")(
-    z, chapterBudget, lockedVoicePrefix, sceneSlices, fetch, {timeout: () => new AbortController().signal},
+  const writer = new Function("z", "chapterBudget", "lockedVoicePrefix", "sceneSlices", "narrationMaxCharacters", "fetch", "AbortSignal", code+"\nreturn writeExplainer;")(
+    z, chapterBudget, lockedVoicePrefix, sceneSlices, narrationMaxCharacters, fetch, {timeout: () => new AbortController().signal},
   );
   const result = await writer({
     action:"story_chapter", format:"whiteboard", explainerBrief:"Explain the changes in telephone access.", outline,
@@ -85,4 +84,64 @@ it.each([false, true])("uses the configured chapter prose provider, Claude conne
   expect(anthropic ? payload.system[0].text : payload.messages[0].content).toContain(lockedVoicePrefix(outline.voice));
   const included = payload.messages.at(-1).content.split("Full locked outline: ")[1].split("\nHandoff:")[0];
   expect(JSON.parse(included)).toEqual(outline);
+});
+
+const longNarration = Array.from({length:180}, (_,i) => `At point ${i+1}, the author gives listeners a specific example so they can connect each practical idea to an experience they remember.`).join(" ");
+
+it.each([false, true])("gets a 30-minute narration in one plain response, Claude configured: %s", async anthropic => {
+  const source = readFileSync("supabase/functions/generate-script/explainerWriter.ts", "utf8")
+    .replace(/^import .*;\n/gm, "").replace("export async function", "async function");
+  const code = ts.transpile(source, { target: ts.ScriptTarget.ES2022 });
+  const response = (complete: boolean) => new Response(JSON.stringify(anthropic
+    ? {stop_reason:complete?"end_turn":"max_tokens",content:[{type:"text",text:longNarration}]}
+    : {choices:[{finish_reason:complete?"stop":"length",message:{content:longNarration}}]}));
+  const fetch = vi.fn().mockResolvedValueOnce(response(true)).mockResolvedValueOnce(response(false));
+  const timeout = vi.fn(() => new AbortController().signal);
+  const writer = new Function("z", "chapterBudget", "lockedVoicePrefix", "sceneSlices", "narrationMaxCharacters", "fetch", "AbortSignal", code+"\nreturn writeExplainer;")(
+    z, chapterBudget, lockedVoicePrefix, sceneSlices, narrationMaxCharacters, fetch, {timeout},
+  );
+  const body = { action:"story_narration", format:"whiteboard", explainerBrief:"Explain the history of telephone access.", seconds:1800 };
+  const env = (name:string) => name === "OPENAI_API_KEY" || (anthropic && name === "ANTHROPIC_API_KEY") ? "test-only" : undefined;
+  expect(await writer(body,env)).toEqual({status:200,data:{narration:longNarration}});
+  expect(fetch).toHaveBeenCalledOnce();
+  const [, options] = fetch.mock.calls[0];
+  const payload = JSON.parse(options.body);
+  expect(payload.max_tokens ?? payload.max_completion_tokens).toBe(10_000);
+  expect(timeout).toHaveBeenCalledWith(130_000);
+  expect(payload.messages.at(-1).content).toContain("about 4050 words");
+  expect(payload.response_format).toBeUndefined();
+  expect(await writer(body,env)).toMatchObject({status:502,data:{error:expect.stringContaining("did not finish")}});
+  expect(fetch).toHaveBeenCalledTimes(2);
+});
+
+it("checkpoints the 30-minute narration before any mapping, then maps all the words without asking for more prose", async () => {
+  let saved: ExplainerDraft = { scenes: [] };
+  const request = vi.fn(async (body:Record<string,unknown>) => {
+    if (body.action === "story_narration") return { narration: longNarration };
+    expect(saved.story?.narration).toBe(longNarration);
+    return { scenes: (body.visualLines as string[]).map((_,i)=>({ line:"Attempted rewrite.", label:`Scene ${i+1}`, prompt:"Draw the point." })) };
+  });
+  const run = (narrationOnly:boolean) => draftExplainer({
+    current:structuredClone(saved), count:180, seconds:1800, brief:{format:"whiteboard"}, narrationOnly,
+    request, checkpoint:value=>{saved=structuredClone(value);}, context:()=>({}), progress:vi.fn(), isScene:()=>true,
+  });
+  await run(true);
+  expect(request).toHaveBeenCalledOnce();
+  expect(saved.scenes).toHaveLength(0);
+  await run(false);
+  expect(saved.scenes).toHaveLength(180);
+  expect(narrationFromScenes(saved.scenes)).toBe(longNarration);
+  expect(request.mock.calls.filter(([body])=>body.action)).toHaveLength(1);
+});
+
+it("keeps scene counts from saved narration within the format budget", async () => {
+  const narration = "A first sentence. Here is the second sentence.";
+  const result = await draftExplainer({
+    current: { story: { narration, sceneCount: 100_000 }, scenes: [] },
+    seconds: 30, count: 3, brief: {},
+    request: async body => ({ scenes: (body.visualLines as string[]).map(line => ({ line, label: "Scene", prompt: "Draw the point." })) }),
+    checkpoint: vi.fn(), context: () => ({}), progress: vi.fn(), isScene: () => true,
+  });
+  expect(result.story?.sceneCount).toBe(2);
+  expect(narrationFromScenes(result.scenes)).toBe(narration);
 });

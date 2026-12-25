@@ -1,4 +1,4 @@
-import type { StoryDraft } from "../../../supabase/functions/_shared/explainerPlan";
+import { narrationFromScenes, type StoryDraft } from "../../../supabase/functions/_shared/explainerPlan";
 /** What a project knows about its own video: how to rebuild its draft, what is saved, and when the draft has moved on. */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any -- scene records are open JSON the planner and worker both extend
 export type VideoScene = { [key: string]: any };
@@ -46,6 +46,10 @@ export function formFromVideo(video: VideoRecord, format: string) {
   const look = format === "data" ? video.data_look || "mixed" : undefined;
   const scenes = (video.scenes ?? []).map(planScene);
   const prompt = video.prompt ?? "";
+  const savedStory = video.story_draft;
+  const story = savedStory?.narration !== undefined && scenes.length && scenes.length === savedStory.sceneCount
+    ? { ...savedStory, narration: narrationFromScenes(scenes.map(scene => ({ line: scene.line, narrationLead: scene.narrationLead }))) }
+    : savedStory;
   return {
     captions: video.caption_config ?? null,
     form: {
@@ -54,7 +58,7 @@ export function formFromVideo(video: VideoRecord, format: string) {
       host: video.presenter_mode === "illustrated_host" && video.host ? video.host : "auto", music: video.music_config?.enabled !== false,
       ...(format === "whiteboard" && video.drawing_hand ? { hand: video.drawing_hand } : {}), ...(look ? { look } : {}),
       resolution: video.export_resolution === "4k" ? "4k" : "720p",
-      manuscript: scenes.length ? { signature: planSignature({ title: video.topic, prompt, format, seconds: video.seconds, pacing, emotion, look }), scenes, ...(video.music_brief ? { musicBrief: video.music_brief } : {}), ...(video.story_draft ? { story: video.story_draft } : {}) } : null,
+      manuscript: scenes.length || story ? { signature: planSignature({ title: video.topic, prompt, format, seconds: video.seconds, pacing, emotion, look }), scenes, ...(video.music_brief ? { musicBrief: video.music_brief } : {}), ...(story ? { story } : {}) } : null,
     },
   };
 }

@@ -1,5 +1,5 @@
 import { z } from "npm:zod@3";
-import { chapterBudget, lockedVoicePrefix, sceneSlices } from "../_shared/explainerPlan.ts";
+import { chapterBudget, lockedVoicePrefix, narrationMaxCharacters, sceneSlices } from "../_shared/explainerPlan.ts";
 
 const text = (max: number) => z.string().trim().min(1).max(max);
 const voice = z.object({
@@ -19,6 +19,8 @@ const chapterSchema = z.object({
   text: text(600 * 17), summary: text(1700), openingStrategy: text(180),
 }).strict();
 const requestSchema = z.discriminatedUnion("action", [
+  z.object({ action: z.literal("story_narration"), explainerBrief: text(5000), format: text(32),
+    seconds: z.number().int().min(1).max(1800), defaultEmotion: z.string().max(60).optional() }),
   z.object({ action: z.literal("story_outline"), explainerBrief: text(5000), format: text(32),
     seconds: z.number().int().min(1).max(1800), totalScenes: z.number().int().min(1).max(180),
     defaultEmotion: z.string().max(60).optional(), pacing: z.string().max(60).optional() }),
@@ -36,20 +38,22 @@ export async function writeExplainer(body: unknown, env: (name: string) => strin
   const openai = env("OPENAI_API_KEY");
   if (!anthropic && !openai) return { status: 500, data: { error: "No prose model is configured." } };
   const jsonInstruction = "Return one valid JSON object, with no Markdown or other text.";
+  const plain = input.action === "story_narration";
+  const maxTokens = plain ? 10_000 : 5_000;
   const modelRequest = async (system: string, request: string) => {
     const response = await fetch(anthropic ? "https://api.anthropic.com/v1/messages" : "https://api.openai.com/v1/chat/completions", {
       method: "POST",
-      signal: AbortSignal.timeout(59_000),
+      signal: AbortSignal.timeout(plain ? 130_000 : 59_000),
       headers: anthropic
         ? { "Content-Type": "application/json", "x-api-key": anthropic, "anthropic-version": "2023-06-01" }
         : { "Content-Type": "application/json", Authorization: `Bearer ${openai}` },
       body: JSON.stringify(anthropic ? {
-        model: env("EXPLAINER_PROSE_ANTHROPIC_MODEL") || "claude-sonnet-4-6", max_tokens: 5000,
+        model: env("EXPLAINER_PROSE_ANTHROPIC_MODEL") || "claude-sonnet-4-6", max_tokens: maxTokens,
         system: [{ type: "text", text: system, cache_control: { type: "ephemeral" } }],
         messages: [{ role: "user", content: request }],
       } : {
-        model: env("EXPLAINER_PROSE_OPENAI_MODEL") || "gpt-4.1", max_completion_tokens: 5000,
-        response_format: { type: "json_object" },
+        model: env("EXPLAINER_PROSE_OPENAI_MODEL") || "gpt-4.1", max_completion_tokens: maxTokens,
+        ...(!plain ? { response_format: { type: "json_object" } } : {}),
         messages: [{ role: "system", content: system }, { role: "user", content: request }],
       }),
     });
@@ -58,10 +62,28 @@ export async function writeExplainer(body: unknown, env: (name: string) => strin
     const content = anthropic
       ? result.content?.filter((part: { type: string }) => part.type === "text").map((part: { text: string }) => part.text).join("")
       : result.choices?.[0]?.message?.content;
+    if (plain) {
+      const completed = anthropic ? result.stop_reason === "end_turn" : result.choices?.[0]?.finish_reason === "stop";
+      if (!completed) throw new Error("The model did not finish the narration. Try drafting again.");
+      return content;
+    }
     try { return JSON.parse(content); } catch { return null; }
   };
 
   try {
+    if (input.action === "story_narration") {
+      const target = Math.round(input.seconds * 135 / 60);
+      const narration = await modelRequest(
+        "Write one complete, natural spoken explanation in the language requested or used in the brief. Write the narration directly, in plain paragraphs. Start with a clear opening, develop the ideas with useful examples, and finish the thought. Use one consistent speaking voice. Omit headings, production notes, and scene directions.",
+        `Brief: ${input.explainerBrief}
+Aim for about ${target} words for a ${input.seconds / 60}-minute video. Treat the runtime as a guide and finish the explanation naturally. Delivery: ${input.defaultEmotion ?? "conversational"}.`
+        + (input.format === "data" ? " Speak the relevant values in context, and distinguish examples from documented data." : ""),
+      );
+      const valid = text(narrationMaxCharacters).safeParse(narration);
+      if (!valid.success) return { status: 502, data: { error: "The model did not return a usable narration." } };
+      return { status: 200, data: { narration: valid.data } };
+    }
+
     if (input.action === "story_outline") {
       const budgets = chapterBudget(input.totalScenes, input.seconds);
       const schema = outlineSchema.omit({ targetWords: true }).extend({ chapters: z.array(outlineChapter).length(budgets.length) });

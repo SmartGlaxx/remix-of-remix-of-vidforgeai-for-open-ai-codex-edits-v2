@@ -98,7 +98,7 @@ Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
   try {
     const body = await req.json().catch(() => ({}));
-    if (body?.action === "story_outline" || body?.action === "story_chapter") {
+    if (body?.action === "story_narration" || body?.action === "story_outline" || body?.action === "story_chapter") {
       const result = await writeExplainer(body, name => Deno.env.get(name));
       return json(result.data, result.status);
     }

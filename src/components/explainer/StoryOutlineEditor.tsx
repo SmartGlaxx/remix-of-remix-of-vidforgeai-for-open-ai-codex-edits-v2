@@ -1,9 +1,9 @@
-import type { StoryDraft, StoryOutline } from "../../../supabase/functions/_shared/explainerPlan";
+import type { ChapterDraft, StoryOutline } from "../../../supabase/functions/_shared/explainerPlan";
 
 const field = "w-full rounded-md border bg-background px-3 py-2";
 
 export function StoryOutlineEditor({ story, disabled, onChange }: {
-  story: StoryDraft; disabled: boolean; onChange: (outline: StoryOutline) => void;
+  story: ChapterDraft; disabled: boolean; onChange: (outline: StoryOutline) => void;
 }) {
   const { outline } = story;
   return <details open={story.chapters.length === 0} className="space-y-3 rounded-xl border border-border p-3">

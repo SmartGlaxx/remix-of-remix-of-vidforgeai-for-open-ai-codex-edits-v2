@@ -31,8 +31,10 @@ export function ManuscriptTagBar({ textarea, onChange, disabled }: {
   </div>;
 }
 
-export function ManuscriptLine({ label, line, onChange, disabled }: {
+export function ManuscriptLine({ label, line, onChange, disabled, rows = 3, maxLength = 1000 }: {
   label: string;
+  rows?: number;
+  maxLength?: number;
   line: string;
   onChange: (line: string) => void;
   disabled?: boolean;
@@ -43,6 +45,6 @@ export function ManuscriptLine({ label, line, onChange, disabled }: {
     <label htmlFor={id} className="block text-sm font-medium">{label}</label>
     <ManuscriptTagBar textarea={textarea} onChange={onChange} disabled={disabled} />
     <Textarea id={id} ref={textarea} value={line} onChange={event => onChange(event.target.value)}
-      rows={3} maxLength={1000} disabled={disabled} />
+      rows={rows} maxLength={maxLength} disabled={disabled} />
   </div>;
 }
