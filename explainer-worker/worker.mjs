@@ -394,7 +394,8 @@ async function work(job,token){
       await save({scenes,operation:null});
     }
     const assemblyOnly = scenes.length > 0 && scenes.every(scene => scene.saved);
-    if (!assemblyOnly) arrangeScenes(scenes,job.format);
+    // Later saves touch one scene each, so the arranged edit and shared-picture ranges are stored here.
+    if (!assemblyOnly) { arrangeScenes(scenes,job.format); await save({scenes}); }
     if (!assemblyOnly) await prepareMusic(job,{save,invoke,wait,operation});
     if (!assemblyOnly) await prepareSceneAssets({
       scenes, lockArtwork: usesArtReference(job.format), data: job.format === "data", comic: job.format === "comic", saveScene, operation, wait,
