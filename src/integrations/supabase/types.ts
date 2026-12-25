@@ -349,6 +349,7 @@ export type Database = {
         Row: {
           assembly_retries: number | null
           caption_config: Json | null
+          continuous_narration: boolean
           created_at: string
           data_look: string | null
           drawing_hand: string
@@ -379,6 +380,7 @@ export type Database = {
           scenes: NonNullable<Json>
           seconds: number
           state: string
+          story_draft: Json | null
           topic: string
           voice: string
           voice_emotion: string | null
@@ -388,6 +390,7 @@ export type Database = {
         Insert: {
           assembly_retries?: number | null
           caption_config?: Json | null
+          continuous_narration?: boolean
           created_at?: string
           data_look?: string | null
           drawing_hand?: string
@@ -418,6 +421,7 @@ export type Database = {
           scenes?: NonNullable<Json>
           seconds: number
           state?: string
+          story_draft?: Json | null
           topic: string
           voice?: string
           voice_emotion?: string | null
@@ -426,6 +430,7 @@ export type Database = {
         Update: {
           assembly_retries?: number | null
           caption_config?: Json | null
+          continuous_narration?: boolean
           created_at?: string
           data_look?: string | null
           drawing_hand?: string
@@ -456,6 +461,7 @@ export type Database = {
           scenes?: NonNullable<Json>
           seconds?: number
           state?: string
+          story_draft?: Json | null
           topic?: string
           voice?: string
           voice_emotion?: string | null

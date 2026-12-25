@@ -69,3 +69,22 @@ it("rejects an audio-tag-only replacement", async () => {
   expect((await call("retake", { index: 0, prompt: "Keep the drawing", line: "[sigh] [pause]" })).status).toBe(400);
   expect(update).not.toHaveBeenCalled();
 });
+
+it("uses the replacement voice independently and restores the original passage slice with its take", async () => {
+  const { job, call } = setup();
+  const timing = { passage_audio:"original.mp3", audio_start:3.4, audio_end:6.8 };
+  Object.assign(job.scenes[0], timing);
+  expect((await call("retake", { index: 0, prompt: "Same illustration", line:"Different line." })).ok).toBe(true);
+  expect(retakeNarrationScene(job.scenes[0], job.edit_request)).not.toHaveProperty("passage_audio");
+
+  job.state = "done";
+  Object.assign(job.edit_request, { stage:"ready", candidate_path:candidatePath, audio:"retake.mp3" });
+  expect((await call("accept", { request_id:nextId })).ok).toBe(true);
+  expect(job.scenes[0]).not.toHaveProperty("audio_start");
+  expect(job.scenes[0].audio).toBe("retake.mp3");
+
+  job.state = "done";
+  job.edit_request = null;
+  expect((await call("restore_previous", { request_id:nextId, index:0, path:originalPath })).ok).toBe(true);
+  expect(job.scenes[0]).toMatchObject(timing);
+});

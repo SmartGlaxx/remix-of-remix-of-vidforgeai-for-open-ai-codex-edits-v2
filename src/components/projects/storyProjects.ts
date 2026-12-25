@@ -92,4 +92,5 @@ export type ProjectSlot = {
   state: Record<string, any>;
   caption_config: Record<string, any> | null;
   save: (slice: string, value: unknown, extra?: { caption_config?: unknown; progress?: string }) => void;
+  checkpoint?: (slice: string, value: unknown, extra?: { caption_config?: unknown; progress?: string }) => Promise<void>;
 };

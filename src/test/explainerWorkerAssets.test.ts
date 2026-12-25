@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { prepareSceneAssets } from "../../explainer-worker/sceneAssets.mjs";
+import { prepareSceneAssets, speechRequest } from "../../explainer-worker/sceneAssets.mjs";
 import { retrySave, reuseStoredClip } from "../../explainer-worker/durableSave.mjs";
 
 type Scene = { line: string; boardRange?: { source: number; from: number; to: number }; image?: string; endImage?: string; job_id?: string; audio?: string; saved?: boolean; technical?: object };
@@ -13,10 +13,10 @@ function setup(scenes: Scene[]) {
   });
   return {
     scenes, comic: false, save, saveScene: save,
-    operation: async (label: string, fn: () => Promise<void>) => {
+    operation: async <T,>(label: string, fn: () => Promise<T>) => {
       marker = label;
       operations.push(label);
-      await fn();
+      return await fn();
     },
     operations, stored: () => stored, marker: () => marker,
     image: vi.fn(async (s: Scene, second: boolean) => ({ image_url: s.line + (second ? "-end" : "-start") })),
@@ -195,4 +195,48 @@ describe("finished work is saved immediately and never lost", () => {
     expect(await reuseStoredClip("clip", { download: async () => ({ error: new Error("Download HTTP 404") }), keep, check: () => {} })).toBe(false);
     expect(await reuseStoredClip("clip", { download: async () => ({ data: "bytes" }), keep, check: () => { throw new Error("broken clip"); } })).toBe(false);
   });
+});
+
+it("records one timestamped passage and apportions each scene at real word boundaries", async () => {
+  const source = [
+    { line: "Early networks.", image: "a", chapterIndex: 0 },
+    { line: "Later connections.", image: "b", chapterIndex: 0, narrationLead: "\n\n" },
+    { line: "A saved recording.", image: "c", audio: "existing" },
+    { line: "A legacy recording.", image: "d", voiceParts: [{ line: "A legacy recording.", audio: "legacy" }] },
+  ];
+  const job = setup(source);
+  const words = [
+    { word: "Early", start: .1, end: .4 }, { word: "networks.", start: .5, end: .9 },
+    { word: "Later", start: 1.3, end: 1.6 }, { word: "connections.", start: 1.7, end: 2.2 },
+  ];
+  const speech = vi.fn(async (part, scene, continuous) => {
+    expect(speechRequest({ format: "illustrated", voice: "eleven_default" }, part, scene, continuous)).toMatchObject({ word_timing: true });
+    return { audio_url: "passage", wordTimings: words };
+  });
+  await prepareSceneAssets({ ...job, speech, continuousNarration: true, voiceKey: () => "one" });
+  expect(speech).toHaveBeenCalledExactlyOnceWith({ line: "Early networks.\n\nLater connections." }, job.scenes[0], true);
+  expect(job.save.mock.calls[0]).toMatchObject([0, { passageRecording: { audio:"passage",wordTimings:words } }, { operation:null }]);
+  expect(job.stored()[0]).toMatchObject({ audio:"passage", audio_start:0, audio_end:1.1 });
+  expect(job.stored()[1]).toMatchObject({ audio:"passage", audio_start:1.1, audio_end:null });
+  expect((job.stored()[1] as any).wordTimings[0].start).toBeCloseTo(.2);
+  expect(job.stored().slice(2).map(scene => scene.audio)).toEqual(["existing","legacy"]);
+});
+
+it("continues a saved passage after interruption without a paid resubmission", async () => {
+  const job = setup([{line:"First.",image:"x"},{line:"Second.",image:"y"}]);
+  const speech = vi.fn(async () => ({audio_url:"paid",wordTimings:[
+    {word:"First.",start:.1,end:.8}, {word:"Second.",start:1,end:1.8},
+  ]}));
+  await expect(prepareSceneAssets({ ...job, speech, continuousNarration:true, voiceKey:()=>"v",
+    saveScene:async (i, patch, extra) => {
+      if (patch.audio) throw new Error("Worker interrupted");
+      await job.saveScene(i, patch, extra);
+    },
+  })).rejects.toThrow("Worker interrupted");
+  expect(job.marker()).toBeNull();
+  const resumed = setup(job.stored());
+  await prepareSceneAssets({ ...resumed, continuousNarration:true, voiceKey:()=>"v" });
+  expect(speech).toHaveBeenCalledOnce();
+  expect(resumed.speech).not.toHaveBeenCalled();
+  expect(resumed.stored().map(scene => scene.audio)).toEqual(["paid","paid"]);
 });

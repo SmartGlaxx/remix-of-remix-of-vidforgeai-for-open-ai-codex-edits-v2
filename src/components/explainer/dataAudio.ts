@@ -19,7 +19,7 @@ export function chartSoundEvents(chart: Chart, timeline: Timeline) {
   return [];
 }
 
-export function chartFoley(ctx: AudioContext, chart: Chart, timeline: Timeline) {
+export function chartFoley(ctx: Pick<BaseAudioContext, "createBuffer">, chart: Chart, timeline: Timeline) {
   const events = chartSoundEvents(chart, timeline);
   if (!events.length) return;
   const rate = 16000, tail = .15;

@@ -48,6 +48,7 @@ Deno.serve(async request => {
     if (typeof candidate === "string") await admin.storage.from("film-media").remove([candidate]);
     return json({ ok: true });
   }
+  const passageFields = ["passage_audio", "audio_start", "audio_end", "passage_timing"] as const;
   if (b.action === "accept") {
     if (job.state !== "done" || current?.kind !== "retake" || current.stage !== "ready" || typeof current.candidate_path !== "string" || !Array.isArray(job.scenes)) return json({ error: "The replacement is not ready." }, 409);
     const index = Number(current.index);
@@ -66,6 +67,7 @@ Deno.serve(async request => {
         emotion: direction?.emotion ?? null, audio: scene.audio ?? null, voiceParts: scene.voiceParts ?? null,
         wordTimings: scene.wordTimings ?? null, srt: scene.srt ?? null, data_timing: scene.data_timing ?? null,
         board_timing: scene.board_timing ?? null, timelineSeconds: scene.timelineSeconds ?? null,
+        ...Object.fromEntries(passageFields.map(field => [field, scene[field] ?? null])),
       };
       for (const path of scene.previous_clips as string[]) {
         narration[path] ??= original;
@@ -90,6 +92,7 @@ Deno.serve(async request => {
         if (typeof current.narration_seconds === "number") scene.narration_seconds = current.narration_seconds;
         else delete scene.narration_seconds;
         delete scene.voiceParts;
+        for (const field of passageFields) delete scene[field];
         if (Array.isArray(current.wordTimings)) scene.wordTimings = current.wordTimings; else delete scene.wordTimings;
         if (typeof current.srt === "string") scene.srt = current.srt; else delete scene.srt;
       }
@@ -114,7 +117,7 @@ Deno.serve(async request => {
       if(typeof scene.clip_path==="string")retained.push(scene.clip_path);
       scene.clip_path=b.path;
       const direction = scene.direction as Record<string, unknown> | undefined;
-      const saved = (scene.narration_takes as Record<string, { line?: string; narration_seconds?: number; emotion?: string; audio?: string; voiceParts?: unknown[]; wordTimings?: unknown[]; srt?: string; data_timing?: unknown; board_timing?: unknown; timelineSeconds?: number }> | undefined)?.[b.path];
+      const saved = (scene.narration_takes as Record<string, { line?: string; narration_seconds?: number; emotion?: string; audio?: string; voiceParts?: unknown[]; wordTimings?: unknown[]; srt?: string; data_timing?: unknown; board_timing?: unknown; timelineSeconds?: number } & Partial<Record<typeof passageFields[number], unknown>>> | undefined)?.[b.path];
       if (saved) {
         if (typeof saved.line === "string") scene.line = saved.line;
         if ("narration_seconds" in saved) {
@@ -128,6 +131,9 @@ Deno.serve(async request => {
         if (saved.srt) scene.srt = saved.srt; else delete scene.srt;
         if (saved.data_timing) scene.data_timing = saved.data_timing; else delete scene.data_timing;
         if (saved.board_timing) scene.board_timing = saved.board_timing; else delete scene.board_timing;
+        for (const field of passageFields) {
+          if (saved[field] == null) delete scene[field]; else scene[field] = saved[field];
+        }
         if ("timelineSeconds" in saved) {
           if (typeof saved.timelineSeconds === "number") scene.timelineSeconds = saved.timelineSeconds;
           else delete scene.timelineSeconds;

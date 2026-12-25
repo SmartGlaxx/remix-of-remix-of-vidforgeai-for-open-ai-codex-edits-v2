@@ -1,11 +1,13 @@
 import { brandExport } from "./watermark.mjs";
 import { stripPerformanceTags } from "../supabase/functions/_shared/narrationPerformance.ts";
+import { savedNarrationSceneCount } from "../supabase/functions/_shared/explainerPlan.ts";
+import { draftExplainer } from "../supabase/functions/_shared/explainerDraft.ts";
 import { arrangeScenes, boardDescription, previousPlate } from "../src/components/explainer/sceneEditing.mjs";
 import { prepareMusic } from "./music.mjs";
 import { renderValidatedClip } from "./renderRetry.mjs";
 import { retrySave, reuseStoredClip } from "./durableSave.mjs";
 import { inspectExport, narrationAlignmentArgs, sceneTimingArgs, fitRetakeNarration, subtitleSrt } from "./exportQuality.mjs";
-import { renderWhiteboardClip, stitchWhiteboardClips } from "./whiteboardExport.mjs";
+import { renderFilmClipFrames, stitchWhiteboardClips } from "./whiteboardExport.mjs";
 import { isPlannedScene, planContext, plannedSceneCount } from "./planContext.mjs";
 import { choosePresentation } from "../src/components/explainer/dataPresentation.mjs";
 import { prepareSceneAssets, speechRequest, sceneVoice, retakeNarrationScene } from "./sceneAssets.mjs";
@@ -54,12 +56,17 @@ function priorDataOperations(scenes, index) {
 
 async function renderClip(browser,scene,job,local,dir,length,savedVoice){
   const whiteboard = job.format === "whiteboard";
+  const frames = whiteboard || !!scene.passage_audio;
   const voice = sceneVoice(job,scene);
   let renderScene = {...scene,
     chartFoley: scene.chartFoley ?? ["animated_presenter","illustrated_host"].includes(job.presenter_mode),
     drawingHand:job.drawing_hand,drawingVoice:voice,drawingGender:job.voice_gender_map?.[voice],
   };
-  if (whiteboard && !job.edit_request && !scene.timelineSeconds && job.scenes.some(saved => saved.saved && !saved.timelineSeconds)) {
+  if (scene.passage_audio && scene.audio_start > 0) {
+    // Change boards between recordings so a wipe cannot interrupt a breath.
+    renderScene.previousPlate = undefined;
+  }
+  if (whiteboard && !scene.passage_audio && !job.edit_request && !scene.timelineSeconds && job.scenes.some(saved => saved.saved && !saved.timelineSeconds)) {
     renderScene.legacyDrawingHold = true;
   }
   if (!whiteboard && scene.timelineSeconds && scene.direction?.sound !== "silence" && savedVoice && !usesDataChart(job, scene)) {
@@ -73,8 +80,8 @@ async function renderClip(browser,scene,job,local,dir,length,savedVoice){
     await page.addScriptTag({path:"bundle.js"});
     const recording=join(dir,"recording");
     let timing;
-    if (whiteboard) {
-      timing = await renderWhiteboardClip(page, renderScene, job.caption_config, recording);
+    if (frames) {
+      timing = await renderFilmClipFrames(page, renderScene, job.caption_config, recording, job.format);
       if (!scene.presenter_url) {
         await rename(recording, local);
         return timing;
@@ -118,12 +125,12 @@ function decodeClip(local) {
 }
 
 function clipDurations(scenes, dir) {
-  return scenes.map((scene, i) => scene.board_timing?.duration ?? mediaSeconds(join(dir,i+".mp4")));
+  return scenes.map((scene, i) => scene.board_timing?.duration ?? scene.passage_timing?.duration ?? mediaSeconds(join(dir,i+".mp4")));
 }
 
 async function assembleClips(dir,job,bucket,output){
   const joined=join(dir,"joined.mp4");
-  if (job.format === "whiteboard" && job.scenes.some(scene => scene.board_timing)) {
+  if (job.scenes.some(scene => scene.board_timing || scene.passage_timing)) {
     await stitchWhiteboardClips(dir, clipDurations(job.scenes, dir), joined);
   } else {
     await writeFile(join(dir,"clips"),job.scenes.map((_,i)=> "file '"+i+".mp4'").join("\n"));
@@ -168,7 +175,7 @@ async function assembleClips(dir,job,bucket,output){
 
 async function work(job,token){
   const invoke=(name,body)=>bridge({action:"invoke",id:job.id,token,name,body:name === "generate-visual" ? {...body,format:job.format} : body});
-  const sceneSpeech = (part, scene = part) => invoke("generate-speech", speechRequest(job,part,scene));
+  const sceneSpeech = (part, scene = part, continuous = false) => invoke("generate-speech", speechRequest(job,part,scene,continuous));
   if(job.format==="whiteboard"){
     try{
       const catalog=await invoke("generate-speech",{action:"list_voices"});
@@ -253,8 +260,11 @@ async function work(job,token){
     const lengths=[];
     for(const [i,scene] of scenes.entries()){
       if(scene.data_timing?.duration) {lengths.push(scene.data_timing.duration);continue;}
-      if(scene.board_timing?.duration || scene.timelineSeconds) {lengths.push(scene.board_timing?.duration ?? scene.timelineSeconds);continue;}
+      if(scene.board_timing?.duration || scene.passage_timing?.duration || scene.timelineSeconds) {
+        lengths.push(scene.board_timing?.duration ?? scene.passage_timing?.duration ?? scene.timelineSeconds);continue;
+      }
       if(scene.direction?.sound==="silence") {lengths.push(scene.direction.seconds || job.seconds/scenes.length);continue;}
+      if(scene.passage_audio && Number.isFinite(scene.audio_end)) {lengths.push(scene.audio_end-scene.audio_start);continue;}
       const urls=scene.voiceParts?.map(part=>part.audio).filter(Boolean) ?? [scene.audio];
       if(!urls.length || urls.some(url=>!url))throw new Error("The earlier scene narration is unavailable for clip recovery.");
       let length=Number(scene.dataBeat?.pause_seconds || 0);
@@ -263,7 +273,7 @@ async function work(job,token){
         const file=join(dir,`narration-${i}-${part}`);await writeFile(file,Buffer.from(await response.arrayBuffer()));
         length+=Number(execFileSync("ffprobe",["-v","error","-show_entries","format=duration","-of","csv=p=0",file]));
       }
-      lengths.push(length);
+      lengths.push(length - (scene.passage_audio ? scene.audio_start : 0));
     }
     const sum=lengths.reduce((a,b)=>a+b,0);if(!sum || !Number.isFinite(total))throw new Error("Could not locate the earlier scene boundaries.");
     let start=0;
@@ -392,8 +402,26 @@ async function work(job,token){
     }
     if(job.operation)throw new Error("Interrupted during "+job.operation+". Check provider history before retrying.");
     if(job.edit_request){await editWork();return;}
-    const count = plannedSceneCount(job.format, job.seconds);
+    const sceneBudget = plannedSceneCount(job.format, job.seconds);
+    let count = savedNarrationSceneCount(job.story_draft?.sceneCount, sceneBudget) ?? sceneBudget;
     if (scenes.some(scene => !scene?.saved && !isPlannedScene(scene))) throw new Error("The saved manuscript contains an incomplete scene.");
+    if (scenes.length < count && (job.story_draft || (job.continuous_narration && !scenes.length))) {
+      await draftExplainer({
+        current: { story: job.story_draft ?? undefined, scenes: [...scenes], musicBrief: job.music_brief ?? undefined },
+        count: sceneBudget, seconds: job.seconds, context: planContext, isScene: isPlannedScene,
+        brief: { explainerBrief: [job.topic,job.prompt].filter(Boolean).join("\n"), format: job.format,
+          pacing: job.pacing, defaultEmotion: job.voice_emotion ?? undefined, ...(job.data_look ? {dataLook:job.data_look} : {}) },
+        progress: () => {},
+        request: (body, label) => operation(label, () => invoke("generate-script", body)),
+        checkpoint: async ({ story, scenes: planned, musicBrief }) => {
+          await save({ story_draft: story, scenes: planned, ...(musicBrief ? {music_brief:musicBrief} : {}), operation: null });
+          scenes.splice(0, scenes.length, ...planned);
+          job.story_draft = story;
+          count = savedNarrationSceneCount(story?.sceneCount, sceneBudget) ?? sceneBudget;
+          job.music_brief = musicBrief;
+        },
+      });
+    }
     while(scenes.length<count){
       const sceneCount=Math.min(6,count-scenes.length);
       const context=planContext(scenes,count,job.seconds);
@@ -419,6 +447,8 @@ async function work(job,token){
         prompt: artPrompt(secondPanel ? scene.endPrompt || scene.prompt : job.format==="whiteboard" ? boardDescription(scenes,scenes.indexOf(scene)) : scene.prompt),
       }),
       speech: sceneSpeech,
+      continuousNarration: job.continuous_narration || !!job.story_draft,
+      voiceKey: scene => [sceneVoice(job,scene), scene.direction?.emotion ?? job.voice_emotion ?? "neutral"],
     });
     browser=await chromium.launch({args:["--autoplay-policy=no-user-gesture-required","--disable-dev-shm-usage","--no-sandbox"]});
     const history=[];
@@ -489,13 +519,14 @@ async function work(job,token){
         },
         () => decodeClip(local),
       );
-      if (job.format === "whiteboard" && timing) {
-        const resumeLegacy = !s.timelineSeconds && scenes.some(saved => saved.saved && !saved.timelineSeconds);
-        s.board_timing = timing;
+      if (timing && (job.format === "whiteboard" || s.passage_audio)) {
+        const resumeLegacy = !s.passage_audio && !s.timelineSeconds && scenes.some(saved => saved.saved && !saved.timelineSeconds);
+        const key = job.format === "whiteboard" ? "board_timing" : "passage_timing";
+        s[key] = timing;
         s.narration_seconds = timing.narrationSeconds;
         if (!resumeLegacy) s.timelineSeconds = timing.duration;
         // A retry can discover the uploaded clip before the final scene save.
-        await saveScene(i,{board_timing:timing,narration_seconds:s.narration_seconds,
+        await saveScene(i,{[key]:timing,narration_seconds:s.narration_seconds,
           ...(s.timelineSeconds !== undefined ? {timelineSeconds:s.timelineSeconds} : {})});
       }
       const {error}=await bucket.upload(clipPath,await readFile(local),{contentType:"video/mp4",upsert:true});if(error)throw error;

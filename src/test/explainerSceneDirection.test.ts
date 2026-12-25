@@ -20,7 +20,7 @@ function fixture() {
       direction: { purpose: "Explain leverage", subject: "lever", location: "desk", before: "Lever resting", after: "Block lifted", treatment: "trace_across", focus: [0.2, 0.5], destination: [0.8, 0.5], seconds: 10, sound: "speech", emotion:"neutral" } }],
   };
 }
-async function runPlanner(plans: unknown[], sceneCount = 1, format = "illustrated", provider?: string) {
+async function runPlanner(plans: unknown[], sceneCount = 1, format = "illustrated", provider?: string, visualLines?: string[]) {
   let handler: ((request: Request) => Promise<Response>) | undefined;
   const fetchMock = vi.fn();
   for (const plan of plans) fetchMock.mockResolvedValueOnce(new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify(plan) } }] })));
@@ -29,7 +29,7 @@ async function runPlanner(plans: unknown[], sceneCount = 1, format = "illustrate
     z, {}, directingBrief, performanceBrief, paceBeats, treatments, resolveTreatment, reconcileSceneDirection, pacingBrief, fetchMock,
   );
   if (!handler) throw new Error("Planner handler not installed");
-  const response = await handler(new Request("https://test.invalid", { method: "POST", body: JSON.stringify({ explainerBrief: "Explain a lever", sceneCount, format, provider }) }));
+  const response = await handler(new Request("https://test.invalid", { method: "POST", body: JSON.stringify({ explainerBrief: "Explain a lever", sceneCount, format, provider, visualLines }) }));
   return { response, body: await response.json(), fetchMock };
 }
 
@@ -81,6 +81,17 @@ describe("Explainer direction reconciliation through the actual planner", () => 
     expect(request.response_format.json_schema.strict).toBe(true);
     expect(request.response_format.json_schema.schema.properties.scenes).toMatchObject({ minItems: count, maxItems: count });
     expect(fetchMock).toHaveBeenCalledOnce();
+  });
+  it("locks prose by index during visual mapping and prevents visual direction from choosing another narrator", async () => {
+    const plan = batch(2);
+    Object.assign(plan.scenes[0].direction, { voice: "eleven_other", emotion: "happy" });
+    const locked = ["[sigh] Exactly three people arrived.", "The rest of the story follows."];
+    const { response, body, fetchMock } = await runPlanner([plan], 2, "illustrated", undefined, locked);
+    expect(response.status).toBe(200);
+    expect(body.scenes.map((scene: { line: string }) => scene.line)).toEqual(locked);
+    expect(body.scenes[0].direction.voice).toBeUndefined();
+    expect(body.scenes[0].direction.emotion).toBeUndefined();
+    expect(JSON.parse(String(fetchMock.mock.calls[0][1]?.body)).messages.at(-1).content).toContain(locked[0]);
   });
   it("uses the six delivery values in the schema and normalizes invalid and silent directions", async () => {
     const plan = batch(4);

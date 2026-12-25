@@ -173,7 +173,7 @@ export function drawBoardTransition(ctx: CanvasRenderingContext2D, previous: HTM
   drawEraser(ctx, edge, (pass + .5 + bend) * band, band, forward ? 1 : -1, inOut);
 }
 
-export function markerFoley(ctx: AudioContext, timeline: BoardTimeline) {
+export function markerFoley(ctx: Pick<BaseAudioContext, "createBuffer">, timeline: BoardTimeline) {
   const intervals = timeline.marks.filter(mark => mark.end - mark.start > .018 && mark.length > .2);
   if (!intervals.length) return;
   const sampleRate = 12000;
