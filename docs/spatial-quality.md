@@ -29,7 +29,7 @@ Local checks use mocks or synthetic frames only.
 
 ## Owner-approved 30-second live test
 
-Use a fresh Fully Animated project, Quality · Chained shots, static camera, 30 seconds, a single selected narrator and Prepare storyboard. No uploaded reference is required. Preparation can incur image, voice, review and warm-up costs. Obtain spend approval before starting.
+Use a fresh Fully Animated project, Quality · Chained shots, static camera, 30 seconds, a single selected narrator and Prepare storyboard. No uploaded reference is required. Preparation can incur image, voice and review costs. Obtain spend approval before starting.
 
 **Image prompt**
 

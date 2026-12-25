@@ -5,11 +5,10 @@ import { completeFilmScenes } from "./filmSceneAssembly.ts";
 import { FILM_VIDEO_CONCURRENCY, readyShots, orderedInputs, pendingExtraction, type Assembly, type FilmDirection } from "./filmWorkflow.ts";
 import { assertPreparedShot, hasPreparedFrames, requiresExtraction, type EventDirection, type FrameCheck, type Preparation, type SceneRecord } from "./automaticDirection.ts";
 export type Shot = FilmDirection & {started_ms?:number;render_ms?:number;poll_after?:number;poll_failures?:number;id:string;request_id:string;state:string;animation_id?:string;video_path?:string;frame_path?:string;board_start_path?:string;board_end_path?:string|null;frame_job_id?:string;error?:string;direction?:EventDirection;frame_check?:FrameCheck|null;correction_attempts?:number};
-export type Film = {stitch_sections?:Assembly[];cap_cents?:number;reserved_cents?:number;warmup_id?:string;asset_paths?:FilmImage[];id:string;owner_id:string;state:string;seconds:number;estimated_usd?:number;script?:string;image_path?:string;scenes?:SceneRecord[];preparation?:Preparation|null;audio_mode:string;narration:{chapter:number;path:string;seconds:number}[];chapters:Assembly[];final_video_path?:string;music_path?:string|null;output_history?:string[];error?:string};
+export type Film = {stitch_sections?:Assembly[];cap_cents?:number;reserved_cents?:number;asset_paths?:FilmImage[];id:string;owner_id:string;state:string;seconds:number;estimated_usd?:number;script?:string;image_path?:string;scenes?:SceneRecord[];preparation?:Preparation|null;audio_mode:string;narration:{chapter:number;path:string;seconds:number}[];chapters:Assembly[];final_video_path?:string;music_path?:string|null;output_history?:string[];error?:string};
 export type AssemblyClip = {url:string;shot_index:number;still_motion?:StillMotion;narration_frames?:number};
 export interface FilmServices {
   limits?: { clips: number; stitch: number; boards?: number };
-  warming?(): Promise<boolean>;
   load():Promise<{film:Film;shots:Shot[]}>;
   film(values:Partial<Film>):Promise<void>;
   shot(id:string,values:Partial<Shot>):Promise<void>;
@@ -79,11 +78,10 @@ export async function advanceFilm(s:FilmServices, dispatchOnly = false) {
       ({film,shots}=await s.load());
     }
   }
-  const available = limit - Number(Boolean(film.warmup_id && await s.warming?.()));
   const candidates = readyShots(shots, shots.length, parallel).filter(shot =>
     (film.state !== "preparing" || shot.direction && hasPreparedFrames(shot)) &&
     (!sceneNarration || (film.preparation?.schedule==="speed" && film.preparation.style==="animated") || shot.direction?.scene_audio && (!film.preparation?.expressive_narration || shot.direction.narration_frames)));
-  const slots = Math.max(0, available - shots.filter(x=>["submitting","checking","queued","generating","saving"].includes(x.state)).length);
+  const slots = Math.max(0, limit - shots.filter(x=>["submitting","checking","queued","generating","saving"].includes(x.state)).length);
   await settleWork(candidates.slice(0,slots).map(async candidate => {
     let shot = candidate;
     const previousIndex=shot.index-1;

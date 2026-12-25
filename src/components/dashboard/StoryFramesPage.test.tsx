@@ -228,3 +228,110 @@ it("restores an explainer project's saved narrator and saves the narrator with l
   fireEvent.change(screen.getByDisplayValue("Saved words."), { target: { value: "New words." } });
   await waitFor(() => expect(save).toHaveBeenLastCalledWith("story", expect.objectContaining({ narration: "New words.", voice: "eleven_test_voice", voiceEmotion: "neutral" }), expect.anything()));
 });
+
+it("records exactly six LTX jobs for a six-clip storyboard film", async () => {
+  const [{ readFileSync }, { default: ts }, { z }, contract] = await Promise.all([
+    import("node:fs"), import("typescript"), import("zod"),
+    import("../../../supabase/functions/character-animation/contract"),
+  ]);
+  const filmId = "7d02d706-0000-4000-8000-000000000006";
+  const owner = "11111111-1111-4111-8111-111111111111";
+  const rows: Record<string, unknown>[] = [];
+  const createClient = () => ({
+    auth: { getUser: async () => ({ data: { user: { id: owner } } }) },
+    from: () => {
+      const filters: Record<string, unknown> = {};
+      let patch: Record<string, unknown> | undefined;
+      const read = async () => {
+        const data = rows.find(row => Object.entries(filters).every(([key, value]) => row[key] === value));
+        if (data && patch) Object.assign(data, patch);
+        return { data: data && { ...data } };
+      };
+      const query = {
+        eq: (key: string, value: unknown) => { filters[key] = value; return query; },
+        neq: () => query,
+        select: () => query,
+        insert: (input: Record<string, unknown>) => {
+          const id = crypto.randomUUID();
+          rows.push({ ...input, id, state: "submitting" });
+          return query.eq("id", id);
+        },
+        update: (input: Record<string, unknown>) => { patch = input; return query; },
+        maybeSingle: read,
+        single: read,
+      };
+      return query;
+    },
+    storage: { from: () => ({
+      info: async () => ({ data: { contentType: "image/png", size: 128 } }),
+      createSignedUrl: async (path: string) => ({ data: { signedUrl: `https://images.test/${path}` } }),
+      list: async (_owner: string, { search }: { search: string }) => ({ data: [{ name: search }] }),
+      getPublicUrl: (path: string) => ({ data: { publicUrl: `https://videos.test/${path}` } }),
+    }) },
+  });
+  const providerIds: string[] = [];
+  const runpod = vi.fn(async (_endpoint: string, path: string, _options?: RequestInit) => {
+    if (path === "/run") {
+      const id = `ltx-${providerIds.length + 1}`;
+      providerIds.push(id);
+      return Response.json({ id, status: "IN_QUEUE" });
+    }
+    return Response.json({ status: "COMPLETED", output: { video_url: `https://videos.test${path}.mp4` } });
+  });
+  let handler!: (request: Request) => Promise<Response>;
+  const dependencies = {
+    ...contract, createClient, z, runpod, corsHeaders: {},
+    Deno: { env: { get: () => "local-test" }, serve: (fn: typeof handler) => { handler = fn; } },
+  };
+  const code = ts.transpile(readFileSync("supabase/functions/character-animation/index.ts", "utf8")
+    .replace(/^import .*;\n/gm, ""), { target: ts.ScriptTarget.ES2022 });
+  new Function(...Object.keys(dependencies), code)(...Object.values(dependencies));
+  const plan = {
+    ...picturePlan,
+    shots: Array.from({ length: 7 }, (_, index) => ({
+      ...picturePlan.shots[index === 0 ? 0 : 1],
+      shot_index: index + 1,
+      source_shot_index: index || null,
+    })),
+  };
+  const nativeTimeout = globalThis.setTimeout;
+  const timer = vi.spyOn(globalThis, "setTimeout").mockImplementation(((callback, delay, ...args) =>
+    nativeTimeout(callback, delay === 10000 ? 0 : delay, ...args)) as typeof setTimeout);
+  try {
+    const animation = async (body: unknown) => {
+      const response = await handler(new Request("https://local.test/character-animation", {
+        method: "POST", headers: { Authorization: "Bearer browser-session" }, body: JSON.stringify(body),
+      }));
+      return { data: await response.json() };
+    };
+    db.invoke.mockImplementation(async (name, { body }) => {
+      if (name === "character-animation") return animation(body);
+      if (body.action === "plan") return { data: { plan } };
+      return { data: { path: `${owner}/picture-${body.shot}.png`, url: `https://images.test/${body.shot}.png` } };
+    });
+    const save = vi.fn();
+    render(<StoryFramesPage project={{ id: filmId, caption_config: null, save, state: { story: { narration: "He writes." } } }} />);
+    fireEvent.click(screen.getByRole("button", { name: "Plan the pictures" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Draw the pictures" }));
+    const animate = await screen.findByRole("button", { name: "Animate clips" });
+    await waitFor(() => expect(animate).toBeEnabled());
+    fireEvent.click(animate);
+    await screen.findByRole("button", { name: "Join 6 clips into a film" });
+    const submits = db.invoke.mock.calls.filter(([name, { body }]) => name === "character-animation" && body.action === "submit");
+    expect(submits).toHaveLength(6);
+    await animation(submits[0][1].body); // Replaying a browser request must reuse its saved row.
+    const providerSubmissions = runpod.mock.calls.filter(([, path]) => path === "/run");
+    expect(providerSubmissions).toHaveLength(6);
+    for (const [endpoint, , options] of providerSubmissions) {
+      expect(endpoint).toBe(contract.LTX_ENDPOINT);
+      expect(JSON.parse(String(options?.body)).input).toMatchObject({
+        model_id: "ltx-2.5-nvfp4", duration_seconds: 5, resolution: "720p",
+      });
+    }
+    expect(rows.map(row => row.prediction_id).sort()).toEqual(providerIds.map(id => `runpod:${id}`).sort());
+    expect(save).toHaveBeenLastCalledWith("story", expect.objectContaining({
+      clips: expect.arrayContaining(rows.map(row => expect.objectContaining({ jobId: row.id, state: "ready" }))),
+    }), expect.any(Object));
+    console.info(`Mocked LTX trace for film ${filmId}: ${providerSubmissions.length} real jobs, zero warm-ups.`);
+  } finally { timer.mockRestore(); }
+});

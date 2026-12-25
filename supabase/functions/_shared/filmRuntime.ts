@@ -2,7 +2,7 @@
 import { createClient } from "npm:@supabase/supabase-js@2";
 import { filmLimits, filmRates, workerLimit, type FilmOperation } from "./filmLimits.ts";
 import { requirePng } from "./pngSignature.ts";
-import { imageError, LTX_ENDPOINT } from "./prunaContract.ts";
+import { imageError } from "./prunaContract.ts";
 import { STITCH_ENDPOINT, stitchEnvelope } from "./stitchContract.ts";
 import type { Film, Shot, FilmServices } from "./filmEngine.ts";
 import type { Assembly } from "./filmWorkflow.ts";
@@ -53,16 +53,6 @@ export async function reserveCost(id:string, owner:string, kind:FilmOperation) {
 export function filmServices(id:string,owner:string,token?:string):FilmServices {
   return {
     limits:token ? currentLimits() : undefined,
-    async warming(){
-      const {film}=await loadFilm(id);
-      if (!film.warmup_id) return false;
-      if (film.warmup_id==="starting") return Date.now()-(film.preparation?.warmup_started_at ?? 0)<30000;
-      const status=await rpcVideo(LTX_ENDPOINT,"status/"+encodeURIComponent(film.warmup_id)).catch(()=>null);
-      if (!status) return Date.now()-(film.preparation?.warmup_started_at ?? 0)<180000;
-      if (["IN_QUEUE","IN_PROGRESS"].includes(status.status)) return true;
-      await admin.from("character_films").update({warmup_id:null}).eq("id",id).eq("warmup_id",film.warmup_id);
-      return false;
-    },
     load:()=>loadFilm(id),
     async film(values){
       const query=admin.from("character_films").update({...values,updated_at:new Date().toISOString()}).eq("id",id).eq("owner_id",owner);

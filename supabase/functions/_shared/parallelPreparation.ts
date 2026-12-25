@@ -105,7 +105,7 @@ export async function prepareIndependent(s: PreparationServices, film: Film, sho
         }
         else await s.draw(source,target,sceneFramePrompt(scene,shot.direction!,side));
       }
-      // Keep the film thumbnail and warmup available when the user supplied no image.
+      // Keep the film thumbnail available when the user supplied no image.
       if (freshOpening && shot.index === 0 && p.auto_reference && film.image_path?.endsWith("/awaiting-illustration.png")) {
         await s.film({image_path:target});
       }
