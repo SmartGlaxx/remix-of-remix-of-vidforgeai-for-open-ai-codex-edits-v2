@@ -97,7 +97,7 @@ export function IllustratedStories() {
     const target=index;
     setBusy(true);setMessage("");
     try {
-      const {data,error}=await supabase.functions.invoke("generate-visual",{body:{index:target,aspect_ratio:"16:9",use_prompt_as_is:true,prompt:"Cinematic layered shadow animation, sculpted paper silhouettes, expressive anatomy, deep teal shadows and amber rim lighting. "+scene.prompt.trim()}});
+      const {data,error}=await supabase.functions.invoke("generate-visual",{body:{format:"papercut",index:target,aspect_ratio:"16:9",use_prompt_as_is:true,prompt:"Cinematic layered shadow animation, sculpted paper silhouettes, expressive anatomy, deep teal shadows and amber rim lighting. "+scene.prompt.trim()}});
       if(error){const detail=await error.context?.json?.().catch(()=>null);throw new Error(detail?.error || error.message);}
       if(typeof data?.image_url!=="string")throw new Error(data?.error || "No illustration returned.");
       setScenes(all=>all.map((s,i)=>i===target?{...s,image:data.image_url}:s));

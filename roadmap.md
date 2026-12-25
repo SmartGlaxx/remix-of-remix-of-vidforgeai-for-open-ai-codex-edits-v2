@@ -1,3 +1,10 @@
+# Style-card references across video types
+
+- [x] Attach exact Whiteboard and video-type card artwork to image requests; keep Character Animation style references on later frames and edits.
+- [x] Forward Whiteboard selection from the worker and FilmBuilder; keep fixed style and content references separate.
+- [x] 120 focused reference/image tests pass; full suite 950 passed, 8 skipped (plus two later reference regressions passed); build OK. Deployed generate-visual, visual-director, character-film and character-film-worker. Independent review clean. No paid generation.
+- [ ] Muse must rebuild/redeploy the explainer worker for Whiteboard's selected style ID forwarding.
+
 # Missing saved-video fields
 
 - [x] Apply the saved story draft migration and the pending Whiteboard settings and project-preview migrations; refresh the exposed schema and regenerate types.

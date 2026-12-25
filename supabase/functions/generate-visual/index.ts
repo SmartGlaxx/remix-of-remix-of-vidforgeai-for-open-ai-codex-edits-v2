@@ -1,5 +1,7 @@
 import { corsHeaders } from "npm:@supabase/supabase-js@2/cors";
 
+import { videoStyleReference } from "../_shared/videoStyleReference.ts";
+
 import { generateAndStore } from "../_shared/openai-image.ts";
 
 Deno.serve(async (req) => {
@@ -79,8 +81,13 @@ Deno.serve(async (req) => {
       if (!response.ok) return json({ error: "Could not load saved artwork reference" }, 502);
       reference = await response.blob();
     }
+    if (body.whiteboard_style !== undefined && (typeof body.whiteboard_style !== "string" || body.whiteboard_style.length > 80))
+      return json({ error: "Invalid Whiteboard style" }, 400);
+    if (body.format !== undefined && (typeof body.format !== "string" || body.format.length > 80))
+      return json({ error: "Invalid video type" }, 400);
+    const imageStyle = videoStyleReference(body.format, body.whiteboard_style, style);
     const format = body.format === "data" || body.format === "diagram" || body.format === "whiteboard" ? body.format : undefined;
-    const gen = await generateAndStore(`${finalPrompt}\nAbsolutely no text, letters, words, logos or watermarks. Avoid: ${negativePrompt}`, aspectRatio, "visuals", "generated", body.image_quality === "low" ? "low" : "medium", reference, undefined, undefined, { format });
+    const gen = await generateAndStore(`${finalPrompt}\nAbsolutely no text, letters, words, logos or watermarks. Avoid: ${negativePrompt}`, aspectRatio, "visuals", "generated", body.image_quality === "low" ? "low" : "medium", reference, undefined, imageStyle, { format });
     if (!gen.ok) return json({ error: gen.error }, gen.status === 402 || gen.status === 403 || gen.status === 422 || gen.status === 429 ? gen.status : 502);
     const imageUrl = gen.url;
 

@@ -201,7 +201,7 @@ export function preparationServices(id: string, owner: string, signal?: AbortSig
       const reference = await bucket.download(source);
       if (reference.error || !reference.data) throw new Error("The scene art reference is unavailable.");
       await reserve("image");
-      const result = await generateAndStore(prompt, "16:9", "character-inputs", owner, quality, reference.data, target, source === input?.image_path ? imageStyle : undefined, { beforeLayoutRetry:()=>reserve("image") });
+      const result = await generateAndStore(prompt, "16:9", "character-inputs", owner, quality, reference.data, target, imageStyle, { beforeLayoutRetry:()=>reserve("image") });
       if (!result.ok) throw new Error(result.error);
     },
     boardLimit: persisted.limits?.boards,
@@ -250,7 +250,7 @@ export function preparationServices(id: string, owner: string, signal?: AbortSig
     async locate(opening, shot) { await reserve("check"); return locateMovement(opening, shot, signal); },
     async draw(source, target, prompt, region, spatial) {
       await reserve("image");
-      const style = source === input?.image_path && !input?.preparation?.auto_reference ? imageStyle : undefined;
+      const style = imageStyle;
       return drawFrame(owner, source, target, prompt, region, spatial, style, () => reserve("image"));
     },
     frameDigest: storyboardDigest,

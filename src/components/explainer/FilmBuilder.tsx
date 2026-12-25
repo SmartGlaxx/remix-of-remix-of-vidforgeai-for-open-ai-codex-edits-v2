@@ -155,13 +155,13 @@ function Builder({storageKey,format: choice,initialWhiteboardStyle}: {storageKey
         if(shared && shared.source<i && !scene.image) scene.image=film.scenes[shared.source].image;
         if (!scene.image && !(format==="data" && scene.chart) && !(format==="scientific" && scene.technical)) {
           setStatus("Illustrating scene " + (i+1) + " of 6…");
-          const image = await invoke("generate-visual", {format,...referenceOptions(format,film.scenes),image_quality:"low",index:i, use_prompt_as_is:true, aspect_ratio:"16:9", prompt:sceneArtPrompt(format,artDirections[format],"",film.production,format==="whiteboard"?boardDescription(film.scenes,i):scene.prompt,style)}, signal);
+          const image = await invoke("generate-visual", {format,...(format === "whiteboard" ? {whiteboard_style:style} : {}),...referenceOptions(format,film.scenes),image_quality:"low",index:i, use_prompt_as_is:true, aspect_ratio:"16:9", prompt:sceneArtPrompt(format,artDirections[format],"",film.production,format==="whiteboard"?boardDescription(film.scenes,i):scene.prompt,style)}, signal);
           scene.image = z.string().url().parse(image.image_url);
           save();
         }
         if(!scene.cameraRange && !(format==="data" && scene.chart) && !["whiteboard","scientific","parallax"].includes(format) && scene.endPrompt && !scene.endImage){
           setStatus("Illustrating the ending of scene " + (i+1) + "…");
-          const end=await invoke("generate-visual",{format,...referenceOptions(format,film.scenes),image_quality:"low",index:i,use_prompt_as_is:true,aspect_ratio:"16:9",prompt:sceneArtPrompt(format,artDirections[format],"",film.production,"Same scene and cast. Opening: "+scene.prompt+" Ending: "+scene.endPrompt)},signal);
+          const end=await invoke("generate-visual",{format,...(format === "whiteboard" ? {whiteboard_style:style} : {}),...referenceOptions(format,film.scenes),image_quality:"low",index:i,use_prompt_as_is:true,aspect_ratio:"16:9",prompt:sceneArtPrompt(format,artDirections[format],"",film.production,"Same scene and cast. Opening: "+scene.prompt+" Ending: "+scene.endPrompt)},signal);
           scene.endImage=z.string().url().parse(end.image_url); save();
         }
         for (let poll = 0; !scene.audio && scene.direction?.sound!=="silence"; poll++) {

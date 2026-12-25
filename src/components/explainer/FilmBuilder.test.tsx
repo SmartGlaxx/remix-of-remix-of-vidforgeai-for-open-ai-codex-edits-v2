@@ -82,6 +82,8 @@ it("forwards the selected preset to image generation, draft storage and export",
   const renderButton = await screen.findByRole("button", {name:"Render video"});
   const prompts = invoke.mock.calls.filter(([name]) => name === "generate-visual").map(([, request]) => request.body.prompt);
   expect(prompts.length).toBeGreaterThan(0);
+  for (const [, request] of invoke.mock.calls.filter(([name]) => name === "generate-visual"))
+    expect(request.body).toMatchObject({format:"whiteboard", whiteboard_style:"bw-photo"});
   for (const prompt of prompts) expect(prompt).toContain(getWhiteboardStyle("bw-photo").direction);
   expect(JSON.parse(localStorage.getItem("genvast.film.explainer-test.whiteboard")!).whiteboardStyle).toBe("bw-photo");
   fireEvent.click(renderButton);

@@ -175,7 +175,7 @@ async function assembleClips(dir,job,bucket,output){
 }
 
 async function work(job,token){
-  const invoke=(name,body)=>bridge({action:"invoke",id:job.id,token,name,body:name === "generate-visual" ? {...body,format:job.format} : body});
+  const invoke=(name,body)=>bridge({action:"invoke",id:job.id,token,name,body:name === "generate-visual" ? {...body,format:job.format,...(job.format === "whiteboard" ? {whiteboard_style:job.whiteboard_style} : {})} : body});
   const sceneSpeech = (part, scene = part, continuous = false) => invoke("generate-speech", speechRequest(job,part,scene,continuous));
   if(job.format==="whiteboard"){
     try{

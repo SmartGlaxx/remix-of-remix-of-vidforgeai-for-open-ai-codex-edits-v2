@@ -3,6 +3,7 @@ import { createClient } from "npm:@supabase/supabase-js@2";
 import { z } from "npm:zod@3";
 import { VISUAL_DIRECTOR_SYSTEM, audioDirection, endKeyframesSchema, insertEndKeyframes, loneSceneShots, visualDirectorSchema, validateVisualPlan, executionSteps, pictureStyle, narrationLines, trackObjects, type StoryAudioMode, type VisualDirectorPlan } from "../_shared/visualDirector.ts";
 import { stickAges, stickCastIds, stickPictureDirection, stickPresetIds, stickPresets, stickWorlds, type StickFigures, type StickPresetId } from "../_shared/stickFigures.ts";
+import { storyStyleReference, videoStyleReference } from "../_shared/videoStyleReference.ts";
 import { generateAndStore } from "../_shared/openai-image.ts";
 import { ownsImage } from "../_shared/prunaContract.ts";
 import { imageRevisionPrompt } from "./imageRevision.ts";
@@ -18,13 +19,13 @@ const unit = z.number().min(0).max(1);
 const Region = z.object({ x: unit, y: unit, w: unit, h: unit }).refine((r) => r.w >= 0.01 && r.h >= 0.01 && r.x + r.w <= 1.001 && r.y + r.h <= 1.001, "The highlighted area must lie inside the picture.");
 const StickFiguresInput = z.object({
   preset: z.custom<StickPresetId>(id => typeof id === "string" && stickPresetIds.includes(id as StickPresetId)),
-  world: z.enum(["preset", "line_art", "abstract"] satisfies (keyof typeof stickWorlds)[]),
+  world: z.enum(["preset", "line_art", "abstract"] as const satisfies (keyof typeof stickWorlds)[]),
   cast: z.array(z.object({
     id: z.enum(stickCastIds),
     name: z.string().max(48),
     color: z.string().regex(/^#[0-9A-Fa-f]{6}$/),
     garment: z.string().min(1).max(30),
-    age: z.enum(["child", "teen", "adult", "middle_aged", "older"] satisfies (keyof typeof stickAges)[]),
+    age: z.enum(["child", "teen", "adult", "middle_aged", "older"] as const satisfies (keyof typeof stickAges)[]),
     role: z.string().max(64),
     nationality: z.string().max(64),
     marker: z.string().max(64),
@@ -163,7 +164,11 @@ Deno.serve(async (req) => {
     }
     const path = `${user.id}/director/${crypto.randomUUID()}.png`;
     const prompt = body.action === "revise_image" ? imageRevisionPrompt(pictureStyle(p, p.shots.find(shot => shot.shot_index === body.shot)), body.changes, body.region) : step.prompt;
-    const res = await generateAndStore(prompt, body.aspectRatio, "character-inputs", "", "medium", reference, path);
+    const imageStyle = p.stick_figures
+      ? videoStyleReference("stick-figure")
+      : storyStyleReference(p.visual_style);
+    if (imageStyle && p.stick_figures) imageStyle.direction = pictureStyle(p);
+    const res = await generateAndStore(prompt, body.aspectRatio, "character-inputs", "", "medium", reference, path, imageStyle);
     if (!res.ok) return json({ error: `Shot ${step.shot}: ${res.error}` }, res.status);
     return json({ shot: step.shot, kind: step.kind, path, url: res.url });
   } catch (e) {

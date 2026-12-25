@@ -309,7 +309,7 @@ Deno.serve(async request => {
         if (!(await admin.storage.from("character-inputs").info(end)).data) {
           const suggested = shot.direction?.edit_region;
           const region = tightRegion(suggested) ? suggested : await locateMovement(opening, shot);
-          await drawFrame(owner, opening, end, shot.visual + " Show the final pose immediately after this action completes: " + shot.action, region);
+          await drawFrame(owner, opening, end, shot.visual + " Show the final pose immediately after this action completes: " + shot.action, region, false, characterStyleReference(film.preparation?.image_style));
         }
         const {error}=await admin.from("character_film_shots").update({board_end_path:end}).eq("id",shot.id).eq("owner_id",owner);
         if(error)throw error;
