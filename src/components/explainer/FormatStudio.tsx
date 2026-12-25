@@ -40,12 +40,14 @@ import ProductionProgress from "./ProductionProgress";
 import { exportProductionProgress } from "./productionProgress";
 import { timeAgo } from "@/lib/relativeTime";
 import ProjectVideoDetails from "./ProjectVideoDetails";
-import { VIDEO_COLUMNS, draftFingerprint, formFromVideo, planSignature as signPlan, retrySummary, videoStateLabel, type VideoRecord } from "./projectVideo";
+import { VIDEO_COLUMNS, draftFingerprint, formFromVideo, planSignature as signPlan, retrySummary, sameDraft, samePlanSignature, videoStateLabel, type VideoRecord } from "./projectVideo";
 
 
 type Format = keyof typeof formats;
 type Job = EditableExport & VideoRecord;
-type VideoLink = { ids:string[]; signature:string };
+type CleanDraft = { form: Record<string, any>; captions: typeof defaultCaptions };
+type VideoLink = { ids:string[]; signature:string; baseline?: CleanDraft };
+const draftValues = ({form,captions}:CleanDraft) => ({...form,alternates:undefined,manuscript:form.manuscript?{scenes:form.manuscript.scenes,musicBrief:form.manuscript.musicBrief}:null,captions});
 type Decision = { go?:string; generate?:boolean };
 type ManuscriptScene = {
   line: string;
@@ -180,7 +182,7 @@ function ExportForm({owner,format,project,projectTitle,stage}:{owner:string;form
   const [manuscript,setManuscript]=useState<Manuscript | null>(project?.state?.form?.manuscript ?? null);
   const [alternates,setAlternates]=useState<Manuscript[]>(Array.isArray(savedSettings.alternates)?savedSettings.alternates:[]);
   const savedLink=project?.state?.video;
-  const [link,setLink]=useState<VideoLink>({ids:Array.isArray(savedLink?.ids)?savedLink.ids.filter((id:unknown)=>typeof id==="string"):[],signature:typeof savedLink?.signature==="string"?savedLink.signature:""});
+  const [link,setLink]=useState<VideoLink>({ids:Array.isArray(savedLink?.ids)?savedLink.ids.filter((id:unknown)=>typeof id==="string"):[],signature:typeof savedLink?.signature==="string"?savedLink.signature:"",...(savedLink?.baseline?.form?{baseline:savedLink.baseline}:{})});
   const [decision,setDecision]=useState<Decision|null>(null);
   const [deciding,setDeciding]=useState(false);
   const [detailsId,setDetailsId]=useState<string|null>(null);
@@ -198,10 +200,11 @@ function ExportForm({owner,format,project,projectTitle,stage}:{owner:string;form
   // What the video is made from. A project asks before a changed draft replaces the video it already has.
   const fingerprint=draftFingerprint([topic.trim(),prompt.trim(),seconds,pacing,emotion,format==="data"?look:null,voice,mode,host,format==="whiteboard"?hand:null,music,captions,watermark,resolution,manuscript?.scenes.map(scene=>[scene.line,scene.prompt,scene.label])??null]);
   // Judged from the saved link, not the loaded row, so a change made in the first moments still asks.
-  const changed=!!project&&link.ids.length>0&&!!link.signature&&fingerprint!==link.signature;
+  const cleanDraft:CleanDraft={form:formValue,captions};
+  const changed=!!project&&link.ids.length>0&&!!link.signature&&(link.baseline?!sameDraft(draftValues(cleanDraft),draftValues(link.baseline)):fingerprint!==link.signature);
   useEffect(()=>{
     // A video opened in the editor, just submitted or adopted from before projects becomes the baseline for later changes.
-    if(link.ids.length&&!link.signature)setLink(current=>current.signature?current:{...current,signature:fingerprint});
+    if(link.ids.length&&(!link.signature||!link.baseline&&link.signature===fingerprint))setLink(current=>({...current,signature:current.signature||fingerprint,baseline:current.baseline??structuredClone(cleanDraft)}));
   },[link,fingerprint]);
   const linkSnapshot=JSON.stringify(link);
   const savedLinkSnapshot=useRef(linkSnapshot+progressLabel);
@@ -275,7 +278,7 @@ function ExportForm({owner,format,project,projectTitle,stage}:{owner:string;form
   }
   const count = plannedSceneCount(format, seconds);
   const planSignature = (title: string) => signPlan({ title, prompt, format, seconds, pacing, emotion, look });
-  const draftIsCurrent = manuscript?.signature === planSignature(topic.trim());
+  const draftIsCurrent = samePlanSignature(manuscript?.signature,planSignature(topic.trim()));
   const canResumeDraft = draftIsCurrent && !!manuscript?.scenes.length && manuscript.scenes.length < count;
   const manuscriptValid = manuscript?.scenes.length === count && manuscript.scenes.every(scene =>
     isPlannedScene(scene) && scene.line.length <= 1000 && (scene.direction?.sound === "silence" || countSpokenWords(scene.line) > 0));
@@ -409,6 +412,33 @@ function ExportForm({owner,format,project,projectTitle,stage}:{owner:string;form
   const voiceName = (id?:string|null) => voiceCatalog.find(item=>item.id===id)?.name;
   const detailsVideo = jobs.find(job=>job.id===detailsId);
 
+  function restoreDraft(saved:CleanDraft){
+    const draft=saved.form;
+    setTopic(draft.topic);setPrompt(draft.prompt);setSeconds(draft.seconds);setPacing(draft.pacing);setEmotion(draft.emotion);
+    setVoice(draft.voice||defaultVoice);setMode(format==="whiteboard"?"voice_only":draft.mode);setHost(draft.host);setMusic(draft.music);
+    setHand(handTones.some(tone=>tone.id===draft.hand)?draft.hand:"white");setLook(dataLookId(draft.look)??"mixed");
+    setResolution(draft.resolution==="4k"?"4k":"720p");setWatermark(draft.watermark??defaultWatermark);
+    setCaptions({...defaultCaptions,...saved.captions});setManuscript(draft.manuscript??null);
+  }
+  function revertLastChange(){
+    if(deciding)return;
+    if(changed){
+      if(link.baseline)restoreDraft(link.baseline);
+      else if(video){
+        const saved=formFromVideo(video,format);
+        restoreDraft({form:{...saved.form,watermark:video.watermark_config??defaultWatermark},captions:{...defaultCaptions,...saved.captions}});
+        setLink(current=>({ids:current.ids,signature:""}));
+      }else return;
+    }else if(manuscript){
+      try{
+        const [title,brief,,length,pace,feeling,chartLook]=JSON.parse(manuscript.signature);
+        setTopic(title);setPrompt(brief);setSeconds(length);setPacing(pace);setEmotion(feeling);
+        if(format==="data")setLook(dataLookId(chartLook)??"mixed");
+      }catch{setError("The previous settings could not be restored. Go back to review your draft.");return;}
+    }
+    setDecision(null);setError("");setNotice("Previous script and settings restored. Your saved progress is unchanged.");
+  }
+
   async function resolveDecision(keep:boolean){
     const chosen=decision;
     if(!chosen||!project||deciding)return;
@@ -446,7 +476,8 @@ function ExportForm({owner,format,project,projectTitle,stage}:{owner:string;form
     if(saved.captions)setCaptions({...defaultCaptions,...saved.captions});
     if(draft.manuscript)setManuscript(draft.manuscript as Manuscript);
     // What was loaded is what the video was made from, so it becomes the baseline for later changes.
-    setLink(current=>({...current,signature:""}));
+    setWatermark((job.watermark_config??defaultWatermark) as WatermarkConfig);
+    setLink(current=>({ids:current.ids,signature:""}));
     setLoadCandidate(null);setDetailsId(null);setNotice("");
     visit("script");
   }
@@ -604,10 +635,11 @@ function ExportForm({owner,format,project,projectTitle,stage}:{owner:string;form
     <AlertDialog open={!!decision} onOpenChange={open=>!open&&!deciding&&setDecision(null)}><AlertDialogContent><AlertDialogHeader><AlertDialogTitle>{changed?"Keep the previous version?":"Your brief changed"}</AlertDialogTitle>
       <AlertDialogDescription>{changed
         ?`You changed this project after its video was made. Keep that video and its script as a separate project, or remove the previous progress and continue with your changes.${staleScript?" A new manuscript is then drafted for your changes.":""}`
-        :"This manuscript was drafted for an earlier title, prompt or settings. Regenerating replaces it with a new manuscript for your changes. You can keep the earlier one as a separate project first."}</AlertDialogDescription></AlertDialogHeader>
+        :"This manuscript was drafted for an earlier title, prompt or settings. Regenerating replaces it with a new manuscript for your changes. You can keep the earlier one as a separate project first."} Revert last change restores the previous script and settings without deleting or regenerating saved progress.</AlertDialogDescription></AlertDialogHeader>
       <AlertDialogFooter className="gap-2 sm:flex-wrap"><AlertDialogCancel disabled={deciding}>Go back</AlertDialogCancel>
         <Button variant="outline" disabled={deciding||changed&&!video} onClick={()=>void resolveDecision(true)}>Keep previous version separate</Button>
-        <Button variant={changed?"destructive":"default"} disabled={deciding||changed&&!video} onClick={()=>void resolveDecision(false)}>{deciding?"Working…":changed?"Remove previous progress":"Regenerate manuscript"}</Button></AlertDialogFooter></AlertDialogContent></AlertDialog>
+        <Button variant={changed?"destructive":"default"} disabled={deciding||changed&&!video} onClick={()=>void resolveDecision(false)}>{deciding?"Working…":changed?"Remove previous progress":"Regenerate manuscript"}</Button>
+        <Button variant="outline" disabled={deciding||changed&&!link.baseline&&!video} onClick={revertLastChange}>Revert last change</Button></AlertDialogFooter></AlertDialogContent></AlertDialog>
     <AlertDialog open={!!loadCandidate} onOpenChange={open=>!open&&setLoadCandidate(null)}><AlertDialogContent><AlertDialogHeader><AlertDialogTitle>Replace your current draft?</AlertDialogTitle><AlertDialogDescription>Opening this video in the editor replaces the draft now in Script and Visuals with the video’s saved manuscript, scene guides and settings.</AlertDialogDescription></AlertDialogHeader><AlertDialogFooter><AlertDialogCancel>Keep my draft</AlertDialogCancel><AlertDialogAction onClick={()=>loadCandidate&&loadIntoEditor(loadCandidate)}>Replace draft</AlertDialogAction></AlertDialogFooter></AlertDialogContent></AlertDialog>
     <AlertDialog open={!!deleteCandidate} onOpenChange={open=>!open&&setDeleteCandidate(null)}><AlertDialogContent><AlertDialogHeader><AlertDialogTitle>Delete this video?</AlertDialogTitle><AlertDialogDescription>This removes the video, its saved scenes and previous takes. A running export will stop. This cannot be undone.</AlertDialogDescription></AlertDialogHeader><AlertDialogFooter><AlertDialogCancel>Keep video</AlertDialogCancel><AlertDialogAction className="bg-destructive text-destructive-foreground hover:bg-destructive/90" disabled={managing} onClick={e=>{e.preventDefault();if(deleteCandidate)void manage("delete",deleteCandidate);}}>Delete video</AlertDialogAction></AlertDialogFooter></AlertDialogContent></AlertDialog>
     <AlertDialog open={!!retryCandidate} onOpenChange={open=>!open&&setRetryCandidate(null)}><AlertDialogContent><AlertDialogHeader><AlertDialogTitle>Retry this video?</AlertDialogTitle><AlertDialogDescription>The previous provider call may already have been charged, but its result was not saved. Retrying can incur another charge. {retryCandidate?retrySummary({...retryCandidate,format},expectedScenes(retryCandidate)):"Saved scenes and clips will be reused."}</AlertDialogDescription></AlertDialogHeader><AlertDialogFooter><AlertDialogCancel>Cancel</AlertDialogCancel><AlertDialogAction disabled={managing} onClick={e=>{e.preventDefault();if(retryCandidate)void manage("retry",retryCandidate,true);}}>Retry anyway</AlertDialogAction></AlertDialogFooter></AlertDialogContent></AlertDialog>

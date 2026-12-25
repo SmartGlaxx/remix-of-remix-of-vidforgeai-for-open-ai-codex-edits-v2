@@ -12,7 +12,23 @@ export const VIDEO_COLUMNS = "id,format,topic,prompt,seconds,state,progress,outp
 
 /** The planning signature a manuscript is drafted against; a manuscript is current only while this still matches. */
 export function planSignature(input: { title: string; prompt: string; format: string; seconds: number; pacing: string; emotion: string; look?: string | null }) {
-  return JSON.stringify([input.title, input.prompt.trim(), input.format, input.seconds, input.pacing, input.emotion, input.format === "data" ? input.look ?? null : null]);
+  return JSON.stringify([input.title.trim(), input.prompt.trim(), input.format, input.seconds, input.pacing, input.emotion, input.format === "data" ? input.look ?? null : null]);
+}
+
+/** Compare meaningful draft values, ignoring surrounding whitespace and JSON key order. */
+export function sameDraft(left: unknown, right: unknown): boolean {
+  const normalize = (value: unknown): unknown => {
+    if (typeof value === "string") return value.trim();
+    if (Array.isArray(value)) return value.map(normalize);
+    if (value && typeof value === "object") return Object.fromEntries(Object.entries(value).filter(([, item]) => item !== undefined).sort(([a], [b]) => a.localeCompare(b)).map(([key, item]) => [key, normalize(item)]));
+    return value;
+  };
+  return JSON.stringify(normalize(left)) === JSON.stringify(normalize(right));
+}
+
+export function samePlanSignature(left: string | undefined, right: string): boolean {
+  if (!left) return false;
+  try { return sameDraft(JSON.parse(left), JSON.parse(right)); } catch { return false; }
 }
 
 // Files and timings the production worker adds to a scene; a draft carries only the plan.

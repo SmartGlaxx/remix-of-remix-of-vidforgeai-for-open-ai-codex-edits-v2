@@ -271,3 +271,85 @@ it("keeps the current script as an alternative while drafting another", async ()
   fireEvent.click(kept.getByRole("button", { name: "Use this script" }));
   expect(screen.getByLabelText("Scene 1 narration")).toHaveValue("Line 1.");
 });
+
+it("reverts a changed video draft, preserves progress and stops asking on Continue and Generate", async () => {
+  db.invoke.mockResolvedValue({ data: { voices: [] } });
+  db.range.mockResolvedValue({ data: [madeVideo()], count: 1 });
+  const signature=JSON.stringify(["Telecom","Explain its growth.","illustrated",60,"adaptive","neutral",null]);
+  const view=openProject({form:{topic:"Telecom",prompt:"Explain its growth.",seconds:60,manuscript:{signature,scenes:savedScenes}},video:{ids:["video-1"],signature:""}});
+  const narration=await screen.findByLabelText("Scene 1 narration");
+  fireEvent.change(narration,{target:{value:"Changed narration."}});
+  fireEvent.change(screen.getByLabelText("Prompt"),{target:{value:"Changed brief."}});
+  fireEvent.click(screen.getByRole("link",{name:"Continue to Visuals"}));
+  const dialog=await screen.findByRole("alertdialog",{name:"Keep the previous version?"});
+  fireEvent.click(within(dialog).getByRole("button",{name:"Revert last change"}));
+  expect(narration).toHaveValue("Line 1.");
+  expect(screen.getByLabelText("Prompt")).toHaveValue("Explain its growth.");
+  fireEvent.click(screen.getByRole("link",{name:"Continue to Visuals"}));
+  expect(await screen.findByRole("heading",{level:2,name:"Visuals"})).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("link",{name:"Continue to Generate"}));
+  expect(await screen.findByRole("heading",{level:2,name:"Generate"})).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button",{name:"Generate Video with Manuscript"}));
+  expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+  expect(db.insert).not.toHaveBeenCalled();
+  expect(db.createVersion).not.toHaveBeenCalled();
+  expect(db.invoke.mock.calls.filter(([name])=>name==="generate-script"||name==="explainer-manage")).toHaveLength(0);
+  view.unmount();
+  await waitFor(()=>expect(db.updateProject).toHaveBeenLastCalledWith("project",expect.objectContaining({state:expect.objectContaining({video:expect.objectContaining({ids:["video-1"]}),form:expect.objectContaining({prompt:"Explain its growth."})})})));
+});
+
+it("restores a manuscript's earlier brief without redrafting and recognizes manual undo", async () => {
+  db.invoke.mockResolvedValue({data:{voices:[]}});
+  db.range.mockResolvedValue({data:[],count:0});
+  const signature=JSON.stringify(["Telecom","Explain its growth.","illustrated",60,"adaptive","neutral",null]);
+  openProject({form:{topic:"Telecom",prompt:"Explain its growth.",seconds:60,manuscript:{signature,scenes:savedScenes}}});
+  const prompt=await screen.findByLabelText("Prompt");
+  fireEvent.change(prompt,{target:{value:"Different brief"}});
+  fireEvent.click(screen.getByRole("link",{name:"Continue to Visuals"}));
+  fireEvent.click(within(await screen.findByRole("alertdialog",{name:"Your brief changed"})).getByRole("button",{name:"Revert last change"}));
+  expect(prompt).toHaveValue("Explain its growth.");
+  fireEvent.change(prompt,{target:{value:"Different brief"}});
+  fireEvent.change(prompt,{target:{value:" Explain its growth. "}});
+  fireEvent.click(screen.getByRole("link",{name:"Continue to Visuals"}));
+  expect(await screen.findByRole("heading",{level:2,name:"Visuals"})).toBeInTheDocument();
+  expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+  expect(db.invoke.mock.calls.filter(([name])=>name==="generate-script")).toHaveLength(0);
+});
+
+it("recovers a previously changed legacy draft from its saved video when no clean snapshot exists", async () => {
+  db.invoke.mockResolvedValue({data:{voices:[]}});
+  db.range.mockResolvedValue({data:[madeVideo()],count:1});
+  openProject({form:{topic:"Changed title",prompt:"Changed brief",seconds:180,pacing:"fast"},video:{ids:["video-1"],signature:"legacy-video-signature"}});
+  fireEvent.click(await screen.findByRole("link",{name:"Continue to Visuals"}));
+  fireEvent.click(within(await screen.findByRole("alertdialog",{name:"Keep the previous version?"})).getByRole("button",{name:"Revert last change"}));
+  expect(screen.getByLabelText("Title")).toHaveValue("Telecom");
+  expect(screen.getByLabelText("Prompt")).toHaveValue("Explain its growth.");
+  expect(screen.getByLabelText("Scene 6 narration")).toHaveValue("Line 6.");
+  fireEvent.click(screen.getByRole("link",{name:"Continue to Visuals"}));
+  expect(await screen.findByRole("heading",{name:"Visuals",level:2})).toBeInTheDocument();
+  expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+});
+
+it("keeps the clean video snapshot across reopening and detects visual directions, but not manual undo", async () => {
+  db.invoke.mockResolvedValue({data:{voices:[]}});
+  db.range.mockResolvedValue({data:[madeVideo()],count:1});
+  const signature=JSON.stringify(["Telecom","Explain its growth.","illustrated",60,"adaptive","neutral",null]);
+  const view=openProject({form:{topic:"Telecom",prompt:"Explain its growth.",seconds:60,manuscript:{signature,scenes:savedScenes}},video:{ids:["video-1"],signature:""}});
+  const narration=await screen.findByLabelText("Scene 1 narration");
+  fireEvent.change(narration,{target:{value:"Changed."}});
+  fireEvent.change(narration,{target:{value:" Line 1. "}});
+  fireEvent.click(screen.getByRole("link",{name:"Continue to Visuals"}));
+  expect(await screen.findByRole("heading",{level:2,name:"Visuals"})).toBeInTheDocument();
+  expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+  fireEvent.change(screen.getByLabelText("Visual pacing"),{target:{value:"fast"}});
+  view.unmount();
+  const saved=db.updateProject.mock.calls.at(-1)![1].state;
+  expect(saved.video.baseline.form.pacing).toBe("adaptive");
+  openProject(saved,"/?project=project&stage=visuals");
+  fireEvent.click(await screen.findByRole("link",{name:"Continue to Generate"}));
+  fireEvent.click(within(await screen.findByRole("alertdialog",{name:"Keep the previous version?"})).getByRole("button",{name:"Revert last change"}));
+  expect(screen.getByLabelText("Visual pacing")).toHaveValue("adaptive");
+  fireEvent.click(screen.getByRole("link",{name:"Continue to Generate"}));
+  expect(await screen.findByRole("heading",{level:2,name:"Generate"})).toBeInTheDocument();
+  expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+});

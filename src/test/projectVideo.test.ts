@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { formFromVideo, retryPlan } from "@/components/explainer/projectVideo";
+import { formFromVideo, retryPlan, sameDraft, samePlanSignature } from "@/components/explainer/projectVideo";
 
 const video = { id: "v", topic: "Banks", prompt: " How banks work ", seconds: 30, state: "attention", progress: "", error: null, created_at: "", output_path: null,
   voice_emotion: "happy", pacing: "fast", presenter_mode: "illustrated_host", host: "finance", music_config: { enabled: false },
@@ -19,4 +19,11 @@ it("rebuilds an editable draft from a submitted video without the files producti
 
 it("counts what Retry keeps: finished scenes are reused, the rest are finished", () => {
   expect(retryPlan(video, 3)).toEqual({ total: 3, reused: 1, partial: 1, remaining: 2 });
+});
+
+it("recognizes manual undo and surrounding whitespace but still detects meaningful scene changes", () => {
+  expect(sameDraft({title:"Banks",scene:{line:"Save now.",direction:{sound:"voice"}}}, {scene:{direction:{sound:"voice"},line:" Save now. "},title:"Banks "})).toBe(true);
+  expect(sameDraft({direction:{sound:"voice"}}, {direction:{sound:"silence"}})).toBe(false);
+  expect(sameDraft({line:"Save now."}, {line:"Spend now."})).toBe(false);
+  expect(samePlanSignature(JSON.stringify(["Banks "," How banks work ","illustrated",30,"fast","happy",null]), JSON.stringify(["Banks","How banks work","illustrated",30,"fast","happy",null]))).toBe(true);
 });

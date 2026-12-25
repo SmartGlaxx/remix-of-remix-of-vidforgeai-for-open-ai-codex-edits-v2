@@ -1,5 +1,8 @@
 # Project resume flow
 
+- [x] Add Revert last change, persist the clean draft baseline, and recognize manual undo without a repeated prompt.
+- [x] Fifteen focused tests pass; browser verified video and manuscript-only reverts, manual undo, and saved-video retention with isolated records and no paid generation or live writes.
+
 - [x] Projects always open on Script; the type dropdown is gone once a type is chosen; each project reads only its own video (linked by ID in project state).
 - [x] Video details (film or placeholder, manuscript, scene guides with saved marks, settings, why it paused, what Retry reuses) with Open in editor landing on Script.
 - [x] Changed drafts ask before moving on or generating: remove previous progress, or keep it as a separate project named name-2; alternative scripts can be kept beside the current one.
