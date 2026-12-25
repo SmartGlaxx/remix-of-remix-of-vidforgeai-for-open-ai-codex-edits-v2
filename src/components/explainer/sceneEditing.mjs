@@ -58,5 +58,5 @@ export function boardDescription(scenes,index) {
 export function previousPlate(scenes,index) {
   const scene=scenes[index],prev=scenes[index-1];
   if(!prev?.image || !["paper_wipe","dissolve","board_erase","board_pan"].includes(scene.edit?.effect))return undefined;
-  return {image:prev.cameraRange ? prev.image : prev.endImage ?? prev.image,direction:prev.cameraRange?.direction ?? prev.direction};
+  return {image:prev.cameraRange ? prev.image : prev.endImage ?? prev.image,direction:prev.cameraRange?.direction ?? prev.direction,...(prev.boardRange ? {boardRange:prev.boardRange} : {})};
 }

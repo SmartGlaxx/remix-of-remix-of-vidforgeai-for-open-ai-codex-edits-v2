@@ -4,7 +4,8 @@ import { arrangeScenes, boardDescription, previousPlate } from "../src/component
 import { prepareMusic } from "./music.mjs";
 import { renderValidatedClip } from "./renderRetry.mjs";
 import { retrySave, reuseStoredClip } from "./durableSave.mjs";
-import { inspectExport, narrationAlignmentArgs, sceneTimingArgs, whiteboardTimeline, whiteboardVoiceFilter } from "./exportQuality.mjs";
+import { inspectExport, narrationAlignmentArgs, sceneTimingArgs, fitRetakeNarration, subtitleSrt } from "./exportQuality.mjs";
+import { renderWhiteboardClip, stitchWhiteboardClips } from "./whiteboardExport.mjs";
 import { isPlannedScene, planContext, plannedSceneCount } from "./planContext.mjs";
 import { choosePresentation } from "../src/components/explainer/dataPresentation.mjs";
 import { prepareSceneAssets, speechRequest, sceneVoice, retakeNarrationScene } from "./sceneAssets.mjs";
@@ -52,30 +53,43 @@ function priorDataOperations(scenes, index) {
 }
 
 async function renderClip(browser,scene,job,local,dir,length,savedVoice){
-  let renderScene = job.format === "whiteboard" && job.scenes.some(saved => saved.saved) && !scene.timelineSeconds
-    ? {...scene,legacyDrawingHold:true}
-    : scene;
-  if (scene.timelineSeconds && scene.direction?.sound !== "silence" && (savedVoice || job.format === "whiteboard") && !usesDataChart(job, scene)) {
-    const voice = savedVoice ?? await downloadNarration(scene, join(dir, "voice-source"));
+  const whiteboard = job.format === "whiteboard";
+  const voice = sceneVoice(job,scene);
+  let renderScene = {...scene,
+    chartFoley: scene.chartFoley ?? ["animated_presenter","illustrated_host"].includes(job.presenter_mode),
+    drawingHand:job.drawing_hand,drawingVoice:voice,drawingGender:job.voice_gender_map?.[voice],
+  };
+  if (whiteboard && !job.edit_request && !scene.timelineSeconds && job.scenes.some(saved => saved.saved && !saved.timelineSeconds)) {
+    renderScene.legacyDrawingHold = true;
+  }
+  if (!whiteboard && scene.timelineSeconds && scene.direction?.sound !== "silence" && savedVoice && !usesDataChart(job, scene)) {
     const fitted = join(dir, "voice-fitted.wav");
-    execFileSync("ffmpeg", ["-loglevel","error","-y","-i",voice.path,
-      "-af",whiteboardVoiceFilter(voice.duration, scene.timelineSeconds),"-ac","1","-ar","48000",fitted]);
-    renderScene = {...scene,wordTimingScale:mediaSeconds(fitted) / voice.duration,audio:"data:audio/wav;base64," + (await readFile(fitted)).toString("base64")};
+    execFileSync("ffmpeg", ["-loglevel","error","-y","-i",savedVoice.path,
+      "-af",fitRetakeNarration(savedVoice.duration, scene.timelineSeconds),"-ac","1","-ar","48000",fitted]);
+    renderScene = {...renderScene,audio:"data:audio/wav;base64," + (await readFile(fitted)).toString("base64")};
   }
   const page=await browser.newPage();
   try{
     await page.addScriptTag({path:"bundle.js"});
-    const {bytes,timing}=await page.evaluate(async ({scene,format,length,captions})=>{
-      let timing;
-      const blob=await Studio.renderFilm([scene],()=>{},new AbortController().signal,format,length,captions,undefined,
-        (_, scenes)=>{timing=scenes?.[0];});
-      const bytes=await new Promise(resolve=>{const reader=new FileReader();reader.onload=()=>resolve(String(reader.result).slice(String(reader.result).indexOf(";base64,")+8));reader.readAsDataURL(blob);});
-      return {bytes,timing};
-    },{scene:{...renderScene,
-      chartFoley: scene.chartFoley ?? ["animated_presenter","illustrated_host"].includes(job.presenter_mode),
-      drawingHand:job.drawing_hand,drawingVoice:sceneVoice(job,scene),
-      drawingGender:job.voice_gender_map?.[sceneVoice(job,scene)]},format:job.format,captions:job.caption_config,length});
-    const recording=join(dir,"recording");await writeFile(recording,Buffer.from(bytes,"base64"));
+    const recording=join(dir,"recording");
+    let timing;
+    if (whiteboard) {
+      timing = await renderWhiteboardClip(page, renderScene, job.caption_config, recording);
+      if (!scene.presenter_url) {
+        await rename(recording, local);
+        return timing;
+      }
+    } else {
+      const result=await page.evaluate(async ({scene,format,length,captions})=>{
+        let timing;
+        const blob=await Studio.renderFilm([scene],()=>{},new AbortController().signal,format,length,captions,undefined,
+          (_, scenes)=>{timing=scenes?.[0];});
+        const bytes=await new Promise(resolve=>{const reader=new FileReader();reader.onload=()=>resolve(String(reader.result).slice(String(reader.result).indexOf(";base64,")+8));reader.readAsDataURL(blob);});
+        return {bytes,timing};
+      },{scene:renderScene,format:job.format,captions:job.caption_config,length});
+      await writeFile(recording,Buffer.from(result.bytes,"base64"));
+      timing = result.timing;
+    }
     const chartDuration=usesDataChart(job,scene) ? timing?.duration : undefined;
     const padChart="tpad=stop_mode=clone:stop_duration=0.6";
     const presenterArgs=[];
@@ -103,10 +117,18 @@ function decodeClip(local) {
     "-map", "0:v:0", "-map", "0:a:0", "-f", "null", "-"], {stdio:["ignore","ignore","pipe"]});
 }
 
+function clipDurations(scenes, dir) {
+  return scenes.map((scene, i) => scene.board_timing?.duration ?? mediaSeconds(join(dir,i+".mp4")));
+}
+
 async function assembleClips(dir,job,bucket,output){
-  await writeFile(join(dir,"clips"),job.scenes.map((_,i)=> "file '"+i+".mp4'").join("\n"));
   const joined=join(dir,"joined.mp4");
-  execFileSync("ffmpeg",["-loglevel","error","-y","-f","concat","-safe","1","-i",join(dir,"clips"),"-c","copy","-movflags","+faststart",joined]);
+  if (job.format === "whiteboard" && job.scenes.some(scene => scene.board_timing)) {
+    await stitchWhiteboardClips(dir, clipDurations(job.scenes, dir), joined);
+  } else {
+    await writeFile(join(dir,"clips"),job.scenes.map((_,i)=> "file '"+i+".mp4'").join("\n"));
+    execFileSync("ffmpeg",["-loglevel","error","-y","-f","concat","-safe","1","-i",join(dir,"clips"),"-c","copy","-movflags","+faststart",joined]);
+  }
   const musicSource=job.music_path || (job.music_config?.enabled && job.music_url);
   let mixed=false;
   if(musicSource){
@@ -231,7 +253,7 @@ async function work(job,token){
     const lengths=[];
     for(const [i,scene] of scenes.entries()){
       if(scene.data_timing?.duration) {lengths.push(scene.data_timing.duration);continue;}
-      if(scene.timelineSeconds) {lengths.push(scene.timelineSeconds);continue;}
+      if(scene.board_timing?.duration || scene.timelineSeconds) {lengths.push(scene.board_timing?.duration ?? scene.timelineSeconds);continue;}
       if(scene.direction?.sound==="silence") {lengths.push(scene.direction.seconds || job.seconds/scenes.length);continue;}
       const urls=scene.voiceParts?.map(part=>part.audio).filter(Boolean) ?? [scene.audio];
       if(!urls.length || urls.some(url=>!url))throw new Error("The earlier scene narration is unavailable for clip recovery.");
@@ -260,18 +282,9 @@ async function work(job,token){
 
   async function saveSubtitles() {
     if(job.caption_config?.enabled){
-      let elapsed=0;
-      const stamp=seconds=>new Date(Math.round(seconds*1000)).toISOString().slice(11,23).replace(".",",");
-      const cues=scenes.map((scene,i)=>{
-        const duration=Number(execFileSync("ffprobe",["-v","error","-show_entries","format=duration","-of","csv=p=0",join(dir,i+".mp4")]));
-        const start=elapsed+Math.min(duration,scene.data_timing?.audioOffset ?? 0);
-        elapsed+=duration;
-        const line = stripPerformanceTags(scene.line);
-        if(!line)return null;
-        const end = Math.min(elapsed,start + (scene.data_timing?.narrationSeconds ?? scene.narration_seconds ?? duration));
-        return [i+1,stamp(start)+" --> "+stamp(end),line].join("\n");
-      }).filter(Boolean);
-      const {error}=await bucket.upload(job.owner_id+"/"+job.id+"/subtitles.srt",Buffer.from(cues.length ? cues.join("\n\n")+"\n" : ""),{contentType:"text/plain"});
+      const durations = clipDurations(scenes, dir);
+      const cues = subtitleSrt(scenes.map(scene => ({...scene, line:stripPerformanceTags(scene.line)})), durations);
+      const {error}=await bucket.upload(job.owner_id+"/"+job.id+"/subtitles.srt",Buffer.from(cues),{contentType:"text/plain"});
       if(error)throw error;
     }
   }
@@ -294,15 +307,15 @@ async function work(job,token){
           await save({edit_request:edit,operation:null});
         }
         const source = join(dir,i+".mp4");
-        const voice = await downloadNarration({ audio:edit.audio }, join(dir,"retake-voice"));
+        const whiteboard = job.format === "whiteboard";
+        const voice = whiteboard ? undefined : await downloadNarration({ audio:edit.audio }, join(dir,"retake-voice"));
         const duration = mediaSeconds(source);
         if (!Number.isFinite(duration) || duration <= 0) throw new Error("The original scene duration is unavailable.");
         const local = join(dir,"retake.mp4");
         const dataChart = usesDataChart(job, original);
-        const timedBoard = job.format === "whiteboard" && original.image && original.boardCues?.length && (edit.wordTimings?.length || edit.srt);
         const changedLine = narration.line !== original.line;
         const needsCaptionUpdate = changedLine && job.caption_config?.enabled && job.caption_config.burnIn;
-        if (timedBoard || dataChart || needsCaptionUpdate || (changedLine && job.format === "comic")) {
+        if (whiteboard || dataChart || needsCaptionUpdate || (changedLine && job.format === "comic")) {
           const browser = await chromium.launch({ args:["--autoplay-policy=no-user-gesture-required","--disable-dev-shm-usage","--no-sandbox"] });
           try {
             await renderValidatedClip(async () => {
@@ -312,13 +325,14 @@ async function work(job,token){
                 ...(original.dataBeat ? {priorOperations:priorDataOperations(scenes,i)} : {}),
               }, job, local, dir, duration, voice);
               if (dataChart) edit.data_timing = timing;
+              if (whiteboard) edit.board_timing = timing;
               edit.narration_seconds = timing?.narrationSeconds ?? duration;
             }, () => decodeClip(local));
           } finally { await browser.close(); }
         } else {
           execFileSync("ffmpeg", ["-loglevel","error","-y","-i",source,"-i",voice.path,
             "-map","0:v:0","-map","1:a:0","-c:v","copy","-c:a","aac","-ar","48000",
-            "-af",whiteboardVoiceFilter(voice.duration,duration)+",apad","-t",String(duration),"-movflags","+faststart",local]);
+            "-af",fitRetakeNarration(voice.duration,duration)+",apad","-t",String(duration),"-movflags","+faststart",local]);
           decodeClip(local);
           edit.narration_seconds = duration;
         }
@@ -355,6 +369,7 @@ async function work(job,token){
       try {
         const timing=await renderClip(browser,candidate,job,join(dir,"candidate.mp4"),dir,job.seconds/scenes.length);
         if (usesDataChart(job,candidate)) edit.data_timing=timing;
+        if (job.format === "whiteboard") edit.board_timing = timing;
       } finally { await browser.close(); }
       const path=`${job.owner_id}/${job.id}/scene-${i}-take-${edit.request_id}.mp4`;
       const uploaded=await bucket.upload(path,await readFile(join(dir,"candidate.mp4")),{contentType:"video/mp4"});if(uploaded.error)throw uploaded.error;
@@ -406,23 +421,6 @@ async function work(job,token){
       speech: sceneSpeech,
     });
     browser=await chromium.launch({args:["--autoplay-policy=no-user-gesture-required","--disable-dev-shm-usage","--no-sandbox"]});
-    const whiteboardVoice = new Map();
-    if (job.format === "whiteboard" && !scenes.some(scene => scene.saved || scene.timelineSeconds)) {
-      const durations = [];
-      for (const [i, scene] of scenes.entries()) {
-        if (i % 6 === 0) await save({progress:"Measuring Whiteboard narration"});
-        if (scene.direction?.sound === "silence") {
-          durations.push(scene.direction.seconds);
-        } else {
-          const voice = await downloadNarration(scene, join(dir, "voice-" + i));
-          whiteboardVoice.set(i, voice);
-          durations.push(voice.duration);
-        }
-      }
-      const timeline = whiteboardTimeline(durations, job.seconds);
-      scenes.forEach((scene, index) => { scene.timelineSeconds = timeline[index]; });
-      await save({scenes});
-    }
     const history=[];
     let elapsed=0;
     function remember(scene,local){
@@ -487,15 +485,23 @@ async function work(job,token){
       let timing;
       await renderValidatedClip(
         async () => {
-          timing=await renderClip(browser,{...directed,previousPlate:previousPlate(scenes,i)},job,local,dir,job.seconds/count,whiteboardVoice.get(i));
+          timing=await renderClip(browser,{...directed,previousPlate:previousPlate(scenes,i)},job,local,dir,job.seconds/count);
         },
         () => decodeClip(local),
       );
+      if (job.format === "whiteboard" && timing) {
+        const resumeLegacy = !s.timelineSeconds && scenes.some(saved => saved.saved && !saved.timelineSeconds);
+        s.board_timing = timing;
+        s.narration_seconds = timing.narrationSeconds;
+        if (!resumeLegacy) s.timelineSeconds = timing.duration;
+        // A retry can discover the uploaded clip before the final scene save.
+        await saveScene(i,{board_timing:timing,narration_seconds:s.narration_seconds,
+          ...(s.timelineSeconds !== undefined ? {timelineSeconds:s.timelineSeconds} : {})});
+      }
       const {error}=await bucket.upload(clipPath,await readFile(local),{contentType:"video/mp4",upsert:true});if(error)throw error;
-      if(job.format==="whiteboard")s.narration_seconds=timing?.narrationSeconds;
       if(usesDataChart(job,s))s.data_timing=timing;
       s.saved=true;s.clip_path=clipPath;
-      await saveScene(i,{saved:true,clip_path:clipPath,...(s.narration_seconds!==undefined?{narration_seconds:s.narration_seconds}:{}),...(s.data_timing?{data_timing:s.data_timing}:{})});
+      await saveScene(i,{saved:true,clip_path:clipPath,...(s.data_timing?{data_timing:s.data_timing}:{})});
       remember(s,local);
     }
     await save({progress:"Saving final MP4"});

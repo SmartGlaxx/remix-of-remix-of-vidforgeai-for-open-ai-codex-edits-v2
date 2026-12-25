@@ -3,10 +3,19 @@ import { renderFilm } from "./renderFilm";
 import { boardStrokes } from "./sceneStyles";
 
 vi.mock("./sceneStyles", () => ({ boardStrokes: vi.fn(() => []), drawBoard: vi.fn(), drawComic: vi.fn() }));
+vi.mock("./boardRenderer", async importOriginal => ({
+  ...await importOriginal<typeof import("./boardRenderer")>(),
+  drawBoardTransition: vi.fn(),
+  finishedBoard: vi.fn(() => document.createElement("canvas")),
+}));
 vi.mock("./drawingHand", () => ({ handForVoice: () => "female", loadDrawingHand: async () => ({width:1448,height:1086}) }));
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); vi.mocked(boardStrokes).mockReturnValue([]); });
 
-it("plays two narrations at rate 1, schedules their natural lengths, and stops at 5 seconds instead of the 60-second slot", async () => {
+it.each([
+  { effect: "cut", seconds: 0, offset: 0 },
+  { effect: "board_pan", seconds: .65, offset: 20 / 30 },
+  { effect: "board_erase", seconds: 1.1, offset: 33 / 30 },
+])("plays natural narration and starts it after the $effect transition", async ({effect, seconds, offset}) => {
   let time = 0;
   let stopTime = -1;
   const sources: { playbackRate: { value: number }; start: ReturnType<typeof vi.fn> }[] = [];
@@ -58,18 +67,29 @@ it("plays two narrations at rate 1, schedules their natural lengths, and stops a
   const signal = new AbortController().signal;
   Object.defineProperty(signal, "throwIfAborted", { value: () => {} });
   const scene = { line: "Narration", prompt: "Drawing", label: "Scene", image: "image", audio: "audio" };
-  const result = await renderFilm([scene, scene], vi.fn(), signal, "whiteboard", 60);
+  const subtitles = vi.fn();
+  const timing = vi.fn();
+  const second = {...scene, edit:{effect, seconds}, previousPlate:{image:"prior"}};
+  const result = await renderFilm([scene, second], vi.fn(), signal, "whiteboard", 60,
+    {enabled:true,burnIn:false} as Parameters<typeof renderFilm>[5], subtitles, timing);
   expect(sources.map(source => source.playbackRate.value)).toEqual([1, 1]);
-  expect(sources.map(source => source.start.mock.calls[0][0])).toEqual([0, 2]);
-  expect(stopTime).toBe(5);
+  expect(sources.map(source => source.start.mock.calls[0][0])).toEqual([0, 2.4 + offset]);
+  expect(timing).toHaveBeenCalledWith([2, 3], [
+    {duration:2.4, audioOffset:0, narrationSeconds:2},
+    {duration:expect.closeTo(3.4 + offset, 4), audioOffset:offset, narrationSeconds:3},
+  ]);
+  expect(subtitles.mock.calls[0][0]).toContain("00:00:00,000 --> 00:00:02,000");
+  const stamp = (time: number) => new Date(Math.round(time * 1000)).toISOString().slice(11, 23).replace(".", ",");
+  expect(subtitles.mock.calls[0][0]).toContain(stamp(2.4 + offset) + " --> " + stamp(5.4 + offset));
+  expect(stopTime).toBe(Math.ceil(5.8 + offset));
   expect(result.size).toBeGreaterThan(0);
-  expect(requestFrame).toHaveBeenCalledTimes(6);
+  expect(requestFrame).toHaveBeenCalledTimes(stopTime + 1);
   expect(document.querySelector("canvas")).toBeNull();
 });
 
 it.each([
   { timelineSeconds: 3, legacyDrawingHold: false, runtime: 3 },
-  { timelineSeconds: undefined, legacyDrawingHold: false, runtime: 2 },
+  { timelineSeconds: undefined, legacyDrawingHold: false, runtime: 3 },
   { timelineSeconds: undefined, legacyDrawingHold: true, runtime: 4 },
 ])("uses the Whiteboard timeline of $runtime seconds and plays narration once", async ({ timelineSeconds, legacyDrawingHold, runtime }) => {
   vi.mocked(boardStrokes).mockReturnValue([{ points: [0, 1], color: "black" }]);

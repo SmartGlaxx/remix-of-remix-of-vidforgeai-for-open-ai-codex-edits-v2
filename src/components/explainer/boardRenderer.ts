@@ -4,6 +4,7 @@ import { drawHand, drawEraser, type HandModel } from "./drawingHand";
 
 type BoardHand = { model: HandModel; art: HTMLCanvasElement };
 type BoardEffect = "board_erase" | "board_pan";
+const pressureRamps = [[0, .04, .73], [.04, .12, .91], [.12, .90, 1], [.90, .97, .88], [.97, 1, .69]] as const;
 
 function layer(width: number, height: number) {
   const canvas = document.createElement("canvas");
@@ -68,7 +69,7 @@ export function createBoardRenderer(image: HTMLImageElement, timeline: BoardTime
     ctx.lineJoin = "round";
     const width = hatch ? 2.85 : stroke.perimeter ? 1.05 : .77;
     // Pressure ramps widen each partial path off the nib and taper its end.
-    for (const [start, end, pressure] of [[0, .04, .73], [.04, .12, .91], [.12, .90, 1], [.90, .97, .88], [.97, 1, .69]]) {
+    for (const [start, end, pressure] of pressureRamps) {
       if (start >= progress) break;
       ctx.lineWidth = width * pressure;
       trace(ctx, motion, start, Math.min(progress, end));

@@ -58,22 +58,30 @@ Deno.serve(async request => {
     scene.previous_clips = [...(Array.isArray(scene.previous_clips) ? scene.previous_clips : []), previous];
     scene.clip_path = current.candidate_path;
     const emotionRetake = typeof current.emotion === "string" && typeof current.audio === "string";
-    if (emotionRetake || scene.narration_takes || current.data_timing) {
+    if (emotionRetake || scene.narration_takes || current.data_timing || current.board_timing) {
       const direction = scene.direction as Record<string, unknown> | undefined;
       const narration = (scene.narration_takes ?? {}) as Record<string, Record<string, unknown>>;
       const original = {
         line: scene.line ?? null, narration_seconds: scene.narration_seconds ?? null,
         emotion: direction?.emotion ?? null, audio: scene.audio ?? null, voiceParts: scene.voiceParts ?? null,
         wordTimings: scene.wordTimings ?? null, srt: scene.srt ?? null, data_timing: scene.data_timing ?? null,
+        board_timing: scene.board_timing ?? null, timelineSeconds: scene.timelineSeconds ?? null,
       };
       for (const path of scene.previous_clips as string[]) {
         narration[path] ??= original;
         // All takes made before text editing shared the same line.
         narration[path].line ??= scene.line;
+        if (current.board_timing && !("timelineSeconds" in narration[path])) {
+          narration[path].timelineSeconds = scene.timelineSeconds ?? null;
+        }
       }
+      const boardTiming = current.board_timing as { duration: number; narrationSeconds: number } | undefined;
+      const boardVersion = boardTiming
+        ? { board_timing: boardTiming, timelineSeconds: boardTiming.duration, narration_seconds: boardTiming.narrationSeconds }
+        : {};
       narration[current.candidate_path] = emotionRetake
-        ? { line: current.line ?? scene.line, narration_seconds: current.narration_seconds ?? null, emotion: current.emotion, audio: current.audio, voiceParts: null, wordTimings: current.wordTimings ?? null, srt: current.srt ?? null, data_timing: current.data_timing ?? null }
-        : { ...original, data_timing: current.data_timing ?? original.data_timing };
+        ? { line: current.line ?? scene.line, narration_seconds: current.narration_seconds ?? null, emotion: current.emotion, audio: current.audio, voiceParts: null, wordTimings: current.wordTimings ?? null, srt: current.srt ?? null, data_timing: current.data_timing ?? null, ...boardVersion }
+        : { ...original, data_timing: current.data_timing ?? original.data_timing, ...boardVersion };
       scene.narration_takes = narration;
       if (emotionRetake) {
         scene.direction = { ...direction, emotion: current.emotion };
@@ -85,6 +93,7 @@ Deno.serve(async request => {
         if (Array.isArray(current.wordTimings)) scene.wordTimings = current.wordTimings; else delete scene.wordTimings;
         if (typeof current.srt === "string") scene.srt = current.srt; else delete scene.srt;
       }
+      Object.assign(scene, boardVersion);
     }
     if (current.data_timing) scene.data_timing = current.data_timing;
     const { data: updated, error: updateError } = await admin.from("explainer_exports")
@@ -105,7 +114,7 @@ Deno.serve(async request => {
       if(typeof scene.clip_path==="string")retained.push(scene.clip_path);
       scene.clip_path=b.path;
       const direction = scene.direction as Record<string, unknown> | undefined;
-      const saved = (scene.narration_takes as Record<string, { line?: string; narration_seconds?: number; emotion?: string; audio?: string; voiceParts?: unknown[]; wordTimings?: unknown[]; srt?: string; data_timing?: unknown }> | undefined)?.[b.path];
+      const saved = (scene.narration_takes as Record<string, { line?: string; narration_seconds?: number; emotion?: string; audio?: string; voiceParts?: unknown[]; wordTimings?: unknown[]; srt?: string; data_timing?: unknown; board_timing?: unknown; timelineSeconds?: number }> | undefined)?.[b.path];
       if (saved) {
         if (typeof saved.line === "string") scene.line = saved.line;
         if ("narration_seconds" in saved) {
@@ -118,6 +127,11 @@ Deno.serve(async request => {
         if (saved.wordTimings) scene.wordTimings = saved.wordTimings; else delete scene.wordTimings;
         if (saved.srt) scene.srt = saved.srt; else delete scene.srt;
         if (saved.data_timing) scene.data_timing = saved.data_timing; else delete scene.data_timing;
+        if (saved.board_timing) scene.board_timing = saved.board_timing; else delete scene.board_timing;
+        if ("timelineSeconds" in saved) {
+          if (typeof saved.timelineSeconds === "number") scene.timelineSeconds = saved.timelineSeconds;
+          else delete scene.timelineSeconds;
+        }
       }
     } else if (scene.narration_takes) {
       delete (scene.narration_takes as Record<string, unknown>)[b.path];

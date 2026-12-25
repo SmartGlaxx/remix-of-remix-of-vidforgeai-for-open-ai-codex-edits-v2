@@ -1,5 +1,7 @@
 import { expect, it } from "vitest";
-import { narrationAlignmentArgs, sceneTimingArgs } from "../../explainer-worker/exportQuality.mjs";
+import { whiteboardSceneTiming } from "../components/explainer/whiteboardTiming.mjs";
+import { stitchWhiteboardClips } from "../../explainer-worker/whiteboardExport.mjs";
+import { narrationAlignmentArgs, sceneTimingArgs, subtitleSrt } from "../../explainer-worker/exportQuality.mjs";
 
 const metadata = (video: number, audio: number) => ({ streams: [
   { codec_type: "video", duration: String(video) },
@@ -52,4 +54,48 @@ it.skipIf(!hasFfmpeg).each([[1, 2.4], [2.4, 1]])("aligns actual encoded video %s
     expect(Math.abs(Number(streams.find((s: {codec_type: string}) => s.codec_type === "audio").duration) - audio)).toBeLessThan(0.05);
     expect(Math.abs(Number(streams.find((s: {codec_type: string}) => s.codec_type === "video").duration) - audio)).toBeLessThan(0.05);
   } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+it("gives a whiteboard its full recorded duration and leaves transition and closing time outside speech", () => {
+  const voice = 10.16;
+  const timing = whiteboardSceneTiming(voice, { edit: { effect: "board_pan", seconds: .65 } }, true);
+  expect(timing.narrationSeconds).toBe(voice);
+  expect(timing.audioOffset).toBe(20 / 30);
+  expect(timing.duration).toBe(337 / 30);
+  expect(timing.duration - timing.audioOffset - voice).toBeGreaterThanOrEqual(.4);
+  expect(whiteboardSceneTiming(voice, { edit: { effect: "board_pan", seconds: .65 } }, false).audioOffset).toBe(0);
+});
+
+it("writes whiteboard subtitles over the natural voice and excludes silent scenes and transition time", () => {
+  const first = whiteboardSceneTiming(10.16, {}, false);
+  const second = whiteboardSceneTiming(9.92, { edit: { effect: "board_erase", seconds: 1.1 } }, true);
+  const silent = whiteboardSceneTiming(2, {}, false, true);
+  expect(subtitleSrt([
+    {line:"First line", board_timing:first}, {line:"No voice", board_timing:silent}, {line:"Second line", board_timing:second},
+  ], [first.duration, silent.duration, second.duration])).toBe(
+    "1\n00:00:00,000 --> 00:00:10,160\nFirst line\n\n2\n00:00:14,067 --> 00:00:23,987\nSecond line\n");
+});
+
+it.skipIf(!hasFfmpeg)("keeps narration at the intended times across AAC clip boundaries", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "whiteboard-stitch-"));
+  try {
+    const durations = [.8, .8, .8];
+    for (const i of durations.keys()) {
+      execFileSync("ffmpeg", ["-v", "error", "-y", "-f", "lavfi", "-i", "color=c=white:s=160x90:r=30:d=0.8",
+        "-f", "lavfi", "-i", "aevalsrc=if(between(t\\,0.25\\,0.55)\\,0.2*sin(2*PI*440*t)\\,0):s=48000:d=0.8",
+        "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", join(dir, i + ".mp4")]);
+    }
+    const output = join(dir, "proof.mp4");
+    await stitchWhiteboardClips(dir, durations, output);
+    const pcm = execFileSync("ffmpeg", ["-v", "error", "-i", output, "-vn", "-ac", "1", "-ar", "48000", "-f", "s16le", "-"]);
+    for (const i of durations.keys()) {
+      const start = i * .8;
+      const expected = start + .25;
+      let at = Math.round((start + .1) * 48000);
+      while (at < pcm.length / 2 && Math.abs(pcm.readInt16LE(at * 2)) < 1200) at++;
+      expect(Math.abs(at / 48000 - expected)).toBeLessThan(.008);
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
