@@ -349,7 +349,6 @@ export type Database = {
         Row: {
           assembly_retries: number | null
           caption_config: Json | null
-          continuous_narration: boolean
           created_at: string
           data_look: string | null
           drawing_hand: string
@@ -380,20 +379,15 @@ export type Database = {
           scenes: NonNullable<Json>
           seconds: number
           state: string
-          story_draft: Json | null
-          thumbnail_path: string | null
           topic: string
           voice: string
           voice_emotion: string | null
           watermark_config: Json | null
-          whiteboard_style: string
-          whiteboard_transition: string | null
         }
         ComputedFields: never
         Insert: {
           assembly_retries?: number | null
           caption_config?: Json | null
-          continuous_narration?: boolean
           created_at?: string
           data_look?: string | null
           drawing_hand?: string
@@ -424,19 +418,14 @@ export type Database = {
           scenes?: NonNullable<Json>
           seconds: number
           state?: string
-          story_draft?: Json | null
-          thumbnail_path?: string | null
           topic: string
           voice?: string
           voice_emotion?: string | null
           watermark_config?: Json | null
-          whiteboard_style?: string
-          whiteboard_transition?: string | null
         }
         Update: {
           assembly_retries?: number | null
           caption_config?: Json | null
-          continuous_narration?: boolean
           created_at?: string
           data_look?: string | null
           drawing_hand?: string
@@ -467,14 +456,10 @@ export type Database = {
           scenes?: NonNullable<Json>
           seconds?: number
           state?: string
-          story_draft?: Json | null
-          thumbnail_path?: string | null
           topic?: string
           voice?: string
           voice_emotion?: string | null
           watermark_config?: Json | null
-          whiteboard_style?: string
-          whiteboard_transition?: string | null
         }
         Relationships: []
       }
@@ -627,10 +612,6 @@ export type Database = {
           isOneToOne: false
           isSetofReturn: true
         }
-      }
-      project_preview_media: {
-        Args: { project_ids?: string[]; export_ids?: string[]; character_ids?: string[] }
-        Returns: { kind: string; id: string; scene: string | null; scene_bucket: string | null; poster: string | null; video: string | null }[]
       }
       has_role: {
         Args: {
