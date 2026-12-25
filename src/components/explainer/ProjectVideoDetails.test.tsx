@@ -14,7 +14,7 @@ it("contains 60 scenes' accessible save labels inside their badges and the two s
   render(<ProjectVideoDetails open expected={60} format="whiteboard" formatName="Whiteboard"
     onOpenChange={vi.fn()} onOpenInEditor={vi.fn()}
     video={{ id: "test", format: "whiteboard", topic: "Houses", prompt: "Draw houses",
-      seconds: 600, state: "done", created_at: "2026-12-24", output_path: "final.mp4", scenes }} />);
+      seconds: 600, state: "done", progress: "Ready", error: null, created_at: "2026-12-24", output_path: "final.mp4", scenes }} />);
   const dialog = within(screen.getByRole("dialog"));
   const manuscript = within(dialog.getByRole("region", { name: "Saved manuscript" })).getByRole("list");
   const guides = within(dialog.getByRole("region", { name: "Saved scene visual guides" })).getByRole("list");
