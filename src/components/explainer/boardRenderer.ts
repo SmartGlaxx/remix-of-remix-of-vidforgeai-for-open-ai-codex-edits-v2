@@ -1,11 +1,24 @@
 import { boardHeight, boardWidth, type BoardPoint } from "./boardGeometry";
 import { boardPointAt, penArc, type BoardMotion, type BoardTimeline } from "./boardTimeline";
 import { drawHand, drawEraser, type HandModel } from "./drawingHand";
+import { getWhiteboardStyle } from "./whiteboardStyles.mjs";
 import { isWhiteboardTransition } from "./whiteboardTransitions.mjs";
 
 type BoardHand = { model: HandModel; art: HTMLCanvasElement };
 
-const pressureRamps = [[0, .04, .73], [.04, .12, .91], [.12, .90, 1], [.90, .97, .88], [.97, 1, .69]] as const;
+export function withBoardPalette(ctx: CanvasRenderingContext2D, style: string | undefined, draw: () => void) {
+  if (!getWhiteboardStyle(style).monochrome || ctx.filter === "grayscale(1)") {
+    draw();
+    return;
+  }
+  ctx.save();
+  ctx.filter = "grayscale(1)";
+  try {
+    draw();
+  } finally {
+    ctx.restore();
+  }
+}
 
 function layer(width: number, height: number) {
   const canvas = document.createElement("canvas");
@@ -28,76 +41,84 @@ function boardSurface(width: number, height: number) {
   return board.canvas;
 }
 
-function trace(ctx: CanvasRenderingContext2D, motion: BoardMotion, start: number, end: number) {
-  const first = boardPointAt(motion, start), last = boardPointAt(motion, end);
+function trace(ctx: CanvasRenderingContext2D, motion: BoardMotion, progress: number) {
+  const first = motion.path[0], last = boardPointAt(motion, progress);
   ctx.beginPath();
   ctx.moveTo(first.x, first.y);
-  for (let i = first.segment; i < last.segment; i++) ctx.lineTo(motion.path[i].x, motion.path[i].y);
+  for (let i = 1; i < last.segment; i++) ctx.lineTo(motion.path[i].x, motion.path[i].y);
   ctx.lineTo(last.x, last.y);
   ctx.stroke();
 }
 
-export function createBoardRenderer(image: HTMLImageElement, timeline: BoardTimeline, width: number, height: number) {
+export function createBoardRenderer(image: HTMLImageElement, timeline: BoardTimeline, width: number, height: number, style?: string) {
   const fit = Math.min(width / image.naturalWidth, height / image.naturalHeight);
   const w = image.naturalWidth * fit, h = image.naturalHeight * fit;
   const left = (width - w) / 2, top = (height - h) / 2, sx = w / boardWidth, sy = h / boardHeight;
-  const surface = boardSurface(width, height), outline = layer(width, height), fill = layer(width, height);
-  const mask = new Map<number, Path2D>();
-  const texture = fill.createPattern(image, "no-repeat");
-  texture?.setTransform(new DOMMatrix().scale(boardWidth / image.naturalWidth, boardHeight / image.naturalHeight));
-  for (const { stroke, path } of [...timeline.initial, ...timeline.marks]) {
-    if (!stroke.perimeter || stroke.component === undefined) continue;
-    const clip = mask.get(stroke.component) ?? new Path2D();
-    clip.moveTo(path[0].x, path[0].y);
-    path.slice(1).forEach(p => clip.lineTo(p.x, p.y));
-    clip.closePath();
-    mask.set(stroke.component, clip);
+  const surface = boardSurface(width, height), revealed = layer(width, height), composite = layer(width, height);
+  const regions = new Map<number, Path2D>();
+  const lastMotion = new Map<number, BoardMotion>();
+  for (const motion of [...timeline.initial, ...timeline.marks]) {
+    const { stroke, path } = motion;
+    if (stroke.component === undefined) continue;
+    lastMotion.set(stroke.component, motion);
+    if (!stroke.perimeter) continue;
+    const region = regions.get(stroke.component) ?? new Path2D();
+    region.moveTo(path[0].x, path[0].y);
+    for (const { x, y } of path.slice(1)) region.lineTo(x, y);
+    region.closePath();
+    regions.set(stroke.component, region);
   }
   const toScreen = (p: BoardPoint) => ({ x: left + p.x * sx, y: top + p.y * sy });
   let completed = 0;
-  function paint(ctx: CanvasRenderingContext2D, motion: BoardMotion, progress: number) {
-    if (!(progress > 0)) return;
-    const { stroke } = motion;
-    const hatch = stroke.phase === "fill";
+
+  // The sample paths only control visibility. All visible color and texture
+  // come from the original artwork at the output resolution.
+  function reveal(ctx: CanvasRenderingContext2D, motion: BoardMotion, progress: number) {
+    if (progress <= 0) return;
+    const id = motion.stroke.component;
+    const region = id === undefined ? undefined : regions.get(id);
     ctx.save();
     ctx.translate(left, top);
     ctx.scale(sx, sy);
-    const clip = hatch && stroke.component !== undefined ? mask.get(stroke.component) : undefined;
-    if (clip) ctx.clip(clip, "evenodd");
-    ctx.strokeStyle = hatch && texture ? texture : stroke.color;
-    ctx.globalAlpha = hatch ? .72 : .96;
-    ctx.lineCap = "round";
-    ctx.lineJoin = "round";
-    const width = hatch ? 2.85 : stroke.perimeter ? 1.05 : .77;
-    // Pressure ramps widen each partial path off the nib and taper its end.
-    for (const [start, end, pressure] of pressureRamps) {
-      if (start >= progress) break;
-      ctx.lineWidth = width * pressure;
-      trace(ctx, motion, start, Math.min(progress, end));
+    if (id !== undefined && region && progress === 1 && lastMotion.get(id) === motion) {
+      ctx.fill(region, "evenodd");
+    } else {
+      if (region) ctx.clip(region, "evenodd");
+      ctx.lineCap = "round";
+      ctx.lineJoin = "round";
+      ctx.lineWidth = motion.stroke.phase === "fill" ? 5.5 : region ? 3 : 1.8;
+      trace(ctx, motion, progress);
     }
     ctx.restore();
   }
-  function commit(motion: BoardMotion) {
-    paint(motion.stroke.phase === "outline" ? outline : fill, motion, 1);
-  }
   function reset() {
-    outline.clearRect(0, 0, width, height);
-    fill.clearRect(0, 0, width, height);
+    revealed.clearRect(0, 0, width, height);
     completed = 0;
-    timeline.initial.forEach(commit);
+    timeline.initial.forEach(motion => reveal(revealed, motion, 1));
   }
   reset();
+
   function draw(ctx: CanvasRenderingContext2D, time: number, hand?: BoardHand) {
     const { marks } = timeline;
     if (completed && time < marks[completed - 1].end) reset();
-    while (completed < marks.length && time >= marks[completed].end) commit(marks[completed++]);
+    while (completed < marks.length && time >= marks[completed].end) reveal(revealed, marks[completed++], 1);
     const active = marks[completed];
     const fraction = active && time >= active.start ? (time - active.start) / (active.end - active.start) : 0;
     ctx.drawImage(surface, 0, 0);
-    ctx.drawImage(fill.canvas, 0, 0);
-    if (active && active.stroke.phase !== "outline") paint(ctx, active, fraction);
-    ctx.drawImage(outline.canvas, 0, 0);
-    if (active?.stroke.phase === "outline") paint(ctx, active, fraction);
+    if (!active && timeline.exit) {
+      // The final board also shows fine edges and light details that fell
+      // below the stroke sampler's threshold. Shared boards finish only
+      // after the last segment, when no future objects remain to be shown.
+      ctx.drawImage(image, left, top, w, h);
+    } else if (completed || timeline.initial.length || fraction > 0) {
+      composite.globalCompositeOperation = "copy";
+      composite.drawImage(revealed.canvas, 0, 0);
+      composite.globalCompositeOperation = "source-over";
+      if (active) reveal(composite, active, fraction);
+      composite.globalCompositeOperation = "source-in";
+      composite.drawImage(image, left, top, w, h);
+      ctx.drawImage(composite.canvas, 0, 0);
+    }
     if (!hand || !marks.length) return;
     const last = marks[completed - 1];
     const travelAngle = (from: BoardPoint, to: BoardPoint) => Math.atan2((to.y - from.y) * sy, (to.x - from.x) * sx);
@@ -137,12 +158,13 @@ export function createBoardRenderer(image: HTMLImageElement, timeline: BoardTime
       drawHand(ctx, x, y, hand.model, hand.art, { tangent, lift });
     }
   }
-  return { draw };
+  return { draw: (ctx: CanvasRenderingContext2D, time: number, hand?: BoardHand) =>
+    withBoardPalette(ctx, style, () => draw(ctx, time, hand)) };
 }
 
-export function finishedBoard(image: HTMLImageElement, timeline: BoardTimeline, width: number, height: number) {
+export function finishedBoard(image: HTMLImageElement, timeline: BoardTimeline, width: number, height: number, style?: string) {
   const plate = layer(width, height);
-  createBoardRenderer(image, timeline, width, height).draw(plate, timeline.duration);
+  createBoardRenderer(image, timeline, width, height, style).draw(plate, timeline.duration);
   return plate.canvas;
 }
 

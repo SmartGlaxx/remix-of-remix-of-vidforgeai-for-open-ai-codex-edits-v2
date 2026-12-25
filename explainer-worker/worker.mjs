@@ -203,7 +203,8 @@ async function work(job,token){
   };
   const dir=await mkdtemp(join(tmpdir(),"explainer-"));
   const scenes=job.scenes;
-  const whiteboardStyle = getWhiteboardStyle(job.whiteboard_style).id;
+  const boardStyle = getWhiteboardStyle(job.whiteboard_style);
+  const whiteboardStyle = boardStyle.id;
   const artPrompt = (shot, style = formatArt[job.format]) =>
     sceneArtPrompt(job.format, style, hosts[job.host], scenes.find(scene => scene.production)?.production, shot, whiteboardStyle);
   async function deliver(output) {
@@ -216,7 +217,7 @@ async function work(job,token){
       void save({progress}).catch(error => console.warn("Export lease refresh failed:", error.message));
     }, 60_000);
     try {
-      if (await brandExport(output,branded,dir,branding)) {
+      if (await brandExport(output, branded, dir, { ...branding, monochrome: job.format === "whiteboard" && boardStyle.monochrome })) {
         const metadata = JSON.parse(execFileSync("ffprobe", ["-v","error","-show_format","-show_streams","-of","json",branded], {encoding:"utf8"}));
         inspectExport(metadata, ...(branding.resolution === "3840x2160" ? [3840,2160] : []));
         await rename(branded,output);

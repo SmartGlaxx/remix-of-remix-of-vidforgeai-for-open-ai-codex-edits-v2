@@ -5,7 +5,7 @@ import { execFile } from "node:child_process";
 
 const run = promisify(execFile);
 
-export async function brandExport(input, output, dir, { watermark, resolution }) {
+export async function brandExport(input, output, dir, { watermark, resolution, monochrome }) {
   const resize = resolution === "3840x2160";
   if (!watermark?.enabled && !resize) return false;
   const width = resize ? 3840 : 1280;
@@ -19,8 +19,9 @@ export async function brandExport(input, output, dir, { watermark, resolution })
     await writeFile(image, Buffer.from(watermark.logo_png, "base64"));
     const base = filters.length ? `[0:v]${filters.join(",")}[base];[base]` : "[0:v]";
     const x = right ? `W-w-${margin}` : margin, y = bottom ? `H-h-${margin}` : margin;
+    const palette = monochrome ? ",hue=s=0" : "";
     options.push("-i", image, "-filter_complex_threads", "1", "-filter_complex",
-      `[1:v]scale=${Math.round(width * watermark.scale)}:${Math.round(height * 0.25)}:force_original_aspect_ratio=decrease,format=rgba,colorchannelmixer=aa=${watermark.opacity}[logo];${base}[logo]overlay=${x}:${y}:format=auto[v]`,
+      `[1:v]scale=${Math.round(width * watermark.scale)}:${Math.round(height * 0.25)}:force_original_aspect_ratio=decrease,format=rgba,colorchannelmixer=aa=${watermark.opacity}[logo];${base}[logo]overlay=${x}:${y}:format=auto${palette}[v]`,
       "-map", "[v]");
   } else {
     if (watermark?.enabled) {
