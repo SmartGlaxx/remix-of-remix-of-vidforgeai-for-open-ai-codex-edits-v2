@@ -1,11 +1,12 @@
 import { corsHeaders } from "npm:@supabase/supabase-js@2/cors";
 import { z } from "npm:zod@3";
 import { buildSchemas } from "./contract.ts";
+import { LTX_PRIMARY_MODEL } from "../_shared/prunaContract.ts";
 
 const RUNPOD_BASE = "https://api.runpod.ai/v2";
-// LTX-2.5 primary, LTX-2.3 backup (auto-failover only). Both frames are mandatory.
+// The primary uses the shared app model. LTX-2.3 is the auto-failover backup.
 const ENDPOINTS = {
-  primary: { id: "brzqdegz3rq3gg", model: "ltx-2.5" },
+  primary: { id: "brzqdegz3rq3gg", model: LTX_PRIMARY_MODEL },
   backup: { id: "7kiw6ag212y7mh", model: "ltx-2.3" },
 } as const;
 

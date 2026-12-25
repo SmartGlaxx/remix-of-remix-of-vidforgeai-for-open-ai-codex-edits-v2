@@ -22,8 +22,8 @@ it("splits adjacent narrator segments without dropped or repeated audio samples"
   expect(() => sliceNarrationWav(bytes,3,4)).toThrow("no saved narration samples");
 });
 
-it("disables audio on the primary and backup LTX requests", () => {
-  for (const model of ["ltx-2.5","ltx-2.3"]) {
+it("disables audio on the primary, backup and explicit BF16 LTX requests", () => {
+  for (const model of ["ltx-2.5-nvfp4","ltx-2.3","ltx-2.5"]) {
     expect(ltxInput(5,"https://saved.test/start.png","Move once","https://saved.test/end.png",model,false))
       .toMatchObject({model_id:model,audio_enabled:false});
   }
