@@ -10,20 +10,20 @@ import type { ImageStyleReference } from "./imageStyleReference.ts";
 function sample(encoded: string, direction: string): ImageStyleReference {
   return { image: new Blob([Uint8Array.from(atob(encoded), c => c.charCodeAt(0))], { type: "image/webp" }), direction };
 }
-const directorStyles = { Documentary: "documentary", "Comic Book": "comic-ink", Anime: "anime",
-  "3D Render": "photoreal-3d" } as const;
+const directorStyles: Partial<Record<string, Parameters<typeof characterStyleReference>[0]>> = { Documentary: "documentary", "Comic Book": "comic-ink", Anime: "anime",
+  "3D Render": "photoreal-3d" };
 export function videoStyleReference(format?: string, whiteboardStyle?: string, directorStyle = "Cinematic"): ImageStyleReference | undefined {
   if (format === "whiteboard") {
     const preset = getWhiteboardStyle(whiteboardStyle);
     return sample(whiteboardStyleSamples[preset.id], preset.name + ". " + preset.direction);
   }
   if (format && format !== "director" && videoTypeStyleSamples[format]) {
-    return sample(videoTypeStyleSamples[format], formatArt[format] ?? "Match the selected video type's visual medium and color treatment.");
+    return sample(videoTypeStyleSamples[format], (formatArt as Partial<Record<string, string>>)[format] ?? "Match the selected video type's visual medium and color treatment.");
   }
   if (!format || format === "director") {
     const id = directorStyles[directorStyle];
     if (id) return characterStyleReference(id);
-    const special = { "Oil Painting": "Oil on canvas with impasto, palette-knife texture and rich pigment.",
+    const special: Partial<Record<string, string>> = { "Oil Painting": "Oil on canvas with impasto, palette-knife texture and rich pigment.",
       "Vintage Cyber-Pop": "1980s synthwave, neon accents, retro-futuristic palette and VHS texture.",
       "Editorial Fashion": "High-fashion studio photography, luxury fabric detail and editorial lighting." };
     return sample(videoTypeStyleSamples.director, special[directorStyle] ?? "Cinematic live-action photography, natural textures and film lighting.");

@@ -1,7 +1,7 @@
 import { accountTier, type PlanTier } from "./tierEntitlements.ts";
 
 export type RoleClient = {
-  rpc: (name: "has_role", args: { _user_id: string; _role: "admin" }) => Promise<{
+  rpc: (name: "has_role", args: { _user_id: string; _role: "admin" }) => PromiseLike<{
     data: boolean | null;
     error: { message: string } | null;
   }>;

@@ -62,7 +62,7 @@ export async function loadPictureRetake(storage: Storage, baseUrl: string, job: 
   }
   for (const number of numbers) {
     if (!Number.isSafeInteger(number) || number < 1 || number > (job.scenes?.length ?? 0)) throw new Error("Invalid source scene number.");
-    const picture = scenePicture(job.scenes[number - 1], job.owner_id, job.id, baseUrl);
+    const picture = scenePicture(job.scenes?.[number - 1], job.owner_id, job.id, baseUrl);
     if (!picture) throw new Error(`Scene ${number} has no saved image yet.`);
     sources.push({ picture, label: `@picture${number} (scene ${number})` });
   }
