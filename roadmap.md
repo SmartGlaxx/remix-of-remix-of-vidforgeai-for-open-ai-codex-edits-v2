@@ -1,3 +1,10 @@
+# Whiteboard drawing-hand prompts
+
+- [x] Remove production-hand wording from manuscript visual instructions; describe finished artwork only.
+- [x] Sanitize older whiteboard drawing-hand phrases in shared image requests while preserving story characters' hands.
+- [x] Verify prompt regressions (836 tests passed, 8 skipped) and deploy the updated script and image functions. Existing pictures remain untouched; no paid generation was started.
+- [ ] Muse must redeploy the explainer worker so new scenes and retakes explicitly identify Whiteboard requests and use the updated shared prompt sanitizer.
+
 # Saving video progress instantly
 
 - [x] Each finished picture, narration track and clip is saved into its own scene at once; saves retry through a blip; an older scene list can no longer erase saved work; a clip already in storage is reused after a restart.

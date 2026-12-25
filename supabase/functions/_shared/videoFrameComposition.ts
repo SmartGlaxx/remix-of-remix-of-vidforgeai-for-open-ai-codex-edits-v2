@@ -1,3 +1,5 @@
+import { whiteboardForeground } from "./formatArt.mjs";
+
 export const singleFrameRule = [
   "Render exactly one full-bleed frame: a single camera capture from one viewpoint at one moment in time.",
   "The whole canvas is one continuous world that runs past every edge. Nothing frames, crops, mats, or encloses the picture.",
@@ -14,6 +16,7 @@ export const oneFrameReminder = "One borderless full-frame image: no grid, no pa
 // Whiteboard art is several drawings on one sheet, so "one camera capture" wording does not fit it.
 export const whiteboardFrameRule = [
   "Render exactly one borderless whiteboard illustration: one continuous sheet of plain white paper that fills the whole canvas and runs past every edge.",
+  "The image contains only the finished artwork. Do not depict an artist drawing it, a drawing hand or arm, or a drawing pen or marker; the video engine adds its animated drawing hand separately. Story characters may retain their natural hands.",
   "Every drawing sits directly on this same sheet at one shared scale, separated from the others only by blank white paper.",
   "Never draw an outer frame, border line, rounded card, vignette, paper edge, shadowed sheet or mat around the picture.",
   "Never enclose a drawing in a box, panel, tile, card, badge or picture frame, and never draw a line, gutter or band that splits the paper into sections.",
@@ -28,7 +31,8 @@ export function singleFramePrompt(shot: string, whiteboard = false) {
   // Keep the constraint at both ends so a long shot description cannot bury it.
   const prefix = (whiteboard ? whiteboardFrameRule : singleFrameRule) + "\n\nShot brief:\n";
   const suffix = "\n\n" + (whiteboard ? whiteboardFrameReminder : oneFrameReminder);
-  return prefix + shot.slice(0, 32000 - prefix.length - suffix.length) + suffix;
+  const artwork = whiteboard ? whiteboardForeground(shot) : shot;
+  return prefix + artwork.slice(0, 32000 - prefix.length - suffix.length) + suffix;
 }
 
 // One message per confirmed defect, so the owner sees what was actually wrong with the picture.

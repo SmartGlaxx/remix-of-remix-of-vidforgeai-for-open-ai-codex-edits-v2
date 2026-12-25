@@ -26,7 +26,10 @@ export function referenceOptions(format, scenes) {
 
 // Saved whiteboard plans may start with the old production and setting header.
 export function whiteboardForeground(shot) {
-  return shot.replace(/^[\s\S]*?\bSetting: [\s\S]*?\bSubject: /i, "");
+  return shot.replace(/^[\s\S]*?\bSetting: [\s\S]*?\bSubject: /i, "")
+    // Remove the production artist, not the hands of a person in the story.
+    .replace(/\b(?:(?:a|an|the|single|isolated|human|realistic|disembodied|artist(?:'s)?|drawing)\s+)*(?:hand|arm)\s+(?:drawing|sketching|illustrating|tracing|rendering|painting)\s+(?:an?\s+|the\s+)?/gi, "")
+    .trim();
 }
 
 // The visual constraints precede shot text so the endpoint's prompt limit cannot trim them.

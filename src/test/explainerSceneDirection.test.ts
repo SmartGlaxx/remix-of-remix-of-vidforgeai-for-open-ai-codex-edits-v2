@@ -37,6 +37,17 @@ async function runPlanner(plans: unknown[], sceneCount = 1, format = "illustrate
 describe("Explainer direction reconciliation through the actual planner", () => {
   beforeEach(() => vi.stubGlobal("AbortSignal", { timeout: () => new AbortController().signal }));
   afterEach(() => vi.unstubAllGlobals());
+  it("asks the whiteboard writer for artwork alone, never the production drawing hand", async () => {
+    const plan = fixture();
+    plan.scenes[0].line = "A lever lifts the load with less effort when the pivot sits closer to the heavy block being lifted today.";
+    const { response, fetchMock } = await runPlanner([plan], 1, "whiteboard");
+    expect(response.status).toBe(200);
+    const messages = JSON.parse(String(fetchMock.mock.calls[0][1]?.body)).messages;
+    const instructions = messages.map((message: { content: string }) => message.content).join("\n");
+    expect(instructions).toContain("The video engine adds the animated drawing hand separately");
+    expect(instructions).toContain("NEVER include an artist or drawing hand, drawing arm, pen or marker in prompt, endPrompt, visual, or boardCues.subject");
+    expect(instructions).not.toContain("let the hand rest between phrases");
+  });
   it("passes ElevenLabs planner narration through the speech handler with mocked providers and storage", async () => {
     const plan = fixture();
     plan.scenes[0].line = '[sighs] A lever lifts the load. <break time="0.8s" />';

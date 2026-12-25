@@ -1,5 +1,6 @@
 import {expect,it} from "vitest";
-import {sceneArtPrompt,formatArt} from "../components/explainer/formatArt.mjs";
+import {sceneArtPrompt,formatArt,whiteboardForeground} from "../components/explainer/formatArt.mjs";
+import { singleFramePrompt } from "../../supabase/functions/_shared/videoFrameComposition";
 import {compileExposureSheet} from "../components/explainer/exposureSheet";
 it("carries the same cast and set into each shot without coloring silhouette subjects",()=>{
   for(const shot of ["arrives","leaves"]){
@@ -40,4 +41,25 @@ it("gives whiteboard art a pure-white clipart prompt without reusing production 
   expect(prompt).toContain("pure blank white background (#FFFFFF)");
   expect(prompt).toContain("Three elders in patterned robes around a campfire");
   expect(prompt).not.toMatch(/full-bleed|cinematic outdoor lighting|historical rural settlement|Valley under a blue sky|Presenter in a studio|Illustrated dirt road/i);
+});
+
+it.each([
+  ["Single isolated hand drawing a coin jar with stylized coins stacking inside", "coin jar with stylized coins stacking inside"],
+  ["Hand sketching a simplified house shape with a dollar sign symbol next to it", "simplified house shape with a dollar sign symbol next to it"],
+  ["Hand illustrating a large play button icon paired with stacked lesson cards", "large play button icon paired with stacked lesson cards"],
+])("removes the production artist from saved whiteboard notes: %s", (shot, artwork) => {
+  expect(whiteboardForeground(shot)).toBe(artwork);
+  for (const prompt of [sceneArtPrompt("whiteboard", "", "", {}, shot), singleFramePrompt(shot, true)]) {
+    expect(prompt).toContain(artwork);
+    expect(prompt).not.toMatch(/hand (drawing|sketching|illustrating)/i);
+  }
+  expect(singleFramePrompt(shot)).toContain(shot);
+});
+
+it("keeps natural character hands while excluding the animated production hand from image requests", () => {
+  const shot = "A teacher holds a coin jar in her hands beside a child raising his hand.";
+  expect(whiteboardForeground(shot)).toBe(shot);
+  const prompt = singleFramePrompt(shot, true);
+  expect(prompt).toContain(shot);
+  expect(prompt).toContain("Do not depict an artist drawing it, a drawing hand or arm, or a drawing pen or marker");
 });

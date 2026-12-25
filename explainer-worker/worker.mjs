@@ -376,7 +376,7 @@ async function work(job,token){
       }
       else if(!edit.image){
         const result=await operation("Generating replacement artwork",()=>invoke("generate-visual",{
-          ...referenceOptions(job.format,scenes),image_quality:"low",use_prompt_as_is:true,prompt:artPrompt(candidate.prompt)
+          ...referenceOptions(job.format,scenes),...(job.format==="whiteboard"?{format:"whiteboard"}:{}),image_quality:"low",use_prompt_as_is:true,prompt:artPrompt(candidate.prompt)
         }));
         if(!result.image_url)throw new Error("Replacement artwork was not returned.");
         edit.image=result.image_url;await save({edit_request:edit,operation:null});
@@ -459,7 +459,7 @@ async function work(job,token){
     if (!assemblyOnly) await prepareSceneAssets({
       scenes, lockArtwork: usesArtReference(job.format), data: job.format === "data", comic: job.format === "comic", saveScene, operation, wait,
       image: (scene, secondPanel) => invoke("generate-visual", {
-        ...referenceOptions(job.format,scenes), image_quality: "low", use_prompt_as_is: true,
+        ...referenceOptions(job.format,scenes), ...(job.format==="whiteboard"?{format:"whiteboard"}:{}), image_quality: "low", use_prompt_as_is: true,
         prompt: artPrompt(secondPanel ? scene.endPrompt || scene.prompt : job.format==="whiteboard" ? boardDescription(scenes,scenes.indexOf(scene)) : scene.prompt),
       }),
       speech: sceneSpeech,
