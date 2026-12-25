@@ -9,6 +9,8 @@ import { drawChart, drawOperations, type DataOperation, type DataBeat, type Char
 import { boardStrokes, drawBoard, drawComic, type StoryFormat } from "./sceneStyles";
 import { handForVoice, loadDrawingHand } from "./drawingHand";
 import { boardCueWindows } from "./boardTimeline";
+import { whiteboardFps, whiteboardSceneTiming } from "./whiteboardTiming.mjs";
+import { whiteboardAudio } from "./whiteboardAudio";
 import { drawBoardTransition, finishedBoard, markerFoley } from "./boardRenderer";
 import type { BoardCue, NarrationWord } from "../../../supabase/functions/_shared/whiteboardCues";
 export interface FilmScene {
@@ -23,7 +25,7 @@ export interface FilmScene {
   cameraRange?: {source:number;from:number;to:number;direction:BeatDirection};
   boardRange?: {source:number;from:number;to:number};
   edit?: {effect:string;seconds:number};
-  previousPlate?: {image:string;direction?:BeatDirection};
+  previousPlate?: {image:string;direction?:BeatDirection;boardRange?: FilmScene["boardRange"]};
   drawingHand?: import("./drawingHand").HandTone;
   drawingGender?: import("./drawingHand").HandModel;
   drawingVoice?: string;
@@ -61,17 +63,33 @@ async function loadImage(url: string) {
   return image;
 }
 
-export async function renderFilm(scenes: FilmScene[], progress: (seconds: number) => void, signal: AbortSignal, format: StoryFormat = "illustrated", seconds = 60, captionConfig: CaptionConfig = defaultCaptions, onSubtitles?: (text:string)=>void, onNarrationTiming?: (durations:number[], timing?:FilmSceneTiming[])=>void) {
+type WriteBoardFrame = (base64: string) => Promise<void>;
+
+export async function renderWhiteboardFrames(scene: FilmScene, captions: CaptionConfig, writeFrame: WriteBoardFrame) {
+  let timing!: FilmSceneTiming;
+  const wav = await renderFilm([scene], () => {}, new AbortController().signal, "whiteboard", 0, captions,
+    undefined, (_, scenes) => { timing = scenes![0]; }, writeFrame);
+  const audio = await new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result).split(",")[1]);
+    reader.onerror = () => reject(reader.error);
+    reader.readAsDataURL(wav);
+  });
+  return { audio, timing };
+}
+
+export async function renderFilm(scenes: FilmScene[], progress: (seconds: number) => void, signal: AbortSignal, format: StoryFormat = "illustrated", seconds = 60, captionConfig: CaptionConfig = defaultCaptions, onSubtitles?: (text:string)=>void, onNarrationTiming?: (durations:number[], timing?:FilmSceneTiming[])=>void, writeBoardFrame?: WriteBoardFrame) {
   scenes = scenes.map(scene => ({ ...scene, line: stripPerformanceTags(scene.line ?? "") }));
   const mime = ["video/mp4", "video/webm;codecs=vp9,opus", "video/webm"].find(type =>
     typeof MediaRecorder !== "undefined" && MediaRecorder.isTypeSupported(type));
-  if (!mime) throw new Error("Video export requires a browser with MediaRecorder support.");
-  const ctx = new AudioContext();
+  if (!writeBoardFrame && !mime) throw new Error("Video export requires a browser with MediaRecorder support.");
+  const recordingContext = writeBoardFrame ? undefined : new AudioContext();
+  const ctx = recordingContext ?? new OfflineAudioContext(1, 1, 48000);
   const canvas = document.createElement("canvas");
   canvas.width = 1280;
   canvas.height = 720;
   const pen = canvas.getContext("2d");
-  if (!pen) { await ctx.close(); throw new Error("Video export requires a 2D canvas."); }
+  if (!pen) { await recordingContext?.close(); throw new Error("Video export requires a 2D canvas."); }
   // Keep the recording surface attached, even in the headless export worker.
   canvas.style.position = "fixed";
   canvas.style.left = "-9999px";
@@ -80,7 +98,7 @@ export async function renderFilm(scenes: FilmScene[], progress: (seconds: number
   let stream: MediaStream | undefined;
   let frame = 0;
   try {
-    await ctx.resume();
+    await recordingContext?.resume();
     const assets = await Promise.all(scenes.map(async scene => {
       async function decode(url:string) {
         const response = await fetch(url,{signal});
@@ -89,7 +107,7 @@ export async function renderFilm(scenes: FilmScene[], progress: (seconds: number
       }
       const [image, chunks] = await Promise.all([
         format === "data" && scene.chart && scene.presentation?.family!=="illustration" || format === "scientific" && scene.technical ? null : loadImage(scene.image!),
-        scene.direction?.sound==="silence" ? Promise.resolve([ctx.createBuffer(1,Math.max(1,Math.round(ctx.sampleRate*(scene.timelineSeconds ?? scene.direction.seconds))),ctx.sampleRate)]) : Promise.all((scene.voiceParts?.map(part=>part.audio) ?? [scene.audio!]).map(decode)),
+        scene.direction?.sound==="silence" ? Promise.resolve([ctx.createBuffer(1,Math.max(1,Math.round(ctx.sampleRate*((writeBoardFrame && !scene.legacyDrawingHold ? undefined : scene.timelineSeconds) ?? scene.direction.seconds))),ctx.sampleRate)]) : Promise.all((scene.voiceParts?.map(part=>part.audio) ?? [scene.audio!]).map(decode)),
       ]);
       const beat = scene.dataBeat;
       const pause = Math.min(3,Math.max(0,beat?.pause_seconds || 0));
@@ -128,42 +146,43 @@ export async function renderFilm(scenes: FilmScene[], progress: (seconds: number
       return {prior,priorPlate,image, shadow, shadowEnd, audio, last, speech, timing, hand, strokes: format === "whiteboard" && image ? boardStrokes(image) : []};
     }));
     signal.throwIfAborted();
-    const sceneDurations = assets.map((asset, i) => format === "whiteboard"
-      ? scenes[i].timelineSeconds ?? asset.audio.duration * (scenes[i].legacyDrawingHold && asset.strokes.length ? 2 : 1)
-      : asset.timing?.duration ?? asset.audio.duration);
-    const boards = format === "whiteboard" ? assets.map((asset, i) => {
-      const scene = scenes[i], duration = sceneDurations[i];
+    const boardTiming = format === "whiteboard" ? assets.map((asset, i) => {
+      const scene = scenes[i];
+      // Saved browser timelines and resumed legacy drawings keep their authored length.
+      const natural = !scene.legacyDrawingHold && (writeBoardFrame || scene.timelineSeconds === undefined);
+      if (natural) return whiteboardSceneTiming(asset.audio.duration, scene, !!asset.prior, scene.direction?.sound === "silence");
+      const duration = scene.timelineSeconds ?? asset.audio.duration * (scene.legacyDrawingHold && asset.strokes.length ? 2 : 1);
+      return { audioOffset: 0, narrationSeconds: scene.direction?.sound === "silence" ? 0 : asset.audio.duration,
+        duration: writeBoardFrame ? Math.ceil(duration * whiteboardFps) / whiteboardFps : duration };
+    }) : [];
+    const sceneDurations = assets.map((asset, i) => boardTiming[i]?.duration ?? asset.timing?.duration ?? asset.audio.duration);
+    const boards = boardTiming.map((timing, i) => {
+      const scene = scenes[i], asset = assets[i];
+      const natural = !scene.legacyDrawingHold && (writeBoardFrame || scene.timelineSeconds === undefined);
       const effect = scene.edit?.effect;
-      const firstCue = asset.prior && scene.boardCues
+      const firstCue = !natural && asset.prior && scene.boardCues
         ? boardCueWindows(scene.boardCues, scene.wordTimings, scene.srt, scene.wordTimingScale).find(Boolean)?.start : undefined;
-      const transition = asset.prior && (effect === "board_erase" || effect === "board_pan")
-        ? Math.min(scene.edit?.seconds ?? 0, duration / 3, firstCue ?? duration) : 0;
-      const timeline = planBoard(asset.strokes, { duration, speechDuration: asset.audio.duration, transition,
+      const transition = natural ? timing.audioOffset : asset.prior && (effect === "board_erase" || effect === "board_pan")
+        ? Math.min(scene.edit?.seconds ?? 0, timing.duration / 3, firstCue ?? timing.duration) : 0;
+      const timeline = planBoard(asset.strokes, { duration: timing.duration, speechDuration: asset.audio.duration, transition,
         range: scene.boardRange, cues: scene.boardCues, words: scene.wordTimings, srt: scene.srt,
-        timingScale: scene.wordTimingScale });
+        ...(natural ? { speechStart: timing.audioOffset } : { timingScale: scene.wordTimingScale }) });
       const previous = transition && asset.prior ? finishedBoard(asset.prior, planBoard(boardStrokes(asset.prior), {
-        duration: 1, speechDuration: 1,
+        duration: 1, speechDuration: 1, range: scene.previousPlate?.boardRange,
       }), canvas.width, canvas.height) : undefined;
       return { timeline, transition, previous };
-    }) : [];
+    });
     const duration = sceneDurations.reduce((sum, seconds) => sum + seconds, 0);
     // Give the recorder time to deliver the final held frame. Worker exports
     // trim this tail against the same authored chart duration.
     const stopAt = duration + (assets[assets.length - 1]?.timing ? .25 : 0);
     if (!(duration > 0)) throw new Error("Narration has no playable duration.");
-    const narration = assets.map((asset, i) => ({
+    const narration = assets.map((asset, i) => boardTiming[i] ?? ({
       audioOffset: asset.timing?.audioOffset ?? 0,
       narrationSeconds: asset.timing ? asset.speech : asset.audio.duration,
       duration: sceneDurations[i],
     }));
     onNarrationTiming?.(narration.map(scene => scene.narrationSeconds), narration);
-    const output = ctx.createMediaStreamDestination();
-    stream = canvas.captureStream(30);
-    const videoTrack = stream.getVideoTracks()[0] as CanvasCaptureMediaStreamTrack | undefined;
-    if (!videoTrack || videoTrack.readyState === "ended") throw new Error("The browser returned no video recording track.");
-    stream.addTrack(output.stream.getAudioTracks()[0]);
-    const recorder = new MediaRecorder(stream, {mimeType: mime, videoBitsPerSecond: 4000000});
-    const parts: Blob[] = [];
     const starts: number[] = [];
     let offset = 0;
     for (const seconds of sceneDurations) {
@@ -172,7 +191,7 @@ export async function renderFilm(scenes: FilmScene[], progress: (seconds: number
     }
     if(onSubtitles && captionConfig.enabled){
       const stamp=(seconds:number)=>new Date(Math.round(seconds*1000)).toISOString().slice(11,23).replace(".",",");
-      onSubtitles(scenes.flatMap((scene,i)=>scene.line ? [[i+1,stamp(starts[i]+narration[i].audioOffset)+" --> "+stamp(starts[i]+narration[i].audioOffset+narration[i].narrationSeconds),scene.line].join("\n")] : []).join("\n\n")+"\n");
+      onSubtitles(scenes.flatMap((scene,i)=>scene.line && narration[i].narrationSeconds > 0 ? [[i+1,stamp(starts[i]+narration[i].audioOffset)+" --> "+stamp(starts[i]+narration[i].audioOffset+narration[i].narrationSeconds),scene.line].join("\n")] : []).join("\n\n")+"\n");
     }
     function paintScene(t: number) {
       let i = starts.length - 1;
@@ -271,7 +290,7 @@ export async function renderFilm(scenes: FilmScene[], progress: (seconds: number
       }
       if(captionConfig?.enabled && captionConfig.burnIn){
         const time = elapsed - narration[i].audioOffset, speech = narration[i].narrationSeconds;
-        if (scenes[i].line && time >= 0 && time <= speech) drawCaption(pen, scenes[i].line, time / speech, captionConfig);
+        if (scenes[i].line && speech > 0 && time >= 0 && time < speech) drawCaption(pen, scenes[i].line, time / speech, captionConfig);
       }
     }
     const foley = assets.map(({ timing }, i) => {
@@ -280,6 +299,23 @@ export async function renderFilm(scenes: FilmScene[], progress: (seconds: number
       const chart = scenes[i].chart;
       if (timing && chart && scenes[i].chartFoley) return chartFoley(ctx, chart, timing);
     });
+    if (writeBoardFrame) {
+      const frames = Math.round(duration * whiteboardFps);
+      for (let i = 0; i < frames; i++) {
+        signal.throwIfAborted();
+        draw(i / whiteboardFps);
+        await writeBoardFrame(canvas.toDataURL("image/png").slice("data:image/png;base64,".length));
+      }
+      return await whiteboardAudio(assets[0].audio, narration[0], foley[0]);
+    }
+    if (!recordingContext || !mime) throw new Error("Video export requires MediaRecorder.");
+    const output = recordingContext.createMediaStreamDestination();
+    stream = canvas.captureStream(30);
+    const videoTrack = stream.getVideoTracks()[0] as CanvasCaptureMediaStreamTrack | undefined;
+    if (!videoTrack || videoTrack.readyState === "ended") throw new Error("The browser returned no video recording track.");
+    stream.addTrack(output.stream.getAudioTracks()[0]);
+    const recorder = new MediaRecorder(stream, { mimeType: mime, videoBitsPerSecond: 4000000 });
+    const parts: Blob[] = [];
     draw(0);
     return await new Promise<Blob>((resolve, reject) => {
       const abort = () => { if (recorder.state !== "inactive") recorder.stop(); reject(new Error("Render interrupted. Your scenes are saved.")); };
@@ -292,21 +328,21 @@ export async function renderFilm(scenes: FilmScene[], progress: (seconds: number
       };
       recorder.start(1000);
       signal.addEventListener("abort", abort, {once: true});
-      const start = ctx.currentTime;
+      const start = recordingContext.currentTime;
       assets.forEach(({audio}, i) => {
-        const source = ctx.createBufferSource();
+        const source = recordingContext.createBufferSource();
         source.buffer = audio;
         source.connect(output);
         source.start(start + starts[i] + narration[i].audioOffset);
         if (foley[i]) {
-          const marker = ctx.createBufferSource();
+          const marker = recordingContext.createBufferSource();
           marker.buffer = foley[i]!;
           marker.connect(output);
           marker.start(start + starts[i]);
         }
       });
       function tick() {
-        const t = ctx.currentTime - start;
+        const t = recordingContext.currentTime - start;
         draw(Math.min(duration,t));
         videoTrack?.requestFrame?.();
         progress(Math.floor(Math.min(duration, t)));
@@ -319,6 +355,6 @@ export async function renderFilm(scenes: FilmScene[], progress: (seconds: number
     cancelAnimationFrame(frame);
     stream?.getTracks().forEach(track => track.stop());
     canvas.remove();
-    await ctx.close();
+    await recordingContext?.close();
   }
 }

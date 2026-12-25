@@ -29,6 +29,7 @@ const source: Record<HandModel,Record<HandTone,string>> = {
 export const handPreviewUrl = (model:HandModel,tone:HandTone) => source[model][tone];
 // Supplied artwork is 1448 x 1086. The coordinates mark the nib contact.
 export const handNib = { male: { x: 188, y: 338 }, female: { x: 304, y: 280 } };
+const artworkWidth = 1448, artworkHeight = 1086, drawingWidth = 520;
 const loaded = new Map<string, Promise<HTMLCanvasElement>>();
 
 // Remove paper connected to the image edges, retaining the enclosed white
@@ -79,7 +80,14 @@ export function loadDrawingHand(model: HandModel, tone: HandTone): Promise<HTMLC
       const frame = ctx.getImageData(0, 0, canvas.width, canvas.height);
       removePaper(frame.data, canvas.width, canvas.height);
       ctx.putImageData(frame, 0, 0);
-      return canvas;
+      const scaled = document.createElement("canvas");
+      scaled.width = drawingWidth;
+      scaled.height = drawingWidth * canvas.height / canvas.width;
+      const pen = scaled.getContext("2d");
+      if (!pen) throw new Error("Could not scale the drawing hand.");
+      pen.imageSmoothingQuality = "high";
+      pen.drawImage(canvas, 0, 0, scaled.width, scaled.height);
+      return scaled;
     })().catch(error => { loaded.delete(key); throw error; });
     loaded.set(key, image);
   }
@@ -88,26 +96,35 @@ export function loadDrawingHand(model: HandModel, tone: HandTone): Promise<HTMLC
 
 type HandPose = { tangent: number; lift: number };
 
+let shadowSprite: HTMLCanvasElement | undefined;
+
 function contactShadow(ctx: CanvasRenderingContext2D, x: number, y: number, rx: number, ry: number, opacity: number) {
+  if (!shadowSprite) {
+    const sprite = document.createElement("canvas");
+    sprite.width = sprite.height = 128;
+    const paint = sprite.getContext("2d");
+    if (!paint) return;
+    const gradient = paint.createRadialGradient(64, 64, 0, 64, 64, 64);
+    gradient.addColorStop(0, "rgba(63,45,32,1)");
+    gradient.addColorStop(1, "rgba(63,45,32,0)");
+    paint.fillStyle = gradient;
+    paint.fillRect(0, 0, 128, 128);
+    shadowSprite = sprite;
+  }
   ctx.save();
-  ctx.translate(x, y);
-  ctx.scale(rx, ry);
-  const shadow = ctx.createRadialGradient(0, 0, 0, 0, 0, 1);
-  shadow.addColorStop(0, `rgba(63,45,32,${opacity})`);
-  shadow.addColorStop(1, "rgba(63,45,32,0)");
-  ctx.fillStyle = shadow;
-  ctx.fillRect(-1, -1, 2, 2);
+  ctx.globalAlpha *= opacity;
+  ctx.drawImage(shadowSprite, x - rx, y - ry, rx * 2, ry * 2);
   ctx.restore();
 }
 
 export function drawHand(ctx: CanvasRenderingContext2D, x: number, y: number, model: HandModel, art: HTMLCanvasElement, pose?: HandPose) {
   const lift = Math.max(0, Math.min(1, pose?.lift ?? 0));
-  const width = Math.min(ctx.canvas.width * .41, 520) * (1 + .035 * lift);
+  const width = Math.min(ctx.canvas.width * .41, drawingWidth) * (1 + .035 * lift);
   const height = width * art.height / art.width;
   const nib = handNib[model];
   ctx.save();
   ctx.imageSmoothingEnabled = true;
-  ctx.imageSmoothingQuality = "high";
+  ctx.imageSmoothingQuality = "medium";
   if (pose) {
     const wrist = Math.atan2(Math.sin(2 * pose.tangent), Math.cos(2 * pose.tangent)) / 2;
     const tilt = Math.min(Math.PI / 15, Math.max(-Math.PI / 15, wrist * .22));
@@ -115,9 +132,9 @@ export function drawHand(ctx: CanvasRenderingContext2D, x: number, y: number, mo
     contactShadow(ctx, x + 2, y + 3 + 3 * lift, 12 - 4 * lift, 6 - 2 * lift, .22 - .15 * lift);
     ctx.translate(x, y);
     ctx.rotate(tilt);
-    ctx.drawImage(art, -nib.x * width / art.width, -nib.y * height / art.height, width, height);
+    ctx.drawImage(art, -nib.x * width / artworkWidth, -nib.y * height / artworkHeight, width, height);
   } else {
-    ctx.drawImage(art, x - nib.x * width / art.width, y - nib.y * height / art.height, width, height);
+    ctx.drawImage(art, x - nib.x * width / artworkWidth, y - nib.y * height / artworkHeight, width, height);
   }
   ctx.restore();
 }

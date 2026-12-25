@@ -55,6 +55,30 @@ describe("whiteboard engine", () => {
     expect(right.filter(mark => mark.stroke.phase === "outline").at(-1)!.end).toBeLessThanOrEqual(right.find(mark => mark.stroke.phase === "fill")!.start);
   });
 
+  it("starts the hand and strokes at narration onset, even with a late cue, and draws through the statement", () => {
+    const offset = 20 / 30;
+    const { marks } = planBoard(scene(), {
+      duration: 7, speechDuration: 5.8, speechStart: offset, transition: offset, words,
+      cues: [cue("wooden desk", .15)],
+    });
+    expect(marks[0].liftStart).toBe(offset);
+    expect(marks[0].start).toBeLessThan(offset + .25);
+    expect(marks.at(-1)?.end).toBeCloseTo(offset + 5.8);
+    expect(marks.every((mark, i) => !i || mark.liftStart - marks[i - 1].end <= .33)).toBe(true);
+  });
+
+  it("keeps word cues relative to narration after the transition", () => {
+    const offset = 1.1;
+    const { marks } = planBoard(scene(), {
+      duration: 6.6, speechDuration: 5, speechStart: offset, transition: offset, words,
+      cues: [cue("person enters", .15), cue("wooden desk", .76)],
+    });
+    const second = marks.find(mark => mark.stroke.component !== marks[0].stroke.component)!;
+    expect(second.liftStart).toBeGreaterThan(offset + 2.15);
+    expect(second.liftStart).toBeLessThanOrEqual(offset + 3.23);
+    expect(marks.at(-1)?.end).toBeCloseTo(offset + 5);
+  });
+
   it("rescales fitted narration and divides a coarse subtitle cue sequentially", () => {
     const cues = [cue("person enters", .15), cue("wooden desk", .76)];
     expect(boardCueWindows(cues, words, "", .5)).toEqual([{ start: .3, end: 1.075 }, { start: 1.615, end: 2.3 }]);
@@ -103,6 +127,7 @@ describe("whiteboard engine", () => {
     arrangeScenes(beats, "whiteboard");
     expect(beats).toMatchObject([{edit:{effect:"cut"}},{edit:{effect:"board_pan"}},{edit:{effect:"board_erase"}}]);
     expect(previousPlate(beats, 1)?.image).toBe("first");
+    expect(previousPlate([{...beats[0],boardRange:{from:0,to:.5}}, beats[1]], 1)?.boardRange).toEqual({from:0,to:.5});
     arrangeScenes(beats, "comic");
     expect(beats).toMatchObject([{edit:{effect:"cut"}},{edit:{effect:"cut"}},{edit:{effect:"cut"}}]);
   });

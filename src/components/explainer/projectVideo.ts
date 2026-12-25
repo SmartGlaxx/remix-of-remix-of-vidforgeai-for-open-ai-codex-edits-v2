@@ -32,7 +32,7 @@ export function samePlanSignature(left: string | undefined, right: string): bool
 }
 
 // Files and timings the production worker adds to a scene; a draft carries only the plan.
-const PRODUCED = ["audio", "image", "image_url", "saved", "clip_path", "previous_clips", "wordTimings", "timelineSeconds", "narration_seconds", "endImage", "data_timing", "voiceParts", "srt", "edit"];
+const PRODUCED = ["audio", "image", "image_url", "saved", "clip_path", "previous_clips", "wordTimings", "timelineSeconds", "narration_seconds", "endImage", "data_timing", "board_timing", "voiceParts", "srt", "edit"];
 export function planScene(scene: VideoScene): VideoScene {
   return Object.fromEntries(Object.entries(scene).filter(([key]) => !PRODUCED.includes(key)));
 }

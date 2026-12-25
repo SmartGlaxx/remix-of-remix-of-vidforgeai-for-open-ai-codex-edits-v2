@@ -1,0 +1,76 @@
+import { spawn, execFileSync } from "node:child_process";
+import { open, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { whiteboardFps } from "../src/components/explainer/whiteboardTiming.mjs";
+
+export async function renderWhiteboardClip(page, scene, captions, output) {
+  const video = output + "-picture.mp4";
+  const audio = output + "-voice.wav";
+  const ffmpeg = spawn("ffmpeg", [
+    "-loglevel", "error", "-y", "-f", "image2pipe", "-framerate", String(whiteboardFps),
+    "-c:v", "png", "-i", "pipe:0", "-an", "-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p", video,
+  ], { stdio: ["pipe", "ignore", "pipe"] });
+  let failure = "";
+  let frames = 0;
+  ffmpeg.stderr.setEncoding("utf8").on("data", chunk => { failure = (failure + chunk).slice(-1500); });
+  ffmpeg.stdin.on("error", error => { failure ||= error.message; });
+  const finished = new Promise((resolve, reject) => {
+    ffmpeg.once("error", reject);
+    ffmpeg.once("close", code => code === 0 ? resolve() : reject(new Error("Whiteboard frame encoding failed: " + failure)));
+  });
+  // Encoding can fail while Chromium is still loading or painting the scene.
+  void finished.catch(() => {});
+  try {
+    await page.exposeFunction("writeWhiteboardFrame", base64 => new Promise((resolve, reject) => {
+      ffmpeg.stdin.write(Buffer.from(base64, "base64"), error => {
+        if (error) reject(new Error("Could not encode whiteboard frame: " + (failure || error.message)));
+        else { frames++; resolve(); }
+      });
+    }));
+    const result = await page.evaluate(({ scene, captions }) =>
+      Studio.renderWhiteboardFrames(scene, captions, globalThis.writeWhiteboardFrame), { scene, captions });
+    ffmpeg.stdin.end();
+    await finished;
+    if (frames !== Math.round(result.timing.duration * whiteboardFps)) {
+      throw new Error("The whiteboard frame count does not match the narration timeline.");
+    }
+    await writeFile(audio, Buffer.from(result.audio, "base64"));
+    execFileSync("ffmpeg", [
+      "-loglevel", "error", "-y", "-i", video, "-i", audio,
+      "-map", "0:v:0", "-map", "1:a:0", "-c:v", "copy", "-c:a", "aac", "-ar", "48000",
+      "-movflags", "+faststart", "-f", "mp4", output,
+    ]);
+    return result.timing;
+  } catch (error) {
+    ffmpeg.kill();
+    await finished.catch(() => {});
+    throw error;
+  }
+}
+
+// Decode each AAC clip on its own so encoder priming is removed at every
+// boundary. Copy the picture and encode one continuous narration track.
+export async function stitchWhiteboardClips(dir, durations, output) {
+  const audio = join(dir, "whiteboard-pcm");
+  const playlist = join(dir, "clips");
+  const sampleRate = 48000;
+  const pcm = await open(audio, "w");
+  try {
+    for (const [i, duration] of durations.entries()) {
+      const samples = Math.round(duration * sampleRate);
+      execFileSync("ffmpeg", [
+        "-nostdin", "-loglevel", "error", "-i", join(dir, i + ".mp4"), "-map", "0:a:0",
+        "-af", `aresample=${sampleRate},apad=whole_len=${samples},atrim=end_sample=${samples}`,
+        "-ac", "2", "-f", "s16le", "pipe:1",
+      ], { stdio: ["ignore", pcm.fd, "pipe"] });
+    }
+  } finally {
+    await pcm.close();
+  }
+  await writeFile(playlist, durations.map((duration, i) => `file '${i}.mp4'\nduration ${duration}`).join("\n"));
+  execFileSync("ffmpeg", [
+    "-loglevel", "error", "-y", "-f", "concat", "-safe", "1", "-i", playlist,
+    "-f", "s16le", "-ar", String(sampleRate), "-ac", "2", "-i", audio,
+    "-map", "0:v:0", "-map", "1:a:0", "-c:v", "copy", "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", output,
+  ]);
+}

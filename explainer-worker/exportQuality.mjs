@@ -37,27 +37,8 @@ export function narrationAlignmentArgs(metadata) {
   ];
 }
 
-// Fit the whole board to the requested runtime, using measured speech instead
-// of guessing from the number of words in each scene.
-export function whiteboardTimeline(narration, seconds) {
-  const sum = narration.reduce((total, value) => total + value, 0);
-  if (!(sum > 0) || !narration.every(value => Number.isFinite(value) && value > 0)) {
-    throw new Error("Whiteboard narration has an unreadable duration.");
-  }
-  const frames = Math.round(seconds * 30);
-  let elapsed = 0;
-  let start = 0;
-  return narration.map((value, i) => {
-    elapsed += value;
-    const remaining = narration.length - i - 1;
-    const end = Math.min(frames - remaining, Math.max(start + 1, Math.round(frames * elapsed / sum)));
-    const duration = (end - start) / 30;
-    start = end;
-    return duration;
-  });
-}
-
-export function whiteboardVoiceFilter(source, target) {
+// Non-whiteboard audio-only retakes still use the duration of the saved picture.
+export function fitRetakeNarration(source, target) {
   const hold = Math.min(0.25, target * 0.04);
   const spoken = target - hold;
   let tempo = source / spoken;
@@ -66,4 +47,21 @@ export function whiteboardVoiceFilter(source, target) {
   while (tempo < 0.5) { filters.push("atempo=0.5"); tempo *= 2; }
   filters.push(`atempo=${tempo.toFixed(8)}`, `atrim=duration=${spoken}`);
   return filters.join(",");
+}
+
+export function subtitleSrt(scenes, durations) {
+  let elapsed = 0;
+  const stamp = seconds => new Date(Math.round(seconds * 1000)).toISOString().slice(11, 23).replace(".", ",");
+  const cues = [];
+  for (const [i, scene] of scenes.entries()) {
+    const duration = durations[i], timing = scene.board_timing ?? scene.data_timing;
+    const offset = Math.min(duration, timing?.audioOffset ?? 0);
+    const speech = Math.min(duration - offset, timing?.narrationSeconds ?? scene.narration_seconds ?? duration);
+    if (scene.line && speech > 0) {
+      const start = elapsed + offset;
+      cues.push([cues.length + 1, stamp(start) + " --> " + stamp(start + speech), scene.line].join("\n"));
+    }
+    elapsed += duration;
+  }
+  return cues.length ? cues.join("\n\n") + "\n" : "";
 }
