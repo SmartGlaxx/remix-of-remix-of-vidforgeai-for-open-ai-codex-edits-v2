@@ -3,6 +3,9 @@ import { useEffect, useState } from "react";
 import { Download, Film, Pencil, Play, RefreshCw, Trash2 } from "lucide-react";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
+import { ProjectThumbnail } from "@/components/projects/ProjectThumbnail";
+import { projectArtwork } from "@/components/projects/projectArt";
+import { useProjectThumbnails } from "@/components/projects/projectThumbnail";
 import { supabase } from "@/integrations/supabase/client";
 
 type SavedFilm = { id: string; title: string; seconds: number; created_at: string; state: string; error: string | null; final_video_path: string | null };
@@ -31,6 +34,7 @@ export default function CharacterVideoHistory({ owner, currentFilm, onChanged, o
   const [retryCap,setRetryCap] = useState<string|null>(null);
   const [managing, setManaging] = useState(false);
   const [opening, setOpening] = useState(false);
+  const thumbnails = useProjectThumbnails(owner, "character", films.map(film => film.id));
 
   useEffect(() => {
     let active = true;
@@ -117,10 +121,14 @@ export default function CharacterVideoHistory({ owner, currentFilm, onChanged, o
       !films.length && !listError ? <p className="flex items-center gap-2 text-sm text-muted-foreground"><Film className="h-4 w-4" />Your films will appear here.</p> :
       <div className="max-h-[60vh] space-y-3 overflow-y-auto pr-1">{films.map(film =>
         <article key={film.id} className="space-y-2 rounded-xl border bg-background/50 p-4">
-          <h4 className="font-medium">{film.title}</h4>
-          <p className={film.state === "attention" || film.state === "billing_paused" ? "text-sm text-destructive" : "text-sm text-muted-foreground"}>
-            {filmLabels[film.state] ?? film.state}
-          </p>
+          <div className="flex min-w-0 items-center gap-3">
+            <ProjectThumbnail className="aspect-video w-24 shrink-0 rounded-md" fallback={projectArtwork({ category: "explainer", project_type: "character" })} candidates={thumbnails[film.id]} />
+            <div className="min-w-0"><h4 className="font-medium">{film.title}</h4>
+              <p className={film.state === "attention" || film.state === "billing_paused" ? "text-sm text-destructive" : "text-sm text-muted-foreground"}>
+                {filmLabels[film.state] ?? film.state}
+              </p>
+            </div>
+          </div>
           {film.error && film.state !== "deleting" && <p className="text-sm text-muted-foreground">{film.error}</p>}
           <p className="text-xs text-muted-foreground">{new Date(film.created_at).toLocaleDateString()}</p>
           <div className="flex flex-wrap gap-2">

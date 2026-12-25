@@ -39,20 +39,26 @@ export async function writeExplainer(body: unknown, env: (name: string) => strin
   if (!anthropic && !openai) return { status: 500, data: { error: "No prose model is configured." } };
   const jsonInstruction = "Return one valid JSON object, with no Markdown or other text.";
   const plain = input.action === "story_narration";
-  const maxTokens = plain ? 10_000 : 5_000;
+  const openaiModel = env("EXPLAINER_PROSE_OPENAI_MODEL")?.trim() || "gpt-6.2-sol";
+  const usesSol = openaiModel === "gpt-6.2-sol" || openaiModel.startsWith("gpt-6.2-sol-");
+  const deadline = Date.now() + 140_000;
   const modelRequest = async (system: string, request: string) => {
+    const remaining = deadline - Date.now();
+    if (remaining < 10_000) throw new Error("The manuscript request ran out of time. Try drafting again.");
     const response = await fetch(anthropic ? "https://api.anthropic.com/v1/messages" : "https://api.openai.com/v1/chat/completions", {
       method: "POST",
-      signal: AbortSignal.timeout(plain ? 130_000 : 59_000),
+      signal: AbortSignal.timeout(Math.min(remaining, plain ? 135_000 : usesSol && !anthropic ? 83_000 : 59_000)),
       headers: anthropic
         ? { "Content-Type": "application/json", "x-api-key": anthropic, "anthropic-version": "2023-06-01" }
         : { "Content-Type": "application/json", Authorization: `Bearer ${openai}` },
       body: JSON.stringify(anthropic ? {
-        model: env("EXPLAINER_PROSE_ANTHROPIC_MODEL") || "claude-sonnet-4-6", max_tokens: maxTokens,
+        model: env("EXPLAINER_PROSE_ANTHROPIC_MODEL") || "claude-sonnet-4-6", max_tokens: plain ? 10_000 : 5_000,
         system: [{ type: "text", text: system, cache_control: { type: "ephemeral" } }],
         messages: [{ role: "user", content: request }],
       } : {
-        model: env("EXPLAINER_PROSE_OPENAI_MODEL") || "gpt-4.1", max_completion_tokens: maxTokens,
+        model: openaiModel,
+        max_completion_tokens: usesSol ? (plain ? 24_000 : 12_000) : (plain ? 10_000 : 5_000),
+        ...(usesSol ? { reasoning_effort: "low" } : {}),
         ...(!plain ? { response_format: { type: "json_object" } } : {}),
         messages: [{ role: "system", content: system }, { role: "user", content: request }],
       }),

@@ -45,6 +45,9 @@ import ExplainerEditPanel, { type EditableExport } from "./ExplainerEditPanel";
 import ProductionProgress from "./ProductionProgress";
 import { exportProductionProgress } from "./productionProgress";
 import { timeAgo } from "@/lib/relativeTime";
+import { ProjectThumbnail } from "@/components/projects/ProjectThumbnail";
+import { projectArtwork } from "@/components/projects/projectArt";
+import { exportPreview, useProjectThumbnails } from "@/components/projects/projectThumbnail";
 import ProjectVideoDetails from "./ProjectVideoDetails";
 import { VIDEO_COLUMNS, draftFingerprint, formFromVideo, planSignature as signPlan, retrySummary, sameDraft, samePlanSignature, videoStateLabel, type VideoRecord } from "./projectVideo";
 
@@ -589,9 +592,13 @@ function ExportForm({owner,format,project,projectTitle,stage}:{owner:string;form
   }
   const openInEditor = (job:Job) => changed&&(topic.trim()||prompt.trim()||manuscript) ? setLoadCandidate(job) : loadIntoEditor(job);
   const subtitles = async (job:Job) => {const path=job.output_path!.replace(/final(?:-[0-9a-f-]{36})?\.mp4$/,"subtitles.srt");const {data,error}=await supabase.storage.from("film-media").createSignedUrl(path,3600,{download:"subtitles.srt"});if(error)setError(error.message);else location.assign(data.signedUrl);};
+  const thumbnails = useProjectThumbnails(owner, "export", [], jobs.map(exportPreview));
+  const previewFallback = projectArtwork({ category: "explainer", project_type: format });
+  const videoThumbnail = (job:Job, className = "aspect-video w-24 shrink-0 rounded-md") =>
+    <ProjectThumbnail className={className} fallback={previewFallback} candidates={thumbnails[job.id]} />;
   const statusCard = (job:Job) => <article key={job.id} className="explainer-job space-y-2" aria-label={`Video: ${job.topic}`}>
     <div className="flex flex-wrap items-center gap-2"><Pill tone={job.state==="done"&&job.output_path?"ok":job.state==="attention"?"warn":"iris"}>{videoStateLabel(job)}</Pill><time className="text-xs text-muted-foreground">Started {timeAgo(job.created_at)}</time></div>
-    <strong className="block">{job.topic}</strong>
+    <div className="flex min-w-0 items-center gap-3">{videoThumbnail(job)}<strong className="block truncate">{job.topic}</strong></div>
     {(job.error||job.progress)&&<p className="text-sm">{job.error||job.progress}</p>}
     {!(job.state==="done"&&job.output_path)&&<ProductionProgress {...exportProductionProgress({...job,format},expectedScenes(job))} status={job.state==="attention"?"Paused — saved work is kept.":job.state==="queued"?"Waiting for a production worker":job.progress}/>}
     {job.state==="attention"&&<p className="text-sm text-muted-foreground">{retrySummary({...job,format},expectedScenes(job))}</p>}
@@ -606,7 +613,7 @@ function ExportForm({owner,format,project,projectTitle,stage}:{owner:string;form
   return <div className="explainer-stage-content">
     {/* A finished video is one click away on every step, since a project always opens on Script. */}
     {project&&video?.state==="done"&&video.output_path&&stage!=="export"&&<section className="workspace-card flex flex-wrap items-center gap-3" aria-label="Your finished video">
-      <Pill tone="ok">Video finished</Pill><strong className="min-w-0 flex-1 truncate">{video.topic}</strong>
+      {videoThumbnail(video)}<Pill tone="ok">Video finished</Pill><strong className="min-w-0 flex-1 truncate">{video.topic}</strong>
       <div className="flex flex-wrap gap-2"><Button onClick={()=>setDetailsId(video.id)}><Film size={15}/>Watch video</Button><Button variant="outline" onClick={()=>open(video.output_path!,true)}>Download MP4</Button></div>
     </section>}
     <div hidden={stage!=="script"} className="stage-grid" data-layout="split">
@@ -738,7 +745,7 @@ function ExportForm({owner,format,project,projectTitle,stage}:{owner:string;form
     </div>}
     {project&&<div hidden={stage!=="edit"} className="stage-grid">
       <section className="workspace-card min-w-0 space-y-4">
-        {video?.output_path?<ExplainerEditPanel job={video} onChanged={()=>setRefreshKey(v=>v+1)}/>
+        {video?.output_path?<ExplainerEditPanel owner={owner} job={video} onChanged={()=>setRefreshKey(v=>v+1)}/>
           :video?<><div className="ws-panel-head"><h3>Edit scenes &amp; music</h3></div><p className="text-sm text-muted-foreground">Scene and music editing opens here as soon as this project’s video is finished. {video.state==="attention"?"It is paused right now — retry it to continue from the saved scenes.":"It is still being made."}</p>{statusCard(video)}</>
           :<><div className="ws-panel-head"><h3>Edit scenes &amp; music</h3></div>{noVideo("Once this project’s video is generated, you can replace scenes, retake narration and add music here.")}</>}
       </section>
@@ -746,7 +753,7 @@ function ExportForm({owner,format,project,projectTitle,stage}:{owner:string;form
     {project&&<div hidden={stage!=="export"} className="stage-grid" data-layout="split">
       <section className="workspace-card min-w-0 space-y-4"><div className="ws-panel-head"><h3>Delivery</h3><span className="ws-mono text-xs text-muted-foreground">{video?videoStateLabel(video).toUpperCase():"NOT STARTED"}</span></div>
         {video?.state==="done"&&video.output_path?<>
-          {film?<AdaptiveVideo src={film} controls aria-label="Finished video" className="aspect-video w-full rounded-lg bg-black"/>:<div className="explainer-monitor"><Film size={26}/><h4>Loading your video…</h4></div>}
+          {film?<AdaptiveVideo src={film} poster={thumbnails[video.id]?.find(item=>item.kind==="image")?.url ?? previewFallback} controls aria-label="Finished video" className="aspect-video w-full rounded-lg bg-black"/>:<div className="explainer-monitor"><Film size={26}/><h4>Loading your video…</h4></div>}
           <div className="flex flex-wrap gap-2"><Button onClick={()=>open(video.output_path!,true)}>Download MP4</Button>{video.caption_config?.enabled&&<Button variant="outline" onClick={()=>void subtitles(video)}>Download SRT</Button>}<Button variant="outline" onClick={()=>setDetailsId(video.id)}>View details</Button></div>
         </>:video?<><div className="explainer-monitor"><Film size={26}/><h4>{video.state==="attention"?"This video is paused":"This video is still being made"}</h4><p>The finished film appears here, ready to download.</p></div>{statusCard(video)}</>
           :noVideo("The finished film appears here, ready to download.")}
@@ -762,7 +769,7 @@ function ExportForm({owner,format,project,projectTitle,stage}:{owner:string;form
     {!file && stage!=="generate" && <div className="explainer-monitor"><Film size={26}/><h4>{jobs.some(job=>job.output_path)?"Choose a video to preview":"Your video preview"}</h4><p>{jobs.some(job=>job.output_path)?"Use Play on a completed video below. Scene changes keep your current film available.":"Completed videos will appear here. Start in Script, choose your visuals, then generate."}</p></div>}
     {file && <AdaptiveVideo src={file} controls aria-label="Video preview" className="aspect-video w-full rounded-lg bg-black"/>}
     {!jobs.length && <div role="status" className="grid min-h-44 place-content-center justify-items-center gap-3 rounded-xl bg-muted/40 text-sm text-muted-foreground"><Film/>{loading?"Loading videos…":"Your generated videos will appear here."}</div>}
-    <div className="max-h-[72vh] space-y-3 overflow-y-auto pr-1">{jobs.map(job=><article key={job.id} className="explainer-job space-y-2"><span className={`rounded-full px-2 py-1 text-xs ${job.error?"bg-destructive/15 text-destructive":job.state==="done"?"bg-primary/15 text-primary":"bg-muted"}`}>{job.state}</span> <time className="text-xs text-muted-foreground">{timeAgo(job.created_at)}</time><strong className="block">{job.topic}</strong><p>{job.error||job.progress}</p><ProductionProgress {...exportProductionProgress({...job,format},plannedSceneCount(format,job.seconds))} status={job.state==="attention"?"Paused — saved work is kept.":job.state==="queued"?"Waiting for a production worker":job.progress}/><div className="flex flex-wrap gap-2">{job.state==="attention" && <Button variant="outline" disabled={managing} onClick={()=>job.operation?setRetryCandidate(job):manage("retry",job)}>Retry</Button>}{job.output_path && <><Button variant="outline" onClick={()=>open(job.output_path!,false)}>Play</Button> <Button onClick={()=>open(job.output_path!,true)}>Download MP4</Button>{job.caption_config?.enabled && <Button onClick={async()=>{const path=job.output_path!.replace(/final(?:-[0-9a-f-]{36})?\.mp4$/,"subtitles.srt");const {data,error}=await supabase.storage.from("film-media").createSignedUrl(path,3600,{download:"subtitles.srt"});if(error)setError(error.message);else location.assign(data.signedUrl);}}>Download SRT</Button>} <Button variant="outline" aria-expanded={editorId===job.id} onClick={()=>setEditorId(editorId===job.id?null:job.id)}>{editorId===job.id?"Close editor":"Edit scenes & music"}</Button></>}<Button variant="outline" disabled={managing} onClick={()=>setDeleteCandidate(job)}>Delete</Button></div>{editorId===job.id&&job.output_path&&<ExplainerEditPanel job={job} onChanged={()=>setRefreshKey(v=>v+1)}/>}</article>)}</div>
+    <div className="max-h-[72vh] space-y-3 overflow-y-auto pr-1">{jobs.map(job=><article key={job.id} className="explainer-job space-y-2"><span className={`rounded-full px-2 py-1 text-xs ${job.error?"bg-destructive/15 text-destructive":job.state==="done"?"bg-primary/15 text-primary":"bg-muted"}`}>{job.state}</span> <time className="text-xs text-muted-foreground">{timeAgo(job.created_at)}</time><div className="flex min-w-0 items-center gap-3">{videoThumbnail(job)}<strong className="block truncate">{job.topic}</strong></div><p>{job.error||job.progress}</p><ProductionProgress {...exportProductionProgress({...job,format},plannedSceneCount(format,job.seconds))} status={job.state==="attention"?"Paused — saved work is kept.":job.state==="queued"?"Waiting for a production worker":job.progress}/><div className="flex flex-wrap gap-2">{job.state==="attention" && <Button variant="outline" disabled={managing} onClick={()=>job.operation?setRetryCandidate(job):manage("retry",job)}>Retry</Button>}{job.output_path && <><Button variant="outline" onClick={()=>open(job.output_path!,false)}>Play</Button> <Button onClick={()=>open(job.output_path!,true)}>Download MP4</Button>{job.caption_config?.enabled && <Button onClick={async()=>{const path=job.output_path!.replace(/final(?:-[0-9a-f-]{36})?\.mp4$/,"subtitles.srt");const {data,error}=await supabase.storage.from("film-media").createSignedUrl(path,3600,{download:"subtitles.srt"});if(error)setError(error.message);else location.assign(data.signedUrl);}}>Download SRT</Button>} <Button variant="outline" aria-expanded={editorId===job.id} onClick={()=>setEditorId(editorId===job.id?null:job.id)}>{editorId===job.id?"Close editor":"Edit scenes & music"}</Button></>}<Button variant="outline" disabled={managing} onClick={()=>setDeleteCandidate(job)}>Delete</Button></div>{editorId===job.id&&job.output_path&&<ExplainerEditPanel owner={owner} job={job} onChanged={()=>setRefreshKey(v=>v+1)}/>}</article>)}</div>
     <div className="flex items-center justify-between gap-3 text-sm text-muted-foreground"><span>{total} videos · Page {page+1} of {Math.max(1,Math.ceil(total/pageSize))}</span><div className="flex gap-2"><Button variant="outline" size="sm" disabled={page===0} onClick={()=>setPage(page-1)}>Previous</Button><Button variant="outline" size="sm" disabled={(page+1)*pageSize>=total} onClick={()=>setPage(page+1)}>Next</Button></div></div>
       </section>
       <aside className="stage-column">
@@ -774,7 +781,7 @@ function ExportForm({owner,format,project,projectTitle,stage}:{owner:string;form
     </div>}
     {error&&<p role="alert" className="ws-note text-destructive">{error}</p>}
     <footer className="explainer-stage-footer"><span className="text-xs text-muted-foreground">Your settings stay in place when you switch steps.</span>{next&&<Button asChild variant="outline"><Link to={goTo(next.id)} onClick={event=>{if(mustDecide){event.preventDefault();setDecision({go:next.id});}}}>Continue to {next.label}<ArrowRight size={14}/></Link></Button>}</footer>
-    {detailsVideo&&<ProjectVideoDetails video={detailsVideo} format={format} formatName={formats[format][1]} expected={expectedScenes(detailsVideo)} voiceName={voiceName(detailsVideo.voice)} open onOpenChange={open=>!open&&setDetailsId(null)} onOpenInEditor={()=>openInEditor(detailsVideo)} managing={managing} onRetry={()=>detailsVideo.operation?setRetryCandidate(detailsVideo):void manage("retry",detailsVideo)}/>}
+    {detailsVideo&&<ProjectVideoDetails video={detailsVideo} previews={thumbnails[detailsVideo.id]} format={format} formatName={formats[format][1]} expected={expectedScenes(detailsVideo)} voiceName={voiceName(detailsVideo.voice)} open onOpenChange={open=>!open&&setDetailsId(null)} onOpenInEditor={()=>openInEditor(detailsVideo)} managing={managing} onRetry={()=>detailsVideo.operation?setRetryCandidate(detailsVideo):void manage("retry",detailsVideo)}/>}
     <AlertDialog open={!!decision} onOpenChange={open=>!open&&!deciding&&setDecision(null)}><AlertDialogContent><AlertDialogHeader><AlertDialogTitle>{changed?"Keep the previous version?":"Your brief changed"}</AlertDialogTitle>
       <AlertDialogDescription>{changed
         ?`You changed this project after its video was made. Keep that video and its script as a separate project, or remove the previous progress and continue with your changes.${staleScript?" A new manuscript is then drafted for your changes.":""}`

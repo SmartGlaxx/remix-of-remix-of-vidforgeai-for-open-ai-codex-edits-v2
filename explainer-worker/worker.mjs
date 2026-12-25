@@ -223,6 +223,19 @@ async function work(job,token){
       }
     } finally { clearInterval(heartbeat); }
   }
+  async function savePoster(output, videoPath) {
+    const path = videoPath.replace(/\.mp4$/, "-poster.jpg");
+    try {
+      const seconds = mediaSeconds(output);
+      const poster = join(dir, "poster.jpg");
+      execFileSync("ffmpeg", ["-v", "error", "-y", "-ss", String(Math.min(60, seconds * .4)), "-i", output,
+        "-frames:v", "1", "-vf", "scale=480:270:force_original_aspect_ratio=decrease", "-q:v", "4", poster], { timeout: 15_000 });
+      const { error } = await bucket.upload(path, await readFile(poster), { contentType: "image/jpeg" });
+      if (!error) return path;
+    } catch { /* The finished video can still be delivered when its optional poster fails. */ }
+    console.warn("Export poster unavailable for", job.id);
+    return null;
+  }
   // Saves are merges, so a blip is retried instead of losing a finished item.
   let lastSave=Date.now();
   async function save(patch){
@@ -395,7 +408,7 @@ async function work(job,token){
     const output=join(dir,"final.mp4");await deliver(output);
     const path=`${job.owner_id}/${job.id}/final-${edit.request_id}.mp4`;
     const uploaded=await bucket.upload(path,await readFile(output),{contentType:"video/mp4"});if(uploaded.error)throw uploaded.error;
-    await save({output_path:path,output_history:[...(job.output_history??[]),job.output_path].filter(Boolean).slice(-100),edit_request:null,state:"done",progress:"Ready",error:""});
+    await save({output_path:path,thumbnail_path:await savePoster(output,path),output_history:[...(job.output_history??[]),job.output_path].filter(Boolean).slice(-100),edit_request:null,state:"done",progress:"Ready",error:""});
   }
   let browser;
   try{
@@ -544,7 +557,7 @@ async function work(job,token){
     await deliver(out);
     const path=job.owner_id+"/"+job.id+"/final.mp4";
     const {error}=await bucket.upload(path,await readFile(out),{contentType:"video/mp4",upsert:true});if(error)throw error;
-    await save({state:"done",progress:"Ready",output_path:path});
+    await save({state:"done",progress:"Ready",output_path:path,thumbnail_path:await savePoster(out,path)});
   }catch(e){
     const detail=String(e.message).slice(0,450);
     // Only replay assembly from fully saved clips; never replay a paid operation.

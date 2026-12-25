@@ -7,6 +7,9 @@ import { timeAgo } from "@/lib/relativeTime";
 import { projectArtwork } from "./projectArt";
 import { Button } from "@/components/ui/button";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
+import { useAuth } from "@/contexts/AuthContext";
+import { ProjectThumbnail } from "./ProjectThumbnail";
+import { useProjectThumbnails } from "./projectThumbnail";
 import { useProject } from "@/contexts/ProjectContext";
 import { explainerTypeName } from "@/components/explainer/explainerTypes";
 import ProjectComponentsInspector from "@/components/dashboard/ProjectComponentsInspector";
@@ -33,6 +36,7 @@ export function projectStatus(project: Pick<StoryProjectSummary, "category" | "p
 export default function ProjectsPage() {
   const { studioBusy, sequenceBusy, topic, selectedTitle } = useProject();
   const director = useDirectorProjects();
+  const owner = useAuth().user?.id;
   const navigate = useNavigate();
   const [limit, setLimit] = useState(PAGE);
   const [opening, setOpening] = useState("");
@@ -45,7 +49,7 @@ export default function ProjectsPage() {
   const setParam = (key: string, value: string) => setParams((previous) => { const next = new URLSearchParams(previous); if (value) next.set(key, value); else next.delete(key); return next; }, { replace: true });
   const term = useDeferredValue(search);
   const filtered = !!(term.trim() || kind);
-  const query = useQuery({ queryKey: ["story-projects", limit, term, kind], queryFn: () => listProjects(limit, { search: term, category: kind || undefined }), placeholderData: keepPreviousData });
+  const query = useQuery({ queryKey: ["story-projects", owner, limit, term, kind], queryFn: () => listProjects(limit, { search: term, category: kind || undefined }), placeholderData: keepPreviousData });
   const { refetch } = query;
 
   // A film made before projects existed lives only on this device: keep it by turning it into a project once.
@@ -79,6 +83,7 @@ export default function ProjectsPage() {
 
   const projects = query.data?.projects ?? [];
   const total = query.data?.total ?? 0;
+  const thumbnails = useProjectThumbnails(owner, "project", projects.map(project => project.id));
   const latest = !filtered ? projects[0] : undefined;
   const kindName = (project: StoryProjectSummary) => project.category === "director" ? "Director film" : "Explainer";
   const formatName = (project: StoryProjectSummary) => project.category === "director" ? "Short film" : project.project_type ? explainerTypeName(project.project_type) : "Type not chosen";
@@ -86,7 +91,7 @@ export default function ProjectsPage() {
     <div className="workspace-page-head"><div><h2>Projects</h2><p>Your video library</p></div><NewProjectButton label="New Video" /></div>
     {error && <p role="alert" className="mb-4 text-sm text-destructive">{error}</p>}
     {latest && <section className="ws-feature" aria-label="Continue editing">
-      <img src={projectArtwork(latest)} alt="" />
+      <ProjectThumbnail fallback={projectArtwork(latest)} candidates={thumbnails[latest.id]} />
       <div className="ws-feature-content"><span className="kicker">Continue editing</span><h3>{latest.title}</h3>
         <div className="ws-feature-meta"><span>{kindName(latest)}</span><span>·</span><span>{latest.progress || "Not started"}</span><span>·</span><span>Saved {timeAgo(latest.updated_at)}</span></div>
         <Button className="ws-feature-resume" disabled={!!opening} onClick={() => void openProject(latest)}><Play size={15} />{opening === latest.id ? "Opening…" : "Resume"}</Button></div>
@@ -106,7 +111,7 @@ export default function ProjectsPage() {
     <div className={`video-grid ${view === "list" ? "list-layout" : ""}`}>{projects.map((project) => {
       const status = projectStatus(project);
       return <article key={project.id} className="video-card">
-        <div className="video-poster"><img src={projectArtwork(project)} alt="" loading="lazy" />
+        <div className="video-poster"><ProjectThumbnail fallback={projectArtwork(project)} candidates={thumbnails[project.id]} />
           <button type="button" className="video-poster-open" aria-label={`Open ${project.title}`} disabled={!!opening} onClick={() => void openProject(project)} />
           <span className="badge">{kindName(project)}</span>{project.id === director.activeId && <span className="runtime ws-mono">Open now</span>}</div>
         <div className="video-card-body">

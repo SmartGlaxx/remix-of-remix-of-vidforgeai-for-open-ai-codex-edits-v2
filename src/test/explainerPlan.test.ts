@@ -80,10 +80,32 @@ it.each([false, true])("uses the configured chapter prose provider, Claude conne
   const [url, options] = fetch.mock.calls[0];
   expect(url).toBe(anthropic ? "https://api.anthropic.com/v1/messages" : "https://api.openai.com/v1/chat/completions");
   const payload = JSON.parse(options.body);
-  expect(payload.model).toBe(anthropic ? "claude-sonnet-4-6" : "gpt-4.1");
+  expect(payload.model).toBe(anthropic ? "claude-sonnet-4-6" : "gpt-6.2-sol");
+  if (!anthropic) expect(payload).toMatchObject({
+    reasoning_effort: "low", max_completion_tokens: 12_000, response_format: { type: "json_object" },
+  });
   expect(anthropic ? payload.system[0].text : payload.messages[0].content).toContain(lockedVoicePrefix(outline.voice));
   const included = payload.messages.at(-1).content.split("Full locked outline: ")[1].split("\nHandoff:")[0];
   expect(JSON.parse(included)).toEqual(outline);
+});
+
+it.each([undefined, "gpt-4.1"])("plans a JSON outline and respects the OpenAI model override %s", async override => {
+  const source = readFileSync("supabase/functions/generate-script/explainerWriter.ts", "utf8")
+    .replace(/^import .*;\n/gm, "").replace("export async function", "async function");
+  const code = ts.transpile(source, { target: ts.ScriptTarget.ES2022 });
+  const { hook, takeaway, voice, chapters: chaptersInOutline } = outline;
+  const { title, beats, transition } = chaptersInOutline[0];
+  const payload = { hook, takeaway, voice, chapters: [{ title, beats, transition }] };
+  const fetch = vi.fn().mockResolvedValue(new Response(JSON.stringify({ choices: [{ finish_reason: "stop", message: { content: JSON.stringify(payload) } }] })));
+  const writer = new Function("z", "chapterBudget", "lockedVoicePrefix", "sceneSlices", "narrationMaxCharacters", "fetch", "AbortSignal", code+"\nreturn writeExplainer;")(
+    z, chapterBudget, lockedVoicePrefix, sceneSlices, narrationMaxCharacters, fetch, {timeout: () => new AbortController().signal},
+  );
+  const env = (name: string) => name === "OPENAI_API_KEY" ? "test-only" : name === "EXPLAINER_PROSE_OPENAI_MODEL" ? override : undefined;
+  expect(await writer({ action: "story_outline", explainerBrief: "Explain telecom.", format: "whiteboard", seconds: 60, totalScenes: 6 }, env))
+    .toMatchObject({ status: 200, data: { outline: { hook, targetWords: 135 } } });
+  const request = JSON.parse(fetch.mock.calls[0][1].body);
+  expect(request).toMatchObject({ model: override ?? "gpt-6.2-sol", response_format: { type: "json_object" } });
+  expect(request.reasoning_effort).toBe(override ? undefined : "low");
 });
 
 const longNarration = Array.from({length:180}, (_,i) => `At point ${i+1}, the author gives listeners a specific example so they can connect each practical idea to an experience they remember.`).join(" ");
@@ -106,8 +128,10 @@ it.each([false, true])("gets a 30-minute narration in one plain response, Claude
   expect(fetch).toHaveBeenCalledOnce();
   const [, options] = fetch.mock.calls[0];
   const payload = JSON.parse(options.body);
-  expect(payload.max_tokens ?? payload.max_completion_tokens).toBe(10_000);
-  expect(timeout).toHaveBeenCalledWith(130_000);
+  expect(payload.model).toBe(anthropic ? "claude-sonnet-4-6" : "gpt-6.2-sol");
+  expect(payload.max_tokens ?? payload.max_completion_tokens).toBe(anthropic ? 10_000 : 24_000);
+  expect(payload.reasoning_effort).toBe(anthropic ? undefined : "low");
+  expect(timeout).toHaveBeenCalledWith(135_000);
   expect(payload.messages.at(-1).content).toContain("about 4050 words");
   expect(payload.response_format).toBeUndefined();
   expect(await writer(body,env)).toMatchObject({status:502,data:{error:expect.stringContaining("did not finish")}});

@@ -6,13 +6,14 @@ import { narrationFromScenes, type StoryDraft } from "../../../supabase/function
 export type VideoScene = { [key: string]: any };
 export type VideoRecord = {
   id: string; format?: string; topic: string; prompt?: string | null; seconds: number; state: string; progress: string; error: string | null;
+  thumbnail_path?: string | null;
   story_draft?: StoryDraft | null;
   operation?: string | null; created_at: string; output_path: string | null; scenes?: VideoScene[] | null;
   voice?: string | null; voice_emotion?: string | null; pacing?: string | null; presenter_mode?: string | null; host?: string | null;
   drawing_hand?: string | null; whiteboard_style?: string | null; whiteboard_transition?: string | null; data_look?: string | null; music_config?: { enabled?: boolean } | null; music_brief?: string | null;
   caption_config?: Record<string, any> | null; watermark_config?: Record<string, any> | null; export_resolution?: string | null;
 };
-export const VIDEO_COLUMNS = "id,format,topic,prompt,seconds,state,progress,output_path,error,operation,created_at,voice,voice_emotion,pacing,presenter_mode,host,drawing_hand,whiteboard_style,whiteboard_transition,data_look,music_config,music_brief,caption_config,watermark_config,export_resolution,scenes,edit_request,music_path,output_history,story_draft";
+export const VIDEO_COLUMNS = "id,format,topic,prompt,seconds,state,progress,output_path,thumbnail_path,error,operation,created_at,voice,voice_emotion,pacing,presenter_mode,host,drawing_hand,whiteboard_style,whiteboard_transition,data_look,music_config,music_brief,caption_config,watermark_config,export_resolution,scenes,edit_request,music_path,output_history,story_draft";
 
 /** The planning signature a manuscript is drafted against; a manuscript is current only while this still matches. */
 export function planSignature(input: { title: string; prompt: string; format: string; seconds: number; pacing: string; emotion: string; look?: string | null }) {
