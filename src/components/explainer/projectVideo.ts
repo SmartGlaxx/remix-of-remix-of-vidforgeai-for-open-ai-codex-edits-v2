@@ -1,14 +1,16 @@
+import type { StoryDraft } from "../../../supabase/functions/_shared/explainerPlan";
 /** What a project knows about its own video: how to rebuild its draft, what is saved, and when the draft has moved on. */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any -- scene records are open JSON the planner and worker both extend
 export type VideoScene = { [key: string]: any };
 export type VideoRecord = {
   id: string; format?: string; topic: string; prompt?: string | null; seconds: number; state: string; progress: string; error: string | null;
+  story_draft?: StoryDraft | null;
   operation?: string | null; created_at: string; output_path: string | null; scenes?: VideoScene[] | null;
   voice?: string | null; voice_emotion?: string | null; pacing?: string | null; presenter_mode?: string | null; host?: string | null;
   drawing_hand?: string | null; data_look?: string | null; music_config?: { enabled?: boolean } | null; music_brief?: string | null;
   caption_config?: Record<string, any> | null; watermark_config?: Record<string, any> | null; export_resolution?: string | null;
 };
-export const VIDEO_COLUMNS = "id,format,topic,prompt,seconds,state,progress,output_path,error,operation,created_at,voice,voice_emotion,pacing,presenter_mode,host,drawing_hand,data_look,music_config,music_brief,caption_config,watermark_config,export_resolution,scenes,edit_request,music_path,output_history";
+export const VIDEO_COLUMNS = "id,format,topic,prompt,seconds,state,progress,output_path,error,operation,created_at,voice,voice_emotion,pacing,presenter_mode,host,drawing_hand,data_look,music_config,music_brief,caption_config,watermark_config,export_resolution,scenes,edit_request,music_path,output_history,story_draft";
 
 /** The planning signature a manuscript is drafted against; a manuscript is current only while this still matches. */
 export function planSignature(input: { title: string; prompt: string; format: string; seconds: number; pacing: string; emotion: string; look?: string | null }) {
@@ -32,7 +34,7 @@ export function samePlanSignature(left: string | undefined, right: string): bool
 }
 
 // Files and timings the production worker adds to a scene; a draft carries only the plan.
-const PRODUCED = ["audio", "image", "image_url", "saved", "clip_path", "previous_clips", "wordTimings", "timelineSeconds", "narration_seconds", "endImage", "data_timing", "board_timing", "voiceParts", "srt", "edit"];
+const PRODUCED = ["audio", "image", "image_url", "saved", "clip_path", "previous_clips", "wordTimings", "timelineSeconds", "narration_seconds", "endImage", "data_timing", "board_timing", "voiceParts", "srt", "edit", "passageRecording", "passage_timing", "passage_audio", "audio_start", "audio_end"];
 export function planScene(scene: VideoScene): VideoScene {
   return Object.fromEntries(Object.entries(scene).filter(([key]) => !PRODUCED.includes(key)));
 }
@@ -52,7 +54,7 @@ export function formFromVideo(video: VideoRecord, format: string) {
       host: video.presenter_mode === "illustrated_host" && video.host ? video.host : "auto", music: video.music_config?.enabled !== false,
       ...(format === "whiteboard" && video.drawing_hand ? { hand: video.drawing_hand } : {}), ...(look ? { look } : {}),
       resolution: video.export_resolution === "4k" ? "4k" : "720p",
-      manuscript: scenes.length ? { signature: planSignature({ title: video.topic, prompt, format, seconds: video.seconds, pacing, emotion, look }), scenes, ...(video.music_brief ? { musicBrief: video.music_brief } : {}) } : null,
+      manuscript: scenes.length ? { signature: planSignature({ title: video.topic, prompt, format, seconds: video.seconds, pacing, emotion, look }), scenes, ...(video.music_brief ? { musicBrief: video.music_brief } : {}), ...(video.story_draft ? { story: video.story_draft } : {}) } : null,
     },
   };
 }

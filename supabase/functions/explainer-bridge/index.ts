@@ -19,6 +19,7 @@ const Body = z.discriminatedUnion("action", [
   z.object({ action: z.literal("save"), id, token: id, patch: z.object({
     music_brief:z.string().max(1200).optional(), music_url:z.string().url().optional(), music_job_id:z.string().optional(), music_attempted:z.boolean().optional(), music_note:z.string().max(450).optional(),
     assembly_retries:z.number().int().min(1).max(2).optional(),
+    story_draft: z.record(z.any()).optional(),
     scenes: z.array(z.any()).max(400).optional(), progress: z.string().max(200).optional(),
     operation: z.string().max(200).nullable().optional(), state: z.enum(["running", "done", "attention"]).optional(),
     error: z.string().max(500).optional(), output_path: path.optional(),

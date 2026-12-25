@@ -38,9 +38,10 @@ export const dataChartHold = 1.5;
 const preroll = .4;
 const minimumTween = .06;
 
-export function planDataCue({ line, phrase, speech, audio, words, srt, split }: {
+export function planDataCue({ line, phrase, speech, audio, words, srt, split, continuesFrom = false, continuesInto = false }: {
   line: string; phrase: string; speech: number; audio: number; words?: NarrationWord[]; srt?: string;
   split?: { start: number; line: string; duration: number };
+  continuesFrom?: boolean; continuesInto?: boolean;
 }) {
   const tokens = cueTokens(line);
   const estimated = findCue(tokens, phrase);
@@ -58,9 +59,9 @@ export function planDataCue({ line, phrase, speech, audio, words, srt, split }: 
   const end = usable ? Math.min(speech, raw.end) : Math.max(start + minimumTween, Math.min(speech, raw.end));
   // An opening cue still gets a full 400 ms visual setup. Shift its audio,
   // subtitles and cue clock together rather than shortening the anticipation.
-  const audioOffset = Math.max(0, preroll - start);
+  const audioOffset = continuesFrom ? 0 : Math.max(0, preroll - start);
   const cueStart = start + audioOffset, cueEnd = end + audioOffset, speechEnd = speech + audioOffset;
-  const holdEnd = Math.max(audio + audioOffset, Math.max(speechEnd, cueEnd) + dataChartHold);
+  const holdEnd = Math.max(audio + audioOffset, Math.max(speechEnd, cueEnd) + (continuesInto ? 0 : dataChartHold));
   return { setupStart: cueStart - preroll, cueStart, cueEnd, audioOffset, speechEnd,
     duration: Math.ceil(holdEnd * 30 - 1e-9) / 30 };
 }

@@ -3,7 +3,7 @@ import { open, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { whiteboardFps } from "../src/components/explainer/whiteboardTiming.mjs";
 
-export async function renderWhiteboardClip(page, scene, captions, output) {
+export async function renderFilmClipFrames(page, scene, captions, output, format) {
   const video = output + "-picture.mp4";
   const audio = output + "-voice.wav";
   const ffmpeg = spawn("ffmpeg", [
@@ -16,23 +16,23 @@ export async function renderWhiteboardClip(page, scene, captions, output) {
   ffmpeg.stdin.on("error", error => { failure ||= error.message; });
   const finished = new Promise((resolve, reject) => {
     ffmpeg.once("error", reject);
-    ffmpeg.once("close", code => code === 0 ? resolve() : reject(new Error("Whiteboard frame encoding failed: " + failure)));
+    ffmpeg.once("close", code => code === 0 ? resolve() : reject(new Error("Explainer frame encoding failed: " + failure)));
   });
   // Encoding can fail while Chromium is still loading or painting the scene.
   void finished.catch(() => {});
   try {
     await page.exposeFunction("writeWhiteboardFrame", base64 => new Promise((resolve, reject) => {
       ffmpeg.stdin.write(Buffer.from(base64, "base64"), error => {
-        if (error) reject(new Error("Could not encode whiteboard frame: " + (failure || error.message)));
+        if (error) reject(new Error("Could not encode explainer frame: " + (failure || error.message)));
         else { frames++; resolve(); }
       });
     }));
-    const result = await page.evaluate(({ scene, captions }) =>
-      Studio.renderWhiteboardFrames(scene, captions, globalThis.writeWhiteboardFrame), { scene, captions });
+    const result = await page.evaluate(({ scene, captions, format }) =>
+      Studio.renderFilmFrames(scene, captions, globalThis.writeWhiteboardFrame, format), { scene, captions, format });
     ffmpeg.stdin.end();
     await finished;
     if (frames !== Math.round(result.timing.duration * whiteboardFps)) {
-      throw new Error("The whiteboard frame count does not match the narration timeline.");
+      throw new Error("The explainer frame count does not match the narration timeline.");
     }
     await writeFile(audio, Buffer.from(result.audio, "base64"));
     execFileSync("ffmpeg", [

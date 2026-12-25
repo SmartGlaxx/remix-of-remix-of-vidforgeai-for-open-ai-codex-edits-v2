@@ -1,3 +1,5 @@
+import { draftExplainer, type ExplainerDraft } from "../../../supabase/functions/_shared/explainerDraft";
+import { StoryOutlineEditor } from "./StoryOutlineEditor";
 import AdaptiveVideo from "@/components/common/VideoViewport";
 import { stages } from "@/components/dashboard/workflow";
 import WatermarkSettings from "@/components/common/WatermarkSettings";
@@ -19,7 +21,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { createVersion, fetchProject, updateProject, type ProjectSlot, type StoryProject } from "@/components/projects/storyProjects";
-import { saveStatusLabel, useProjectAutosave, type SaveStatus } from "@/components/projects/useProjectAutosave";
+import { saveStatusLabel, useProjectAutosave, type SaveCheckpoint, type SaveStatus } from "@/components/projects/useProjectAutosave";
 import { Button } from "@/components/ui/button";
 import { Progress } from "@/components/ui/progress";
 import { Input } from "@/components/ui/input";
@@ -47,16 +49,19 @@ type Format = keyof typeof formats;
 type Job = EditableExport & VideoRecord;
 type CleanDraft = { form: Record<string, any>; captions: typeof defaultCaptions };
 type VideoLink = { ids:string[]; signature:string; baseline?: CleanDraft };
-const draftValues = ({form,captions}:CleanDraft) => ({...form,alternates:undefined,manuscript:form.manuscript?{scenes:form.manuscript.scenes,musicBrief:form.manuscript.musicBrief}:null,captions});
+const draftValues = ({form,captions}:CleanDraft) => ({...form,alternates:undefined,manuscript:form.manuscript?{scenes:form.manuscript.scenes,musicBrief:form.manuscript.musicBrief,story:form.manuscript.story}:null,captions});
 type Decision = { go?:string; generate?:boolean };
 type ManuscriptScene = {
   line: string;
   label: string;
   prompt: string;
   direction?: { sound?: string };
+  chapterIndex?: number;
+  passageIndex?: number;
+  narrationLead?: string;
   production?: TablesInsert<"explainer_exports">["scenes"];
 };
-type Manuscript = { signature: string; scenes: ManuscriptScene[]; musicBrief?: string };
+type Manuscript = ExplainerDraft<ManuscriptScene> & { signature: string };
 const field = "w-full rounded-md border bg-background px-3 py-2";
 export default function FormatStudio() {
   const [params] = useSearchParams();
@@ -70,12 +75,22 @@ function ProjectStudio({id}:{id:string}) {
   const [type,setType]=useState<string|null>(null);
   const [typeError,setTypeError]=useState("");
   const [draft,setDraft]=useState<Draft|null>(null);
-  const status=useProjectAutosave(id,draft);
+  const latest=useRef<Draft|null>(null);
+  const persist=useRef<SaveCheckpoint>();
+  const status=useProjectAutosave(id,draft,900,persist);
   const loaded=query.data;
-  const save=useCallback<ProjectSlot["save"]>((slice,value,extra)=>setDraft(current=>{
-    const base=current ?? (loaded ? {state:loaded.state,caption_config:loaded.caption_config,progress:loaded.progress} : null);
-    return base && {...base,...extra as Partial<Draft>,state:{...base.state,[slice]:value}};
-  }),[loaded]);
+  const update=useCallback((slice: string,value: unknown,extra?: Parameters<ProjectSlot["save"]>[2])=>{
+    const base=latest.current ?? (loaded ? {state:loaded.state,caption_config:loaded.caption_config,progress:loaded.progress} : null);
+    if (!base) return;
+    latest.current={...base,...extra as Partial<Draft>,state:{...base.state,[slice]:value}};
+    setDraft(latest.current);
+    return latest.current;
+  },[loaded]);
+  const save: ProjectSlot["save"] = (slice,value,extra) => { update(slice,value,extra); };
+  const checkpoint: NonNullable<ProjectSlot["checkpoint"]> = async (slice,value,extra) => {
+    const next=update(slice,value,extra);
+    if (next) await persist.current?.(next);
+  };
   if(query.isPending)return <p role="status" className="p-6 text-sm text-muted-foreground">Opening your project…</p>;
   if(!loaded || loaded.category!=="explainer")return <section className="space-y-3 p-6"><p role="alert">{query.isError?"This project could not be opened. Check your connection and try again.":"This explainer project could not be found."}</p><Button asChild variant="outline"><Link to="/dashboard/projects">Back to Projects</Link></Button></section>;
   async function choose(next:string){
@@ -83,7 +98,7 @@ function ProjectStudio({id}:{id:string}) {
     try{await updateProject(id,{project_type:next});}catch{setType(previous);setTypeError("The type could not be saved. Check your connection and try again.");}
   }
   const current=draft ?? loaded;
-  return <Studio project={{id,title:loaded.title,type:type ?? loaded.project_type,slot:{id,state:current.state,caption_config:current.caption_config,save}}} onType={choose} typeError={typeError} status={status}/>;
+  return <Studio project={{id,title:loaded.title,type:type ?? loaded.project_type,slot:{id,state:current.state,caption_config:current.caption_config,save,checkpoint}}} onType={choose} typeError={typeError} status={status}/>;
 }
 function Studio({project,onType,typeError,status}:{project?:{id:string;title:string;type:string|null;slot:ProjectSlot};onType?:(id:string)=>void;typeError?:string;status?:SaveStatus}) {
   const [params,setParams] = useSearchParams();
@@ -230,6 +245,7 @@ function ExportForm({owner,format,project,projectTitle,stage}:{owner:string;form
   const [draftedScenes,setDraftedScenes]=useState<ManuscriptScene[]>([]);
   const [draftElapsed,setDraftElapsed]=useState(0);
   const draftController=useRef<AbortController|null>(null);
+  useEffect(() => () => draftController.current?.abort(), []);
   useEffect(()=>{
     if(!drafting)return;
     const started=Date.now();
@@ -279,12 +295,15 @@ function ExportForm({owner,format,project,projectTitle,stage}:{owner:string;form
   const count = plannedSceneCount(format, seconds);
   const planSignature = (title: string) => signPlan({ title, prompt, format, seconds, pacing, emotion, look });
   const draftIsCurrent = samePlanSignature(manuscript?.signature,planSignature(topic.trim()));
-  const canResumeDraft = draftIsCurrent && !!manuscript?.scenes.length && manuscript.scenes.length < count;
+  const canResumeDraft = draftIsCurrent && !!(manuscript?.story || manuscript?.scenes.length) && manuscript!.scenes.length < count;
   const manuscriptValid = manuscript?.scenes.length === count && manuscript.scenes.every(scene =>
     isPlannedScene(scene) && scene.line.length <= 1000 && (scene.direction?.sound === "silence" || countSpokenWords(scene.line) > 0));
   const words = manuscript?.scenes.reduce((total, scene) => total + (scene.direction?.sound === "silence" ? 0 : countSpokenWords(scene.line)), 0) ?? 0;
-  const draftedWords = draftedScenes.reduce((total, scene) => total + (scene.direction?.sound === "silence" ? 0 : countSpokenWords(scene.line)), 0);
-  const draftPercent = Math.min(100, Math.round((draftedScenes.length / count) * 100));
+  const draftedWords = manuscript?.story?.chapters.length && !manuscriptValid
+    ? manuscript.story.chapters.reduce((total,chapter)=>total+countSpokenWords(chapter.text),0) : draftedScenes.reduce((total, scene) => total + (scene.direction?.sound === "silence" ? 0 : countSpokenWords(scene.line)), 0);
+  const draftPercent = manuscript?.story
+    ? Math.round(50 * manuscript.story.chapters.length / manuscript.story.outline.chapters.length + 50 * draftedScenes.length / count)
+    : Math.min(100, Math.round((draftedScenes.length / count) * 100));
 
   async function suggestTitle(signal?: AbortSignal) {
     const { data, error } = await supabase.functions.invoke("explainer-ideas", { body: { prompt, format }, ...(signal ? { signal } : {}) });
@@ -294,7 +313,7 @@ function ExportForm({owner,format,project,projectTitle,stage}:{owner:string;form
   }
 
   /** Drafts the manuscript. `fresh` starts over instead of resuming; `keep` stores the current script as an alternative once the new one has scenes. */
-  async function draftManuscript(options: { fresh?: boolean; keep?: Manuscript } = {}) {
+  async function draftManuscript(options: { fresh?: boolean; keep?: Manuscript; outlineOnly?: boolean } = {}) {
     if (sending || !(topic.trim() || prompt.trim())) return false;
     const resume = canResumeDraft && !options.fresh;
     let kept = false;
@@ -305,11 +324,52 @@ function ExportForm({owner,format,project,projectTitle,stage}:{owner:string;form
     setDraftProgress("Preparing manuscript…");
     const scenes: ManuscriptScene[] = resume ? [...manuscript!.scenes] : [];
     let musicBrief = resume ? manuscript?.musicBrief : undefined;
+    let checkpointed = false;
     setDraftedScenes([...scenes]);
     setDraftElapsed(0);
     setError("");
     try {
       const title = topic.trim() || await suggestTitle(controller.signal);
+      const signature = planSignature(title);
+      const brief = {
+        explainerBrief: [title, prompt.trim()].filter(Boolean).join("\n"), format, pacing,
+        defaultEmotion: emotion, ...(format === "data" ? { dataLook: look } : {}),
+      };
+      const invokePlanner = async (body: Record<string, unknown>) => {
+        const { data, error } = await supabase.functions.invoke("generate-script", { body, signal: controller.signal });
+        if (error || data?.error) {
+          const details = await error?.context?.json?.().catch(() => null);
+          throw new Error(data?.error || details?.error || error?.message || "The manuscript could not be drafted.");
+        }
+        return data;
+      };
+      let retained = alternates;
+      const keepAndSave = async (value: ExplainerDraft<ManuscriptScene>) => {
+        if (options.keep && !kept) {
+          kept = true;
+          const earlier = options.keep;
+          retained = [...alternates, earlier].slice(-3);
+          setAlternates(retained);
+        }
+        checkpointed = true;
+        setDraftedScenes(value.scenes);
+        const checkpoint = { ...value, signature };
+        setManuscript(checkpoint);
+        if (value.story) await project?.checkpoint?.("form", {...formValue,topic:title,manuscript:checkpoint,alternates:retained},
+          {caption_config:captions,progress:progressLabel});
+      };
+      // Existing interrupted scene-only manuscripts finish in their original
+      // format. New drafts enter whole-story planning before any prose is written.
+      if (!resume || manuscript?.story || options.outlineOnly) {
+        const savedStory = resume ? manuscript?.story : draftIsCurrent && !options.fresh && manuscript?.story
+          ? { outline: manuscript.story.outline, chapters: [] } : undefined;
+        const result = await draftExplainer({
+          current: { scenes, musicBrief, story: savedStory }, seconds, count, brief,
+          signal: controller.signal, outlineOnly: options.outlineOnly, request: invokePlanner,
+          progress: setDraftProgress, checkpoint: keepAndSave, context: planContext, isScene: isPlannedScene,
+        });
+        return options.outlineOnly || result.scenes.length === count;
+      }
       while (!controller.signal.aborted && scenes.length < count) {
         const sceneCount = Math.min(6, count - scenes.length);
         setDraftProgress(`Writing scenes ${scenes.length + 1}–${scenes.length + sceneCount} of ${count}…`);
@@ -330,16 +390,14 @@ function ExportForm({owner,format,project,projectTitle,stage}:{owner:string;form
         musicBrief ??= data.music_brief;
         scenes.push(...data.scenes);
         setDraftedScenes([...scenes]);
-        // Checkpoint every validated batch through the project's existing autosave.
-        if (options.keep && !kept) { kept = true; const earlier = options.keep; setAlternates(current => [...current, earlier].slice(-3)); }
-        setManuscript({ signature: planSignature(title), scenes: [...scenes], musicBrief });
+        await keepAndSave({ scenes: [...scenes], musicBrief });
       }
       return !controller.signal.aborted && scenes.length === count;
     } catch (error) {
       if (!controller.signal.aborted) setError((error as Error).message);
       return false;
     } finally {
-      setDraftProgress(controller.signal.aborted ? (scenes.length ? "Drafting stopped. Your completed scenes are kept. Resume drafting to finish the manuscript." : "Drafting cancelled. Your existing manuscript is unchanged.") : "");
+      setDraftProgress(controller.signal.aborted ? ((scenes.length || checkpointed) ? "Drafting stopped. Your completed work is kept. Resume drafting to finish the manuscript." : "Drafting cancelled. Your existing manuscript is unchanged.") : "");
       setDrafting(false);
       setSending(false);
       if (draftController.current === controller) draftController.current = null;
@@ -359,6 +417,7 @@ function ExportForm({owner,format,project,projectTitle,stage}:{owner:string;form
         presenter_mode:mode};
       const draftedInput = manuscript ? {
         scenes: manuscript.scenes.map(scene => ({ ...scene, line: scene.line.trim() })) as TablesInsert<"explainer_exports">["scenes"],
+        ...(manuscript.story ? { story_draft: manuscript.story as unknown as TablesInsert<"explainer_exports">["scenes"] } : {}),
         ...(manuscript.musicBrief ? { music_brief: manuscript.musicBrief } : {}),
       } : {};
       const captionOptions=captions.enabled?{caption_config:{...captions}}:{};
@@ -516,7 +575,7 @@ function ExportForm({owner,format,project,projectTitle,stage}:{owner:string;form
           </div>
         </section>
         <section className="workspace-card space-y-4">
-          <CardHead step={2} title="Manuscript" action={drafting?<Button size="sm" variant="outline" onClick={()=>draftController.current?.abort()}>Stop drafting</Button>:<span className="flex flex-wrap justify-end gap-2">{manuscript&&manuscriptValid&&draftIsCurrent&&<Button size="sm" variant="outline" disabled={sending} onClick={()=>void draftManuscript({fresh:true,keep:manuscript})}>Draft an alternative</Button>}<Button size="sm" disabled={sending||!(topic.trim()||prompt.trim())} onClick={()=>void draftManuscript()}>{canResumeDraft?"Resume drafting":manuscript?"Redraft manuscript":"Draft Manuscript"}</Button></span>}>Every scene's spoken words, ready to edit before any picture is made.</CardHead>
+          <CardHead step={2} title="Manuscript" action={drafting?<Button size="sm" variant="outline" onClick={()=>draftController.current?.abort()}>Stop drafting</Button>:<span className="flex flex-wrap justify-end gap-2">{!manuscript?.story&&(!manuscript?.scenes.length||manuscriptValid)&&<Button size="sm" variant="outline" disabled={sending||!(topic.trim()||prompt.trim())} onClick={()=>void draftManuscript({outlineOnly:true,fresh:true,...(manuscriptValid&&manuscript ? {keep:manuscript} : {})})}>Plan outline</Button>}{manuscript&&manuscriptValid&&draftIsCurrent&&<Button size="sm" variant="outline" disabled={sending} onClick={()=>void draftManuscript({fresh:true,keep:manuscript})}>Draft an alternative</Button>}<Button size="sm" disabled={sending||!(topic.trim()||prompt.trim())} onClick={()=>void draftManuscript()}>{canResumeDraft ? (manuscript!.scenes.length || manuscript!.story?.chapters.length ? "Resume drafting" : "Draft Manuscript") : manuscript ? "Redraft manuscript" : "Draft Manuscript"}</Button></span>}>Every scene's spoken words, ready to edit before any picture is made.</CardHead>
           {(drafting||draftProgress)&&<div className="space-y-3 rounded-xl border border-primary/30 bg-primary/5 p-4" data-testid="manuscript-draft-progress">
             {drafting?<>
               <div className="flex items-start justify-between gap-3">
@@ -530,17 +589,25 @@ function ExportForm({owner,format,project,projectTitle,stage}:{owner:string;form
                 <span className="ws-mono text-xs text-muted-foreground" aria-label={`Elapsed time ${clock(draftElapsed)}`}>{clock(draftElapsed)}</span>
               </div>
               <Progress value={draftPercent} className="h-2" aria-label="Manuscript drafting progress" aria-valuenow={draftPercent} aria-valuetext={`${draftedScenes.length} of ${count} scenes drafted`}/>
-              <p className="text-xs text-muted-foreground">{draftPercent}% complete · Word count updates as each batch finishes. {project?"Completed batches auto-save to this project.":"Start a project to auto-save completed batches."} You can stop at any time.</p>
+              <p className="text-xs text-muted-foreground">{draftPercent}% complete · {project?"Completed chapters and visual guides autosave to this project.":"Start a project to autosave completed chapters."} You can stop at any time.</p>
             </>:<p role="status" className="text-sm">{draftProgress}</p>}
           </div>}
+          {manuscript?.story&&<StoryOutlineEditor story={manuscript.story}
+            disabled={sending || (!manuscriptValid && manuscript.story.chapters.length > 0)}
+            onChange={outline=>setManuscript(current=>current?.story ? {...current,story:{...current.story,outline}} : current)}/>}
           {!!alternates.length&&<section aria-label="Alternative scripts" className="space-y-2 rounded-xl border border-border p-3"><h4 className="text-sm font-semibold">Alternative scripts you kept</h4><p className="text-xs text-muted-foreground">Switching keeps the script you are leaving as an alternative.</p>
             {alternates.map((alternate,index)=><div key={index} className="flex flex-wrap items-center justify-between gap-2 text-sm"><span className="min-w-0 truncate">Alternative {index+1} · {alternate.scenes.length} scenes · opens with “{alternate.scenes[0]?.label}”</span><span className="flex gap-2"><Button size="sm" variant="outline" disabled={sending} onClick={()=>{setAlternates(current=>manuscript?current.map((item,i)=>i===index?manuscript:item):current.filter((_,i)=>i!==index));setManuscript(alternate);}}>Use this script</Button><Button size="sm" variant="ghost" disabled={sending} onClick={()=>setAlternates(current=>current.filter((_,i)=>i!==index))}>Remove</Button></span></div>)}
           </section>}
           {!!manuscript?.scenes.length && <nav aria-label="Scene outline" className="flex flex-wrap gap-2">{manuscript.scenes.map((scene,index)=><button key={index} type="button" className="stage-chip" onClick={()=>document.getElementById(`manuscript-scene-${index}`)?.scrollIntoView({block:"center"})}><span className="ws-mono text-primary">{pad2(index+1)}</span>{scene.label}</button>)}</nav>}
           {manuscript ? <section aria-label="Manuscript review" className="space-y-3"><p className="text-xs text-muted-foreground">{words} spoken words · ~{Math.round(words*60/135)}s of speech at 135 words/min</p>
-            {canResumeDraft&&!drafting&&<p role="status" className="ws-note">{manuscript.scenes.length} of {count} scenes drafted. Resume drafting before generating your video.</p>}
+            {canResumeDraft&&!drafting&&<p role="status" className="ws-note">{manuscript.story ? `${manuscript.story.chapters.length} of ${manuscript.story.outline.chapters.length} chapters written · ` : ""}{manuscript.scenes.length} of {count} visual guides ready. Resume drafting before generating your video.</p>}
             {!draftIsCurrent&&<p role="status" className="ws-note">Your title, prompt, length, pacing or emotion changed since this manuscript was drafted. Use Continue below to regenerate it, or restore the earlier settings.</p>}
-            {manuscript.scenes.map((scene,index)=><div id={`manuscript-scene-${index}`} key={index} className="explainer-manuscript-scene"><h4><span className="ws-mono text-primary">{pad2(index+1)}</span> {scene.label}</h4>{scene.direction?.sound==="silence"?<p className="text-sm text-muted-foreground">Silent visual beat</p>:<ManuscriptLine label={`Scene ${index+1} narration`} line={scene.line} disabled={sending} onChange={line=>setManuscript(current=>current&&({...current,scenes:current.scenes.map((item,i)=>i===index?{...item,line}:item)}))}/>}</div>)}
+            {!!manuscript.story?.warnings?.length&&<ul className="space-y-1 text-xs text-muted-foreground">{manuscript.story.warnings.map(warning=><li key={warning}>{warning}</li>)}</ul>}
+            {manuscript.story?.chapters.map((chapter,i)=><details key={i} className="rounded-lg border border-border p-3">
+              <summary className="cursor-pointer font-medium">{manuscript.story!.outline.chapters[i].title} · continuous read</summary>
+              <p className="mt-2 whitespace-pre-wrap text-sm">{manuscriptValid ? manuscript.scenes.filter(scene=>scene.chapterIndex===i).map((scene,j)=> (j ? scene.narrationLead || " " : "") + scene.line).join("") : chapter.text}</p>
+            </details>)}
+            {manuscript.scenes.map((scene,index)=><div id={`manuscript-scene-${index}`} key={index} className="explainer-manuscript-scene">{scene.chapterIndex!==undefined&&scene.chapterIndex!==manuscript.scenes[index-1]?.chapterIndex&&<h3 className="mb-2 text-sm font-semibold">{manuscript.story?.outline.chapters[scene.chapterIndex]?.title}</h3>}<h4><span className="ws-mono text-primary">{pad2(index+1)}</span> {scene.label}</h4>{scene.direction?.sound==="silence"?<p className="text-sm text-muted-foreground">Silent visual beat</p>:<ManuscriptLine label={`Scene ${index+1} narration`} line={scene.line} disabled={sending} onChange={line=>setManuscript(current=>current&&({...current,scenes:current.scenes.map((item,i)=>i===index?{...item,line}:item)}))}/>}</div>)}
           </section>:<EmptyState icon={<BookOpen size={24}/>} title="Your words, before the pictures">Describe your video above, then draft an editable scene-by-scene manuscript. Add performance cues before generating.</EmptyState>}
         </section>
       </div>

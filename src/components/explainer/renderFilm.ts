@@ -49,6 +49,9 @@ export interface FilmScene {
   endPrompt?: string;
   transitionText?: string;
   audio?: string;
+  passage_audio?: string;
+  audio_start?: number;
+  audio_end?: number | null;
   job_id?: string;
   endpoint_id?: string;
 }
@@ -65,9 +68,9 @@ async function loadImage(url: string) {
 
 type WriteBoardFrame = (base64: string) => Promise<void>;
 
-export async function renderWhiteboardFrames(scene: FilmScene, captions: CaptionConfig, writeFrame: WriteBoardFrame) {
+export async function renderFilmFrames(scene: FilmScene, captions: CaptionConfig, writeFrame: WriteBoardFrame, format: StoryFormat = "whiteboard") {
   let timing!: FilmSceneTiming;
-  const wav = await renderFilm([scene], () => {}, new AbortController().signal, "whiteboard", 0, captions,
+  const wav = await renderFilm([scene], () => {}, new AbortController().signal, format, 0, captions,
     undefined, (_, scenes) => { timing = scenes![0]; }, writeFrame);
   const audio = await new Promise<string>((resolve, reject) => {
     const reader = new FileReader();
@@ -103,14 +106,23 @@ export async function renderFilm(scenes: FilmScene[], progress: (seconds: number
       async function decode(url:string) {
         const response = await fetch(url,{signal});
         if (!response.ok) throw new Error("Could not load the saved narration.");
-        return ctx.decodeAudioData(await response.arrayBuffer());
+        const audio = await ctx.decodeAudioData(await response.arrayBuffer());
+        if (!scene.passage_audio || scene.passage_audio !== url || scene.voiceParts?.length) return audio;
+        const start = Math.round((scene.audio_start ?? 0) * audio.sampleRate);
+        const end = Math.min(audio.length, scene.audio_end == null ? audio.length : Math.round(scene.audio_end * audio.sampleRate));
+        if (!Number.isSafeInteger(start) || start < 0 || !(end > start)) throw new Error("The saved narration passage has an invalid scene boundary.");
+        const slice = ctx.createBuffer(audio.numberOfChannels, end - start, audio.sampleRate);
+        for (let channel = 0; channel < audio.numberOfChannels; channel++) {
+          slice.copyToChannel(audio.getChannelData(channel).subarray(start, end), channel);
+        }
+        return slice;
       }
       const [image, chunks] = await Promise.all([
         format === "data" && scene.chart && scene.presentation?.family!=="illustration" || format === "scientific" && scene.technical ? null : loadImage(scene.image!),
         scene.direction?.sound==="silence" ? Promise.resolve([ctx.createBuffer(1,Math.max(1,Math.round(ctx.sampleRate*((writeBoardFrame && !scene.legacyDrawingHold ? undefined : scene.timelineSeconds) ?? scene.direction.seconds))),ctx.sampleRate)]) : Promise.all((scene.voiceParts?.map(part=>part.audio) ?? [scene.audio!]).map(decode)),
       ]);
       const beat = scene.dataBeat;
-      const pause = Math.min(3,Math.max(0,beat?.pause_seconds || 0));
+      const pause = scene.passage_audio ? 0 : Math.min(3,Math.max(0,beat?.pause_seconds || 0));
       let audio = chunks[0];
       if(chunks.length>1 || pause){
         const frames=chunks.reduce((n,part)=>n+part.length,0)+Math.round(ctx.sampleRate*pause);
@@ -135,7 +147,9 @@ export async function renderFilm(scenes: FilmScene[], progress: (seconds: number
         const tail = chunks.length > 1 && scene.voiceParts?.[1]
           ? { start: chunks[0].duration, line: scene.voiceParts[1].line, duration: chunks[1].duration } : undefined;
         timing = planDataCue({ line: scene.line, phrase: beat?.cue_phrase ?? scene.chart.cue_phrase, speech,
-          audio: audio.duration, words: parts?.length ? parts : scene.wordTimings, srt:scene.srt, split:tail });
+          audio: audio.duration, words: parts?.length ? parts : scene.wordTimings, srt:scene.srt, split:tail,
+          continuesFrom: !!scene.passage_audio && (scene.audio_start ?? 0) > 0,
+          continuesInto: !!scene.passage_audio && scene.audio_end != null });
       }
       const shadow = format === "silhouette" && image ? silhouettePlate(image) : undefined;
       const shadowEnd = shadow && last && last !== image ? silhouettePlate(last) : shadow;
@@ -155,7 +169,10 @@ export async function renderFilm(scenes: FilmScene[], progress: (seconds: number
       return { audioOffset: 0, narrationSeconds: scene.direction?.sound === "silence" ? 0 : asset.audio.duration,
         duration: writeBoardFrame ? Math.ceil(duration * whiteboardFps) / whiteboardFps : duration };
     }) : [];
-    const sceneDurations = assets.map((asset, i) => boardTiming[i]?.duration ?? asset.timing?.duration ?? asset.audio.duration);
+    const sceneDurations = assets.map((asset, i) => {
+      const duration = boardTiming[i]?.duration ?? asset.timing?.duration ?? asset.audio.duration;
+      return writeBoardFrame ? Math.ceil(duration * whiteboardFps - 1e-9) / whiteboardFps : duration;
+    });
     const boards = boardTiming.map((timing, i) => {
       const scene = scenes[i], asset = assets[i];
       const natural = !scene.legacyDrawingHold && (writeBoardFrame || scene.timelineSeconds === undefined);
@@ -179,7 +196,7 @@ export async function renderFilm(scenes: FilmScene[], progress: (seconds: number
     if (!(duration > 0)) throw new Error("Narration has no playable duration.");
     const narration = assets.map((asset, i) => boardTiming[i] ?? ({
       audioOffset: asset.timing?.audioOffset ?? 0,
-      narrationSeconds: asset.timing ? asset.speech : asset.audio.duration,
+      narrationSeconds: scenes[i].direction?.sound === "silence" ? 0 : asset.timing ? asset.speech : asset.audio.duration,
       duration: sceneDurations[i],
     }));
     onNarrationTiming?.(narration.map(scene => scene.narrationSeconds), narration);

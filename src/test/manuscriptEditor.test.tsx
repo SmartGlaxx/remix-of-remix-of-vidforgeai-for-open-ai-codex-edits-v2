@@ -1,3 +1,4 @@
+import { chapterBudget } from "../../supabase/functions/_shared/explainerPlan";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -33,14 +34,28 @@ afterEach(() => {
   vi.clearAllMocks();
 });
 
-it("drafts in worker-sized batches, inserts at the cursor, and saves the edited scene plan only after approval", async () => {
+const storyReply = (body: any, line: (index: number) => string) => {
+  if (body.action === "story_outline") {
+    const budgets = chapterBudget(body.totalScenes, body.seconds);
+    return { outline: { hook: "People needed to connect.", takeaway: "Networks changed daily life.",
+      targetWords: 405, voice: { persona: "Guide", tone: "Warm", rhythm: "Even", vocabulary:["network"], avoid:["next up"] },
+      chapters: budgets.map((entry, i) => ({...entry,title:`Chapter ${i + 1}`,beats:[`Point ${i + 1}`],transition:"Continue the story"})) } };
+  }
+  if (body.action === "story_chapter") {
+    const first = body.outline.chapters.slice(0, body.chapterIndex).reduce((n, chapter) => n + chapter.scenes, 0);
+    return { chapter: {
+      text:Array.from({length:body.outline.chapters[body.chapterIndex].scenes},(_,i)=>line(first+i)).join(" "),
+      summary:`Covered up to chapter ${body.chapterIndex + 1}.`, openingStrategy:`Strategy ${body.chapterIndex + 1}`,
+    } };
+  }
+  return { production: { world: "Telephone network" }, music_brief: "Instrumental",
+    scenes: body.visualLines.map((line:string) => ({ line, prompt: "Draw a telephone", label: "Telephone" })) };
+};
+
+it("drafts a whole story before mapping visuals, inserts at the cursor, and saves the edited scene plan only after approval", async () => {
   db.invoke.mockImplementation(async (name, { body }) => {
     if (name !== "generate-script") return { data: { voices: [] } };
-    return { data: {
-      production: { world: "Telephone network" },
-      music_brief: "Instrumental",
-      scenes: Array.from({ length: body.sceneCount }, () => ({ line: "Start here and end there.", prompt: "Draw a telephone", label: "Telephone" })),
-    } };
+    return { data: storyReply(body, i => i ? `Event ${i+1} is still here.` : "Start here and end there.") };
   });
   render(<MemoryRouter initialEntries={["/?format=illustrated"]}><FormatStudio /></MemoryRouter>);
   fireEvent.change(screen.getByLabelText("Title"), { target: { value: "Telecom" } });
@@ -49,8 +64,10 @@ it("drafts in worker-sized batches, inserts at the cursor, and saves the edited 
   fireEvent.click(screen.getByRole("button", { name: "Draft Manuscript" }));
   const narration = await screen.findByLabelText("Scene 1 narration");
   expect(db.insert).not.toHaveBeenCalled();
-  const plans = db.invoke.mock.calls.filter(([name]) => name === "generate-script");
-  expect(plans.map(([, { body }]) => body.productionContext.start)).toEqual([0, 6, 12]);
+  const calls = db.invoke.mock.calls.filter(([name]) => name === "generate-script");
+  expect(calls.map(([, { body }]) => body.action)).toEqual(["story_outline", "story_chapter", "story_chapter", undefined, undefined, undefined, undefined]);
+  const plans = calls.filter(([, { body }]) => body.visualLines);
+  expect(plans.map(([, { body }]) => body.productionContext.start)).toEqual([0, 6, 9, 15]);
   expect(plans[1][1].body.productionContext.production).toEqual({ world: "Telephone network" });
   const card = within(narration.closest(".explainer-manuscript-scene") as HTMLElement);
   const textarea = card.getByLabelText("Scene 1 narration") as HTMLTextAreaElement;
@@ -81,9 +98,7 @@ it("stops manuscript drafting without replacing the existing manuscript", async 
     if (hangNextDraft) return new Promise((_resolve, reject) => {
       options.signal.addEventListener("abort", () => reject(new Error("The request was aborted")));
     });
-    return { data: {
-      scenes: Array.from({ length: options.body.sceneCount }, () => ({ line: "Original scene.", prompt: "Draw a telephone", label: "Telephone" })),
-    } };
+    return { data: storyReply(options.body, i => i ? `Original example ${i+1}.` : "Original scene.") };
   });
   render(<MemoryRouter initialEntries={["/?format=illustrated"]}><FormatStudio /></MemoryRouter>);
   fireEvent.change(screen.getByLabelText("Title"), { target: { value: "Telecom" } });
@@ -101,86 +116,76 @@ it("stops manuscript drafting without replacing the existing manuscript", async 
   expect(screen.getByText("Drafting cancelled. Your existing manuscript is unchanged.")).toBeInTheDocument();
   expect(screen.getByLabelText("Scene 1 narration")).toHaveValue("Original scene.");
   expect(screen.queryByRole("alert")).not.toBeInTheDocument();
-  expect(db.invoke.mock.calls.filter(([name]) => name === "generate-script")).toHaveLength(2);
+  expect(db.invoke.mock.calls.filter(([name]) => name === "generate-script")).toHaveLength(4);
 });
 
-it("shows real scene progress and word count while later batches are still drafting", async () => {
-  let batch = 0;
+it("shows the completed chapter and word count while the next chapter is drafting", async () => {
   db.invoke.mockImplementation(async (name, options) => {
     if (name !== "generate-script") return { data: { voices: [] } };
-    batch += 1;
-    if (batch > 1) return new Promise((_resolve, reject) => {
+    if (options.body.chapterIndex === 1) return new Promise((_resolve, reject) => {
       options.signal.addEventListener("abort", () => reject(new Error("The request was aborted")));
     });
-    return { data: {
-      scenes: Array.from({ length: 6 }, () => ({ line: "One two three.", prompt: "Draw a telephone", label: "Telephone" })),
-    } };
+    return { data: storyReply(options.body, i => `Point number ${i+1}.`) };
   });
   render(<MemoryRouter initialEntries={["/?format=illustrated"]}><FormatStudio /></MemoryRouter>);
   fireEvent.change(screen.getByLabelText("Title"), { target: { value: "Telecom" } });
-  fireEvent.change(screen.getByLabelText("Prompt"), { target: { value: "Explain its growth." } });
   fireEvent.change(screen.getByLabelText("Length"), { target: { value: "180" } });
   fireEvent.click(screen.getByRole("button", { name: "Draft Manuscript" }));
 
   const meter = await screen.findByRole("progressbar", { name: "Manuscript drafting progress" });
-  await waitFor(() => expect(meter).toHaveAttribute("aria-valuenow", "33"));
-  expect(screen.getByText("6 of 18 scenes · 18 words written")).toBeInTheDocument();
-  expect(screen.getByText("Writing scenes 7–12 of 18…")).toBeInTheDocument();
+  await waitFor(() => expect(meter).toHaveAttribute("aria-valuenow", "25"));
+  expect(screen.getByText("Drafting chapter 2 of 2 · Chapter 1 complete")).toBeInTheDocument();
+  expect(screen.getByText("0 of 18 scenes · 27 words written")).toBeInTheDocument();
 
   fireEvent.click(screen.getByRole("button", { name: "Stop drafting" }));
-  expect(await screen.findByText("Drafting stopped. Your completed scenes are kept. Resume drafting to finish the manuscript.")).toBeInTheDocument();
-  expect(screen.getByLabelText("Scene 1 narration")).toHaveValue("One two three.");
+  expect(await screen.findByText("Drafting stopped. Your completed work is kept. Resume drafting to finish the manuscript.")).toBeInTheDocument();
+  expect(screen.getByText("Chapter 1 · continuous read")).toBeInTheDocument();
 });
 
-it("auto-saves a completed batch before the next finishes, reopens it, and resumes without rewriting saved scenes", async () => {
+it("auto-saves a completed chapter, reopens it, and resumes without rewriting saved prose", async () => {
   const saved = { id: "project", title: "Telecom", category: "explainer", project_type: "illustrated", progress: "Draft in progress", caption_config: null,
     state: { form: { topic: "Telecom", prompt: "Explain its growth.", seconds: 180 } } };
   db.fetchProject.mockResolvedValue(saved);
-  let batch = 0;
+  const sceneLine = (i:number) => i ? `The network gained ${i+1} subscribers.` : "Saved opening.";
   db.invoke.mockImplementation(async (name, options) => {
     if (name !== "generate-script") return { data: { voices: [] } };
-    if (++batch > 1) return new Promise((_resolve, reject) => {
-      options.signal.addEventListener("abort", () => reject(new Error("The request was aborted")));
-    });
-    return { data: { music_brief: "Instrumental", production: { world: "Telephone network" },
-      scenes: Array.from({ length: 6 }, () => ({ line: "Saved opening.", prompt: "Draw a telephone", label: "Telephone" })) } };
+    if (options.body.chapterIndex === 1) {
+      expect(db.updateProject.mock.lastCall?.[1].state.form.manuscript.story.chapters).toHaveLength(1);
+      return new Promise((_resolve, reject) => {
+        options.signal.addEventListener("abort", () => reject(new Error("The request was aborted")));
+      });
+    }
+    return { data: storyReply(options.body, sceneLine) };
   });
   const open = () => render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
     <MemoryRouter initialEntries={["/?project=project"]}><FormatStudio /></MemoryRouter>
   </QueryClientProvider>);
   const first = open();
   fireEvent.click(await screen.findByRole("button", { name: "Draft Manuscript" }));
-  await waitFor(() => expect(screen.getByText("Writing scenes 7–12 of 18…")).toBeInTheDocument());
+  await screen.findByText("Drafting chapter 2 of 2 · Chapter 1 complete");
   await waitFor(() => expect(db.updateProject).toHaveBeenCalledWith("project", expect.objectContaining({
-    state: expect.objectContaining({ form: expect.objectContaining({ manuscript: expect.objectContaining({ scenes: expect.any(Array) }) }) }),
+    state: expect.objectContaining({ form: expect.objectContaining({ manuscript: expect.objectContaining({
+      story: expect.objectContaining({ chapters: [expect.objectContaining({ text: expect.stringContaining("Saved opening.") })] }),
+    }) }) }),
   })));
   const patch = db.updateProject.mock.calls.at(-1)![1];
-  expect(patch.state.form.manuscript.scenes).toHaveLength(6);
-  expect(patch.state.form.manuscript.musicBrief).toBe("Instrumental");
-  expect(screen.getByRole("button", { name: "Stop drafting" })).toBeEnabled();
+  expect(patch.state.form.manuscript.scenes).toHaveLength(0);
   fireEvent.click(screen.getByRole("button", { name: "Stop drafting" }));
   await screen.findByRole("button", { name: "Resume drafting" });
   first.unmount();
   db.fetchProject.mockResolvedValue({ ...saved, ...patch });
-  db.invoke.mockImplementation(async (name, options) => name === "generate-script" ? { data: {
-    scenes: Array.from({ length: options.body.sceneCount }, () => ({ line: "Continued scene.", prompt: "Draw a telephone", label: "Telephone" })),
-  } } : { data: { voices: [] } });
-  const reopened = open();
-  const resume = await screen.findByRole("button", { name: "Resume drafting" });
-  expect(screen.getByLabelText("Scene 1 narration")).toHaveValue("Saved opening.");
-  fireEvent.click(screen.getByRole("link", { name: "Continue to Visuals" }));
-  fireEvent.click(screen.getByRole("link", { name: "Continue to Generate" }));
-  expect(screen.getByRole("button", { name: "Generate Video with Manuscript" })).toBeDisabled();
-  reopened.unmount();
+  db.invoke.mockImplementation(async (name, options) => name === "generate-script"
+    ? { data: storyReply(options.body, sceneLine) } : { data: { voices: [] } });
   open();
   const callsBefore = db.invoke.mock.calls.length;
   fireEvent.click(await screen.findByRole("button", { name: "Resume drafting" }));
   await waitFor(() => expect(screen.getByRole("button", { name: "Redraft manuscript" })).toBeEnabled());
   const plans = db.invoke.mock.calls.slice(callsBefore).filter(([name]) => name === "generate-script");
-  expect(plans.map(([, options]) => options.body.productionContext.start)).toEqual([6, 12]);
-  expect(plans[0][1].body.productionContext.production).toEqual({ world: "Telephone network" });
+  expect(plans.filter(([, { body }]) => body.action).map(([, {body}]) => body.chapterIndex)).toEqual([1]);
+  expect(plans[0][1].body.continuity).toMatchObject({ covered: "Covered up to chapter 1.", previousEnding: expect.stringMatching(/9 subscribers\.$/),
+    openings: [{strategy:"Strategy 1",words:"saved opening the network gained 2"}] });
   expect(screen.getByLabelText("Scene 1 narration")).toHaveValue("Saved opening.");
-  expect(screen.getByLabelText("Scene 18 narration")).toHaveValue("Continued scene.");
+  expect(screen.getByLabelText("Scene 18 narration")).toHaveValue("The network gained 18 subscribers.");
 });
 
 const openProject = (state: Record<string, unknown>, entry = "/?project=project") => {
@@ -261,7 +266,7 @@ it("asks before a changed draft replaces the project's video and keeps the previ
 
 it("keeps the current script as an alternative while drafting another", async () => {
   db.invoke.mockImplementation(async (name, options) => name !== "generate-script" ? { data: { voices: [] } }
-    : { data: { scenes: Array.from({ length: options.body.sceneCount }, () => ({ line: "A new take.", prompt: "New picture", label: "New" })) } });
+    : { data: storyReply(options.body, i => i ? `Take ${i+1} on the topic.` : "A new take.") });
   const signature = JSON.stringify(["Telecom", "Explain its growth.", "illustrated", 60, "adaptive", "neutral", null]);
   openProject({ form: { topic: "Telecom", prompt: "Explain its growth.", seconds: 60, manuscript: { signature, scenes: savedScenes } } });
   fireEvent.click(await screen.findByRole("button", { name: "Draft an alternative" }));

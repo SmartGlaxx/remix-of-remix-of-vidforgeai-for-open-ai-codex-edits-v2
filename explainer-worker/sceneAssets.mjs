@@ -1,15 +1,18 @@
+import { prepareNarrationPassages } from "./narrationPassages.mjs";
+
 export function sceneVoice(job,scene) {
   return [scene.direction?.voice,job.voice].find(v=>typeof v==="string" && /^eleven_[A-Za-z0-9_-]{1,100}$/.test(v)) ?? "eleven_default";
 }
 
-export function speechRequest(job,part,scene=part) {
+export function speechRequest(job,part,scene=part,continuous=false) {
   if(part.job_id) throw Error("Saved speech request is paused. Confirm its status before replacing it with ElevenLabs.");
-  return {...(["whiteboard","data"].includes(job.format) ? {word_timing:true} : {}),text:part.line,voice:sceneVoice(job,scene),emotion:scene.direction?.emotion ?? job.voice_emotion ?? undefined};
+  return {...((continuous || ["whiteboard","data"].includes(job.format)) ? {word_timing:true} : {}),text:part.line,voice:sceneVoice(job,scene),emotion:scene.direction?.emotion ?? job.voice_emotion ?? undefined};
 }
 
 export function retakeNarrationScene(scene, edit) {
+  const { audio_start, audio_end, passage_audio, ...original } = scene;
   return {
-    ...scene,
+    ...original,
     line: edit.line ?? scene.line,
     direction: { ...scene.direction, emotion: edit.emotion },
   };
@@ -52,7 +55,8 @@ async function runBatch(tasks, scenes, saveScene, operation) {
   else await dispatch();
 }
 
-export async function prepareSceneAssets({ scenes, lockArtwork = false, data = false, comic, image, speech, saveScene, operation, wait }) {
+export async function prepareSceneAssets({ scenes, lockArtwork = false, data = false, comic, image, speech, saveScene, operation, wait, continuousNarration = false, voiceKey }) {
+  if (continuousNarration) await prepareNarrationPassages({ scenes, voiceKey, speech, saveScene, operation });
   const tasks = [];
   function imageTask(scene, number, secondPanel) {
     return {

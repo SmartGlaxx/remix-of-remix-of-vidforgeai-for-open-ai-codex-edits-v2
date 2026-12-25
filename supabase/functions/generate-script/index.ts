@@ -1,3 +1,4 @@
+import { writeExplainer } from "./explainerWriter.ts";
 import { compileSpatial, spatialContextSchema, spatialMessages, spatialSlots, spatialWire, prepareSpatialRoster, spatialRosterMessages, spatialRosterWire, spatialRepairWire, applySpatialRepair } from "../_shared/spatialChaining.ts";
 import { countSpokenWords, narrationTokens, performanceTagBrief } from "../_shared/narrationPerformance.ts";
 import { defaultDeliveryBrief, emotionDirection, narrationEmotions, normalizeNarrationEmotion } from "../_shared/narrationEmotion.ts";
@@ -96,10 +97,15 @@ Deno.serve(async (req) => {
   const startTime = Date.now();
   if (req.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
   try {
+    const body = await req.json().catch(() => ({}));
+    if (body?.action === "story_outline" || body?.action === "story_chapter") {
+      const result = await writeExplainer(body, name => Deno.env.get(name));
+      return json(result.data, result.status);
+    }
     const LOVABLE_API_KEY = Deno.env.get("OPENAI_API_KEY");
     if (!LOVABLE_API_KEY) return json({ error: "AI not configured" }, 500);
 
-    const { spatialRosterOnly, spatialContext, title, tone, duration, hook, language, explainerBrief, sceneCount, format, shotLines, previousBeat, automatic, sceneRecords, chapterSeconds, maxShots, productionContext, characterScript, pacing, adaptiveAction, cameraMode, parallelShots, mixed, defaultEmotion, independentVisualBrief, dataLook } = await req.json().catch(() => ({}));
+    const { spatialRosterOnly, spatialContext, title, tone, duration, hook, language, explainerBrief, sceneCount, format, shotLines, previousBeat, automatic, sceneRecords, chapterSeconds, maxShots, productionContext, characterScript, pacing, adaptiveAction, cameraMode, parallelShots, mixed, defaultEmotion, independentVisualBrief, dataLook, visualLines, chapterContext } = body;
     const chainMode: CameraMode | undefined = cameraMode === "static" || cameraMode === "moving" || cameraMode === "automatic" ? cameraMode : undefined;
     const speedShots = automatic === true && parallelShots === true && mixed !== true && !chainMode;
     const freshSpeedArtwork = speedShots && typeof independentVisualBrief === "string";
@@ -127,6 +133,14 @@ Deno.serve(async (req) => {
     const characterWordLimit = characterSeconds ? Math.floor(characterSeconds * 2.2) : 0;
     const count = Number.isInteger(sceneCount) && sceneCount >= 1 && sceneCount <= 6 ? sceneCount : 6;
     const shortFilm = explainerBrief !== undefined;
+    const fixed = visualLines === undefined ? undefined : z.array(z.string().trim().min(1).max(600)).length(count).safeParse(visualLines);
+    if (fixed && (!shortFilm || !fixed.success || directing || automatic)) return json({ error: "The visual pass needs the exact saved narration lines." }, 400);
+    const fixedLines = fixed?.success ? fixed.data : undefined;
+    const visualContext = chapterContext === undefined ? undefined : z.object({
+      title: z.string().max(100), beats: z.array(z.string().max(320)).max(9),
+      transition: z.string().max(320), text: z.string().max(10200),
+    }).safeParse(chapterContext);
+    if (visualContext && !visualContext.success) return json({ error: "Invalid visual chapter context." }, 400);
     if (shortFilm && (typeof explainerBrief !== "string" || !explainerBrief.trim())) {
       return json({ error: "Enter a video brief and retry." }, 400);
     }
@@ -141,7 +155,7 @@ Deno.serve(async (req) => {
     // minimum without requiring each batch to round up independently.
     const wordsPerScene = (context ? context.seconds / context.total : 10) * (120 / 60);
     const batchStart = context?.start ?? 0;
-    const whiteboardWords = shortFilm && workerFormat === "whiteboard"
+    const whiteboardWords = shortFilm && workerFormat === "whiteboard" && !fixedLines
       ? Math.ceil((batchStart + count) * wordsPerScene) - Math.ceil(batchStart * wordsPerScene)
       : 0;
 
@@ -215,6 +229,11 @@ Each section text should be a punchy paragraph. Respect the requested total spok
     });
     const wireText = { type: "string" };
     const wireArray = (items: unknown) => ({ type: "array", items });
+    if (fixedLines) messages.push({ role: "user", content: `Visual direction pass only. The chapter has already been written. There are exactly ${count} locked, spoken lines below.
+Return the existing scene schema with one scene per line in this order. Copy each line exactly. Do not add dialogue, change a number, or create silent beats. Use one consistent narrator voice and keep performance tags unchanged. Quote cue phrases and typography from the corresponding spoken line.
+Locked lines: ${JSON.stringify(fixedLines)}
+Chapter context: ${JSON.stringify(visualContext?.success ? visualContext.data : null)}` });
+
     // Constrain explainer batches at generation time, not just after the model
     // has written them. Keep the worker's exact-count contract: never discard
     // extra scenes or duplicate scenes to pad an incomplete story.
@@ -536,7 +555,15 @@ Each section text should be a punchy paragraph. Respect the requested total spok
         return Object.fromEntries(Object.entries(value).filter(([key, item]) => item !== null || !optional.has(key))
           .map(([key, item]) => [key, normalizeOptional(item)]));
       };
-      const normalized = normalizeOptional(parsed);
+      function applyLockedLines(value: unknown) {
+        if (!fixedLines || typeof value !== "object" || !value) return value;
+        const result = value as { scenes?: { line?: string }[] };
+        if (Array.isArray(result.scenes) && result.scenes.length === count) {
+          result.scenes.forEach((scene, i) => { if (scene && typeof scene === "object") scene.line = fixedLines[i]; });
+        }
+        return value;
+      }
+      const normalized = applyLockedLines(normalizeOptional(parsed));
       reconcileSceneDirection(normalized);
       if(format==="maps")reconcileMaps(normalized);
         if(workerFormat==="whiteboard")reconcileWhiteboardCues(normalized);
@@ -547,7 +574,7 @@ Each section text should be a punchy paragraph. Respect the requested total spok
           {role:"user",content:`Return the entire corrected plan with exactly ${count} scenes, indexed 1 through ${count}. Preserve the story, facts and narration; re-plan the beats rather than dropping content or duplicating scenes. Repair these fields: `+JSON.stringify(result.error.issues.slice(0,12))});
         response=await completion();
         if(response instanceof Response)return response;
-        const repaired = normalizeOptional(response.parsed);
+        const repaired = applyLockedLines(normalizeOptional(response.parsed));
         reconcileSceneDirection(repaired);
         if(format==="maps")reconcileMaps(repaired);
         if(workerFormat==="whiteboard")reconcileWhiteboardCues(repaired);
@@ -560,7 +587,10 @@ Each section text should be a punchy paragraph. Respect the requested total spok
       for(const scene of result.data.scenes){
         const beat=scene.direction;
         if (!beat) return json({error:"Scene direction is missing"},502);
-        if(beat.speaker && beat.voice){
+        if (fixedLines) {
+          delete beat.voice;
+          delete beat.emotion;
+        } else if(beat.speaker && beat.voice){
           beat.voice=cast.get(beat.speaker) ?? beat.voice;
           cast.set(beat.speaker,beat.voice);
         }else delete beat.voice;

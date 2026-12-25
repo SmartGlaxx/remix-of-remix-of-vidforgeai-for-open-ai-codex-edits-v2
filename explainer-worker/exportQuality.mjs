@@ -54,7 +54,7 @@ export function subtitleSrt(scenes, durations) {
   const stamp = seconds => new Date(Math.round(seconds * 1000)).toISOString().slice(11, 23).replace(".", ",");
   const cues = [];
   for (const [i, scene] of scenes.entries()) {
-    const duration = durations[i], timing = scene.board_timing ?? scene.data_timing;
+    const duration = durations[i], timing = scene.board_timing ?? scene.passage_timing ?? scene.data_timing;
     const offset = Math.min(duration, timing?.audioOffset ?? 0);
     const speech = Math.min(duration - offset, timing?.narrationSeconds ?? scene.narration_seconds ?? duration);
     if (scene.line && speech > 0) {
