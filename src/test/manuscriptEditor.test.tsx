@@ -179,7 +179,7 @@ it("saves and reopens the full narration, then resumes interrupted scene mapping
   expect(screen.getByLabelText("Scene 1 narration")).toHaveValue("Saved opening.");
 });
 
-const openProject = (state: Record<string, unknown>, entry = "/?project=project", format = "illustrated") => {
+const openProject = (state: Record<string, unknown>, entry = "/?project=project", format: string | null = "illustrated") => {
   db.fetchProject.mockResolvedValue({ id: "project", title: "Telecom", category: "explainer", project_type: format, progress: "Draft in progress", caption_config: null, state });
   return render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
     <MemoryRouter initialEntries={[entry]}><FormatStudio /></MemoryRouter>
@@ -189,6 +189,17 @@ const savedScenes = Array.from({ length: 6 }, (_, i) => ({ line: `Line ${i + 1}.
 const madeVideo = (extra: Record<string, unknown> = {}) => ({ id: "video-1", format: "illustrated", topic: "Telecom", prompt: "Explain its growth.", seconds: 60, state: "attention", progress: "Paused", error: "The picture service stopped.",
   created_at: new Date().toISOString(), output_path: null, voice: "saved-voice", presenter_mode: "voice_only", host: "none", music_config: { enabled: true },
   scenes: savedScenes.map((scene, i) => i < 2 ? { ...scene, saved: true, image: "a.png", audio: "a.mp3", clip_path: "a.mp4" } : scene), ...extra });
+
+it("still offers the format picker for a legacy project with no saved type", async () => {
+  db.invoke.mockResolvedValue({ data: { voices: [] } });
+  openProject({}, "/?project=project", null);
+  expect(await screen.findByRole("heading", { name: "Choose the explainer type" })).toBeInTheDocument();
+  expect(screen.queryByRole("heading", { level: 2, name: "Script" })).not.toBeInTheDocument();
+
+  fireEvent.click(screen.getByRole("button", { name: /^Whiteboard/ }));
+  expect(await screen.findByRole("heading", { level: 2, name: "Script" })).toBeInTheDocument();
+  expect(db.updateProject).toHaveBeenCalledWith("project", { project_type: "whiteboard" });
+});
 
 it("always opens a project on Script, without a list of other video types, and keeps its saved choices", async () => {
   db.invoke.mockResolvedValue({ data: { voices: [] } });
