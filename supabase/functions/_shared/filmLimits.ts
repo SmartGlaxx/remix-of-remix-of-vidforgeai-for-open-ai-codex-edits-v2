@@ -19,7 +19,7 @@ export function filmLimits(get: (name: string) => string | undefined, requested?
 }
 
 // Application reservation units, in US cents. Provider invoices depend on runtime.
-export const filmRates = { plan: 5, check: 5, image: 8, voice: 2, clip: 12, stitch: 1, warmup: 4 };
+export const filmRates = { plan: 5, check: 5, image: 8, voice: 2, clip: 12, stitch: 1 };
 export type FilmOperation = keyof typeof filmRates;
 
 export async function settleWork(tasks: Promise<unknown>[]) {

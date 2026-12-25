@@ -1,9 +1,8 @@
-/// <reference types="jsr:@supabase/functions-js/edge-runtime.d.ts" />
 import { createClient } from "npm:@supabase/supabase-js@2";
 import { corsHeaders } from "npm:@supabase/supabase-js@2/cors";
 import { z } from "npm:zod@3";
 import { reserveCost } from "../_shared/filmRuntime.ts";
-import { runpod, warmCharacterEngine } from "../_shared/characterLtx.ts";
+import { runpod } from "../_shared/characterLtx.ts";
 import { PRESET, ltxInput, LTX_ENDPOINT, LTX_PRIMARY_MODEL, isRunpodJob, runpodState, ownsImage, shouldSubmit, canSave, imageError } from "./contract.ts";
 
 const schema = z.discriminatedUnion("action", [
@@ -162,7 +161,6 @@ Deno.serve(async req => {
       }
       throw error;
     }
-    if (bearer!==serviceKey) EdgeRuntime.waitUntil(warmCharacterEngine(signed.data.signedUrl).catch(console.warn));
     let result;
     try {
       if (settings.film_id) {

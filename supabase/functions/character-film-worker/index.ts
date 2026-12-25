@@ -1,6 +1,5 @@
 import { corsHeaders } from "npm:@supabase/supabase-js@2/cors";
 import { authenticateCronRequest } from "../_shared/cron-auth.ts";
-import { startFilmWarmup } from "../_shared/filmWarmup.ts";
 import { prepareIndependent } from "../_shared/parallelPreparation.ts";
 import { clipProgress } from "../_shared/filmLimits.ts";
 import { currentLimits, admin, serviceKey, loadFilm, filmServices, kick } from "../_shared/filmRuntime.ts";
@@ -34,11 +33,6 @@ Deno.serve(async request => {
       const services = filmServices(id, film.owner_id, token);
       const p = film.preparation;
       if (film.state === "preparing") {
-        if (p?.schedule && p.auto_reference && !p.warmup_started_at && film.image_path &&
-            !film.image_path.endsWith("/awaiting-illustration.png")) {
-          await services.film({warmup_id:"starting",preparation:{...p,warmup_started_at:Date.now()}});
-          startFilmWarmup(id,film.owner_id,film.image_path);
-        }
         const prep = preparationServices(id, film.owner_id, request.signal, token, film);
         if (p?.schedule === "speed" && ["direction","frames"].includes(p.phase)) {
           if (p.authorized && p.phase === "frames") {

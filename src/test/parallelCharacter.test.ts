@@ -52,16 +52,15 @@ it("dispatches eight simultaneously, refills after completion and uses measured 
   expect(clipProgress(shots)).toMatchObject({running:7,queued:1});
 });
 
-it("respects a smaller film limit and warmup, and follows configured capacity",async()=>{
+it("respects the film clip limit even when a legacy warm-up ID remains",async()=>{
   const {film,services,shots}=fixture();
   expect(defaults).toMatchObject({clips:8,stitch:1,sections:6});
   expect(filmLimits(key=>key==="FILM_LTX_WORKERS"?"12":undefined,15).clips).toBe(12);
   film.preparation!.maxParallelShots=2;
-  film.warmup_id="warm";
-  services.warming=async()=>true;
+  Object.assign(film, { warmup_id: "historical-runpod-job" });
   await advanceFilm(services);
-  expect(clipProgress(shots)).toMatchObject({running:1,eta:null});
-  expect(services.animate).toHaveBeenCalledOnce();
+  expect(clipProgress(shots)).toMatchObject({running:2,eta:null});
+  expect(services.animate).toHaveBeenCalledTimes(2);
 });
 
 it("backs off per clip and pauses on the third failure with its original ID",async()=>{

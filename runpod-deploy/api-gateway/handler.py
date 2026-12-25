@@ -118,21 +118,12 @@ def poll_job(endpoint_key, job_id, timeout=600):
     raise TimeoutError(f"Job {job_id} timed out after {timeout}s")
 
 
-def warm_up(endpoint_key):
-    try:
-        call_endpoint_async(endpoint_key, {"warmup": True})
-    except Exception:
-        pass
-
-
 # voxai standalone endpoints
 
 def voxai_generate_image(params):
     prompt = params.get("prompt")
     if not prompt:
         return {"error": "prompt is required"}
-
-    warm_up("ltxv")
 
     job_id = call_endpoint_async("zimage", params)
     result = poll_job("zimage", job_id, timeout=300)
@@ -526,9 +517,6 @@ def capscify_generate_video(params):
     num_frames = int(round(duration_seconds * fps))
     num_frames = ((num_frames - 1) // 8) * 8 + 1
     num_frames = max(9, num_frames)
-
-    # predictive warm-up: wake the gpu worker while inputs are validated
-    warm_up("ltxv")
 
     ltx_params = {
         "prompt": prompt,
