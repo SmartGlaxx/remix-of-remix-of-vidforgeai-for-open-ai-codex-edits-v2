@@ -5,6 +5,7 @@ import { planBoard, type BoardTimeline } from "./boardTimeline";
 import { createBoardRenderer } from "./boardRenderer";
 export type { BoardStroke } from "./boardGeometry";
 import { formatArt } from "./formatArt.mjs";
+import { defaultWhiteboardStyle, getWhiteboardStyle } from "./whiteboardStyles.mjs";
 import { whiteboardArt } from "./whiteboardArt.mjs";
 export type StoryFormat = "illustrated" | "whiteboard" | "comic" | "silhouette" | "papercut" | "motiongraphics" | "data" | "kinetic" | "maps" | "scientific" | "parallax";
 
@@ -14,7 +15,7 @@ export const artDirections = {
 };
 
 // Sample over white so transparency and canvas margins never turn into ink.
-export function boardStrokes(image: HTMLImageElement) {
+export function boardStrokes(image: HTMLImageElement, style?: string) {
   const paper = document.createElement("canvas");
   paper.width = boardWidth;
   paper.height = boardHeight;
@@ -24,8 +25,9 @@ export function boardStrokes(image: HTMLImageElement) {
   ctx.fillRect(0, 0, boardWidth, boardHeight);
   ctx.drawImage(image, 0, 0, boardWidth, boardHeight);
   const { data } = ctx.getImageData(0, 0, boardWidth, boardHeight);
-  knockOutBoardBackground(data, boardWidth, boardHeight);
-  return extractBoardStrokes(data);
+  const preserveLightInk = getWhiteboardStyle(style).id !== defaultWhiteboardStyle;
+  knockOutBoardBackground(data, boardWidth, boardHeight, preserveLightInk);
+  return extractBoardStrokes(data, preserveLightInk ? 240 : 216);
 }
 
 const boardRenderers = new WeakMap<BoardTimeline, ReturnType<typeof createBoardRenderer>>();

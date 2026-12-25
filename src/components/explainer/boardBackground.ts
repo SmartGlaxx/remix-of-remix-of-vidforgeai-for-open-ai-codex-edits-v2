@@ -16,10 +16,12 @@ function lab(r: number, g: number, b: number) {
 const distance = (a: number[], b: number[]) => (a[0] - b[0]) ** 2 + (a[1] - b[1]) ** 2 + (a[2] - b[2]) ** 2;
 const threshold = 35 ** 2;
 
-export function knockOutBoardBackground(pixels: Uint8ClampedArray, width: number, height: number) {
+export function knockOutBoardBackground(pixels: Uint8ClampedArray, width: number, height: number, preserveLightInk = false) {
   if (!width || !height) return;
   const size = width * height;
-  const corners = [0, width - 1, size - width, size - 1].map(p => lab(pixels[4 * p], pixels[4 * p + 1], pixels[4 * p + 2]));
+  const samples = [0, width - 1, size - width, size - 1];
+  const pureWhite = preserveLightInk && samples.filter(p => Math.min(...pixels.subarray(4 * p, 4 * p + 3)) >= 250).length >= 3;
+  const corners = samples.map(p => lab(pixels[4 * p], pixels[4 * p + 1], pixels[4 * p + 2]));
   // A subject may touch one corner. Prefer the three agreeing samples if present.
   const consensus = corners.filter(corner => corners.filter(other => distance(corner, other) <= threshold).length >= 3);
   const backgrounds = consensus.length >= 3 ? consensus : corners;
@@ -32,9 +34,14 @@ export function knockOutBoardBackground(pixels: Uint8ClampedArray, width: number
     const i = p * 4, r = pixels[i], g = pixels[i + 1], b = pixels[i + 2];
     const max = Math.max(r, g, b), min = Math.min(r, g, b);
     const neutral = .2126 * r + .7152 * g + .0722 * b > 220 && (max - min) / max < .15;
-    if (!neutral) {
+    if (pureWhite) {
+      // Only remove near-white paper when the corners already confirm it.
+      // The wider legacy tolerance would sweep across pale fabric and graphite.
+      if (min < 245 || max - min > 8) return;
+    } else if (preserveLightInk || !neutral) {
       const color = lab(r, g, b);
-      if (!backgrounds.some(background => distance(color, background) <= threshold)) return;
+      const allowance = preserveLightInk ? 8 ** 2 : threshold;
+      if (!backgrounds.some(background => distance(color, background) <= allowance)) return;
     }
     pixels[i] = pixels[i + 1] = pixels[i + 2] = 255;
     queue[tail++] = p;

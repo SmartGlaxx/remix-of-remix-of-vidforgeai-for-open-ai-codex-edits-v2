@@ -1,8 +1,10 @@
 import { whiteboardForeground } from "./formatArt.mjs";
+import { isWhiteboardTransition, paintsWhiteboardTransition, pickWhiteboardTransition, whiteboardTransitionSeconds } from "./whiteboardTransitions.mjs";
 
 // Derive the edit once from all planned beats, independent of worker batch size.
-export function arrangeScenes(scenes,format) {
+export function arrangeScenes(scenes,format,transitionMode="auto") {
   let sceneNumber=0,shotNumber=0,groupStart=0;
+  let previousEffect;
   const sharedCamera=["illustrated","silhouette","papercut"].includes(format);
   const finishGroup=end=>{
     if((format!=="whiteboard" && !sharedCamera) || end-groupStart<2)return;
@@ -30,8 +32,19 @@ export function arrangeScenes(scenes,format) {
       seconds=format==="illustrated"?.5:.4;
     }
     if (i && format === "whiteboard" && kind !== "same_shot") {
-      effect = scene.boardTransition ?? (kind === "time_passage" ? "board_pan" : kind === "new_scene" ? "board_erase" : "cut");
-      seconds = effect === "board_erase" ? 1.1 : effect === "board_pan" ? .65 : 0;
+      if (scene.edit?.kind === kind && isWhiteboardTransition(scene.edit.effect) && Number.isFinite(scene.edit.seconds)) {
+        // Resuming a paid render keeps the transition and duration already saved.
+        ({ effect, seconds } = scene.edit);
+      } else if (transitionMode === null) {
+        const legacy = kind === "time_passage" ? "board_pan" : kind === "new_scene" ? "board_erase" : "cut";
+        effect = isWhiteboardTransition(scene.boardTransition) ? scene.boardTransition : legacy;
+        seconds = effect === "board_erase" ? 1.1 : effect === "board_pan" ? .65 : whiteboardTransitionSeconds(effect);
+      } else {
+        const requested = isWhiteboardTransition(transitionMode) ? transitionMode : scene.boardTransition;
+        effect = pickWhiteboardTransition(i, kind, requested, previousEffect);
+        seconds = whiteboardTransitionSeconds(effect);
+      }
+      previousEffect = effect;
     }
     scene.edit={scene:sceneNumber,shot:shotNumber,clip:i+1,kind,effect,seconds};
   }
@@ -57,6 +70,7 @@ export function boardDescription(scenes,index) {
 
 export function previousPlate(scenes,index) {
   const scene=scenes[index],prev=scenes[index-1];
-  if(!prev?.image || !["paper_wipe","dissolve","board_erase","board_pan"].includes(scene.edit?.effect))return undefined;
+  const effect = scene.edit?.effect;
+  if (!prev?.image || !(paintsWhiteboardTransition(effect) || effect === "paper_wipe" || effect === "dissolve")) return undefined;
   return {image:prev.cameraRange ? prev.image : prev.endImage ?? prev.image,direction:prev.cameraRange?.direction ?? prev.direction,...(prev.boardRange ? {boardRange:prev.boardRange} : {})};
 }

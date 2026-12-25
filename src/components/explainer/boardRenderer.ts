@@ -1,9 +1,10 @@
 import { boardHeight, boardWidth, type BoardPoint } from "./boardGeometry";
 import { boardPointAt, penArc, type BoardMotion, type BoardTimeline } from "./boardTimeline";
 import { drawHand, drawEraser, type HandModel } from "./drawingHand";
+import { isWhiteboardTransition } from "./whiteboardTransitions.mjs";
 
 type BoardHand = { model: HandModel; art: HTMLCanvasElement };
-type BoardEffect = "board_erase" | "board_pan";
+
 const pressureRamps = [[0, .04, .73], [.04, .12, .91], [.12, .90, 1], [.90, .97, .88], [.97, 1, .69]] as const;
 
 function layer(width: number, height: number) {
@@ -145,21 +146,18 @@ export function finishedBoard(image: HTMLImageElement, timeline: BoardTimeline, 
   return plate.canvas;
 }
 
-export function drawBoardTransition(ctx: CanvasRenderingContext2D, previous: HTMLCanvasElement, progress: number, effect: BoardEffect) {
-  if (progress >= 1) return;
+const slides = {
+  board_pan: [-1, 0], slide_left: [-1, 0], slide_right: [1, 0],
+  push_left: [-1, 0], push_right: [1, 0], push_up: [0, -1], push_down: [0, 1],
+} as const;
+
+function paintErase(ctx: CanvasRenderingContext2D, previous: HTMLCanvasElement, progress: number) {
   const { width, height } = previous;
-  const ease = progress * progress * (3 - 2 * progress);
-  if (effect === "board_pan") {
-    const shift = ease * width;
-    ctx.drawImage(boardSurface(width, height), width - shift, 0);
-    ctx.drawImage(previous, -shift, 0);
-    return;
-  }
   const passes = 3, band = height / passes;
   const pass = Math.min(passes - 1, Math.floor(progress * passes));
-  const t = progress * passes - pass, sweep = t * t * (3 - 2 * t);
+  const t = progress * passes - pass;
   const forward = pass % 2 === 0;
-  const edge = width * (forward ? sweep : 1 - sweep);
+  const edge = width * (forward ? t : 1 - t);
   ctx.save();
   ctx.beginPath();
   ctx.rect(0, (pass + 1) * band, width, height - (pass + 1) * band);
@@ -167,10 +165,101 @@ export function drawBoardTransition(ctx: CanvasRenderingContext2D, previous: HTM
   ctx.clip();
   ctx.drawImage(previous, 0, 0);
   ctx.restore();
-  const inOut = Math.min(1, progress * 20, (1 - progress) * 18);
+  // Keep the horizontal pass at speed and round the turn into the adjoining band.
   const bend = t < .2 && pass > 0 ? -.5 * (1 - t / .2) ** 2 :
     t > .8 && pass < passes - 1 ? .5 * ((t - .8) / .2) ** 2 : 0;
-  drawEraser(ctx, edge, (pass + .5 + bend) * band, band, forward ? 1 : -1, inOut);
+  drawEraser(ctx, edge, (pass + .5 + bend) * band, band, forward ? 1 : -1, Math.min(1, progress * 16, (1 - progress) * 14));
+}
+
+export function drawBoardTransition(ctx: CanvasRenderingContext2D, previous: HTMLCanvasElement, progress: number, requested: unknown) {
+  if (requested === "cut" || requested === "none") return;
+  const effect = typeof requested === "string" && isWhiteboardTransition(requested) ? requested : "slide_left";
+  const { width, height } = previous;
+  const p = Math.max(0, Math.min(1, progress));
+  // A small sinusoidal adjustment keeps both endpoints moving. The board
+  // starts promptly, then decelerates into the new page.
+  const eased = p + .16 * Math.sin(Math.PI * p);
+  const surface = boardSurface(width, height);
+  // Every effect owns the full canvas, even where the prior plate is clipped.
+  ctx.drawImage(surface, 0, 0);
+  if (p === 0) { ctx.drawImage(previous, 0, 0); return; }
+  if (p === 1) return;
+  if (effect in slides) {
+    const [x, y] = slides[effect as keyof typeof slides];
+    ctx.drawImage(previous, x * width * eased, y * height * eased);
+    if (effect.startsWith("push")) {
+      // A moving seam makes two adjacent boards readable even on near-white art.
+      ctx.save();
+      ctx.fillStyle = "rgba(49, 41, 34, .13)";
+      if (x) ctx.fillRect(width * (x < 0 ? 1 - eased : eased) - 1, 0, 2, height);
+      else ctx.fillRect(0, height * (y < 0 ? 1 - eased : eased) - 1, width, 2);
+      ctx.restore();
+    }
+    return;
+  }
+  if (effect === "board_erase") {
+    paintErase(ctx, previous, p);
+    return;
+  }
+  ctx.save();
+  switch (effect) {
+    case "drop_down":
+    case "mount_up": {
+      const scale = 1 - .10 * eased;
+      const y = effect === "drop_down" ? height * eased : height * (1 - eased - scale);
+      ctx.drawImage(previous, width * (1 - scale) / 2, y, width * scale, height * scale);
+      break;
+    }
+    case "diagonal_wipe_tl":
+    case "diagonal_wipe_tr": {
+      ctx.drawImage(previous, 0, 0);
+      if (effect === "diagonal_wipe_tr") { ctx.translate(width, 0); ctx.scale(-1, 1); }
+      const edge = 2 * eased;
+      ctx.beginPath();
+      ctx.moveTo(0, 0); ctx.lineTo(edge * width, 0); ctx.lineTo(0, edge * height);
+      ctx.closePath();
+      ctx.clip();
+      ctx.drawImage(surface, 0, 0);
+      break;
+    }
+    case "curtain_open": {
+      const half = width / 2, shift = half * eased;
+      ctx.drawImage(previous, 0, 0, half, height, -shift, 0, half, height);
+      ctx.drawImage(previous, half, 0, half, height, half + shift, 0, half, height);
+      break;
+    }
+    case "iris_reveal":
+      ctx.drawImage(previous, 0, 0);
+      ctx.beginPath();
+      ctx.arc(width / 2, height / 2, Math.hypot(width, height) * eased / 2, 0, 2 * Math.PI);
+      ctx.clip();
+      ctx.drawImage(surface, 0, 0);
+      break;
+    case "paper_peel": {
+      const fold = width * (1 - eased);
+      const curl = Math.min(width * .09, fold, width - fold);
+      ctx.drawImage(previous, 0, 0, fold, height, 0, 0, fold, height);
+      ctx.beginPath();
+      ctx.moveTo(fold - curl, 0); ctx.lineTo(fold, 0); ctx.lineTo(fold + curl, height);
+      ctx.lineTo(fold - curl, height); ctx.closePath();
+      ctx.fillStyle = "#eeeae6";
+      ctx.fill();
+      ctx.fillStyle = "rgba(65, 52, 43, .12)";
+      ctx.fillRect(fold - curl, 0, Math.min(4, curl), height);
+      break;
+    }
+    case "zoom_out_fade": {
+      const scale = 1 - .2 * eased;
+      ctx.globalAlpha *= 1 - eased;
+      ctx.drawImage(previous, width * (1 - scale) / 2, height * (1 - scale) / 2, width * scale, height * scale);
+      break;
+    }
+    case "soft_dissolve":
+      ctx.globalAlpha *= 1 - eased;
+      ctx.drawImage(previous, 0, 0);
+      break;
+  }
+  ctx.restore();
 }
 
 export function markerFoley(ctx: Pick<BaseAudioContext, "createBuffer">, timeline: BoardTimeline) {

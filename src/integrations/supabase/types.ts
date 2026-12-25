@@ -385,6 +385,8 @@ export type Database = {
           voice: string
           voice_emotion: string | null
           watermark_config: Json | null
+          whiteboard_style: string
+          whiteboard_transition: string | null
         }
         ComputedFields: never
         Insert: {
@@ -426,6 +428,8 @@ export type Database = {
           voice?: string
           voice_emotion?: string | null
           watermark_config?: Json | null
+          whiteboard_style?: string
+          whiteboard_transition?: string | null
         }
         Update: {
           assembly_retries?: number | null
@@ -466,6 +470,8 @@ export type Database = {
           voice?: string
           voice_emotion?: string | null
           watermark_config?: Json | null
+          whiteboard_style?: string
+          whiteboard_transition?: string | null
         }
         Relationships: []
       }

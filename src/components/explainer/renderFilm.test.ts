@@ -1,6 +1,8 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { renderFilm } from "./renderFilm";
-import { boardStrokes } from "./sceneStyles";
+import { boardStrokes, drawBoard } from "./sceneStyles";
+import { drawBoardTransition } from "./boardRenderer";
+import { whiteboardTransitionIds, whiteboardTransitions } from "./whiteboardTransitions.mjs";
 
 vi.mock("./sceneStyles", () => ({ boardStrokes: vi.fn(() => []), drawBoard: vi.fn(), drawComic: vi.fn() }));
 vi.mock("./boardRenderer", async importOriginal => ({
@@ -9,7 +11,8 @@ vi.mock("./boardRenderer", async importOriginal => ({
   finishedBoard: vi.fn(() => document.createElement("canvas")),
 }));
 vi.mock("./drawingHand", () => ({ handForVoice: () => "female", loadDrawingHand: async () => ({width:1448,height:1086}) }));
-afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); vi.mocked(boardStrokes).mockReturnValue([]); });
+vi.mock("./whiteboardAudio", () => ({ whiteboardAudio: async () => new Blob(["voice"]) }));
+afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); vi.clearAllMocks(); vi.mocked(boardStrokes).mockReturnValue([]); });
 
 it.each([
   { effect: "cut", seconds: 0, offset: 0 },
@@ -148,4 +151,31 @@ it.each([
   expect(stopTime).toBe(runtime);
   expect(narrationTiming).toEqual([2]);
   expect(result.size).toBeGreaterThan(0);
+});
+
+
+it.each(whiteboardTransitionIds)("renders the exact frames for %s without overdrawing the new board under the transition", async effect => {
+  vi.stubGlobal("OfflineAudioContext", class { decodeAudioData = async () => ({ duration: .271 }); });
+  vi.stubGlobal("Image", class { decode = async () => {}; });
+  vi.stubGlobal("fetch", vi.fn(async () => ({ ok: true, arrayBuffer: async () => new ArrayBuffer(1) })));
+  vi.stubGlobal("cancelAnimationFrame", vi.fn());
+  vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({} as CanvasRenderingContext2D);
+  vi.spyOn(HTMLCanvasElement.prototype, "toDataURL").mockReturnValue("data:image/png;base64,frame");
+  const activeFrames = whiteboardTransitions[effect].frames;
+  const frames = vi.fn(async () => {});
+  const timing = vi.fn();
+  const scene = { line: "Narration", prompt: "Drawing", label: "Scene", image: "image", audio: "audio",
+    edit: { effect, seconds: activeFrames / 30 }, previousPlate: { image: "prior" } };
+  const signal = new AbortController().signal;
+  Object.defineProperty(signal, "throwIfAborted", { value: () => {} });
+  await renderFilm([scene], vi.fn(), signal, "whiteboard", 60, undefined, undefined, timing, frames);
+  const total = activeFrames + 21;
+  expect(timing).toHaveBeenCalledWith([.271], [{ audioOffset: activeFrames / 30, narrationSeconds: .271, duration: total / 30 }]);
+  expect(frames).toHaveBeenCalledTimes(total);
+  expect(drawBoardTransition).toHaveBeenCalledTimes(activeFrames);
+  expect(drawBoard).toHaveBeenCalledTimes(total - activeFrames);
+  if (activeFrames) {
+    expect(vi.mocked(drawBoardTransition).mock.invocationCallOrder.at(-1)!)
+      .toBeLessThan(vi.mocked(drawBoard).mock.invocationCallOrder[0]);
+  }
 });

@@ -76,12 +76,12 @@ function inkColor(pixels: Uint8ClampedArray, members: number[]) {
   return `rgb(${rgb.map(v => Math.round(v / members.length)).join(",")})`;
 }
 
-export function extractBoardStrokes(pixels: Uint8ClampedArray): BoardStroke[] {
+export function extractBoardStrokes(pixels: Uint8ClampedArray, inkThreshold = 216): BoardStroke[] {
   const labels = new Int32Array(boardWidth * boardHeight);
   const ink = new Uint8Array(labels.length);
   for (let p = 0; p < labels.length; p++) {
     const i = p * 4;
-    ink[p] = Number(Math.min(pixels[i], pixels[i + 1], pixels[i + 2]) < 216);
+    ink[p] = Number(Math.min(pixels[i], pixels[i + 1], pixels[i + 2]) < inkThreshold);
   }
   function member(x: number, y: number, label: number) {
     return x >= 0 && y >= 0 && x < boardWidth && y < boardHeight && labels[y * boardWidth + x] === label;

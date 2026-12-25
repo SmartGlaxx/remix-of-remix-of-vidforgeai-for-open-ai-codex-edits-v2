@@ -38,3 +38,22 @@ it("knocks an off-white vignette and edge-connected shadow out of the sampling c
     }
   } finally { mock.mockRestore(); }
 });
+
+it.each(["hyper-realistic", "charcoal-sketch"])("retains pale and dark foreground islands for %s on pure white", style => {
+  const pixels = new Uint8ClampedArray(boardWidth * boardHeight * 4).fill(255);
+  const set = (x: number, y: number, rgb: number[]) => pixels.set(rgb, (y * boardWidth + x) * 4);
+  for (let y = 22; y < 58; y++) for (let x = 30; x < 68; x++) set(x, y, [35, 36, 37]);
+  for (let y = 66; y < 110; y++) for (let x = 100; x < 135; x++) {
+    set(x, y, x < 102 || y > 104 ? [207, 210, 212] : [230, 234, 237]);
+  }
+  const mock = vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({
+    fillRect: vi.fn(), drawImage: vi.fn(), getImageData: () => ({ data: pixels }),
+  } as unknown as CanvasRenderingContext2D);
+  try {
+    const strokes = boardStrokes(new Image(), style);
+    expect(new Set(strokes.map(stroke => stroke.component)).size).toBe(2);
+    expect(strokes.filter(stroke => stroke.perimeter)).toHaveLength(2);
+    expect(pixels.slice((80 * boardWidth + 110) * 4, (80 * boardWidth + 110) * 4 + 3)).toEqual(Uint8ClampedArray.of(230, 234, 237));
+    expect(pixels.slice(0, 3)).toEqual(Uint8ClampedArray.of(255, 255, 255));
+  } finally { mock.mockRestore(); }
+});

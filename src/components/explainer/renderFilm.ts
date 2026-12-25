@@ -9,6 +9,7 @@ import { drawChart, drawOperations, type DataOperation, type DataBeat, type Char
 import { boardStrokes, drawBoard, drawComic, type StoryFormat } from "./sceneStyles";
 import { handForVoice, loadDrawingHand } from "./drawingHand";
 import { boardCueWindows } from "./boardTimeline";
+import { paintsWhiteboardTransition, type WhiteboardTransitionMode } from "./whiteboardTransitions.mjs";
 import { whiteboardFps, whiteboardSceneTiming } from "./whiteboardTiming.mjs";
 import { whiteboardAudio } from "./whiteboardAudio";
 import { drawBoardTransition, finishedBoard, markerFoley } from "./boardRenderer";
@@ -17,7 +18,8 @@ export interface FilmScene {
   timelineSeconds?: number;
   chartFoley?: boolean;
   boardCues?: BoardCue[];
-  boardTransition?: "cut" | "board_erase" | "board_pan";
+  boardTransition?: WhiteboardTransitionMode;
+  whiteboardStyle?: string;
   boardFoley?: boolean;
   wordTimings?: NarrationWord[];
   wordTimingScale?: number;
@@ -157,7 +159,7 @@ export async function renderFilm(scenes: FilmScene[], progress: (seconds: number
       const priorPlate = format==="silhouette" && prior ? silhouettePlate(prior) : prior;
       const handModel = handForVoice(scene.drawingVoice ?? scene.direction?.voice,scene.drawingGender);
       const hand = format === "whiteboard" ? {model:handModel,art:await loadDrawingHand(handModel,scene.drawingHand ?? "white")} : undefined;
-      return {prior,priorPlate,image, shadow, shadowEnd, audio, last, speech, timing, hand, strokes: format === "whiteboard" && image ? boardStrokes(image) : []};
+      return {prior,priorPlate,image, shadow, shadowEnd, audio, last, speech, timing, hand, strokes: format === "whiteboard" && image ? boardStrokes(image, scene.whiteboardStyle) : []};
     }));
     signal.throwIfAborted();
     const boardTiming = format === "whiteboard" ? assets.map((asset, i) => {
@@ -179,15 +181,15 @@ export async function renderFilm(scenes: FilmScene[], progress: (seconds: number
       const effect = scene.edit?.effect;
       const firstCue = !natural && asset.prior && scene.boardCues
         ? boardCueWindows(scene.boardCues, scene.wordTimings, scene.srt, scene.wordTimingScale).find(Boolean)?.start : undefined;
-      const transition = natural ? timing.audioOffset : asset.prior && (effect === "board_erase" || effect === "board_pan")
+      const transition = natural ? timing.audioOffset : asset.prior && paintsWhiteboardTransition(effect)
         ? Math.min(scene.edit?.seconds ?? 0, timing.duration / 3, firstCue ?? timing.duration) : 0;
       const timeline = planBoard(asset.strokes, { duration: timing.duration, speechDuration: asset.audio.duration, transition,
         range: scene.boardRange, cues: scene.boardCues, words: scene.wordTimings, srt: scene.srt,
         ...(natural ? { speechStart: timing.audioOffset } : { timingScale: scene.wordTimingScale }) });
-      const previous = transition && asset.prior ? finishedBoard(asset.prior, planBoard(boardStrokes(asset.prior), {
+      const previous = transition && asset.prior ? finishedBoard(asset.prior, planBoard(boardStrokes(asset.prior, scene.whiteboardStyle), {
         duration: 1, speechDuration: 1, range: scene.previousPlate?.boardRange,
       }), canvas.width, canvas.height) : undefined;
-      return { timeline, transition, previous };
+      return { timeline, transition, previous, effect };
     });
     const duration = sceneDurations.reduce((sum, seconds) => sum + seconds, 0);
     // Give the recorder time to deliver the final held frame. Worker exports
@@ -253,10 +255,10 @@ export async function renderFilm(scenes: FilmScene[], progress: (seconds: number
       if (!image) return;
       if(format === "whiteboard"){
         const time = t - starts[i], board = boards[i];
-        drawBoard(pen, image, assets[i].strokes, p, assets[i].hand, { timeline: board.timeline, time });
         if (board.previous && time < board.transition) {
-          const effect = scenes[i].edit?.effect === "board_pan" ? "board_pan" : "board_erase";
-          drawBoardTransition(pen, board.previous, time / board.transition, effect);
+          drawBoardTransition(pen, board.previous, time / board.transition, board.effect);
+        } else {
+          drawBoard(pen, image, assets[i].strokes, p, assets[i].hand, { timeline: board.timeline, time });
         }
         return;
       }

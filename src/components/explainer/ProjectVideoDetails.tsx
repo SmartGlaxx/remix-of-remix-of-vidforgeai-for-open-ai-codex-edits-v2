@@ -7,6 +7,8 @@ import { Kv, Pill, pad2 } from "@/components/dashboard/WorkspaceUI";
 import { supabase } from "@/integrations/supabase/client";
 import { timeAgo } from "@/lib/relativeTime";
 import { countSpokenWords } from "../../../supabase/functions/_shared/narrationPerformance";
+import { getWhiteboardStyle } from "./whiteboardStyles.mjs";
+import { whiteboardTransitions, whiteboardTransitionMode } from "./whiteboardTransitions.mjs";
 import ProductionProgress from "./ProductionProgress";
 import { exportProductionProgress } from "./productionProgress";
 import { retrySummary, sceneStatus, videoStateLabel, type VideoRecord } from "./projectVideo";
@@ -22,6 +24,7 @@ export default function ProjectVideoDetails({ video, format, formatName, expecte
   onOpenChange: (open: boolean) => void; onOpenInEditor: () => void; onRetry?: () => void; managing?: boolean;
 }) {
   const [film, setFilm] = useState("");
+  const transition = whiteboardTransitionMode(video.whiteboard_transition);
   const finished = video.state === "done" && !!video.output_path;
   useEffect(() => {
     let live = true;
@@ -51,7 +54,11 @@ export default function ProjectVideoDetails({ video, format, formatName, expecte
           <div className="grid gap-x-6 sm:grid-cols-2">
             <Kv label="Title">{video.topic}</Kv><Kv label="Type">{formatName}</Kv><Kv label="Length">{length(video.seconds)}</Kv>
             <Kv label="Visual pacing">{pacingNames[video.pacing || "adaptive"] ?? video.pacing}</Kv>
-            {format === "whiteboard" && <Kv label="Drawing hand">{video.drawing_hand || "white"}</Kv>}
+            {format === "whiteboard" && <>
+              <Kv label="Drawing hand">{video.drawing_hand || "white"}</Kv>
+              <Kv label="Image type">{getWhiteboardStyle(video.whiteboard_style).name}</Kv>
+              <Kv label="Scene transitions">{video.whiteboard_transition == null ? "Classic transitions" : transition === "auto" ? "Auto — varied mix" : whiteboardTransitions[transition].name}</Kv>
+            </>}
             {format === "data" && <Kv label="Animation look">{video.data_look || "mixed"}</Kv>}
             <Kv label="Presenter mode">{video.presenter_mode === "illustrated_host" ? "Illustrated host" : "Voice only"}</Kv>
             {video.presenter_mode === "illustrated_host" && <Kv label="Host">{hostNames[video.host || "none"] ?? video.host}</Kv>}

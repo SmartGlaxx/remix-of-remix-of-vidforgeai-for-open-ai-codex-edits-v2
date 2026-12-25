@@ -12,7 +12,8 @@ import { isPlannedScene, planContext, plannedSceneCount } from "./planContext.mj
 import { choosePresentation } from "../src/components/explainer/dataPresentation.mjs";
 import { prepareSceneAssets, speechRequest, sceneVoice, retakeNarrationScene } from "./sceneAssets.mjs";
 import { formatArt, sceneArtPrompt, referenceOptions, usesArtReference } from "../src/components/explainer/formatArt.mjs";
-import { whiteboardArt } from "../src/components/explainer/whiteboardArt.mjs";
+import { getWhiteboardStyle } from "../src/components/explainer/whiteboardStyles.mjs";
+import { whiteboardTransitionMode } from "../src/components/explainer/whiteboardTransitions.mjs";
 import { chromium } from "playwright";
 import { mkdtemp, writeFile, readFile, rename, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -29,7 +30,6 @@ async function bridge(body){
   if(!r.ok||data.error)throw Object.assign(new Error(typeof data.error==="string"?data.error:"Bridge HTTP "+r.status),{status:r.status});
   return data;
 }
-const art={...formatArt,whiteboard:whiteboardArt};
 const hosts={studio:"A slim friendly young man with wavy brown hair, tan skin, teal sweater, navy trousers",finance:"A woman with dark wavy hair reviewing a ledger, amber and teal palette",none:"Use props and scenes without a recurring host"};
 
 function mediaSeconds(path) {
@@ -61,9 +61,10 @@ async function renderClip(browser,scene,job,local,dir,length,savedVoice){
   let renderScene = {...scene,
     chartFoley: scene.chartFoley ?? ["animated_presenter","illustrated_host"].includes(job.presenter_mode),
     drawingHand:job.drawing_hand,drawingVoice:voice,drawingGender:job.voice_gender_map?.[voice],
+    whiteboardStyle:job.whiteboard_style,
   };
-  if (scene.passage_audio && scene.audio_start > 0) {
-    // Change boards between recordings so a wipe cannot interrupt a breath.
+  if (scene.passage_audio && scene.audio_start > 0 && (!whiteboard || job.whiteboard_transition == null)) {
+    // Preserve the boundary timing of already-queued passage exports.
     renderScene.previousPlate = undefined;
   }
   if (whiteboard && !scene.passage_audio && !job.edit_request && !scene.timelineSeconds && job.scenes.some(saved => saved.saved && !saved.timelineSeconds)) {
@@ -202,7 +203,9 @@ async function work(job,token){
   };
   const dir=await mkdtemp(join(tmpdir(),"explainer-"));
   const scenes=job.scenes;
-  const artPrompt = (shot, style = art[job.format]) => sceneArtPrompt(job.format, style, hosts[job.host], scenes.find(scene => scene.production)?.production, shot);
+  const whiteboardStyle = getWhiteboardStyle(job.whiteboard_style).id;
+  const artPrompt = (shot, style = formatArt[job.format]) =>
+    sceneArtPrompt(job.format, style, hosts[job.host], scenes.find(scene => scene.production)?.production, shot, whiteboardStyle);
   async function deliver(output) {
     const branding = await bridge({action:"branding",id:job.id,token});
     await assembleClips(dir,job,bucket,output);
@@ -438,7 +441,7 @@ async function work(job,token){
     }
     const assemblyOnly = scenes.length > 0 && scenes.every(scene => scene.saved);
     // Later saves touch one scene each, so the arranged edit and shared-picture ranges are stored here.
-    if (!assemblyOnly) { arrangeScenes(scenes,job.format); await save({scenes}); }
+    if (!assemblyOnly) { arrangeScenes(scenes, job.format, job.whiteboard_transition == null ? null : whiteboardTransitionMode(job.whiteboard_transition)); await save({scenes}); }
     if (!assemblyOnly) await prepareMusic(job,{save,invoke,wait,operation});
     if (!assemblyOnly) await prepareSceneAssets({
       scenes, lockArtwork: usesArtReference(job.format), data: job.format === "data", comic: job.format === "comic", saveScene, operation, wait,

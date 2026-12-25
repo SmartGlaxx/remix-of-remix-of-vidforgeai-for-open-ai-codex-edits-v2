@@ -1,3 +1,5 @@
+import { getWhiteboardStyle } from "./whiteboardStyles.mjs";
+
 export const formatArt = {
   illustrated: "One clean editorial storybook illustration. Use the same drawn proportions, contour weight, flat cel shading and palette throughout. Never switch to photographic skin, CGI or comic inking.",
   comic: "Single borderless full-bleed inked graphic novel scene, never a comic page or framed panel. Lock brush weight, shadow shapes, costume and palette. No speech bubbles, empty balloons, thought bubbles, caption boxes, lettering or sound-effect glyphs.",
@@ -28,11 +30,10 @@ export function whiteboardForeground(shot) {
 }
 
 // The visual constraints precede shot text so the endpoint's prompt limit cannot trim them.
-export function sceneArtPrompt(format, direction, host, production, shot) {
+export function sceneArtPrompt(format, direction, host, production, shot, whiteboardStyle = undefined) {
   if (format === "whiteboard") {
     return [
-      "Isolated 2D vector explainer clipart on a pure blank white background (#FFFFFF). The background MUST be completely solid white paper with zero graphics. Absolutely NO scenery, NO environment, NO horizon, NO sky, NO walls, NO floors, NO landscape, NO borders, and NO outer frames. Only isolated subjects, characters, and props floating on empty white space with generous margins.",
-      direction,
+      getWhiteboardStyle(whiteboardStyle).direction,
       "Keep only foreground descriptions, including subject poses, costumes and props. Ignore any setting or lighting mentioned in these notes.",
       whiteboardForeground(shot),
     ].filter(Boolean).join(" ").slice(0,2500);

@@ -1,5 +1,6 @@
 import AdaptiveVideo from "@/components/common/VideoViewport";
 import { narrationEmotions, type NarrationEmotion } from "../../../supabase/functions/_shared/narrationEmotion";
+import { whiteboardTransitionModes } from "./whiteboardTransitions.mjs";
 import { arrangeScenes, boardDescription, previousPlate } from "./sceneEditing.mjs";
 import { HandSelect } from "./HandSelect";
 import type { HandTone } from "./drawingHand";
@@ -20,7 +21,7 @@ import { artDirections, type StoryFormat } from "./sceneStyles";
 const wordTimingSchema = z.array(z.object({ word:z.string(), start:z.number().nonnegative(), end:z.number().nonnegative() }));
 const sceneSchema = z.object({
   boardCues:z.array(z.object({ phrase:z.string(), subject:z.string(), focus:z.tuple([z.number(),z.number()]) })).max(5).optional(),
-  boardTransition:z.enum(["cut","board_erase","board_pan"]).optional(),
+  boardTransition:z.enum(whiteboardTransitionModes).optional(),
   wordTimings:wordTimingSchema.optional(),
   srt:z.string().optional(),
   direction:z.object({boundary:z.enum(["same_shot","camera_cut","new_scene","time_passage"]).optional(),purpose:z.string(),subject:z.string(),location:z.string(),before:z.string(),after:z.string(),treatment:z.string(),focus:z.tuple([z.number(),z.number()]),destination:z.tuple([z.number(),z.number()]),seconds:z.number().positive(),voice:z.string().optional(),sound:z.enum(["speech","silence"]),emotion:z.enum(narrationEmotions).optional()}).optional(),

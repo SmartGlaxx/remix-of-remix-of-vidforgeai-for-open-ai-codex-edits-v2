@@ -49,6 +49,31 @@ it("offers animation looks only for Data Animation and saves the picked one on t
   expect(screen.queryByRole("radiogroup", { name: "Animation look" })).toBeNull();
 });
 
+it("filters whiteboard image types and submits the selected style and transition", async () => {
+  db.range.mockResolvedValue({ data: [], count: 0 });
+  db.invoke.mockResolvedValue({ data: { voices: [] } });
+  db.insert.mockResolvedValue({ error: null });
+  render(<MemoryRouter initialEntries={["/?format=whiteboard&stage=generate"]}><TestWorkflow/><FormatStudio/></MemoryRouter>);
+  fireEvent.change(screen.getByLabelText("Title"), { target: { value: "Whiteboard test" } });
+  fireEvent.change(screen.getByLabelText("Prompt"), { target: { value: "Explain the setup" } });
+  visit("visuals");
+  expect(screen.getByRole("button", { name: "Classic whiteboard clipart" })).toHaveAttribute("aria-pressed", "true");
+  expect(screen.getByLabelText("Scene transitions")).toHaveValue("auto");
+  fireEvent.click(screen.getByRole("button", { name: "Realistic & 3D" }));
+  expect(screen.queryByRole("button", { name: "Charcoal drawing" })).toBeNull();
+  fireEvent.change(screen.getByLabelText("Search image types"), { target: { value: "hyper" } });
+  const preset = screen.getByRole("button", { name: "Hyper-realistic studio photo" });
+  fireEvent.click(preset);
+  expect(preset).toHaveAttribute("aria-pressed", "true");
+  fireEvent.change(screen.getByLabelText("Scene transitions"), { target: { value: "iris_reveal" } });
+  visit("generate");
+  expect(screen.getByRole("region", { name: "Draft summary" })).toHaveTextContent("Hyper-realistic studio photo");
+  fireEvent.click(screen.getByRole("button", { name: "Generate video" }));
+  await waitFor(() => expect(db.insert).toHaveBeenCalledWith(expect.objectContaining({
+    whiteboard_style: "hyper-realistic", whiteboard_transition: "iris_reveal",
+  })));
+});
+
 it.each([
   ["Silhouette Animation", "silhouette", "Sunlight", "studio"],
   ["Paper Cutout", "papercut", "Saving money", "finance"],
@@ -64,7 +89,7 @@ it.each([
   fireEvent.change(screen.getByLabelText("Title"), { target: { value: "  " + topic + "  " } });
   fireEvent.change(screen.getByLabelText("Prompt"),{target:{value:"Explain with concrete examples"}});
   fireEvent.click(screen.getByRole("button", { name: "Generate video" }));
-  await waitFor(() => expect(db.insert).toHaveBeenCalledWith({ ...(format==="whiteboard"?{drawing_hand:"white"}:{}), ...(format==="data"?{data_look:"mixed"}:{}), id: expect.any(String), prompt:"Explain with concrete examples", music_config:{enabled:true}, topic, format, host, voice:"eleven_default", presenter_mode:format==="whiteboard"?"voice_only":"illustrated_host", seconds: 60 }));
+  await waitFor(() => expect(db.insert).toHaveBeenCalledWith({ ...(format==="whiteboard"?{drawing_hand:"white",whiteboard_style:"classic-clipart",whiteboard_transition:"auto"}:{}), ...(format==="data"?{data_look:"mixed"}:{}), id: expect.any(String), prompt:"Explain with concrete examples", music_config:{enabled:true}, topic, format, host, voice:"eleven_default", presenter_mode:format==="whiteboard"?"voice_only":"illustrated_host", seconds: 60 }));
 });
 
 it("refreshes the selected format every five seconds and displays each job state", async () => {
