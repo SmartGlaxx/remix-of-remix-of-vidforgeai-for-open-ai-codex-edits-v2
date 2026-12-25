@@ -79,6 +79,16 @@ describe("whiteboard engine", () => {
     expect(marks.at(-1)?.end).toBeCloseTo(offset + 5);
   });
 
+  it("completes the illustration on the last captured frame of an unpadded passage", () => {
+    const lastFrame = 59 / 30;
+    const { marks } = planBoard(scene(), {
+      duration: 2, speechDuration: 2, speechStart: 0, drawingEnd: lastFrame,
+      cues: [cue("person enters", .15), cue("wooden desk", .76)], words,
+    });
+    expect(marks.at(-1)?.end).toBe(lastFrame);
+    expect(marks.every(mark => mark.end >= mark.start)).toBe(true);
+  });
+
   it("rescales fitted narration and divides a coarse subtitle cue sequentially", () => {
     const cues = [cue("person enters", .15), cue("wooden desk", .76)];
     expect(boardCueWindows(cues, words, "", .5)).toEqual([{ start: .3, end: 1.075 }, { start: 1.615, end: 2.3 }]);

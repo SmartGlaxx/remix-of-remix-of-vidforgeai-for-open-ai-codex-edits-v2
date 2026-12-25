@@ -35,11 +35,10 @@ const boardRenderers = new WeakMap<BoardTimeline, ReturnType<typeof createBoardR
 export function drawBoard(
   ctx: CanvasRenderingContext2D, image: HTMLImageElement, strokes: BoardStroke[],
   progress: number, hand?: { model: HandModel; art: HTMLCanvasElement },
-  frame?: { timeline: BoardTimeline; time: number },
+  frame?: { timeline: BoardTimeline; time: number; whiteboardStyle?: string },
 ) {
   const { width, height } = ctx.canvas;
-  // Support callers holding older sampled strokes. Film exports always use a
-  // timeline and keep the traced artwork in place through the final frame.
+  // Preserve the still-frame cutoff for callers holding older sampled strokes.
   if (!frame && progress >= .85 && strokes.every(stroke => !stroke.path)) {
     const scale = Math.min(width / image.naturalWidth, height / image.naturalHeight);
     const w = image.naturalWidth * scale, h = image.naturalHeight * scale;
@@ -51,7 +50,7 @@ export function drawBoard(
   const timeline = frame?.timeline ?? planBoard(strokes, { duration: 1, speechDuration: 1 });
   let renderer = boardRenderers.get(timeline);
   if (!renderer) {
-    renderer = createBoardRenderer(image, timeline, width, height);
+    renderer = createBoardRenderer(image, timeline, width, height, frame?.whiteboardStyle);
     if (frame) boardRenderers.set(timeline, renderer);
   }
   renderer.draw(ctx, frame?.time ?? progress, hand);

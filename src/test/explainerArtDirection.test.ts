@@ -63,3 +63,11 @@ it("keeps natural character hands while excluding the animated production hand f
   expect(prompt).toContain(shot);
   expect(prompt).toContain("Do not depict an artist drawing it, a drawing hand or arm, or a drawing pen or marker");
 });
+
+it("keeps the shared whiteboard wording neutral for a photo preset", () => {
+  const art = sceneArtPrompt("whiteboard", "", "", {}, "A magnifying glass", "editorial-photo");
+  const prompt = singleFramePrompt(art, true);
+  expect(prompt).toContain("Studio cutout editorial photography");
+  expect(prompt).toContain("Preserve the requested medium");
+  expect(prompt).not.toMatch(/whiteboard illustration|every drawing|separate drawings|closed dark outlines/i);
+});

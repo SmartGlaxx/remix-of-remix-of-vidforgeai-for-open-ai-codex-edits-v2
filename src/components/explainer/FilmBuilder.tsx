@@ -2,6 +2,8 @@ import AdaptiveVideo from "@/components/common/VideoViewport";
 import { narrationEmotions, type NarrationEmotion } from "../../../supabase/functions/_shared/narrationEmotion";
 import { whiteboardTransitionModes } from "./whiteboardTransitions.mjs";
 import { arrangeScenes, boardDescription, previousPlate } from "./sceneEditing.mjs";
+import { WhiteboardStylePicker } from "./WhiteboardStylePicker";
+import { getWhiteboardStyle } from "./whiteboardStyles.mjs";
 import { HandSelect } from "./HandSelect";
 import type { HandTone } from "./drawingHand";
 import { referenceOptions, sceneArtPrompt } from "./formatArt.mjs";
@@ -39,12 +41,12 @@ const sceneSchema = z.object({
   image: z.string().url().optional(),
   audio: z.string().url().optional(), job_id: z.string().optional(), endpoint_id: z.string().optional(),
 });
-const draftSchema = z.object({brief: z.string(), production:z.object({style:z.string(),world:z.string()}).optional(), scenes: z.array(sceneSchema).length(6)});
+const draftSchema = z.object({brief: z.string(), whiteboardStyle: z.string().optional(), production:z.object({style:z.string(),world:z.string()}).optional(), scenes: z.array(sceneSchema).length(6)});
 const scenePlanSchema = z.object({
   scenes: z.array(sceneSchema.pick({boardCues:true,boardTransition:true,direction:true,technical:true,depth:true,typography:true,map:true,line: true, prompt: true, label: true, chart:true,dataBeat:true, diagram: true,endPrompt:true,transitionText:true})).length(6),
 });
 const plannerDeploymentError = "The deployed script function needs the Explainer update. Deploy generate-script from the latest main branch, then retry.";
-type Draft = {brief: string; production?: {world?:string;style?:string}; scenes: FilmScene[]};
+type Draft = {brief: string; whiteboardStyle?: string; production?: {world?:string;style?:string}; scenes: FilmScene[]};
 
 function load(key: string): Draft {
   try { return draftSchema.parse(JSON.parse(localStorage.getItem(key) || "")) as Draft; }
@@ -73,15 +75,17 @@ function selectFormat(topic: string): StoryFormat {
     ? "whiteboard" : "illustrated";
 }
 
-export default function FilmBuilder({format="illustrated"}: {format?:FormatChoice}) {
+export default function FilmBuilder({ format = "illustrated", whiteboardStyle }: { format?: FormatChoice; whiteboardStyle?: string }) {
   const { user } = useAuth();
-  return user ? <Builder format={format} key={user.id+format} storageKey={"genvast.film." + user.id + (format==="illustrated"?"":"."+format)}/> : null;
+  return user ? <Builder format={format} initialWhiteboardStyle={whiteboardStyle} key={user.id+format} storageKey={"genvast.film." + user.id + (format==="illustrated"?"":"."+format)}/> : null;
 }
 
-function Builder({storageKey,format: choice}: {storageKey: string;format:FormatChoice}) {
+function Builder({storageKey,format: choice,initialWhiteboardStyle}: {storageKey: string;format:FormatChoice;initialWhiteboardStyle?:string}) {
   const [selected,setSelected]=useState(0);
   const [draft, setDraft] = useState(() => load(storageKey));
   const [brief, setBrief] = useState(draft.brief);
+  const [whiteboardStyle, setWhiteboardStyle] = useState(() => getWhiteboardStyle(draft.whiteboardStyle).id);
+  const style = getWhiteboardStyle(initialWhiteboardStyle ?? whiteboardStyle).id;
   const automatic = choice === "auto";
   const format = automatic ? selectFormat(brief) : choice;
   const [status, setStatus] = useState("");
@@ -106,7 +110,9 @@ function Builder({storageKey,format: choice}: {storageKey: string;format:FormatC
         setStatus("Rendering. Keep this tab visible for one minute.");
         let subtitles:string|undefined;
         arrangeScenes(scenes,format);
-        const blob = await renderFilm(scenes.map((scene,i)=>({...scene,drawingHand:hand,drawingVoice:scene.direction?.voice ?? voice,previousPlate:previousPlate(scenes,i)})), sec => setStatus("Rendering " + sec + " / 60 seconds. Keep this tab visible."), signal, format,60,captions,text=>{ subtitles=text; });
+        const blob = await renderFilm(scenes.map((scene,i)=>({...scene,
+          ...(format === "whiteboard" && { whiteboardStyle: style }),
+          drawingHand:hand,drawingVoice:scene.direction?.voice ?? voice,previousPlate:previousPlate(scenes,i)})), sec => setStatus("Rendering " + sec + " / 60 seconds. Keep this tab visible."), signal, format,60,captions,text=>{ subtitles=text; });
         signal.throwIfAborted();
         setResult({url: URL.createObjectURL(blob), subtitles, ext: blob.type.includes("mp4") ? "mp4" : "webm"});
         setStatus("Your film is ready.");
@@ -121,6 +127,14 @@ function Builder({storageKey,format: choice}: {storageKey: string;format:FormatC
         setDraft(structuredClone(film));
         localStorage.setItem(storageKey, JSON.stringify(film));
       }
+      if (format === "whiteboard" && getWhiteboardStyle(film.whiteboardStyle).id !== style) {
+        setResult(undefined);
+        for (const scene of film.scenes) {
+          delete scene.image;
+          delete scene.endImage;
+        }
+      }
+      if (format === "whiteboard") film.whiteboardStyle = style;
       if (film.brief !== brief.trim() || !film.scenes.length) {
         setStatus("Planning six scenes…");
         const response = await invoke("generate-script", {explainerBrief: brief.trim(), ...(emotion !== "neutral" && {defaultEmotion:emotion}), ...(format==="illustrated"?{}:{format})}, signal);
@@ -141,7 +155,7 @@ function Builder({storageKey,format: choice}: {storageKey: string;format:FormatC
         if(shared && shared.source<i && !scene.image) scene.image=film.scenes[shared.source].image;
         if (!scene.image && !(format==="data" && scene.chart) && !(format==="scientific" && scene.technical)) {
           setStatus("Illustrating scene " + (i+1) + " of 6…");
-          const image = await invoke("generate-visual", {format,...referenceOptions(format,film.scenes),image_quality:"low",index:i, use_prompt_as_is:true, aspect_ratio:"16:9", prompt:sceneArtPrompt(format,artDirections[format],"",film.production,format==="whiteboard"?boardDescription(film.scenes,i):scene.prompt)}, signal);
+          const image = await invoke("generate-visual", {format,...referenceOptions(format,film.scenes),image_quality:"low",index:i, use_prompt_as_is:true, aspect_ratio:"16:9", prompt:sceneArtPrompt(format,artDirections[format],"",film.production,format==="whiteboard"?boardDescription(film.scenes,i):scene.prompt,style)}, signal);
           scene.image = z.string().url().parse(image.image_url);
           save();
         }
@@ -178,19 +192,23 @@ function Builder({storageKey,format: choice}: {storageKey: string;format:FormatC
     } finally { task.current = undefined; setBusy(false); }
   }
 
-  const ready = draft.brief === brief.trim() && draft.scenes.length === 6 && draft.scenes.every(s => (s.audio || s.direction?.sound==="silence") && (format==="data" && s.chart || format==="scientific" && s.technical || s.image && (s.cameraRange || ["whiteboard","parallax"].includes(format) || !s.endPrompt || s.endImage)));
+  const sameStyle = format !== "whiteboard" || getWhiteboardStyle(draft.whiteboardStyle).id === style;
+  const resume = sameStyle && draft.brief === brief.trim() && draft.scenes.length > 0;
+  const ready = resume && draft.scenes.length === 6 && draft.scenes.every(s => (s.audio || s.direction?.sound==="silence") && (format==="data" && s.chart || format==="scientific" && s.technical || s.image && (s.cameraRange || ["whiteboard","parallax"].includes(format) || !s.endPrompt || s.endImage)));
   return <section className="explainer-panel space-y-4"><VoiceSettings value={voice} onChange={setVoice} emotion={emotion} onEmotionChange={setEmotion} disabled={busy || draft.scenes.some(scene=>!!scene.audio || !!scene.job_id)}/><CaptionSettings value={captions} onChange={setCaptions}/>
     {format==="whiteboard" && <HandSelect value={hand} onChange={setHand} voice={voice}/>}
+    {format==="whiteboard" && initialWhiteboardStyle === undefined &&
+      <fieldset disabled={busy}><WhiteboardStylePicker value={style} onChange={setWhiteboardStyle}/></fieldset>}
     <h2 className="text-2xl font-semibold">Create a one-minute explainer</h2>
     <label htmlFor="film-brief">{automatic ? "What should your video explain?" : "Video brief"}</label>
     <Textarea id="film-brief" placeholder="Describe your story, audience and what you want them to see…" value={brief} disabled={busy} maxLength={5000} onChange={e => setBrief(e.target.value)}/>
     {automatic && <p className="text-sm text-muted-foreground">{brief.trim() ? (format === "whiteboard" ? "Whiteboard / Hand Reveal" : "Illustrated Stories") + " · " : ""}1 minute · 6 narrated scenes. Generation uses your connected services. Keep this tab open through export.</p>}
-    <Button disabled={busy || !brief.trim()} onClick={() => run(ready)}>{automatic ? (busy ? "Creating explainer…" : ready ? "Export again" : draft.brief === brief.trim() && draft.scenes.length ? "Resume explainer" : "Create explainer") : ready ? "Render video" : draft.brief === brief.trim() && draft.scenes.length ? "Resume generation" : "Generate film"}</Button>
+    <Button disabled={busy || !brief.trim()} onClick={() => run(ready)}>{automatic ? (busy ? "Creating explainer…" : ready ? "Export again" : resume ? "Resume explainer" : "Create explainer") : ready ? "Render video" : resume ? "Resume generation" : "Generate film"}</Button>
     <p role="status">{status}</p>
     {!!draft.scenes.length && <section className="grid gap-4 rounded-xl border p-4 sm:grid-cols-2">
       <div className="space-y-2"><label className="text-sm">Storyboard scene <select className="rounded border bg-background px-2 py-1" value={selected} onChange={e=>setSelected(Number(e.target.value))}>{draft.scenes.map((s,i)=><option key={i} value={i}>{i+1} · {s.label}</option>)}</select></label>
       <p className="text-sm">{draft.scenes[selected].line}</p><p className="text-xs text-muted-foreground">{draft.scenes[selected].transitionText}</p></div>
-      <div className="flex gap-2">{[draft.scenes[selected].image,draft.scenes[selected].endImage].map((url,i)=>url && <figure key={i} className="min-w-0 flex-1"><img className="aspect-video w-full rounded-md object-cover" src={url} alt={i?"Ending illustration":"Scene illustration"}/><figcaption className="text-xs text-muted-foreground">{i?"End frame":format==="whiteboard"?"Drawing":"Start frame"}</figcaption></figure>)}</div>
+      <div className="flex gap-2">{[draft.scenes[selected].image,draft.scenes[selected].endImage].map((url,i)=>url && <figure key={i} className="min-w-0 flex-1"><img className="aspect-video w-full rounded-md object-cover" src={url} alt={i?"Ending illustration":"Scene illustration"}/><figcaption className="text-xs text-muted-foreground">{i?"End frame":format==="whiteboard"?"Artwork":"Start frame"}</figcaption></figure>)}</div>
     </section>}
     {result && <><AdaptiveVideo src={result.url} controls playsInline className="w-full rounded-xl"/><a className="underline" href={result.url} download={"explainer."+result.ext}>Download video</a>{result.subtitles && <a download="subtitles.srt" href={"data:text/plain;charset=utf-8,"+encodeURIComponent(result.subtitles)}>Download SRT</a>}</>}
   </section>;

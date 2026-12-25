@@ -12,7 +12,7 @@ import { boardCueWindows } from "./boardTimeline";
 import { paintsWhiteboardTransition, type WhiteboardTransitionMode } from "./whiteboardTransitions.mjs";
 import { whiteboardFps, whiteboardSceneTiming } from "./whiteboardTiming.mjs";
 import { whiteboardAudio } from "./whiteboardAudio";
-import { drawBoardTransition, finishedBoard, markerFoley } from "./boardRenderer";
+import { drawBoardTransition, finishedBoard, markerFoley, withBoardPalette } from "./boardRenderer";
 import type { BoardCue, NarrationWord } from "../../../supabase/functions/_shared/whiteboardCues";
 export interface FilmScene {
   timelineSeconds?: number;
@@ -183,13 +183,16 @@ export async function renderFilm(scenes: FilmScene[], progress: (seconds: number
         ? boardCueWindows(scene.boardCues, scene.wordTimings, scene.srt, scene.wordTimingScale).find(Boolean)?.start : undefined;
       const transition = natural ? timing.audioOffset : asset.prior && paintsWhiteboardTransition(effect)
         ? Math.min(scene.edit?.seconds ?? 0, timing.duration / 3, firstCue ?? timing.duration) : 0;
+      // A frame at exactly duration is outside the fixed-rate scene export.
+      const lastFrame = (Math.round(timing.duration * whiteboardFps) - 1) / whiteboardFps;
       const timeline = planBoard(asset.strokes, { duration: timing.duration, speechDuration: asset.audio.duration, transition,
+        drawingEnd: writeBoardFrame ? lastFrame : undefined,
         range: scene.boardRange, cues: scene.boardCues, words: scene.wordTimings, srt: scene.srt,
         ...(natural ? { speechStart: timing.audioOffset } : { timingScale: scene.wordTimingScale }) });
       const previous = transition && asset.prior ? finishedBoard(asset.prior, planBoard(boardStrokes(asset.prior, scene.whiteboardStyle), {
         duration: 1, speechDuration: 1, range: scene.previousPlate?.boardRange,
-      }), canvas.width, canvas.height) : undefined;
-      return { timeline, transition, previous, effect };
+      }), canvas.width, canvas.height, scene.whiteboardStyle) : undefined;
+      return { timeline, transition, previous, effect, lastFrame };
     });
     const duration = sceneDurations.reduce((sum, seconds) => sum + seconds, 0);
     // Give the recorder time to deliver the final held frame. Worker exports
@@ -212,9 +215,7 @@ export async function renderFilm(scenes: FilmScene[], progress: (seconds: number
       const stamp=(seconds:number)=>new Date(Math.round(seconds*1000)).toISOString().slice(11,23).replace(".",",");
       onSubtitles(scenes.flatMap((scene,i)=>scene.line && narration[i].narrationSeconds > 0 ? [[i+1,stamp(starts[i]+narration[i].audioOffset)+" --> "+stamp(starts[i]+narration[i].audioOffset+narration[i].narrationSeconds),scene.line].join("\n")] : []).join("\n\n")+"\n");
     }
-    function paintScene(t: number) {
-      let i = starts.length - 1;
-      while (i > 0 && starts[i] > t) i--;
+    function paintScene(t: number, i: number) {
       const p = Math.min(1, (t - starts[i]) / sceneDurations[i]);
       const image = assets[i].image;
       const chart = scenes[i].chart;
@@ -258,7 +259,9 @@ export async function renderFilm(scenes: FilmScene[], progress: (seconds: number
         if (board.previous && time < board.transition) {
           drawBoardTransition(pen, board.previous, time / board.transition, board.effect);
         } else {
-          drawBoard(pen, image, assets[i].strokes, p, assets[i].hand, { timeline: board.timeline, time });
+          const hand = writeBoardFrame && board.timeline.exit && time >= board.lastFrame - 1e-9
+            ? undefined : assets[i].hand;
+          drawBoard(pen, image, assets[i].strokes, p, hand, { timeline: board.timeline, time, whiteboardStyle: scenes[i].whiteboardStyle });
         }
         return;
       }
@@ -291,8 +294,12 @@ export async function renderFilm(scenes: FilmScene[], progress: (seconds: number
       }
     }
     function draw(t:number){
-      paintScene(t);
       let i=starts.length-1;while(i>0 && starts[i]>t)i--;
+      if (format === "whiteboard") withBoardPalette(pen, scenes[i].whiteboardStyle, () => drawScene(t, i));
+      else drawScene(t, i);
+    }
+    function drawScene(t: number, i: number) {
+      paintScene(t, i);
       const prior=assets[i].priorPlate, edit=scenes[i].edit;
       const span=Math.min(edit?.seconds ?? 0,assets[i].audio.duration/3);
       const elapsed=t-starts[i];

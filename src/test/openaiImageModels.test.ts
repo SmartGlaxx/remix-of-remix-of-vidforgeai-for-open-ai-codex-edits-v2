@@ -221,11 +221,11 @@ describe("whiteboard image layout", () => {
     const first = JSON.parse(fetcher.mock.calls[0][1].body).prompt;
     expect(first).toBe(singleFramePrompt("A piggy bank at 20% across; a ladder at 70% across", true));
     expect(first).toContain("one continuous sheet of plain white paper");
-    expect(first).toContain("Never enclose a drawing in a box");
+    expect(first).toContain("Never enclose a subject in a box");
     expect(first).not.toContain("single camera capture");
     const check = JSON.parse(fetcher.mock.calls[1][1].body);
     expect(check.messages[0].content).toBe(whiteboardReview);
-    expect(check.messages[0].content).toContain("several separate drawings with blank white paper between them");
+    expect(check.messages[0].content).toContain("several isolated subjects with blank white paper between them");
     expect(check.messages[1].content[0].image_url.detail).toBe("high");
   });
 

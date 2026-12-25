@@ -98,6 +98,7 @@ interface TimelineOptions {
   speechDuration: number;
   speechStart?: number;
   transition?: number;
+  drawingEnd?: number;
   range?: { from: number; to: number };
   cues?: BoardCue[];
   words?: NarrationWord[];
@@ -132,6 +133,7 @@ const readingOrder = (a: Island, b: Island) => (a.x + a.y * .65) - (b.x + b.y * 
 export function planBoard(strokes: BoardStroke[], options: TimelineOptions): BoardTimeline {
   const { duration, speechDuration, speechStart, range, cues = [], words, srt, timingScale } = options;
   const transition = options.transition ?? 0;
+  const drawingEnd = clamp(options.drawingEnd ?? duration, transition, duration);
   const islands = boardIslands(strokes);
   // Shared illustrations span multiple worker clips. Cut only between whole
   // objects and derive the same partition even when each clip renders alone.
@@ -140,15 +142,15 @@ export function planBoard(strokes: BoardStroke[], options: TimelineOptions): Boa
   const to = Math.ceil((range?.to ?? 1) * islands.length);
   const initial = islands.slice(0, from).sort(readingOrder).flatMap(island => island.motions);
   const drawing = islands.slice(from, to).sort(readingOrder);
-  const speechEnd = Math.min(duration, (speechStart ?? 0) + speechDuration);
+  const speechEnd = Math.min(drawingEnd, (speechStart ?? 0) + speechDuration);
   const windows = boardCueWindows(cues, words, srt, timingScale).map(window => {
     if (!window) return;
     const start = window.start + (speechStart ?? 0), end = window.end + (speechStart ?? 0);
-    const limit = speechStart === undefined ? duration : speechEnd;
+    const limit = speechStart === undefined ? drawingEnd : speechEnd;
     if (start < limit && end > transition) return { start, end: Math.min(limit, end) };
   });
   const fallbackEnd = speechStart === undefined
-    ? Math.min(duration, Math.max(transition, Math.min(duration * .85, speechDuration)))
+    ? Math.min(drawingEnd, Math.max(transition, Math.min(duration * .85, speechDuration)))
     : speechEnd;
   const nearest = (island: Island) => {
     let best = 0, minimum = Infinity;
@@ -169,7 +171,7 @@ export function planBoard(strokes: BoardStroke[], options: TimelineOptions): Boa
   for (const group of groups) {
     if (!group.window) { pending.push(...group.motions); continue; }
     const last = batches[batches.length - 1];
-    const start = clamp(group.window.start, transition, duration), end = clamp(group.window.end, start, duration);
+    const start = clamp(group.window.start, transition, drawingEnd), end = clamp(group.window.end, start, drawingEnd);
     if (last && start < last.end) {
       last.motions.push(...pending, ...group.motions);
       last.end = Math.max(last.end, end);
