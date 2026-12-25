@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it, vi, afterEach } from "vitest";
 import ts from "typescript";
-import { singleFramePrompt, verifyVideoFrame, rerollRejectedFrame, maxLayoutAttempts, layoutCorrectionPrompt } from "../../supabase/functions/_shared/videoFrameComposition";
+import { singleFramePrompt, verifyVideoFrame, rerollRejectedFrame, maxLayoutAttempts, layoutCorrectionPrompt, layoutDefects, whiteboardReview } from "../../supabase/functions/_shared/videoFrameComposition";
 import { addImageReferences, imageStyleInstructions } from "../../supabase/functions/_shared/imageStyleReference";
 import { characterStyleReference } from "../../supabase/functions/_shared/characterStyleReference";
 
@@ -148,7 +148,7 @@ it("re-rolls a rejected frame with corrective layout instructions and saves only
   const initial = JSON.parse(fetcher.mock.calls[0][1].body);
   const retry = JSON.parse(fetcher.mock.calls[2][1].body);
   expect(retry).toMatchObject({model: initial.model, quality: initial.quality, size: initial.size});
-  expect(retry.prompt).toBe(layoutCorrectionPrompt(initial.prompt));
+  expect(retry.prompt).toBe(layoutCorrectionPrompt(initial.prompt, false, layoutDefects.BORDER.error));
   expect(beforeLayoutRetry).toHaveBeenCalledOnce();
   expect(upload).toHaveBeenCalledOnce();
   expect(Array.from(upload.mock.calls[0][1])).toEqual(Array.from(new TextEncoder().encode("accepted")));
@@ -179,7 +179,7 @@ it("counts a model fallback toward the three-request cap", async () => {
   vi.stubGlobal("fetch", fetcher);
   await expect(generateAndStore("One scene", "16:9", "visuals", "test", "low")).resolves.toMatchObject({ ok: false, status: 422 });
   expect(fetcher.mock.calls.filter(([url]) => url.endsWith("/images/generations"))).toHaveLength(3);
-  expect(JSON.parse(fetcher.mock.calls[3][1].body).prompt).toBe(layoutCorrectionPrompt(JSON.parse(fetcher.mock.calls[1][1].body).prompt));
+  expect(JSON.parse(fetcher.mock.calls[3][1].body).prompt).toBe(layoutCorrectionPrompt(JSON.parse(fetcher.mock.calls[1][1].body).prompt, false, layoutDefects.DIVIDED.error));
 });
 
 it("does not replay an uncertain provider failure after a confirmed layout retry", async () => {
@@ -202,4 +202,46 @@ it("reserves the extra image allowance before buying a layout retry", async () =
   await expect(generateAndStore("One scene", "16:9", "visuals", "test", "low", undefined, undefined, undefined,
     { beforeLayoutRetry: async () => { throw new Error("Image allowance reached"); } })).rejects.toThrow("Image allowance reached");
   expect(fetcher).toHaveBeenCalledTimes(2);
+});
+
+describe("whiteboard image layout", () => {
+  const image = () => Response.json({ data: [{ b64_json: btoa("board") }] });
+  const review = (verdict: string) => Response.json({ choices: [{ message: { content: verdict } }] });
+  const saved = () => vi.fn(() => ({ storage: { from: () => ({
+    upload: vi.fn().mockResolvedValue({ error: null }), getPublicUrl: () => ({ data: { publicUrl: "https://saved.test/board.png" } }),
+  }) } }));
+
+  it("sends the borderless whiteboard rule on the first request and uses the whiteboard check", async () => {
+    vi.stubGlobal("Deno", { env: { get: () => "test-only-key" } });
+    const fetcher = vi.fn().mockResolvedValueOnce(image()).mockResolvedValueOnce(review("SINGLE"));
+    vi.stubGlobal("fetch", fetcher);
+    const { generateAndStore } = loadImageGenerator(saved());
+    await expect(generateAndStore("A piggy bank at 20% across; a ladder at 70% across", "16:9", "visuals", "test", "low",
+      undefined, undefined, undefined, { format: "whiteboard" })).resolves.toMatchObject({ ok: true });
+    const first = JSON.parse(fetcher.mock.calls[0][1].body).prompt;
+    expect(first).toBe(singleFramePrompt("A piggy bank at 20% across; a ladder at 70% across", true));
+    expect(first).toContain("one continuous sheet of plain white paper");
+    expect(first).toContain("Never enclose a drawing in a box");
+    expect(first).not.toContain("single camera capture");
+    const check = JSON.parse(fetcher.mock.calls[1][1].body);
+    expect(check.messages[0].content).toBe(whiteboardReview);
+    expect(check.messages[0].content).toContain("several separate drawings with blank white paper between them");
+    expect(check.messages[1].content[0].image_url.detail).toBe("high");
+  });
+
+  it.each(["BORDER", "PANELS", "DIVIDED", "LAYERED", "GRID"] as const)("reports %s by name and corrects that defect on the retry", async verdict => {
+    vi.stubGlobal("Deno", { env: { get: () => "test-only-key" } });
+    const fetcher = vi.fn(async (url: string, _request: RequestInit) => url.endsWith("/chat/completions") ? review(verdict) : image());
+    vi.stubGlobal("fetch", fetcher);
+    const { generateAndStore } = loadImageGenerator();
+    const result = await generateAndStore("Two drawings", "16:9", "visuals", "test", "low", undefined, undefined, undefined, { format: "whiteboard" });
+    expect(result).toEqual({ ok: false, status: 422, error: layoutDefects[verdict].error });
+    expect(JSON.parse(String(fetcher.mock.calls[2][1].body)).prompt).toContain(layoutDefects[verdict].fix);
+    expect(new Set(Object.values(layoutDefects).map(defect => defect.error)).size).toBe(5);
+  });
+
+  it("does not treat the whiteboard-only PANELS verdict as a confirmed defect for other formats", async () => {
+    await expect(verifyVideoFrame("k", "data:image/png;base64,AA", (async () => review("PANELS")) as typeof fetch))
+      .resolves.toMatch(/could not confirm/);
+  });
 });

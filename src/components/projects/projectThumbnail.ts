@@ -79,7 +79,9 @@ export function useProjectThumbnails(owner: string | undefined, kind: PreviewKin
     queryFn: async () => {
       const key = kind === "project" ? "project_ids" : kind === "export" ? "export_ids" : "character_ids";
       const results = await Promise.all(batches(sorted).map(async group => {
-        const { data, error } = await supabase.rpc("project_preview_media", { [key]: group });
+        // Typed here because the generated database types only learn this function once its migration is applied.
+        const { data, error } = await (supabase as unknown as { rpc(name: string, args: Record<string, string[]>): PromiseLike<{ data: PreviewRow[] | null; error: { message: string } | null }> })
+          .rpc("project_preview_media", { [key]: group });
         if (error) throw new Error(error.message);
         return data ?? [];
       }));

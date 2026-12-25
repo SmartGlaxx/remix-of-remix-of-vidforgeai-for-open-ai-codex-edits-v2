@@ -27,16 +27,17 @@ export async function generateAndStore(prompt: string, aspectRatio: string, buck
   const diagram = options?.format === "data" || options?.format === "diagram";
   const whiteboard = options?.format === "whiteboard";
   const reviewLayout = videoArt && !diagram;
-  const imagePrompt = videoArt && !diagram && !whiteboard ? singleFramePrompt(brief) : brief.slice(0, 32000);
+  const imagePrompt = videoArt && !diagram ? singleFramePrompt(brief, whiteboard) : brief.slice(0, 32000);
   let res: Response | null = null;
   let body: any = {};
   let model = IMAGE_MODELS[0];
   let bytes: Uint8Array | undefined;
   let generationAttempts = 0;
   let rerolled = false;
+  let defect: string | undefined;
   let providerFailures = 0;
   while (providerFailures < 6) {
-    const fields = { model, prompt: rerolled ? layoutCorrectionPrompt(imagePrompt, whiteboard) : imagePrompt, size: openaiSize(aspectRatio), quality };
+    const fields = { model, prompt: rerolled ? layoutCorrectionPrompt(imagePrompt, whiteboard, defect) : imagePrompt, size: openaiSize(aspectRatio), quality };
     const headers = new Headers({ Authorization: `Bearer ${key}` });
     let payload: FormData | string;
     if (reference || style) {
@@ -71,6 +72,7 @@ export async function generateAndStore(prompt: string, aspectRatio: string, buck
           if (!rerollRejectedFrame(error, generationAttempts)) return { ok: false, status: 422, error };
           await options?.beforeLayoutRetry?.();
           rerolled = true;
+          defect = error;
           continue;
         }
       }
