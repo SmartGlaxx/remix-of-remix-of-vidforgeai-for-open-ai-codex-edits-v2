@@ -1,6 +1,18 @@
 /* Shared visual system transcribed from Genvast-Director-Workspace.html. */
 /* Semantic colors inherit from index.css, including portalled menus and dialogs. */
-.director-shell { font-family: Inter, system-ui, sans-serif; color: hsl(var(--foreground)); }
+[data-font-family="default"], .director-shell {
+  --workspace-body-font: Inter;
+  --workspace-display-font: "Instrument Sans";
+}
+[data-font-family="plus-jakarta-sans"] { --workspace-body-font: "Plus Jakarta Sans"; --workspace-display-font: var(--workspace-body-font); }
+[data-font-family="space-grotesk"] { --workspace-body-font: "Space Grotesk"; --workspace-display-font: var(--workspace-body-font); }
+[data-font-family="dm-sans"] { --workspace-body-font: "DM Sans"; --workspace-display-font: var(--workspace-body-font); }
+[data-font-family="manrope"] { --workspace-body-font: Manrope; --workspace-display-font: var(--workspace-body-font); }
+[data-font-family="sora"] { --workspace-body-font: Sora; --workspace-display-font: var(--workspace-body-font); }
+html[data-font-family] body, .director-shell { font-family: var(--workspace-body-font), system-ui, sans-serif; }
+html[data-font-family] :is(h1,h2,h3,h4,h5,h6):not(.ws-mono) { font-family: var(--workspace-display-font), Inter, sans-serif; }
+.director-shell { color: hsl(var(--foreground)); }
+.workspace-font-preview { font-family: var(--workspace-display-font), Inter, sans-serif; }
 .director-shell[data-accent="mint"] { --primary: 159 79% 54%; }
 .director-shell[data-accent="magenta"] { --primary: 330 100% 65%; }
 .director-shell[data-accent="lime"] { --primary: 75 79% 54%; }
@@ -560,7 +572,7 @@
 
 /* Genvast-Director_1.html: quiet charcoal panels, iris accents and compact rails. */
 .director-shell { background-image: none; }
-.director-shell :is(h1,h2,h3,h4,button,label,.sidebar-link) { font-family: "Instrument Sans", Inter, sans-serif; }
+.director-shell :is(h1,h2,h3,h4,h5,h6,button,label,.sidebar-link) { font-family: var(--workspace-display-font), Inter, sans-serif; }
 .director-shell .director-header { min-height: 58px; height: 58px; flex: none; padding: 0 24px; gap: 10px; background: hsl(var(--background)); backdrop-filter: none; }
 .director-header h1 { font-size: 19px; font-weight: 600; letter-spacing: -.025em; }
 .director-shell .director-sidebar { width: 212px; background: hsl(var(--sidebar-background)); }
@@ -604,7 +616,7 @@
 .director-shell .director-take-thumb[aria-pressed=true] { outline-color: hsl(var(--primary)); }
 .director-shell .cut-pointer { color: hsl(var(--primary)); background: hsl(var(--accent)); }
 .director-shell .cut-zoom input { accent-color: hsl(var(--primary)); }
-.director-shell :is(time,output,.dock-clock,.cut-ruler,.scene-num) { font-family: "IBM Plex Mono", monospace; }
+.director-shell :is(time,output,.dock-clock,.cut-ruler,.scene-num,.stepper-number,.ws-mono) { font-family: "IBM Plex Mono", monospace; }
 .director-shell .workspace-scroll[data-page="explainer"] > div > section { padding: 0; }
 .director-shell .workspace-scroll[data-page="explainer"] > div > section > .space-y-8 > section { border: 0; padding: 0; }
 .director-shell .workspace-scroll[data-page="explainer"] .workspace-card > .rounded-xl { border-radius: 8px; }
@@ -827,6 +839,8 @@
 .explainer-job { border: 1px solid hsl(var(--border)); border-radius: 8px; padding: 15px; background: hsl(var(--background) / .4); font-size: 13px; }
 .explainer-stage-footer { display: flex; justify-content: space-between; align-items: center; gap: 12px; border-top: 1px solid hsl(var(--border)); padding: 16px 0; }
 .story-workspace[data-active-stage] { display: grid; grid-template-columns: minmax(0,1fr); gap: 14px; }
+.story-workspace > .explainer-stage-footer { grid-column: 1 / -1; }
+.explainer-stage-content > .explainer-stage-footer { justify-content: flex-end; flex-wrap: wrap; }
 .story-workspace[data-active-stage] > * { margin: 0 !important; min-width: 0; }
 .story-workspace[data-active-stage] .workspace-card { border: 1px solid hsl(var(--border)); }
 .story-workspace[data-active-stage="script"] [data-story-stage]:not([data-story-stage~="script"]),
@@ -836,7 +850,7 @@
 .story-workspace[data-active-stage="export"] [data-story-stage]:not([data-story-stage~="export"]) { display: none; }
 .director-shell .workflow-bar > nav { flex: 1; }
 @media (max-width: 1200px) { .explainer-script-layout { grid-template-columns: 150px minmax(0,1fr); } .explainer-script-layout > section:last-child { grid-column: 2; } .explainer-two-layout { grid-template-columns: minmax(0,1fr) 270px; } }
-@media (max-width: 760px) { .explainer-script-layout, .explainer-two-layout { display: flex; flex-direction: column; } .explainer-script-layout > *, .explainer-two-layout > * { width: 100%; } .explainer-stage-head { align-items: stretch; flex-direction: column; gap: 15px; padding: 18px 0; } .explainer-type-control { flex: auto; } .explainer-summary { grid-template-columns: 1fr; gap: 5px; } .explainer-project-head { align-items: flex-start; } .explainer-stage-footer { align-items: flex-start; } .explainer-stage-footer > span { max-width: 45%; } .director-shell .flow-step { padding: 0 6px; gap: 4px; font-size: 12px; } }
+@media (max-width: 760px) { .explainer-script-layout, .explainer-two-layout { display: flex; flex-direction: column; } .explainer-script-layout > *, .explainer-two-layout > * { width: 100%; } .explainer-stage-head { align-items: stretch; flex-direction: column; gap: 15px; padding: 18px 0; } .explainer-type-control { flex: auto; } .explainer-summary { grid-template-columns: 1fr; gap: 5px; } .explainer-project-head { align-items: flex-start; } .explainer-stage-footer { align-items: flex-start; } .director-shell .flow-step { padding: 0 6px; gap: 4px; font-size: 12px; } }
 
 @media (min-width: 1100px) {
  .story-workspace[data-active-stage="script"] { grid-template-columns: minmax(0,1.4fr) minmax(0,1fr); align-items: start; }

@@ -120,6 +120,26 @@ it("applies the selected accent across pages and retains it on reload", async ()
   expect(document.querySelector(".director-shell")).toHaveAttribute("data-accent", "cyan");
 });
 
+it("previews each font and applies the selection immediately, across pages and after reload", async () => {
+  const first = render(<QueryClientProvider client={new QueryClient()}><MemoryRouter initialEntries={["/dashboard/settings"]}><Dashboard /></MemoryRouter></QueryClientProvider>);
+  const fonts = within(screen.getByRole("group", { name: "Font family" }));
+  expect(fonts.getAllByRole("button")).toHaveLength(6);
+  expect(fonts.getByRole("button", { name: "Instrument Sans + Inter" })).toHaveAttribute("aria-pressed", "true");
+  const sora = fonts.getByRole("button", { name: "Sora" });
+  expect(sora).toHaveAttribute("data-font-family", "sora");
+  fireEvent.click(sora);
+  expect(sora).toHaveAttribute("aria-pressed", "true");
+  expect(document.querySelector(".director-shell")).toHaveAttribute("data-font-family", "sora");
+  expect(document.documentElement).toHaveAttribute("data-font-family", "sora");
+  expect(localStorage.getItem("genvast-director-font-family")).toBe("sora");
+  fireEvent.click(screen.getAllByRole("link", { name: "Projects" })[0]);
+  expect(await screen.findByRole("heading", { name: "Projects" })).toBeVisible();
+  first.unmount();
+  render(<QueryClientProvider client={new QueryClient()}><MemoryRouter initialEntries={["/dashboard/settings"]}><Dashboard /></MemoryRouter></QueryClientProvider>);
+  expect(screen.getByRole("button", { name: "Sora" })).toHaveAttribute("aria-pressed", "true");
+  expect(document.querySelector(".director-shell")).toHaveAttribute("data-font-family", "sora");
+});
+
 it("generates one custom soundtrack and shares the selection with Final cut", async () => {
   const previous = { id: "prior", segment: "Quiet piano", status: "done", url: "https://example.com/prior.wav" };
   localStorage.setItem("vidforge_project_state_v1", JSON.stringify({ soundtrackTracks: [previous] }));

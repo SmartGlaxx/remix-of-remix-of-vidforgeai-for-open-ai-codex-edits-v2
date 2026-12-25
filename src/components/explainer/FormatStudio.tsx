@@ -21,7 +21,7 @@ import { CaptionSettings } from "./CaptionSettings";
 import { defaultCaptions } from "./captions";
 import { DataLookPicker } from "./DataLookPicker";
 import { dataLookId, type DataLook } from "../../../supabase/functions/_shared/dataLooks";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState, type ComponentProps } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { createVersion, fetchProject, updateProject, type ProjectSlot, type StoryProject } from "@/components/projects/storyProjects";
@@ -75,6 +75,43 @@ type ManuscriptScene = {
 };
 type Manuscript = ExplainerDraft<ManuscriptScene> & { signature: string };
 const field = "w-full rounded-md border bg-background px-3 py-2";
+const pacingOptions = {adaptive:"Automatic",very_fast:"Very fast",fast:"Fast",balanced:"Balanced",relaxed:"Relaxed",cinematic:"Cinematic"};
+const finishedVideoHint = "Finish generating a video to unlock this step.";
+
+function studioReadiness(input: {
+  hasBrief: boolean; hasManuscript: boolean; hasNarration: boolean; current: boolean; valid: boolean;
+  visualsReady: boolean; sending: boolean; drafting: boolean; loadingProjectVideo: boolean;
+  hasLinkedVideo: boolean; hasVideo: boolean; changed: boolean; hasOutput: boolean;
+}) {
+  const busy = input.drafting ? "Wait for drafting to finish or stop it." : input.sending ? "Wait for the current request to finish." : undefined;
+  const brief = input.hasBrief ? undefined : "Enter a title or prompt first.";
+  const stale = input.hasManuscript && !input.current ? "Review or redraft your manuscript after changing the brief or settings." : undefined;
+  const script = brief ?? stale ?? (input.hasManuscript && !input.valid
+    ? input.hasNarration ? "Approve the narration and finish scene planning in Script." : "Finish drafting your manuscript in Script."
+    : undefined);
+  const visuals = input.visualsReady ? undefined : "Choose your visual settings in Visuals.";
+  const loading = input.loadingProjectVideo ? "Wait for the project’s video to load." : undefined;
+  const delivery = busy ?? loading ?? (input.hasOutput ? undefined : finishedVideoHint);
+  return {
+    busy,
+    draft: busy ?? brief,
+    alternative: busy ?? brief ?? stale ?? (input.valid || input.hasNarration ? undefined : "Draft a manuscript or enter narration first."),
+    plan: busy ?? brief ?? stale ?? (!input.hasNarration ? "Enter narration before planning its scenes." : input.valid ? "Scene planning is complete." : undefined),
+    generate: busy ?? loading ?? script ?? visuals ?? (input.hasVideo && !input.changed
+      ? "Change the draft to generate a new version, or use the saved video below."
+      : input.hasLinkedVideo && !input.hasVideo ? "The project’s saved video could not be loaded." : undefined),
+    next: { visuals: busy ?? script, generate: busy ?? script ?? visuals, edit: delivery, export: delivery } as Record<string, string | undefined>,
+  };
+}
+
+function GuidedButton({ reason, children, ...props }: ComponentProps<typeof Button> & { reason?: string }) {
+  const hint = useId();
+  return <span className="inline-flex flex-col items-start gap-1">
+    <Button {...props} disabled={!!reason} aria-describedby={reason ? hint : undefined}>{children}</Button>
+    {reason && <span id={hint} className="text-xs text-muted-foreground">{reason}</span>}
+  </span>;
+}
+
 export default function FormatStudio() {
   const [params] = useSearchParams();
   const projectId = params.get("project");
@@ -114,6 +151,7 @@ function ProjectStudio({id}:{id:string}) {
 }
 function Studio({project,onType,typeError,status}:{project?:{id:string;title:string;type:string|null;slot:ProjectSlot};onType?:(id:string)=>void;typeError?:string;status?:SaveStatus}) {
   const [params,setParams] = useSearchParams();
+  const [sending,setSending] = useState(false);
   const selected = project ? project.type : params.get("format");
   const known = !!selected && Object.prototype.hasOwnProperty.call(formats,selected);
   const format:Format = known ? selected as Format : "character";
@@ -149,7 +187,7 @@ function Studio({project,onType,typeError,status}:{project?:{id:string;title:str
     <div className="explainer-stage-head"><div><span className="ws-mono text-xs text-primary">{pad2(stages.indexOf(stage)+1)} / 05 · EXPLAINER</span><h2>{stage.label}</h2><p>{stageGuidance[stage.id]}</p></div>
     {!project && <div className="explainer-type-control">
       <label htmlFor="explainer-video-type" className="block font-medium">Video type</label>
-      <Select value={format} onValueChange={pick}>
+      <Select value={format} onValueChange={pick} disabled={sending}>
         <SelectTrigger id="explainer-video-type" className="bg-card text-left hover:border-primary/50">
           <div className="flex items-center gap-3">
             <SelectedIcon aria-hidden className="size-5 shrink-0 text-primary"/>
@@ -171,14 +209,31 @@ function Studio({project,onType,typeError,status}:{project?:{id:string;title:str
     {format === "character" || format === "stick-figure" ?
       <div className="space-y-8">
         <section>
-          <StoryFramesPage key={format + (project?.id ?? "")} project={project?.slot} videoTitle={project?.title} stickMode={format === "stick-figure"} workspaceStage={stage.id} />
+          <StoryFramesPage key={format + (project?.id ?? "")} project={project?.slot} videoTitle={project?.title}
+            stickMode={format === "stick-figure"} workspaceStage={stage.id} renderStageFooter={progress => {
+              if (!upcoming) return null;
+              const reason = progress.busy ? "Wait for the current action to finish." : {
+                script: progress.narration ? undefined : "Write or paste narration first.",
+                visuals: progress.pictures ? undefined : "Plan and draw the pictures first.",
+                generate: progress.clips ? undefined : "Animate at least two clips to start editing.",
+                edit: progress.film ? undefined : "Join your clips into a film first.",
+              }[stage.id];
+              return <footer className="explainer-stage-footer">
+                <Link to={stageLink("script")} className="text-xs text-muted-foreground">Script and audio</Link>
+                {reason
+                  ? <GuidedButton variant="outline" reason={reason}>Continue to {upcoming.label}<ArrowRight size={14}/></GuidedButton>
+                  : <Button asChild variant="outline"><Link to={stageLink(upcoming.id)}>Continue to {upcoming.label}<ArrowRight size={14}/></Link></Button>}
+              </footer>;
+            }} />
         </section>
         {format === "character" && <details hidden={stage.id !== "generate"} className="ws-panel p-4"><summary className="cursor-pointer font-medium">Classic Character Animation</summary><CharacterFilm simple /></details>}
-        <footer className="explainer-stage-footer"><Link to={stageLink("script")} className="text-xs text-muted-foreground">Script and audio</Link>{upcoming&&<Button asChild variant="outline"><Link to={stageLink(upcoming.id)}>Continue to {upcoming.label}<ArrowRight size={14}/></Link></Button>}</footer>
-      </div> : user && <ExportForm key={user.id+format} owner={user.id} format={format} project={project?.slot} projectTitle={project?.title} stage={stage.id}/>}
+      </div> : user && <ExportForm key={user.id+format} owner={user.id} format={format} project={project?.slot} projectTitle={project?.title} stage={stage.id} sending={sending} setSending={setSending}/>}
   </section>;
 }
-function ExportForm({owner,format,project,projectTitle,stage}:{owner:string;format:Exclude<Format,"character" | "stick-figure">;project?:ProjectSlot;projectTitle?:string;stage:string}) {
+function ExportForm({owner,format,project,projectTitle,stage,sending,setSending}:{
+  owner:string; format:Exclude<Format,"character" | "stick-figure">; project?:ProjectSlot; projectTitle?:string;
+  stage:string; sending:boolean; setSending:(busy:boolean)=>void;
+}) {
   const [params,setParams] = useSearchParams();
   const tier = usePlanTier();
   const savedSettings=project?.state?.form ?? {};
@@ -255,7 +310,6 @@ function ExportForm({owner,format,project,projectTitle,stage}:{owner:string;form
     project.save("form",formValue,{caption_config:captions,progress:progressLabel});
   // eslint-disable-next-line react-hooks/exhaustive-deps -- the snapshot covers every saved value
   },[formSnapshot]);
-  const [sending,setSending]=useState(false);
   const [drafting,setDrafting]=useState(false);
   const [planningScenes,setPlanningScenes]=useState(false);
   const [draftProgress,setDraftProgress]=useState("");
@@ -292,7 +346,7 @@ function ExportForm({owner,format,project,projectTitle,stage}:{owner:string;form
     return ()=>{active=false;clearInterval(timer);};
   // eslint-disable-next-line react-hooks/exhaustive-deps -- the project's video list is identified by its ids
   },[owner,format,refreshKey,page,pageSize,link.ids.join()]);
-  const filmPath=video?.state==="done"?video.output_path:null;
+  const filmPath = video?.output_path;
   useEffect(()=>{
     let live=true;
     setFilm("");
@@ -301,6 +355,7 @@ function ExportForm({owner,format,project,projectTitle,stage}:{owner:string;form
     return()=>{live=false;};
   },[filmPath]);
   async function suggest(){
+    if (readiness.draft) return;
     setSending(true);setError("");
     try{
       const {data,error}=await supabase.functions.invoke("explainer-ideas",{body:{title:topic,prompt,format}});
@@ -320,6 +375,14 @@ function ExportForm({owner,format,project,projectTitle,stage}:{owner:string;form
     : !!countSpokenWords(fullNarration) && manuscript.scenes.length < count);
   const manuscriptValid = manuscript?.scenes.length === count && manuscript.scenes.every(scene =>
     isPlannedScene(scene) && scene.line.length <= 1000 && (scene.direction?.sound === "silence" || countSpokenWords(scene.line) > 0));
+  const readiness = studioReadiness({
+    hasBrief: !!(topic.trim() || prompt.trim()), hasManuscript: !!manuscript,
+    hasNarration: !!fullNarration && countSpokenWords(fullNarration) > 0, current: draftIsCurrent, valid: manuscriptValid,
+    visualsReady: Object.prototype.hasOwnProperty.call(pacingOptions, pacing) && (mode === "voice_only" || (format !== "whiteboard" && mode === "illustrated_host")),
+    sending, drafting, loadingProjectVideo: !!project && loading, hasLinkedVideo: !!project && !!link.ids.length,
+    hasVideo: !!video, changed, hasOutput: project ? !!video?.output_path : jobs.some(job => !!job.output_path),
+  });
+  const managingReason = readiness.busy ?? (managing ? "Wait for the current video action to finish." : undefined);
   const words = fullNarration !== undefined ? countSpokenWords(fullNarration) :
     manuscript?.scenes.reduce((total, scene) => total + (scene.direction?.sound === "silence" ? 0 : countSpokenWords(scene.line)), 0) ?? 0;
   const draftedWords = fullNarration !== undefined ? words : story?.chapters?.length && !manuscriptValid
@@ -353,8 +416,8 @@ function ExportForm({owner,format,project,projectTitle,stage}:{owner:string;form
   }
 
   async function draftManuscript(options: { fresh?: boolean; keep?: Manuscript; map?: boolean } = {}) {
-    if (sending || !(topic.trim() || prompt.trim()) || (options.map && (!canResumeDraft || fullNarration === undefined))) return false;
-    const resume = canResumeDraft && !options.fresh && (options.map || fullNarration === undefined);
+    if (options.map ? readiness.plan : options.keep ? readiness.alternative : readiness.draft) return false;
+    const resume = !!options.map || (canResumeDraft && !options.fresh && fullNarration === undefined);
     let kept = false;
     const controller = new AbortController();
     draftController.current = controller;
@@ -362,7 +425,7 @@ function ExportForm({owner,format,project,projectTitle,stage}:{owner:string;form
     setPlanningScenes(!!options.map);
     setSending(true);
     setDraftProgress("Preparing manuscript…");
-    const scenes: ManuscriptScene[] = resume ? [...manuscript!.scenes] : [];
+    const scenes: ManuscriptScene[] = resume && (!options.map || canResumeDraft) ? [...manuscript!.scenes] : [];
     let musicBrief = resume ? manuscript?.musicBrief : undefined;
     let checkpointed = false;
     setDraftedScenes([...scenes]);
@@ -445,7 +508,7 @@ function ExportForm({owner,format,project,projectTitle,stage}:{owner:string;form
   }
 
   async function create(decided=false){
-    if(sending||!(topic.trim()||prompt.trim()) || (manuscript && (!draftIsCurrent || !manuscriptValid)))return;
+    if (readiness.generate) return;
     // A project keeps one video: a changed draft first asks what happens to the video it already has.
     if(project&&link.ids.length&&!decided){if(changed)setDecision({generate:true});return;}
     if(!manuscript && topic.trim()&&!prompt.trim()){await suggest();setParams(previous=>{const next=new URLSearchParams(previous);next.set("stage","script");return next;});return;}
@@ -486,7 +549,7 @@ function ExportForm({owner,format,project,projectTitle,stage}:{owner:string;form
     if(download)location.assign(data.signedUrl);else setFile(data.signedUrl);
   }
   async function manage(action:"retry"|"delete",job:Job,ackUncertain=false){
-    if(managing)return;
+    if (managingReason || (action === "retry" && job.state !== "attention")) return;
     setManaging(true);setError("");
     try{
       const {data,error}=await supabase.functions.invoke("explainer-manage",{body:{action,export_id:job.id,...(ackUncertain?{ack_uncertain:true}:{})}});
@@ -507,6 +570,7 @@ function ExportForm({owner,format,project,projectTitle,stage}:{owner:string;form
   const staleScript = !!manuscript && !draftIsCurrent;
   // Leaving a step with changes that outdate earlier progress asks first what should happen to that progress.
   const mustDecide = !!project && (changed || staleScript);
+  const continueReason = next ? readiness.next[next.id] : undefined;
   const expectedScenes = (job:Job) => {
     const budget = plannedSceneCount(format,job.seconds);
     return savedNarrationSceneCount(job.story_draft?.sceneCount,budget) ?? budget;
@@ -590,7 +654,11 @@ function ExportForm({owner,format,project,projectTitle,stage}:{owner:string;form
     setLoadCandidate(null);setDetailsId(null);setNotice("");
     visit("script");
   }
-  const openInEditor = (job:Job) => changed&&(topic.trim()||prompt.trim()||manuscript) ? setLoadCandidate(job) : loadIntoEditor(job);
+  function openInEditor(job: Job) {
+    if (readiness.busy) return;
+    if (changed && (topic.trim() || prompt.trim() || manuscript)) setLoadCandidate(job);
+    else loadIntoEditor(job);
+  }
   const subtitles = async (job:Job) => {const path=job.output_path!.replace(/final(?:-[0-9a-f-]{36})?\.mp4$/,"subtitles.srt");const {data,error}=await supabase.storage.from("film-media").createSignedUrl(path,3600,{download:"subtitles.srt"});if(error)setError(error.message);else location.assign(data.signedUrl);};
   const thumbnails = useProjectThumbnails(owner, "export", [], jobs.map(exportPreview));
   const previewFallback = projectArtwork({ category: "explainer", project_type: format });
@@ -603,10 +671,10 @@ function ExportForm({owner,format,project,projectTitle,stage}:{owner:string;form
     {!(job.state==="done"&&job.output_path)&&<ProductionProgress {...exportProductionProgress({...job,format},expectedScenes(job))} status={job.state==="attention"?"Paused — saved work is kept.":job.state==="queued"?"Waiting for a production worker":job.progress}/>}
     {job.state==="attention"&&<p className="text-sm text-muted-foreground">{retrySummary({...job,format},expectedScenes(job))}</p>}
     <div className="flex flex-wrap gap-2">
-      {job.state==="attention"&&<Button disabled={managing} onClick={()=>job.operation?setRetryCandidate(job):manage("retry",job)}>Retry</Button>}
+      {job.state==="attention"&&<GuidedButton reason={managingReason} onClick={()=>job.operation?setRetryCandidate(job):manage("retry",job)}>Retry</GuidedButton>}
       <Button variant="outline" onClick={()=>setDetailsId(job.id)}>View details</Button>
       {job.output_path&&<><Button variant="outline" asChild><Link to={goTo("edit")}>Edit scenes &amp; music</Link></Button><Button variant="outline" onClick={()=>open(job.output_path!,true)}>Download MP4</Button></>}
-      <Button variant="outline" disabled={managing} onClick={()=>setDeleteCandidate(job)}>Delete</Button>
+      <GuidedButton variant="outline" reason={managingReason} onClick={()=>setDeleteCandidate(job)}>Delete</GuidedButton>
     </div>
   </article>;
   const noVideo = (text:string) => <EmptyState icon={<Film size={24}/>} title={loading&&link.ids.length?"Loading this project’s video…":"No video yet"} action={!(loading&&link.ids.length)&&stage!=="generate"?<Button asChild variant="outline"><Link to={goTo("generate")}>Go to Generate</Link></Button>:undefined}>{loading&&link.ids.length?"":text}</EmptyState>;
@@ -621,21 +689,20 @@ function ExportForm({owner,format,project,projectTitle,stage}:{owner:string;form
         <section className="workspace-card space-y-4">
           <CardHead step={1} title="Video brief" action={<Pill tone="iris">{formats[format][1]}</Pill>}>Name your video and describe what it should cover, or start from one of your saved titles.</CardHead>
           <div className="space-y-4 rounded-xl border border-border p-4">
-            <TitleField label="Title" value={topic} maxLength={300} onChange={setTopic} placeholder="Give your video a title (optional)"/>
-            <ViralTitleDrawer title={topic} topic={prompt}/>
-            <label className="ws-field">Prompt<textarea className={field} rows={5} maxLength={4500} value={prompt} onChange={e=>setPrompt(e.target.value)} placeholder="Describe the story, audience, scenes, style and what viewers should learn…"/></label>
-            <div className="flex flex-wrap items-end gap-3"><label className="ws-field flex-1">Length<select className={field} value={seconds} onChange={e=>setSeconds(Number(e.target.value))}>{[30,60,180,300,600,900,1800].map(s=><option key={s} value={s}>{s<60?"30 seconds":s/60+" min"}</option>)}</select></label><Button variant="outline" disabled={sending||!(topic.trim()||prompt.trim())} onClick={suggest}>Suggest ideas</Button></div>
-          {ideas.map((idea,i)=><button key={i} type="button" className="explainer-idea" onClick={()=>{setPrompt(idea);setIdeas([]);}}>{idea}</button>)}
+            <TitleField disabled={!!readiness.busy} label="Title" value={topic} maxLength={300} onChange={setTopic} placeholder="Give your video a title (optional)"/>
+            <fieldset disabled={!!readiness.busy}><ViralTitleDrawer title={topic} topic={prompt}/></fieldset>
+            <label className="ws-field">Prompt<textarea disabled={!!readiness.busy} className={field} rows={5} maxLength={4500} value={prompt} onChange={e=>setPrompt(e.target.value)} placeholder="Describe the story, audience, scenes, style and what viewers should learn…"/></label>
+            <div className="flex flex-wrap items-end gap-3"><label className="ws-field flex-1">Length<select disabled={!!readiness.busy} className={field} value={seconds} onChange={e=>setSeconds(Number(e.target.value))}>{[30,60,180,300,600,900,1800].map(s=><option key={s} value={s}>{s<60?"30 seconds":s/60+" min"}</option>)}</select></label><GuidedButton variant="outline" reason={readiness.draft} onClick={suggest}>Suggest ideas</GuidedButton></div>
+          {ideas.map((idea,i)=><button key={i} type="button" disabled={!!readiness.busy} className="explainer-idea disabled:opacity-50" onClick={()=>{setPrompt(idea);setIdeas([]);}}>{idea}</button>)}
           </div>
         </section>
         <section className="workspace-card space-y-4">
-          <CardHead step={2} title="Manuscript" action={drafting
-            ? <Button size="sm" variant="outline" onClick={()=>draftController.current?.abort()}>{planningScenes ? "Stop scene planning" : "Stop drafting"}</Button>
-            : <span className="flex flex-wrap justify-end gap-2">
-              {manuscript && (manuscriptValid || !!fullNarration?.trim()) && draftIsCurrent && <Button size="sm" variant="outline" disabled={sending} onClick={()=>void draftManuscript({fresh:true,keep:manuscript})}>Draft an alternative</Button>}
-              <Button size="sm" disabled={sending||!(topic.trim()||prompt.trim())} onClick={()=>void draftManuscript()}>
+          <CardHead step={2} title="Manuscript" action={<span className="flex flex-wrap justify-end gap-2">
+              {drafting && <Button size="sm" variant="outline" onClick={()=>draftController.current?.abort()}>{planningScenes ? "Stop scene planning" : "Stop drafting"}</Button>}
+              <GuidedButton size="sm" variant="outline" reason={readiness.alternative} onClick={()=>manuscript && void draftManuscript({fresh:true,keep:manuscript})}>Draft an alternative</GuidedButton>
+              <GuidedButton size="sm" reason={readiness.draft} onClick={()=>project && staleScript ? setDecision({}) : void draftManuscript()}>
                 {canResumeDraft && fullNarration === undefined ? "Resume drafting" : manuscript ? "Redraft manuscript" : "Draft Manuscript"}
-              </Button>
+              </GuidedButton>
             </span>}>Review the full narration before planning the visuals.</CardHead>
           {(drafting||draftProgress)&&<div className="space-y-3 rounded-xl border border-primary/30 bg-primary/5 p-4" data-testid="manuscript-draft-progress">
             {drafting?<>
@@ -664,12 +731,12 @@ function ExportForm({owner,format,project,projectTitle,stage}:{owner:string;form
               <ManuscriptLine label="Full narration" line={fullNarration} maxLength={narrationMaxCharacters} rows={14} disabled={sending}
                 onChange={narration=>setManuscript(current=>current && {...current,story:{narration},scenes:[],musicBrief:undefined})}/>
               {manuscriptValid && <p className="text-xs text-muted-foreground">Editing the full narration requires planning its scenes again.</p>}
-              {!manuscriptValid && <Button size="sm" disabled={sending || !canResumeDraft} onClick={()=>void draftManuscript({map:true})}>
-                {manuscript.scenes.length ? "Resume scene planning" : "Approve narration and plan scenes"}
-              </Button>}
+              {!manuscriptValid && <GuidedButton size="sm" reason={readiness.plan} onClick={()=>void draftManuscript({map:true})}>
+                {canResumeDraft && manuscript.scenes.length ? "Resume scene planning" : "Approve narration and plan scenes"}
+              </GuidedButton>}
             </>}
             {canResumeDraft&&fullNarration===undefined&&!drafting&&<p role="status" className="ws-note">{story?.outline ? `${story.chapters.length} of ${story.outline.chapters.length} chapters written · ` : ""}{manuscript.scenes.length} of {count} visual guides ready. Resume drafting before generating your video.</p>}
-            {!draftIsCurrent&&<p role="status" className="ws-note">Your title, prompt, length, pacing or emotion changed since this manuscript was drafted. Use Continue below to regenerate it, or restore the earlier settings.</p>}
+            {!draftIsCurrent&&<p role="status" className="ws-note">Your title, prompt, length, pacing or emotion changed since this manuscript was drafted. {project ? "Use Review changes to redraft or restore the earlier settings." : "Redraft the manuscript or restore the earlier settings."}</p>}
             {!!manuscript.story?.warnings?.length&&<ul className="space-y-1 text-xs text-muted-foreground">{manuscript.story.warnings.map(warning=><li key={warning}>{warning}</li>)}</ul>}
             {manuscript.story?.chapters?.map((chapter,i)=><details key={i} className="rounded-lg border border-border p-3">
               <summary className="cursor-pointer font-medium">{manuscript.story!.outline.chapters[i].title} · continuous read</summary>
@@ -685,11 +752,12 @@ function ExportForm({owner,format,project,projectTitle,stage}:{owner:string;form
           <div className="space-y-3 rounded-lg bg-muted/40 p-3"><VoiceSettings value={voice} onChange={setVoice} onCatalog={setVoiceCatalog} emotion={emotion} onEmotionChange={setEmotion}/></div>
           <p className="text-xs text-muted-foreground">The narrator reads your manuscript. Add pauses, sighs and other cues on each scene.</p>
         </fieldset>
-        <CaptionSettings value={captions} onChange={setCaptions}/>
+        <fieldset disabled={!!readiness.busy}><CaptionSettings value={captions} onChange={setCaptions}/></fieldset>
       </section>
     </div>
     <div hidden={stage!=="visuals"} className="stage-grid">
       <section className="workspace-card space-y-4"><div className="ws-panel-head"><h3>Visual direction</h3><span className="ws-mono text-xs text-muted-foreground">LOOK &amp; PACING</span></div>
+        <fieldset disabled={!!readiness.busy} className="min-w-0 space-y-4">
         {(format==="data"||format==="whiteboard")&&<div className="space-y-2 rounded-xl border border-border p-4">
         {format==="data"&&<DataLookPicker value={look} onChange={setLook}/>}
         {format==="whiteboard"&&<>
@@ -705,10 +773,11 @@ function ExportForm({owner,format,project,projectTitle,stage}:{owner:string;form
         </>}
         </div>}
         <div className="grid gap-4 rounded-xl border border-border p-4 md:grid-cols-3">
-        <label className="ws-field">Visual pacing<select className={field} value={pacing} onChange={e=>setPacing(e.target.value)}>{Object.entries({adaptive:"Automatic",very_fast:"Very fast",fast:"Fast",balanced:"Balanced",relaxed:"Relaxed",cinematic:"Cinematic"}).map(([id,name])=><option key={id} value={id}>{name}</option>)}</select></label>
+        <label className="ws-field">Visual pacing<select className={field} value={pacing} onChange={e=>setPacing(e.target.value)}>{Object.entries(pacingOptions).map(([id,name])=><option key={id} value={id}>{name}</option>)}</select></label>
         <label className="ws-field">Presenter mode<select className={field} value={mode} onChange={e=>setMode(e.target.value)}><option value="voice_only">Voice only</option>{format!=="whiteboard"&&<option value="illustrated_host">Illustrated host</option>}</select></label>
         {mode==="illustrated_host"&&format!=="whiteboard"&&<label className="ws-field">Host preference<select aria-label="Host" className={field} value={host} onChange={e=>setHost(e.target.value)}><option value="auto">Recommend a host</option><option value="studio">Studio presenter</option><option value="finance">Finance storyteller</option><option value="none">No host</option></select></label>}
         </div>
+        </fieldset>
       </section>
       <section className="workspace-card space-y-4"><div className="ws-panel-head"><h3>Scene visual guides</h3><span className="ws-mono text-xs text-muted-foreground">{manuscript?`${manuscript.scenes.length} SCENES`:"FROM YOUR MANUSCRIPT"}</span></div>
         <div className="space-y-3">{manuscript?manuscript.scenes.map((scene,index)=><article key={index} className="explainer-manuscript-scene"><h4>{pad2(index+1)} · {scene.label}</h4><p className="text-sm text-muted-foreground">{scene.prompt}</p></article>):<EmptyState icon={<Images size={24}/>} title="Plan the story first">Your scene directions appear here after you draft the manuscript in Script.</EmptyState>}</div>
@@ -716,15 +785,13 @@ function ExportForm({owner,format,project,projectTitle,stage}:{owner:string;form
     </div>
     <div hidden={stage!=="generate"} className="stage-grid">
       <section className="workspace-card space-y-4">
-        <CardHead step={3} title="Generation setup" action={<Pill tone="iris">{sending?"Working":"Ready when you are"}</Pill>}>Check the summary, then generate. This project’s video and its progress appear below.</CardHead>
+        <CardHead step={3} title="Generation setup" action={<Pill tone="iris">{readiness.busy?"Working":readiness.generate?"Waiting":"Ready to generate"}</Pill>}>Check the summary, then generate. This project’s video and its progress appear below.</CardHead>
         <div className="space-y-4 rounded-xl border border-border p-4">
       <div className="explainer-summary"><Kv label="Format">{formats[format][1]}</Kv><Kv label="Length">{seconds/60} min</Kv><Kv label="Manuscript">{manuscript?`${manuscript.scenes.length} scenes`:"Automatic planning"}</Kv></div>
-      <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={music} onChange={e=>setMusic(e.target.checked)}/>Generate background music</label>
-      <Button disabled={sending||!(topic.trim()||prompt.trim())||!!manuscript&&(!draftIsCurrent||!manuscriptValid)||!!video&&!changed||!!project&&loading&&!!link.ids.length} onClick={()=>void create()}><Clapperboard size={15}/>{manuscript?"Generate Video with Manuscript":"Generate video"}</Button>
+      <label className="flex items-center gap-2 text-sm"><input type="checkbox" disabled={!!readiness.busy} checked={music} onChange={e=>setMusic(e.target.checked)}/>Generate background music</label>
+      <GuidedButton reason={readiness.generate} onClick={()=>void create()}><Clapperboard size={15}/>{manuscript?"Generate Video with Manuscript":"Generate video"}</GuidedButton>
       <p className="text-xs text-muted-foreground">Generating uses credits. Review your script, visuals and delivery settings first.</p>
-      {video&&!changed&&!staleScript&&<p role="status" className="text-sm text-muted-foreground">This project’s video is made from this draft{video.state==="attention"?" — use Retry below to continue it":""}. Change the script, visuals or settings to make a new version.</p>}
       {video&&changed&&<p role="status" className="text-sm text-muted-foreground">You changed the draft since this project’s video was made. Generating asks whether to keep that version separately.</p>}
-      {manuscript&&(!draftIsCurrent||!manuscriptValid)&&<p role="status" className="text-sm text-warning">Return to Script to review or redraft your manuscript before generating.</p>}
         </div>
       </section>
       <section className="workspace-card space-y-4" aria-label="Draft summary"><div className="ws-panel-head"><h3>Draft summary</h3><span className="ws-mono text-xs text-muted-foreground">WHAT WILL BE MADE</span></div>
@@ -745,14 +812,14 @@ function ExportForm({owner,format,project,projectTitle,stage}:{owner:string;form
     </div>}
     {project&&<div hidden={stage!=="edit"} className="stage-grid">
       <section className="workspace-card min-w-0 space-y-4">
-        {video?.output_path?<ExplainerEditPanel owner={owner} job={video} onChanged={()=>setRefreshKey(v=>v+1)}/>
+        {video?.output_path?<fieldset disabled={!!readiness.busy} className="min-w-0"><ExplainerEditPanel owner={owner} job={video} onChanged={()=>setRefreshKey(v=>v+1)}/></fieldset>
           :video?<><div className="ws-panel-head"><h3>Edit scenes &amp; music</h3></div><p className="text-sm text-muted-foreground">Scene and music editing opens here as soon as this project’s video is finished. {video.state==="attention"?"It is paused right now — retry it to continue from the saved scenes.":"It is still being made."}</p>{statusCard(video)}</>
           :<><div className="ws-panel-head"><h3>Edit scenes &amp; music</h3></div>{noVideo("Once this project’s video is generated, you can replace scenes, retake narration and add music here.")}</>}
       </section>
     </div>}
     {project&&<div hidden={stage!=="export"} className="stage-grid" data-layout="split">
       <section className="workspace-card min-w-0 space-y-4"><div className="ws-panel-head"><h3>Delivery</h3><span className="ws-mono text-xs text-muted-foreground">{video?videoStateLabel(video).toUpperCase():"NOT STARTED"}</span></div>
-        {video?.state==="done"&&video.output_path?<>
+        {video?.output_path?<>
           {film?<AdaptiveVideo src={film} poster={thumbnails[video.id]?.find(item=>item.kind==="image")?.url ?? previewFallback} controls aria-label="Finished video" className="aspect-video w-full rounded-lg bg-black"/>:<div className="explainer-monitor"><Film size={26}/><h4>Loading your video…</h4></div>}
           <div className="flex flex-wrap gap-2"><Button onClick={()=>open(video.output_path!,true)}>Download MP4</Button>{video.caption_config?.enabled&&<Button variant="outline" onClick={()=>void subtitles(video)}>Download SRT</Button>}<Button variant="outline" onClick={()=>setDetailsId(video.id)}>View details</Button></div>
         </>:video?<><div className="explainer-monitor"><Film size={26}/><h4>{video.state==="attention"?"This video is paused":"This video is still being made"}</h4><p>The finished film appears here, ready to download.</p></div>{statusCard(video)}</>
@@ -769,8 +836,8 @@ function ExportForm({owner,format,project,projectTitle,stage}:{owner:string;form
     {!file && stage!=="generate" && <div className="explainer-monitor"><Film size={26}/><h4>{jobs.some(job=>job.output_path)?"Choose a video to preview":"Your video preview"}</h4><p>{jobs.some(job=>job.output_path)?"Use Play on a completed video below. Scene changes keep your current film available.":"Completed videos will appear here. Start in Script, choose your visuals, then generate."}</p></div>}
     {file && <AdaptiveVideo src={file} controls aria-label="Video preview" className="aspect-video w-full rounded-lg bg-black"/>}
     {!jobs.length && <div role="status" className="grid min-h-44 place-content-center justify-items-center gap-3 rounded-xl bg-muted/40 text-sm text-muted-foreground"><Film/>{loading?"Loading videos…":"Your generated videos will appear here."}</div>}
-    <div className="max-h-[72vh] space-y-3 overflow-y-auto pr-1">{jobs.map(job=><article key={job.id} className="explainer-job space-y-2"><span className={`rounded-full px-2 py-1 text-xs ${job.error?"bg-destructive/15 text-destructive":job.state==="done"?"bg-primary/15 text-primary":"bg-muted"}`}>{job.state}</span> <time className="text-xs text-muted-foreground">{timeAgo(job.created_at)}</time><div className="flex min-w-0 items-center gap-3">{videoThumbnail(job)}<strong className="block truncate">{job.topic}</strong></div><p>{job.error||job.progress}</p><ProductionProgress {...exportProductionProgress({...job,format},plannedSceneCount(format,job.seconds))} status={job.state==="attention"?"Paused — saved work is kept.":job.state==="queued"?"Waiting for a production worker":job.progress}/><div className="flex flex-wrap gap-2">{job.state==="attention" && <Button variant="outline" disabled={managing} onClick={()=>job.operation?setRetryCandidate(job):manage("retry",job)}>Retry</Button>}{job.output_path && <><Button variant="outline" onClick={()=>open(job.output_path!,false)}>Play</Button> <Button onClick={()=>open(job.output_path!,true)}>Download MP4</Button>{job.caption_config?.enabled && <Button onClick={async()=>{const path=job.output_path!.replace(/final(?:-[0-9a-f-]{36})?\.mp4$/,"subtitles.srt");const {data,error}=await supabase.storage.from("film-media").createSignedUrl(path,3600,{download:"subtitles.srt"});if(error)setError(error.message);else location.assign(data.signedUrl);}}>Download SRT</Button>} <Button variant="outline" aria-expanded={editorId===job.id} onClick={()=>setEditorId(editorId===job.id?null:job.id)}>{editorId===job.id?"Close editor":"Edit scenes & music"}</Button></>}<Button variant="outline" disabled={managing} onClick={()=>setDeleteCandidate(job)}>Delete</Button></div>{editorId===job.id&&job.output_path&&<ExplainerEditPanel owner={owner} job={job} onChanged={()=>setRefreshKey(v=>v+1)}/>}</article>)}</div>
-    <div className="flex items-center justify-between gap-3 text-sm text-muted-foreground"><span>{total} videos · Page {page+1} of {Math.max(1,Math.ceil(total/pageSize))}</span><div className="flex gap-2"><Button variant="outline" size="sm" disabled={page===0} onClick={()=>setPage(page-1)}>Previous</Button><Button variant="outline" size="sm" disabled={(page+1)*pageSize>=total} onClick={()=>setPage(page+1)}>Next</Button></div></div>
+    <div className="max-h-[72vh] space-y-3 overflow-y-auto pr-1">{jobs.map(job=><article key={job.id} className="explainer-job space-y-2"><span className={`rounded-full px-2 py-1 text-xs ${job.error?"bg-destructive/15 text-destructive":job.state==="done"?"bg-primary/15 text-primary":"bg-muted"}`}>{job.state}</span> <time className="text-xs text-muted-foreground">{timeAgo(job.created_at)}</time><div className="flex min-w-0 items-center gap-3">{videoThumbnail(job)}<strong className="block truncate">{job.topic}</strong></div><p>{job.error||job.progress}</p><ProductionProgress {...exportProductionProgress({...job,format},plannedSceneCount(format,job.seconds))} status={job.state==="attention"?"Paused — saved work is kept.":job.state==="queued"?"Waiting for a production worker":job.progress}/><div className="flex flex-wrap gap-2">{job.state==="attention" && <GuidedButton variant="outline" reason={managingReason} onClick={()=>job.operation?setRetryCandidate(job):manage("retry",job)}>Retry</GuidedButton>}{job.output_path && <><Button variant="outline" onClick={()=>open(job.output_path!,false)}>Play</Button> <Button onClick={()=>open(job.output_path!,true)}>Download MP4</Button>{job.caption_config?.enabled && <Button onClick={async()=>{const path=job.output_path!.replace(/final(?:-[0-9a-f-]{36})?\.mp4$/,"subtitles.srt");const {data,error}=await supabase.storage.from("film-media").createSignedUrl(path,3600,{download:"subtitles.srt"});if(error)setError(error.message);else location.assign(data.signedUrl);}}>Download SRT</Button>} <Button variant="outline" aria-expanded={editorId===job.id} onClick={()=>setEditorId(editorId===job.id?null:job.id)}>{editorId===job.id?"Close editor":"Edit scenes & music"}</Button></>}<GuidedButton variant="outline" reason={managingReason} onClick={()=>setDeleteCandidate(job)}>Delete</GuidedButton></div>{editorId===job.id&&job.output_path&&<fieldset disabled={!!readiness.busy} className="min-w-0"><ExplainerEditPanel owner={owner} job={job} onChanged={()=>setRefreshKey(v=>v+1)}/></fieldset>}</article>)}</div>
+    <div className="flex items-center justify-between gap-3 text-sm text-muted-foreground"><span>{total} videos · Page {page+1} of {Math.max(1,Math.ceil(total/pageSize))}</span><div className="flex gap-2"><GuidedButton variant="outline" size="sm" reason={page===0?"You’re on the first page.":undefined} onClick={()=>setPage(page-1)}>Previous</GuidedButton><GuidedButton variant="outline" size="sm" reason={(page+1)*pageSize>=total?"You’re on the last page.":undefined} onClick={()=>setPage(page+1)}>Next</GuidedButton></div></div>
       </section>
       <aside className="stage-column">
         <section className="workspace-card space-y-4" hidden={stage!=="export"}><div className="ws-panel-head"><h3>Delivery settings</h3><span className="ws-mono text-xs text-muted-foreground">NEXT VIDEO</span></div>
@@ -780,8 +847,15 @@ function ExportForm({owner,format,project,projectTitle,stage}:{owner:string;form
       </aside>
     </div>}
     {error&&<p role="alert" className="ws-note text-destructive">{error}</p>}
-    <footer className="explainer-stage-footer"><span className="text-xs text-muted-foreground">Your settings stay in place when you switch steps.</span>{next&&<Button asChild variant="outline"><Link to={goTo(next.id)} onClick={event=>{if(mustDecide){event.preventDefault();setDecision({go:next.id});}}}>Continue to {next.label}<ArrowRight size={14}/></Link></Button>}</footer>
-    {detailsVideo&&<ProjectVideoDetails video={detailsVideo} previews={thumbnails[detailsVideo.id]} format={format} formatName={formats[format][1]} expected={expectedScenes(detailsVideo)} voiceName={voiceName(detailsVideo.voice)} open onOpenChange={open=>!open&&setDetailsId(null)} onOpenInEditor={()=>openInEditor(detailsVideo)} managing={managing} onRetry={()=>detailsVideo.operation?setRetryCandidate(detailsVideo):void manage("retry",detailsVideo)}/>}
+    <footer className="explainer-stage-footer">
+      {project && staleScript && !readiness.busy && <Button type="button" variant="ghost" onClick={()=>setDecision({})}>Review changes</Button>}
+      {next && (continueReason
+        ? <GuidedButton variant="outline" reason={continueReason}>Continue to {next.label}<ArrowRight size={14}/></GuidedButton>
+        : <Button asChild variant="outline"><Link to={goTo(next.id)} onClick={event=>{
+          if (mustDecide) { event.preventDefault(); setDecision({go:next.id}); }
+        }}>Continue to {next.label}<ArrowRight size={14}/></Link></Button>)}
+    </footer>
+    {detailsVideo&&<ProjectVideoDetails video={detailsVideo} previews={thumbnails[detailsVideo.id]} format={format} formatName={formats[format][1]} expected={expectedScenes(detailsVideo)} voiceName={voiceName(detailsVideo.voice)} open onOpenChange={open=>!open&&setDetailsId(null)} onOpenInEditor={()=>openInEditor(detailsVideo)} busyReason={readiness.busy} managing={!!managingReason} onRetry={()=>detailsVideo.operation?setRetryCandidate(detailsVideo):void manage("retry",detailsVideo)}/>}
     <AlertDialog open={!!decision} onOpenChange={open=>!open&&!deciding&&setDecision(null)}><AlertDialogContent><AlertDialogHeader><AlertDialogTitle>{changed?"Keep the previous version?":"Your brief changed"}</AlertDialogTitle>
       <AlertDialogDescription>{changed
         ?`You changed this project after its video was made. Keep that video and its script as a separate project, or remove the previous progress and continue with your changes.${staleScript?" A new manuscript is then drafted for your changes.":""}`

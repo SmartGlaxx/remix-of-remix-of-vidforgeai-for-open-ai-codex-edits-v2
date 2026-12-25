@@ -4,14 +4,20 @@ import { z } from "npm:zod@3";
 import { countSpokenWords } from "../_shared/narrationPerformance.ts";
 import { narrationEmotions, normalizeNarrationEmotion } from "../_shared/narrationEmotion.ts";
 
-const admin = createClient(Deno.env.get("SUPABASE_URL") ?? "", Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "", {
+import { isPictureUpload, pictureMaxBytes, pictureNumbers, pictureProblem, pictureReferenceLimit, scenePicture, supportsPictureReferences } from "../_shared/explainerPictures.mjs";
+import { pictureDownloadUrl } from "../_shared/explainerPictureStorage.ts";
+
+const baseUrl = Deno.env.get("SUPABASE_URL") ?? "";
+const admin = createClient(baseUrl, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "", {
   auth: { persistSession: false },
 });
 const cors = { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Headers": "authorization, apikey, content-type, x-client-info" };
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { ...cors, "Content-Type": "application/json" } });
 const uuid = z.string().uuid();
+const pictureFields = ["image", "image_url", "image_path", "endImage"] as const;
 const input = z.discriminatedUnion("action", [
-  z.object({ action: z.literal("retake"), export_id: uuid, request_id: uuid, index: z.number().int().min(0).max(179), prompt: z.string().trim().min(4).max(600), emotion: z.enum(narrationEmotions).optional(), line: z.string().trim().min(1).max(1000).optional() }),
+  z.object({ action: z.literal("retake"), export_id: uuid, request_id: uuid, index: z.number().int().min(0).max(179), prompt: z.string().trim().min(4).max(600), emotion: z.enum(narrationEmotions).optional(), line: z.string().trim().min(1).max(1000).optional(), reference_path: z.string().max(180).optional() }),
+  z.object({ action: z.literal("download_picture"), export_id: uuid, index: z.number().int().min(0).max(399), candidate: z.boolean().optional() }),
   z.object({ action: z.literal("accept"), export_id: uuid, request_id: uuid }),
   z.object({ action: z.literal("discard"), export_id: uuid }),
   z.object({ action: z.literal("restore_previous"), export_id: uuid, request_id: uuid, index: z.number().int().min(0).max(179), path: z.string() }),
@@ -30,12 +36,28 @@ Deno.serve(async request => {
   if (!parsed.success) return json({ error: "Invalid edit request." }, 400);
   const b = parsed.data;
   const { data: job, error } = await admin.from("explainer_exports")
-    .select("id,owner_id,state,scenes,output_path,edit_request,music_path,voice")
+    .select("id,owner_id,state,scenes,output_path,edit_request,music_path,voice,format")
     .eq("id", b.export_id).eq("owner_id", user.id).maybeSingle();
   if (error) return json({ error: error.message }, 500);
   if (!job || !job.output_path) return json({ error: "Finished video not found." }, 404);
   const current = job.edit_request as Record<string, unknown> | null;
   if (current && "request_id" in b && current.request_id === b.request_id) return json({ ok: true, edit_request: current });
+
+  if (b.action === "download_picture") {
+    const scene = job.scenes?.[b.index];
+    const source = b.candidate
+      ? current?.kind === "retake" && current.stage === "ready" && current.index === b.index ? current : undefined
+      : scene;
+    const picture = scenePicture(source, user.id, job.id, baseUrl);
+    if (!picture) return json({ error: "This scene has no saved picture to download." }, 404);
+    try {
+      const download_url = await pictureDownloadUrl(admin.storage, picture, user.id, job.id,
+        `scene-${b.index + 1}${b.candidate ? "-replacement" : ""}`);
+      return json({ download_url });
+    } catch {
+      return json({ error: "The saved picture could not be downloaded." }, 502);
+    }
+  }
 
   if (b.action === "discard") {
     if (!current || current.kind !== "retake" || job.state === "running") return json({ error: "No finished replacement to discard." }, 409);
@@ -98,6 +120,20 @@ Deno.serve(async request => {
       }
       Object.assign(scene, boardVersion);
     }
+    if (typeof current.image === "string" || scene.picture_takes) {
+      const pictures = (scene.picture_takes ?? {}) as Record<string, Record<string, unknown>>;
+      const original = Object.fromEntries(pictureFields.map(field => [field, scene[field] ?? null]));
+      pictures[previous] ??= original;
+      if (typeof current.image === "string") {
+        scene.image = current.image;
+        delete scene.image_url;
+        delete scene.image_path;
+        if (typeof current.endImage === "string") scene.endImage = current.endImage;
+        else delete scene.endImage;
+      }
+      pictures[current.candidate_path] = Object.fromEntries(pictureFields.map(field => [field, scene[field] ?? null]));
+      scene.picture_takes = pictures;
+    }
     if (current.data_timing) scene.data_timing = current.data_timing;
     const { data: updated, error: updateError } = await admin.from("explainer_exports")
       .update({ scenes, edit_request: { kind: "assemble", request_id: b.request_id }, state: "queued", progress: "Inserting approved scene", error: null, lease: null, lease_until: null })
@@ -116,6 +152,11 @@ Deno.serve(async request => {
     if(b.action==="restore_previous"){
       if(typeof scene.clip_path==="string")retained.push(scene.clip_path);
       scene.clip_path=b.path;
+      const pictures = scene.picture_takes as Record<string, Record<string, unknown>> | undefined;
+      const picture = pictures?.[b.path];
+      if (picture) for (const field of pictureFields) {
+        if (picture[field] == null) delete scene[field]; else scene[field] = picture[field];
+      }
       const direction = scene.direction as Record<string, unknown> | undefined;
       const saved = (scene.narration_takes as Record<string, { line?: string; narration_seconds?: number; emotion?: string; audio?: string; voiceParts?: unknown[]; wordTimings?: unknown[]; srt?: string; data_timing?: unknown; board_timing?: unknown; timelineSeconds?: number } & Partial<Record<typeof passageFields[number], unknown>>> | undefined)?.[b.path];
       if (saved) {
@@ -139,8 +180,9 @@ Deno.serve(async request => {
           else delete scene.timelineSeconds;
         }
       }
-    } else if (scene.narration_takes) {
-      delete (scene.narration_takes as Record<string, unknown>)[b.path];
+    } else {
+      if (scene.narration_takes) delete (scene.narration_takes as Record<string, unknown>)[b.path];
+      if (scene.picture_takes) delete (scene.picture_takes as Record<string, unknown>)[b.path];
     }
     const {data:updated,error:updateError}=await admin.from("explainer_exports")
       .update({scenes,...(b.action==="restore_previous"?{edit_request:{kind:"assemble",request_id:b.request_id},state:"queued",progress:"Restoring previous scene",lease:null,lease_until:null}:{})})
@@ -162,8 +204,28 @@ Deno.serve(async request => {
       }
       if (b.line !== undefined && !countSpokenWords(b.line)) return json({ error: "Enter words for the narrator to speak." }, 400);
     }
-    // Keep the approved line paired with the active clip until the candidate is accepted.
-    patch = { edit_request: { kind: "retake", stage: "queued", index: b.index, prompt: b.prompt, emotion, line: b.line, request_id: b.request_id }, progress: `Preparing replacement for scene ${b.index + 1}` };
+    const pictures = emotion ? [] : pictureNumbers(b.prompt);
+    if (b.reference_path !== undefined && (emotion || !isPictureUpload(b.reference_path, user.id, job.id))) {
+      return json({ error: "Use a picture reference uploaded for this video." }, 400);
+    }
+    if (pictures.length + Number(!!b.reference_path) > pictureReferenceLimit) {
+      return json({ error: `Choose up to ${pictureReferenceLimit} picture references per replacement.` }, 400);
+    }
+    if ((pictures.length || b.reference_path) && !supportsPictureReferences(scene, job.format)) {
+      return json({ error: "This scene uses generated graphics without a replaceable image." }, 400);
+    }
+    for (const number of pictures) {
+      const problem = pictureProblem(number, job.scenes.length, !!scenePicture(job.scenes[number - 1], user.id, job.id, baseUrl));
+      if (problem) return json({ error: problem }, 400);
+    }
+    if (b.reference_path) {
+      const { data: file, error: fileError } = await admin.storage.from("film-media").info(b.reference_path);
+      if (fileError || !file?.size || file.size > pictureMaxBytes) return json({ error: "The reference image is missing or exceeds 10 MB." }, 400);
+    }
+    // Keep the approved picture and line paired with the active clip until the candidate is accepted.
+    patch = { edit_request: { kind: "retake", stage: "queued", index: b.index, prompt: b.prompt, emotion, line: b.line, request_id: b.request_id,
+      ...(b.reference_path ? { reference_path: b.reference_path } : {}), ...(pictures.length ? { picture_indices: pictures } : {}) },
+      progress: `Preparing replacement for scene ${b.index + 1}` };
   } else if (b.action === "music") {
     if (b.path !== null) {
       const prefix = `${user.id}/${job.id}/`;

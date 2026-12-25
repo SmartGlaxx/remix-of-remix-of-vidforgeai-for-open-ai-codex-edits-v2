@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import { Check, Minus, PencilLine } from "lucide-react";
 import AdaptiveVideo from "@/components/common/VideoViewport";
 import { Button } from "@/components/ui/button";
@@ -22,10 +22,11 @@ const length = (seconds: number) => seconds < 60 ? `${seconds} seconds` : `${sec
 const Mark = ({ done, label }: { done: boolean; label: string }) => <span className={`relative inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs ${done ? "bg-primary/15 text-primary" : "bg-muted text-muted-foreground"}`}>{done ? <Check size={11} aria-hidden /> : <Minus size={11} aria-hidden />}{label}<span className="sr-only">{done ? " saved" : " not saved yet"}</span></span>;
 
 /** Everything saved for one project video: the film (or a placeholder), its manuscript, scene guides, settings and what a retry keeps. */
-export default function ProjectVideoDetails({ video, format, formatName, expected, voiceName, previews, open, onOpenChange, onOpenInEditor, onRetry, managing }: {
+export default function ProjectVideoDetails({ video, format, formatName, expected, voiceName, previews, open, onOpenChange, onOpenInEditor, onRetry, managing, busyReason }: {
   video: VideoRecord; previews?: PreviewCandidate[]; format: string; formatName: string; expected: number; voiceName?: string; open: boolean;
-  onOpenChange: (open: boolean) => void; onOpenInEditor: () => void; onRetry?: () => void; managing?: boolean;
+  onOpenChange: (open: boolean) => void; onOpenInEditor: () => void; onRetry?: () => void; managing?: boolean; busyReason?: string;
 }) {
+  const hint = useId();
   const [film, setFilm] = useState("");
   const fallback = projectArtwork({ category: "explainer", project_type: format });
   const transition = whiteboardTransitionMode(video.whiteboard_transition);
@@ -48,8 +49,9 @@ export default function ProjectVideoDetails({ video, format, formatName, expecte
         {finished && film ? <AdaptiveVideo src={film} poster={previews?.find(item=>item.kind==="image")?.url ?? fallback} controls aria-label="Finished video" className="aspect-video w-full rounded-xl bg-black" />
           : <div className="explainer-monitor" role="img" aria-label="Video placeholder"><ProjectThumbnail className="mb-2 aspect-video w-48 rounded-md" fallback={fallback} candidates={previews} /><h4>{finished ? "Loading your video…" : video.state === "attention" ? "This video is paused" : "This video is still being made"}</h4><p>{finished ? "" : "The finished film appears here. Everything saved so far is listed below."}</p></div>}
         <div className="flex flex-wrap items-center gap-2"><Pill tone={finished ? "ok" : video.state === "attention" ? "warn" : "iris"}>{videoStateLabel(video)}</Pill>
-          <Button onClick={onOpenInEditor}><PencilLine size={15} />Open in editor</Button>
-          {video.state === "attention" && onRetry && <Button variant="outline" disabled={managing} onClick={onRetry}>Retry</Button>}</div>
+          <Button disabled={!!busyReason} aria-describedby={busyReason ? hint : undefined} onClick={onOpenInEditor}><PencilLine size={15} />Open in editor</Button>
+          {video.state === "attention" && onRetry && <Button variant="outline" disabled={managing} aria-describedby={managing ? hint : undefined} onClick={onRetry}>Retry</Button>}
+          {(managing || busyReason) && <p id={hint} className="basis-full text-xs text-muted-foreground">{busyReason ?? "Wait for the current video action to finish."}</p>}</div>
         {!finished && <section className="space-y-2 rounded-xl border border-border p-4" aria-label="Production status">
           <ProductionProgress {...exportProductionProgress({ ...video, format }, expected)} status={video.state === "attention" ? "Paused — saved work is kept." : video.state === "queued" ? "Waiting for a production worker" : video.progress} />
           {video.state === "attention" && <><h4 className="text-sm font-semibold">Why it stopped</h4><p className="text-sm text-muted-foreground">{video.error || video.progress || "The video stopped before it finished."}</p><p className="text-sm">{retrySummary({ ...video, format }, expected)}</p></>}

@@ -2,7 +2,7 @@ import { Buffer } from "node:buffer";
 import { singleFramePrompt, verifyVideoFrame, rerollRejectedFrame, maxLayoutAttempts, layoutCorrectionPrompt } from "./videoFrameComposition.ts";
 import { requirePng } from "./pngSignature.ts";
 import { createClient } from "npm:@supabase/supabase-js@2";
-import { addImageReferences, imageStyleInstructions, type ImageStyleReference } from "./imageStyleReference.ts";
+import { addImageReferences, imageStyleInstructions, type ImageStyleReference, type SubjectImageReference } from "./imageStyleReference.ts";
 
 // OpenAI account image models; preserve low explainer / medium storyboard quality. Never use "high".
 export const IMAGE_MODELS = ["gpt-image-2.5-flare", "gpt-image-2"];
@@ -18,12 +18,19 @@ export type GenResult = { ok: true; url: string } | { ok: false; status: number;
 export async function generateAndStore(prompt: string, aspectRatio: string, bucket: string, prefix: string, quality: "low" | "medium" = IMAGE_QUALITY, reference?: Blob, privatePath?: string, style?: ImageStyleReference, options?: {
   format?: "data" | "diagram" | "whiteboard";
   beforeLayoutRetry?: () => Promise<unknown>;
+  subjects?: SubjectImageReference[];
 }): Promise<GenResult> {
   const key = Deno.env.get("OPENAI_API_KEY");
   if (!key) return { ok: false, status: 500, error: "Image generation is not configured" };
 
   const videoArt = bucket === "visuals" || bucket === "character-inputs";
-  const brief = style ? imageStyleInstructions(style, Boolean(reference)) + "\n\n" + prompt : prompt;
+  const subjects = options?.subjects ?? [];
+  const content = subjects.length ? [
+    ...subjects.map(({ label }, i) => `Image ${i + 1 + Number(!!reference)} is ${label}.`),
+    "Use each subject image only for the person, object, pose, or layout requested in the replacement direction. Keep the selected video style and produce one scene. Do not show the reference labels in the artwork.",
+  ].join(" ") : "";
+  const brief = [style && imageStyleInstructions(style, Number(!!reference) + subjects.length), content, prompt].filter(Boolean).join("\n\n");
+  const edit = !!(reference || style || subjects.length);
   const diagram = options?.format === "data" || options?.format === "diagram";
   const whiteboard = options?.format === "whiteboard";
   const reviewLayout = videoArt && !diagram;
@@ -40,18 +47,18 @@ export async function generateAndStore(prompt: string, aspectRatio: string, buck
     const fields = { model, prompt: rerolled ? layoutCorrectionPrompt(imagePrompt, whiteboard, defect) : imagePrompt, size: openaiSize(aspectRatio), quality };
     const headers = new Headers({ Authorization: `Bearer ${key}` });
     let payload: FormData | string;
-    if (reference || style) {
+    if (edit) {
       const form = new FormData();
       for (const [name, value] of Object.entries(fields)) form.append(name, value);
-      addImageReferences(form, reference, undefined, style);
-      if (style && videoArt) form.set("output_format", "png");
+      addImageReferences(form, reference, undefined, style, subjects);
+      if ((style || subjects.length) && videoArt) form.set("output_format", "png");
       payload = form;
     } else {
       headers.set("Content-Type", "application/json");
       payload = JSON.stringify({ ...fields, n: 1, ...(videoArt || privatePath ? {output_format:"png"} : {}) });
     }
     generationAttempts++;
-    res = await fetch("https://api.openai.com/v1/images/" + (reference || style ? "edits" : "generations"), {
+    res = await fetch("https://api.openai.com/v1/images/" + (edit ? "edits" : "generations"), {
       method: "POST", headers, body: payload,
     });
     body = await res.json().catch(() => ({}));

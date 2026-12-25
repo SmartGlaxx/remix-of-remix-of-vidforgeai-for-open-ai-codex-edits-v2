@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react";
+import { useId, useState, type ReactNode } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { Clapperboard, Film, FolderPlus, Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -7,7 +7,8 @@ import TitleField from "@/components/social/TitleField";
 import { explainerTypeName, type ExplainerType } from "@/components/explainer/explainerTypes";
 import { useProject } from "@/contexts/ProjectContext";
 import { useDirectorProjects } from "./DirectorProjects";
-import ExplainerFormatPicker from "./ExplainerFormatPicker";
+import ExplainerFormatPicker, { ProjectChoiceArtwork } from "./ExplainerFormatPicker";
+import { directorArtwork, explainerArtwork } from "./projectArt";
 import { createProject, projectPath, PROJECT_CATEGORIES, type ProjectCategory } from "./storyProjects";
 
 const icons = { director: Clapperboard, explainer: Film };
@@ -26,6 +27,7 @@ type Props = {
 export default function NewProjectButton({
   className, compact = false, label = "New project", children, initialCategory, initialType,
 }: Props) {
+  const categoryId = useId();
   const [open, setOpen] = useState(false);
   const [title, setTitle] = useState("");
   const [choosingExplainer, setChoosingExplainer] = useState(false);
@@ -70,7 +72,7 @@ export default function NewProjectButton({
       setOpen(true);
     }}>{children ?? <><FolderPlus size={16} />{label}</>}</Button>
     <Dialog open={open} onOpenChange={next => { if (!creating) setOpen(next); }}>
-      <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-xl">
+      <DialogContent className={`max-h-[90vh] w-[calc(100%_-_2rem)] overflow-y-auto rounded-xl ${category === "director" || initialType ? "sm:max-w-xl" : "sm:max-w-4xl"}`}>
         <DialogHeader>
           <DialogTitle>New project</DialogTitle>
           <DialogDescription>{category === "director" ? "Name your Short Film."
@@ -89,15 +91,16 @@ export default function NewProjectButton({
             {PROJECT_CATEGORIES.map(({ id, label, description }) => {
               const Icon = icons[id];
               const directorBlocked = id === "director" && rendering;
-              return <button key={id} type="button" disabled={creating || directorBlocked || !name}
+              return <button key={id} type="button" aria-label={label} aria-describedby={`${categoryId}-${id}`} disabled={creating || directorBlocked || !name}
                 onClick={() => {
                   if (id === "director") void create({ category: id });
                   else { setError(""); setChoosingExplainer(true); }
                 }}
-                className="flex flex-col items-start gap-2 rounded-2xl border border-border bg-card p-4 text-left transition-colors hover:border-primary/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-60">
+                className="relative isolate flex min-h-44 flex-col items-start justify-end gap-2 overflow-hidden rounded-xl border border-border bg-neutral-900 p-4 text-left text-white transition-colors hover:border-primary/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-60">
+                <ProjectChoiceArtwork image={id === "director" ? directorArtwork : explainerArtwork} />
                 {creating && id === "director" ? <Loader2 aria-hidden className="size-6 animate-spin text-primary" /> : <Icon aria-hidden className="size-6 text-primary" />}
                 <strong>{label}</strong>
-                <span className="text-xs text-muted-foreground">{directorBlocked ? directorBusyMessage : description}</span>
+                <span id={`${categoryId}-${id}`} className="text-xs text-white/90">{directorBlocked ? directorBusyMessage : description}</span>
               </button>;
             })}
           </div>}

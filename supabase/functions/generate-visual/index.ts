@@ -1,3 +1,6 @@
+import { createClient } from "npm:@supabase/supabase-js@2";
+import { loadPictureRetake } from "../_shared/explainerPictureStorage.ts";
+import { pictureUuid } from "../_shared/explainerPictures.mjs";
 import { corsHeaders } from "npm:@supabase/supabase-js@2/cors";
 
 import { videoStyleReference } from "../_shared/videoStyleReference.ts";
@@ -85,9 +88,28 @@ Deno.serve(async (req) => {
       return json({ error: "Invalid Whiteboard style" }, 400);
     if (body.format !== undefined && (typeof body.format !== "string" || body.format.length > 80))
       return json({ error: "Invalid video type" }, 400);
+    let subjects;
+    if (body.picture_retake !== undefined) {
+      // Private media can only be opened by the worker's authenticated bridge.
+      // Ignore caller-supplied paths and read the references saved by explainer-edit.
+      const serviceRole = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
+      if (!serviceRole || req.headers.get("authorization") !== `Bearer ${serviceRole}`) {
+        return json({ error: "Picture replacement requires the authenticated export worker." }, 403);
+      }
+      const { export_id, request_id } = body.picture_retake ?? {};
+      if (reference || typeof export_id !== "string" || typeof request_id !== "string" || !pictureUuid.test(export_id) || !pictureUuid.test(request_id)) {
+        return json({ error: "Invalid picture replacement request." }, 400);
+      }
+      const baseUrl = Deno.env.get("SUPABASE_URL")!;
+      const admin = createClient(baseUrl, serviceRole, { auth: { persistSession: false } });
+      const { data: job, error } = await admin.from("explainer_exports").select("id,owner_id,scenes,edit_request")
+        .eq("id", export_id).maybeSingle();
+      if (error) return json({ error: "Could not load the picture replacement request." }, 502);
+      subjects = await loadPictureRetake(admin.storage, baseUrl, job, request_id);
+    }
     const imageStyle = videoStyleReference(body.format, body.whiteboard_style, style);
     const format = body.format === "data" || body.format === "diagram" || body.format === "whiteboard" ? body.format : undefined;
-    const gen = await generateAndStore(`${finalPrompt}\nAbsolutely no text, letters, words, logos or watermarks. Avoid: ${negativePrompt}`, aspectRatio, "visuals", "generated", body.image_quality === "low" ? "low" : "medium", reference, undefined, imageStyle, { format });
+    const gen = await generateAndStore(`${finalPrompt}\nAbsolutely no text, letters, words, logos or watermarks. Avoid: ${negativePrompt}`, aspectRatio, "visuals", "generated", body.image_quality === "low" ? "low" : "medium", reference, undefined, imageStyle, { format, subjects });
     if (!gen.ok) return json({ error: gen.error }, gen.status === 402 || gen.status === 403 || gen.status === 422 || gen.status === 429 ? gen.status : 502);
     const imageUrl = gen.url;
 

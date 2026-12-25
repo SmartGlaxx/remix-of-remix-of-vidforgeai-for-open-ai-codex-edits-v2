@@ -1,4 +1,5 @@
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter, Link, useSearchParams } from "react-router-dom";
 import { afterEach, expect, it, vi } from "vitest";
 import FormatStudio from "./FormatStudio";
@@ -20,11 +21,19 @@ HTMLElement.prototype.scrollIntoView ??= () => {};
 
 
 const db = vi.hoisted(() => ({
-  invoke:vi.fn(), insert: vi.fn(), range: vi.fn(), eq: vi.fn().mockReturnThis(),
-  select: vi.fn().mockReturnThis(), order: vi.fn().mockReturnThis(),
+  invoke:vi.fn(), fetchProject: vi.fn(), insert: vi.fn(), range: vi.fn(), eq: vi.fn().mockReturnThis(),
+  select: vi.fn().mockReturnThis(), in: vi.fn().mockReturnThis(), order: vi.fn().mockReturnThis(),
 }));
 vi.mock("@/contexts/AuthContext", () => ({ useAuth: () => ({ user: { id: "owner" } }) }));
-vi.mock("@/integrations/supabase/client", () => ({ supabase: { from: () => db, functions:{invoke:db.invoke} } }));
+vi.mock("@/integrations/supabase/client", () => ({ supabase: {
+  from: () => db, functions: { invoke: db.invoke },
+  storage: { from: () => ({ createSignedUrl: async () => ({ data: { signedUrl: "https://example.test/film.mp4" } }) }) },
+} }));
+vi.mock("@/components/projects/storyProjects", async original => ({
+  ...await original<typeof import("@/components/projects/storyProjects")>(),
+  fetchProject: db.fetchProject,
+  updateProject: vi.fn().mockResolvedValue(undefined),
+}));
 vi.mock("./CharacterFilm", () => ({ default: () => null }));
 
 afterEach(() => { cleanup(); vi.useRealTimers(); vi.clearAllMocks(); });
@@ -219,3 +228,106 @@ it("shows distinct steps and keeps edited fields while moving through the workfl
   visit("visuals");expect(screen.getByRole("radio",{name:/Network/})).toHaveAttribute("aria-checked","true");
   expect(db.insert).not.toHaveBeenCalled();
 });
+
+it("gates actions and stage links from the brief through narration and scene planning", async () => {
+  db.range.mockResolvedValue({ data: [], count: 0 });
+  let finishNarration!: (result: { data: { narration: string } }) => void;
+  db.invoke.mockImplementation(async (name, { body }) => {
+    if (name === "generate-script") {
+      if (body.action === "story_narration") return new Promise(resolve => { finishNarration = resolve; });
+      return { data: { scenes: body.visualLines.map((line: string) => ({ line, prompt: "A telephone", label: "Telephone" })) } };
+    }
+    return { data: { voices: [] } };
+  });
+  render(<MemoryRouter initialEntries={["/?format=illustrated&stage=script"]}><TestWorkflow/><FormatStudio/></MemoryRouter>);
+  const action = (name: string) => screen.getByRole("button", { name });
+  const go = (name: string) => fireEvent.click(screen.getByRole("link", { name }));
+  const expectBlocked = (name: string, hint: string) => {
+    const button = action(name);
+    expect(button).toBeDisabled();
+    expect(button).toHaveAccessibleDescription(hint);
+    expect(screen.queryByRole("link", { name })).not.toBeInTheDocument();
+    fireEvent.click(button);
+  };
+
+  expectBlocked("Continue to Visuals", "Enter a title or prompt first.");
+  expect(screen.getByRole("heading", { level: 2, name: "Script" })).toBeVisible();
+  expect(action("Suggest ideas")).toBeDisabled();
+  expect(action("Draft Manuscript")).toBeDisabled();
+  expect(action("Draft an alternative")).toBeDisabled();
+
+  fireEvent.change(screen.getByLabelText("Prompt"), { target: { value: "Explain the history of the telephone" } });
+  expect(action("Suggest ideas")).toBeEnabled();
+  expect(action("Draft Manuscript")).toBeEnabled();
+  expect(action("Draft an alternative")).toBeDisabled();
+  fireEvent.click(action("Draft Manuscript"));
+  expect(await screen.findByRole("button", { name: "Stop drafting" })).toBeEnabled();
+  expect(action("Draft Manuscript")).toBeDisabled();
+  expect(action("Draft an alternative")).toBeDisabled();
+  expect(action("Suggest ideas")).toBeDisabled();
+  expect(screen.getByLabelText("Prompt")).toBeDisabled();
+  expectBlocked("Continue to Visuals", "Wait for drafting to finish or stop it.");
+  visit("generate");
+  expect(action("Generate video")).toBeDisabled();
+  visit("script");
+
+  const narration = "The first telephone connected two rooms. Calls soon travelled across cities. Long-distance lines linked whole countries.";
+  await act(async () => finishNarration({ data: { narration } }));
+  expect(screen.getByLabelText("Full narration")).toHaveValue(narration);
+  expect(action("Draft an alternative")).toBeEnabled();
+  expect(action("Redraft manuscript")).toBeEnabled();
+  expectBlocked("Continue to Visuals", "Approve the narration and finish scene planning in Script.");
+  visit("visuals");
+  expectBlocked("Continue to Generate", "Approve the narration and finish scene planning in Script.");
+  visit("generate");
+  expect(action("Generate Video with Manuscript")).toBeDisabled();
+  visit("script");
+  fireEvent.change(screen.getByLabelText("Full narration"), { target: { value: "   " } });
+  expect(action("Approve narration and plan scenes")).toBeDisabled();
+  fireEvent.change(screen.getByLabelText("Full narration"), { target: { value: narration } });
+  fireEvent.click(action("Approve narration and plan scenes"));
+  await screen.findByRole("link", { name: "Continue to Visuals" });
+  go("Continue to Visuals");
+  go("Continue to Generate");
+  expect(action("Generate Video with Manuscript")).toBeEnabled();
+  expect(db.insert).not.toHaveBeenCalled();
+});
+
+it("waits for the project video, prevents duplicate renders and unlocks delivery when the output is saved", async () => {
+  db.invoke.mockResolvedValue({ data: { voices: [] } });
+  db.fetchProject.mockResolvedValue({ id: "project", title: "Telecom", category: "explainer", project_type: "illustrated",
+    state: { form: { topic: "Telecom", prompt: "Explain its growth." }, video: { ids: ["project-video"], signature: "" } },
+    caption_config: null, progress: "Video in production" });
+  let loadVideo!: (result: { data: unknown[] }) => void;
+  const queued = { id: "project-video", topic: "Telecom", seconds: 60, state: "running", output_path: null,
+    created_at: new Date().toISOString(), caption_config: { enabled: true }, scenes: [] };
+  db.range.mockImplementation(() => new Promise(resolve => { loadVideo = resolve; }));
+  render(<QueryClientProvider client={new QueryClient()}><MemoryRouter initialEntries={["/?project=project&stage=generate"]}>
+    <TestWorkflow/><FormatStudio/>
+  </MemoryRouter></QueryClientProvider>);
+
+  const generate = await screen.findByRole("button", { name: "Generate video" });
+  expect(generate).toBeDisabled();
+  expect(generate).toHaveAccessibleDescription("Wait for the project’s video to load.");
+  await act(async () => loadVideo({ data: [queued] }));
+  expect(generate).toBeDisabled();
+  const card = screen.getByRole("article", { name: "Video: Telecom" });
+  expect(within(card).queryByRole("button", { name: "Retry" })).not.toBeInTheDocument();
+  expect(within(card).queryByRole("button", { name: "Download MP4" })).not.toBeInTheDocument();
+  const edit = screen.getByRole("button", { name: "Continue to Edit" });
+  expect(edit).toBeDisabled();
+  fireEvent.click(edit);
+  expect(screen.getByRole("heading", { name: "Generate", level: 2 })).toBeVisible();
+  visit("edit");
+  expect(screen.getByRole("button", { name: "Continue to Export" })).toBeDisabled();
+
+  db.range.mockResolvedValue({ data: [{ ...queued, state: "done", output_path: "owner/project-video/final.mp4" }], count: 1 });
+  await screen.findByRole("link", { name: "Continue to Export" }, { timeout: 6500 });
+  visit("generate");
+  expect(screen.getByRole("link", { name: "Edit scenes & music" })).toBeVisible();
+  fireEvent.click(screen.getByRole("link", { name: "Continue to Edit" }));
+  fireEvent.click(screen.getByRole("link", { name: "Continue to Export" }));
+  expect(screen.getByRole("button", { name: "Download MP4" })).toBeEnabled();
+  expect(screen.getByRole("button", { name: "Download SRT" })).toBeEnabled();
+  expect(db.insert).not.toHaveBeenCalled();
+}, 10000);

@@ -4,6 +4,8 @@ import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import { afterEach, expect, it, vi } from "vitest";
 import CreatePage from "@/components/dashboard/CreatePage";
 import Explainer from "@/pages/Explainer";
+import { formats, type ExplainerType } from "@/components/explainer/explainerTypes";
+import { directorArtwork, explainerArtwork, typeArtwork } from "./projectArt";
 
 const db = vi.hoisted(() => ({
   createProject: vi.fn(),
@@ -92,14 +94,30 @@ it.each(["Create Explainer", "New Video"])("requires a format before creating fr
   openCreate();
   const dialog = chooseCard(button, "Saving for college");
   if (button === "New Video") {
-    expect(dialog.getByRole("button", { name: /^Director/ })).toBeEnabled();
-    fireEvent.click(dialog.getByRole("button", { name: /^Explainer/ }));
+    expect(screen.getByRole("dialog", { name: "New project" })).toHaveClass("sm:max-w-4xl");
+    const director = dialog.getByRole("button", { name: "Director", description: /storyboard and direct/i });
+    const explainer = dialog.getByRole("button", { name: "Explainer" });
+    expect(director).toBeEnabled();
+    expect(director.querySelector("img")).toHaveAttribute("src", directorArtwork);
+    expect(explainer.querySelector("img")).toHaveAttribute("src", explainerArtwork);
+    expect(explainer).toHaveAccessibleDescription();
+    fireEvent.click(explainer);
   }
   const submit = dialog.getByRole("button", { name: "Create project" });
   expect(submit).toBeDisabled();
   fireEvent.submit(submit.closest("form")!);
   expect(db.createProject).not.toHaveBeenCalled();
-  fireEvent.click(dialog.getByRole("radio", { name: "Data Animation" }));
+  for (const id of Object.keys(formats) as ExplainerType[]) {
+    const [, name, description] = formats[id];
+    const radio = dialog.getByRole("radio", { name, description });
+    const poster = radio.closest("label")?.querySelector("img");
+    expect(typeArtwork[id]).toBeTruthy();
+    expect(poster).toHaveAttribute("src", typeArtwork[id]);
+    expect(poster).toHaveAttribute("alt", "");
+  }
+  const data = dialog.getByRole("radio", { name: "Data Animation" });
+  fireEvent.click(data);
+  expect(data).toBeChecked();
   fireEvent.click(submit);
   expect(await screen.findByRole("heading", { level: 2, name: "Script" })).toBeInTheDocument();
   expect(db.createProject).toHaveBeenCalledExactlyOnceWith({ title: "Saving for college", category: "explainer", project_type: "data" });

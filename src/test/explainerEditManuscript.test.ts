@@ -4,6 +4,8 @@ import { z } from "zod";
 import { expect, it, vi } from "vitest";
 import { retakeNarrationScene, speechRequest } from "../../explainer-worker/sceneAssets.mjs";
 import { narrationEmotions, normalizeNarrationEmotion } from "../../supabase/functions/_shared/narrationEmotion";
+import { isPictureUpload, pictureMaxBytes, pictureNumbers, pictureProblem, pictureReferenceLimit, scenePicture, supportsPictureReferences } from "../../supabase/functions/_shared/explainerPictures.mjs";
+import { pictureDownloadUrl } from "../../supabase/functions/_shared/explainerPictureStorage";
 import { countSpokenWords } from "../../supabase/functions/_shared/narrationPerformance";
 
 const code = ts.transpile(readFileSync("supabase/functions/explainer-edit/index.ts", "utf8").replace(/^import .*;\n/gm, ""),
@@ -31,11 +33,20 @@ function setup() {
     update, select: vi.fn().mockReturnThis(), eq: vi.fn().mockReturnThis(), is: vi.fn().mockReturnThis(),
     maybeSingle: async () => ({ data: job }),
   };
-  new Function("createClient", "z", "narrationEmotions", "normalizeNarrationEmotion", "countSpokenWords", "Deno", code)(
-    () => ({ auth: { getUser: async () => ({ data: { user: { id: owner } } }) }, from: () => query }),
-    z, narrationEmotions, normalizeNarrationEmotion, countSpokenWords, { env: { get: () => "test" }, serve: (fn: typeof handler) => { handler = fn; } },
-  );
-  return { job, update, call: (action: string, values: object) => handler(new Request("https://test.invalid", {
+  const storage = {
+    info: vi.fn(async (_path: string) => ({ data: { size: 123 }, error: null })),
+    createSignedUrl: vi.fn(async () => ({ data: { signedUrl: "https://test.invalid/signed" } })),
+    download: vi.fn(async () => ({ data: new Blob(["art"], { type:"image/png" }) })),
+    upload: vi.fn(async () => ({ error: null })),
+    exists: vi.fn(async () => ({ data: false })),
+  };
+  const dependencies = { z, narrationEmotions, normalizeNarrationEmotion, countSpokenWords, isPictureUpload,
+    pictureMaxBytes, pictureNumbers, pictureProblem, pictureReferenceLimit, scenePicture, supportsPictureReferences, pictureDownloadUrl,
+    createClient: () => ({ auth: { getUser: async () => ({ data: { user: { id: owner } } }) }, from: () => query, storage: { from: () => storage } }),
+    Deno: { env: { get: () => "https://test.invalid" }, serve: (fn: typeof handler) => { handler = fn; } },
+  };
+  new Function(...Object.keys(dependencies), code)(...Object.values(dependencies));
+  return { job, update, storage, query, call: (action: string, values: object) => handler(new Request("https://test.invalid", {
     method: "POST",
     headers: { Authorization: "Bearer test", "Content-Type": "application/json" },
     body: JSON.stringify({ action, export_id: id, request_id: requestId, ...values }),
@@ -87,4 +98,70 @@ it("uses the replacement voice independently and restores the original passage s
   job.edit_request = null;
   expect((await call("restore_previous", { request_id:nextId, index:0, path:originalPath })).ok).toBe(true);
   expect(job.scenes[0]).toMatchObject(timing);
+});
+
+
+const savedPicture = "https://test.invalid/storage/v1/object/public/visuals/generated/123-aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa.png";
+const uploadedPicture = `${owner}/${id}/ref-${nextId}.png`;
+
+it("stores canonical scene references and a same-owner upload on the authorized retake", async () => {
+  const { job, call, storage, query } = setup();
+  job.scenes.push({ line: "A portrait.", clip_path: originalPath, audio:"voice.mp3" });
+  Object.assign(job.scenes[1], { image: savedPicture });
+  const response = await call("retake", { index: 0, prompt: "Use @PICTURE02 and the hat from @picture2", reference_path: uploadedPicture });
+  expect(response.status).toBe(200);
+  expect(query.eq).toHaveBeenCalledWith("owner_id", owner);
+  expect(storage.info).toHaveBeenCalledWith(uploadedPicture);
+  expect(job.edit_request).toMatchObject({ picture_indices: [2], reference_path: uploadedPicture });
+});
+
+it.each([
+  [`${nextId}/${id}/ref-${nextId}.png`], [`${owner}/${nextId}/ref-${nextId}.png`],
+  [`${owner}/${id}/ref-${nextId}.svg`], [`${owner}/${id}/../ref-${nextId}.jpg`],
+  [`${owner}/${id}/ref-not-a-uuid.jpg`], ["https://test.invalid/image.webp"],
+])("rejects reference paths outside the allowed owner folder and filename pattern (%s)", async reference_path => {
+  const { call, storage, update } = setup();
+  expect((await call("retake", { index: 0, prompt: "Use a new person", reference_path })).status).toBe(400);
+  expect(storage.info).not.toHaveBeenCalled();
+  expect(update).not.toHaveBeenCalled();
+});
+
+it.each([
+  ["Edit @picture0", "out of range"],
+  ["Edit @picture2", "out of range"],
+  ["Edit @picture1", "no saved image"],
+  ["Edit @picture1 @picture2 @picture3 @picture4", "up to 3"],
+])("rejects unusable picture mentions (%s)", async (prompt, message) => {
+  const { call, update } = setup();
+  const result = await call("retake", { index:0, prompt });
+  expect(result.status).toBe(400);
+  expect((await result.json()).error).toContain(message);
+  expect(update).not.toHaveBeenCalled();
+});
+
+it("rejects a missing or oversized uploaded reference before queuing paid work", async () => {
+  const { call, storage, update } = setup();
+  storage.info.mockResolvedValueOnce({ data: { size: 10_000_001 }, error: null });
+  expect((await call("retake", { index: 0, prompt:"Try a new person", reference_path: uploadedPicture })).status).toBe(400);
+  expect(update).not.toHaveBeenCalled();
+});
+
+it("signs current and candidate pictures from film-media and keeps accepted and restored artwork aligned with its clip", async () => {
+  const { call, job, storage } = setup();
+  Object.assign(job.scenes[0], { image: savedPicture });
+  const replacement = savedPicture.replace("123-", "124-");
+  expect((await call("download_picture", { index: 0 })).status).toBe(200);
+  expect(storage.createSignedUrl).toHaveBeenCalledWith(expect.stringContaining(`${owner}/${id}/picture-`), 900, { download: "scene-1.png" });
+  expect((await call("download_picture", { index: 0, candidate: true })).status).toBe(404);
+  expect((await call("retake", { index: 0, prompt:"Edit this picture" })).status).toBe(200);
+  job.state = "done";
+  Object.assign(job.edit_request, { stage: "ready", candidate_path: candidatePath, image: replacement });
+  expect((await call("download_picture", { index: 0, candidate: true })).status).toBe(200);
+  expect(storage.createSignedUrl).toHaveBeenLastCalledWith(expect.stringContaining("/picture-124-"), 900, { download: "scene-1-replacement.png" });
+  expect((await call("accept", { request_id: nextId })).ok).toBe(true);
+  expect(job.scenes[0]).toMatchObject({ image: replacement, clip_path: candidatePath });
+  job.state = "done";
+  job.edit_request = null;
+  expect((await call("restore_previous", { request_id: nextId, index: 0, path: originalPath })).ok).toBe(true);
+  expect(job.scenes[0]).toMatchObject({ image: savedPicture, clip_path: originalPath });
 });
