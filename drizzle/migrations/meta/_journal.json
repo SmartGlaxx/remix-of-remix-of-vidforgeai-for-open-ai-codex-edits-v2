@@ -330,6 +330,20 @@
       "when": 1798214400000,
       "tag": "0046_project_preview_media",
       "breakpoints": true
+    },
+    {
+      "idx": 47,
+      "version": "7",
+      "when": 1798215995773,
+      "tag": "0047_apply_explainer_story_draft",
+      "breakpoints": true
+    },
+    {
+      "idx": 48,
+      "version": "7",
+      "when": 1798216021244,
+      "tag": "0048_restrict_project_preview_lookup",
+      "breakpoints": true
     }
   ]
 }

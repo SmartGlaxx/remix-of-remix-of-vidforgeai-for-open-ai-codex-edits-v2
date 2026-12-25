@@ -349,6 +349,7 @@ export type Database = {
         Row: {
           assembly_retries: number | null
           caption_config: Json | null
+          continuous_narration: boolean
           created_at: string
           data_look: string | null
           drawing_hand: string
@@ -379,15 +380,20 @@ export type Database = {
           scenes: NonNullable<Json>
           seconds: number
           state: string
+          story_draft: Json | null
+          thumbnail_path: string | null
           topic: string
           voice: string
           voice_emotion: string | null
           watermark_config: Json | null
+          whiteboard_style: string
+          whiteboard_transition: string | null
         }
         ComputedFields: never
         Insert: {
           assembly_retries?: number | null
           caption_config?: Json | null
+          continuous_narration?: boolean
           created_at?: string
           data_look?: string | null
           drawing_hand?: string
@@ -418,14 +424,19 @@ export type Database = {
           scenes?: NonNullable<Json>
           seconds: number
           state?: string
+          story_draft?: Json | null
+          thumbnail_path?: string | null
           topic: string
           voice?: string
           voice_emotion?: string | null
           watermark_config?: Json | null
+          whiteboard_style?: string
+          whiteboard_transition?: string | null
         }
         Update: {
           assembly_retries?: number | null
           caption_config?: Json | null
+          continuous_narration?: boolean
           created_at?: string
           data_look?: string | null
           drawing_hand?: string
@@ -456,10 +467,14 @@ export type Database = {
           scenes?: NonNullable<Json>
           seconds?: number
           state?: string
+          story_draft?: Json | null
+          thumbnail_path?: string | null
           topic?: string
           voice?: string
           voice_emotion?: string | null
           watermark_config?: Json | null
+          whiteboard_style?: string
+          whiteboard_transition?: string | null
         }
         Relationships: []
       }
@@ -571,6 +586,7 @@ export type Database = {
         Returns: {
           assembly_retries: number | null
           caption_config: Json | null
+          continuous_narration: boolean
           created_at: string
           data_look: string | null
           drawing_hand: string
@@ -601,10 +617,14 @@ export type Database = {
           scenes: NonNullable<Json>
           seconds: number
           state: string
+          story_draft: Json | null
+          thumbnail_path: string | null
           topic: string
           voice: string
           voice_emotion: string | null
           watermark_config: Json | null
+          whiteboard_style: string
+          whiteboard_transition: string | null
         }[]
         SetofOptions: {
           from: "*"
@@ -629,6 +649,21 @@ export type Database = {
           p_shots: Json
         }
         Returns: undefined
+      }
+      project_preview_media: {
+        Args: {
+          character_ids?: string[]
+          export_ids?: string[]
+          project_ids?: string[]
+        }
+        Returns: {
+          id: string
+          kind: string
+          poster: string
+          scene: string
+          scene_bucket: string
+          video: string
+        }[]
       }
       release_elevenlabs_speech_slot: {
         Args: { p_slot: number; p_token: string }

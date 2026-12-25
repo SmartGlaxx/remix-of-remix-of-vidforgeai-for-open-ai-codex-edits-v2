@@ -1,3 +1,9 @@
+# Missing saved-video fields
+
+- [x] Apply the saved story draft migration and the pending Whiteboard settings and project-preview migrations; refresh the exposed schema and regenerate types.
+- [x] Confirm owner-only preview lookup access and preserve older narration/transition defaults.
+- [x] Generate and Projects checked signed in with live reads: saved-video queries and preview lookup return 200; 23 focused tests pass. No paid generation or real project edits.
+
 # Whiteboard drawing-hand prompts
 
 - [x] Remove production-hand wording from manuscript visual instructions; describe finished artwork only.
