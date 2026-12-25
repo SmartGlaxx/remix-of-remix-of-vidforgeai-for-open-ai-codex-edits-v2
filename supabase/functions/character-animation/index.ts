@@ -4,7 +4,7 @@ import { corsHeaders } from "npm:@supabase/supabase-js@2/cors";
 import { z } from "npm:zod@3";
 import { reserveCost } from "../_shared/filmRuntime.ts";
 import { runpod, warmCharacterEngine } from "../_shared/characterLtx.ts";
-import { PRESET, ltxInput, LTX_ENDPOINT, isRunpodJob, runpodState, ownsImage, shouldSubmit, canSave, imageError } from "./contract.ts";
+import { PRESET, ltxInput, LTX_ENDPOINT, LTX_PRIMARY_MODEL, isRunpodJob, runpodState, ownsImage, shouldSubmit, canSave, imageError } from "./contract.ts";
 
 const schema = z.discriminatedUnion("action", [
   z.object({action:z.literal("submit"),film_id:z.string().uuid().optional(),audio_enabled:z.boolean().default(true),request_id:z.string().uuid(),require_end_frame:z.boolean().optional(),spatial_frames:z.number().int().min(2).max(1440).optional(),duration:z.number().int().min(1).max(PRESET.duration).default(PRESET.duration),image_path:z.string().max(250),end_image_path:z.string().max(250).nullish().transform(path=>path??undefined),prompt:z.string().max(4000).refine(s=>s.trim().length>0),model:z.enum(["pruna","ltx"]).default("ltx"),owner_id:z.string().uuid().optional()}),
@@ -169,7 +169,7 @@ Deno.serve(async req => {
         try { await reserveCost(settings.film_id,owner,"clip"); }
         catch (error) { return json({job:await view(await patch(job.id,{state:"failed",error:String(error)}))}); }
       }
-      const input = ltxInput(body.duration,signed.data.signedUrl,body.prompt,endUrl,"ltx-2.5",body.audio_enabled);
+      const input = ltxInput(body.duration,signed.data.signedUrl,body.prompt,endUrl,LTX_PRIMARY_MODEL,body.audio_enabled);
       result=await submitTo(LTX_ENDPOINT, body.spatial_frames ? { ...input, spatial_frames: body.spatial_frames } : input);
     } catch(e) {
       if (e instanceof RejectedSubmission) return json({job:await view(await primaryFailure(job,e.message))});
