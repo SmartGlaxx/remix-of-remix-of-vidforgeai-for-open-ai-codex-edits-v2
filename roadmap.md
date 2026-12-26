@@ -1,3 +1,10 @@
+# PR #137 paired-keyframe release
+
+- [x] Owner confirmed Muse pinned the PR #137 worker image after registry and template readback; no duplicate paid smoke test submitted here.
+- [x] Deployed character-animation, visual-director and generate-script from the merged source; compilation and 23 focused request/planner regressions pass.
+- [x] Requested frontend publishing at https://framebound-story-forge.lovable.app; scheduling is not completed-release verification.
+- [ ] Await Muse's running smoke-test result: acceptance of end_image_url, runtime/VRAM and first/middle/last-frame inspection. Endpoint capacity and final-frame quality are not yet verified here.
+
 # Style-card references across video types
 
 - [x] Attach exact Whiteboard and video-type card artwork to image requests; keep Character Animation style references on later frames and edits.
