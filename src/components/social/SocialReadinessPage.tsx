@@ -7,8 +7,9 @@ import { Input } from "@/components/ui/input";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
 import FeatureGate from "@/components/common/FeatureGate";
 import { supabase } from "@/integrations/supabase/client";
-import { titleKey, type BenchmarkVideo, type TitleIdea } from "../../../supabase/functions/_shared/socialIntelligence";
+import { titleKey, type BrainstormResult, type CompetitorSnapshot, type ResearchRecency } from "../../../supabase/functions/_shared/socialIntelligence";
 import { listSavedTitles, removeTitle, saveTitle, setFavorite } from "./titleIdeas";
+import { BrainstormActionGuide, BrainstormResearchResults, CompetitorTable } from "./ResearchResults";
 import TitleField, { savedTitlesKey as savedKey } from "./TitleField";
 
 /** Where a chosen title becomes a new video: the Create page fills it into the new-video dialog. */
@@ -23,7 +24,6 @@ type TitleReview = {
   power_words: string[];
   alternative_titles: { style: string; title: string }[];
 };
-type Benchmark = BenchmarkVideo & { like_ratio: number | null; viral_outlier: boolean };
 
 async function research<T>(body: Record<string, unknown>): Promise<T> {
   const { data, error } = await supabase.functions.invoke("social-intelligence", { body });
@@ -83,19 +83,11 @@ function TitleTester({ initialTitle = "", initialTopic = "", autoRun = false }: 
   </div>;
 }
 
-const columns = { title: "Video", channel: "Channel", published_at: "Date", view_count: "Views", like_count: "Likes", like_ratio: "Engagement %" } as const;
 function Benchmarks({ initialKeyword = "", autoRun = false }: { initialKeyword?: string; autoRun?: boolean }) {
   const [keyword, setKeyword] = useState(initialKeyword.slice(0, 120));
-  const [results, setResults] = useState<{ source: "demo" | "youtube"; videos: Benchmark[] }>();
-  const [sort, setSort] = useState<{ key: keyof typeof columns; desc: boolean }>({ key: "view_count", desc: true });
+  const [results, setResults] = useState<CompetitorSnapshot>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const videos = results?.videos.slice().sort((left, right) => {
-    const a = left[sort.key], b = right[sort.key];
-    if (a === null || b === null) return Number(a === null) - Number(b === null);
-    const difference = typeof a === "number" && typeof b === "number" ? a - b : String(a).localeCompare(String(b));
-    return sort.desc ? -difference : difference;
-  });
   async function search(event?: FormEvent) {
     event?.preventDefault();
     if (busy || !keyword.trim()) return;
@@ -116,29 +108,12 @@ function Benchmarks({ initialKeyword = "", autoRun = false }: { initialKeyword?:
       <label className="min-w-0 flex-1 space-y-1 text-sm">Keyword or topic<Input value={keyword} maxLength={120} onChange={e => setKeyword(e.target.value)} disabled={busy} required /></label>
       <Button disabled={busy || !keyword.trim()}>{busy ? "Searching…" : "Search"}</Button>
     </form>
-    {results?.source === "demo" && <p role="status" className="text-sm text-muted-foreground">Demo data. Connect a YouTube API key for real video metrics.</p>}
-    {videos?.length === 0 && <p className="text-sm text-muted-foreground">No videos found for this keyword.</p>}
-    {!!videos?.length && <div className="overflow-x-auto">
-      <table className="w-full text-left text-sm">
-        <caption className="sr-only">Video benchmarks. Outliers have at least three times the average views in this result set.</caption>
-        <thead><tr>{(Object.keys(columns) as (keyof typeof columns)[]).map(key => <th key={key} scope="col" className="whitespace-nowrap p-2"
-          aria-sort={sort.key === key ? sort.desc ? "descending" : "ascending" : "none"}>
-          <button type="button" onClick={() => setSort({ key, desc: sort.key === key ? !sort.desc : typeof videos[0][key] === "number" })}>{columns[key]}{sort.key === key ? sort.desc ? " ↓" : " ↑" : ""}</button>
-        </th>)}</tr></thead>
-        <tbody>{videos.map(video => <tr key={video.id ?? video.title} className="border-t">
-          <td className="min-w-44 p-2">{video.id ? <a href={`https://www.youtube.com/watch?v=${encodeURIComponent(video.id)}`} target="_blank" rel="noreferrer" className="underline">{video.title}</a> : video.title}
-            {video.viral_outlier && <span className="mt-1 block text-xs text-primary">Viral outlier</span>}</td>
-          <td className="p-2">{video.channel}</td><td className="whitespace-nowrap p-2">{video.published_at.slice(0, 10)}</td>
-          <td className="p-2">{video.view_count.toLocaleString()}</td><td className="p-2">{video.like_count?.toLocaleString() ?? "—"}</td>
-          <td className="p-2">{video.like_ratio === null ? "—" : video.like_ratio.toFixed(2) + "%"}</td>
-        </tr>)}</tbody>
-      </table>
-    </div>}
+    {results && <CompetitorTable results={results} />}
     {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
   </div>;
 }
 
-type Idea = TitleIdea & { mobile_character_safe: boolean };
+type Idea = BrainstormResult["ideas"][number];
 const SAVED_PAGE = 30;
 
 /** Saving, starring and deleting all refresh the saved list. */
@@ -155,22 +130,33 @@ function useSavedTitleActions() {
 function TitleBrainstorm({ onTest }: { onTest: OpenLab }) {
   const [niche, setNiche] = useState("");
   const [audience, setAudience] = useState("");
-  const [ideas, setIdeas] = useState<Idea[]>([]);
+  const [recency,setRecency] = useState<ResearchRecency>("30d");
+  const [batch,setBatch] = useState<{key:string; result:BrainstormResult}>();
+  const queryKey = JSON.stringify([niche.trim(),audience.trim(),recency]);
+  const current = batch?.key === queryKey ? batch.result : undefined;
+  const ideas = current?.ideas ?? [];
   const [saved, setSaved] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const { save } = useSavedTitleActions();
-  async function generate(event: FormEvent) {
-    event.preventDefault();
+  async function generate(event?: FormEvent, refresh = false) {
+    event?.preventDefault();
     if (busy || !niche.trim()) return;
     setBusy(true); setError("");
     try {
       // Titles already on screen are sent back so "More ideas" never repeats them.
-      const result = await research<{ ideas: Idea[] }>({ action: "brainstorm_titles", niche: niche.trim(), audience: audience.trim(), count: 10, avoid: ideas.map(idea => idea.title).slice(-200) });
-      setIdeas(current => {
-        const shown = new Set(current.map(idea => titleKey(idea.title)));
-        return [...result.ideas.filter(idea => !shown.has(titleKey(idea.title))), ...current];
+      const result = await research<BrainstormResult>({
+        action:"brainstorm_titles", niche:niche.trim(), audience:audience.trim(), count:10,
+        avoid:ideas.map(idea=>idea.title), ...(recency === "30d" ? {} : {recency}), ...(refresh ? {force_refresh:true} : {}),
       });
+      const shown = new Set(ideas.map(idea=>titleKey(idea.title)));
+      const fresh = result.ideas.filter(idea=>{
+        const key = titleKey(idea.title);
+        if (shown.has(key)) return false;
+        shown.add(key);
+        return true;
+      });
+      setBatch({key:queryKey,result:{...result,ideas:[...fresh,...ideas].slice(0,200)}});
     } catch (error) { setError((error as Error).message); }
     finally { setBusy(false); }
   }
@@ -183,17 +169,27 @@ function TitleBrainstorm({ onTest }: { onTest: OpenLab }) {
     <form onSubmit={generate} className="space-y-3">
       <label className="block space-y-1 text-sm">Niche or video idea<Input value={niche} maxLength={300} placeholder="e.g. Personal finance for new graduates" onChange={e => setNiche(e.target.value)} disabled={busy} required /></label>
       <label className="block space-y-1 text-sm">Audience (optional)<Input value={audience} maxLength={200} placeholder="e.g. First-time investors in Nigeria" onChange={e => setAudience(e.target.value)} disabled={busy} /></label>
+      <label className="grid gap-1 text-sm sm:max-w-60">Competitor recency<select className="h-10 rounded-md border border-input bg-background px-3" value={recency} disabled={busy} onChange={event=>setRecency(event.target.value as ResearchRecency)}>
+        <option value="24h">Last 24h</option><option value="7d">Last 7 days</option><option value="30d">Last 30 days</option><option value="90d">Last 90 days</option><option value="any">All time</option>
+      </select></label>
       <div className="flex flex-wrap items-center gap-2">
         <Button disabled={busy || !niche.trim()}>{busy ? "Brainstorming…" : ideas.length ? "More ideas" : "Brainstorm titles"}</Button>
-        {!!ideas.length && <Button type="button" variant="ghost" size="sm" disabled={busy} onClick={() => { setIdeas([]); setSaved([]); }}>Clear ideas</Button>}
+        {!!ideas.length && <Button type="button" variant="ghost" size="sm" disabled={busy} onClick={() => { setBatch(undefined); setSaved([]); }}>Clear ideas</Button>}
+        {current?.trend_research && <Button type="button" size="sm" variant="outline" disabled={busy}
+          title="Research can refresh once every 30 minutes per search." onClick={()=>void generate(undefined,true)}>Refresh research</Button>}
       </div>
     </form>
     {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
-    {!!ideas.length && <ul className="divide-y" aria-label="Title ideas">{ideas.map(idea => {
+    <div className={current?.action_guide ? "grid items-start gap-4 xl:grid-cols-[minmax(0,1fr)_minmax(0,20rem)]" : undefined}>
+    {!!ideas.length && <ul className="min-w-0 divide-y" aria-label="Title ideas">{ideas.map(idea => {
       const kept = saved.includes(titleKey(idea.title));
       return <li key={idea.title} className="title-row">
         <div className="min-w-0"><p className="text-sm font-medium">{idea.title}</p>
-          <p className="text-xs text-muted-foreground">{[idea.style, idea.mobile_character_safe ? null : "Over 60 characters", idea.angle].filter(Boolean).join(" · ")}</p></div>
+          <p className="text-xs text-muted-foreground">{[idea.style, idea.mobile_character_safe ? null : "Over 60 characters", idea.angle].filter(Boolean).join(" · ")}</p>
+          {idea.target_format && <p className="text-xs text-muted-foreground">Format: {idea.target_format}</p>}
+          {idea.backed_by && <p className="mt-1 text-sm">Why this title: {idea.backed_by}</p>}
+          {idea.hook_suggestion && <p className="text-sm">Opening hook: {idea.hook_suggestion}</p>}
+        </div>
         <div className="title-row-actions">
           <Button type="button" size="sm" variant="outline" aria-label={`Test “${idea.title}”`} onClick={() => onTest(idea.title, niche.trim())}><FlaskConical className="size-4" />Test</Button>
           <Button type="button" size="sm" variant={kept ? "secondary" : "outline"} disabled={kept || save.isPending} aria-label={`${kept ? "Saved" : "Save"} “${idea.title}”`} onClick={() => keep(idea)}>
@@ -202,6 +198,9 @@ function TitleBrainstorm({ onTest }: { onTest: OpenLab }) {
         </div>
       </li>;
     })}</ul>}
+    {current && <BrainstormActionGuide result={current} />}
+    </div>
+    {current && <BrainstormResearchResults result={current} />}
   </div>;
 }
 
@@ -303,10 +302,10 @@ export default function SocialReadinessPage() {
   return <section className="space-y-5">
     <div className="workspace-page-head social-heading"><div><p className="text-xs font-semibold uppercase tracking-widest text-primary">Optional publishing tools</p><h2>Social Readiness Lab</h2><p>Brainstorm and keep title ideas, test one against its niche, then start a video from it. These checks are optional and never hold up your video.</p></div><span className="rounded-md border border-border bg-card px-3 py-2 text-xs text-muted-foreground">Access depends on your plan</span></div>
     <div className="grid items-start gap-5 xl:grid-cols-2">
-      <section className="workspace-card space-y-3"><h3 className="font-semibold">Title Brainstorm</h3><p className="text-sm text-muted-foreground">Available on every plan. Describe your niche and get a batch of title ideas. Test one, save it, or start a video from it.</p><TitleBrainstorm onTest={openLab} /></section>
+      <section className="workspace-card min-w-0 space-y-3 xl:col-span-2"><h3 className="font-semibold">Title Brainstorm</h3><p className="text-sm text-muted-foreground">Available on every plan. Describe your niche and get a batch of title ideas. Test one, save it, or start a video from it.</p><TitleBrainstorm onTest={openLab} /></section>
       <section className="workspace-card space-y-3"><h3 className="font-semibold">Saved titles</h3><SavedTitles onTest={openLab} /></section>
       <section id="title-tester" className="workspace-card space-y-3"><h3 className="font-semibold">Title &amp; Hook Tester</h3><FeatureGate feature="social_viral_analyzer"><TitleTester /></FeatureGate></section>
-      <section className="workspace-card space-y-3"><h3 className="font-semibold">Video Benchmarking</h3><FeatureGate feature="social_competitor_intel"><Benchmarks /></FeatureGate></section>
+      <section className="workspace-card min-w-0 space-y-3 xl:col-span-2"><h3 className="font-semibold">Video Benchmarking</h3><FeatureGate feature="social_competitor_intel"><Benchmarks /></FeatureGate></section>
     </div>
     {/* Each tested title gets fresh save state, rather than inheriting the previous title's success. */}
     <TitleLab key={lab?.run ?? "closed"} lab={lab} onClose={() => setLab(null)} />
