@@ -60,5 +60,5 @@ it("shows distinct artwork mapped to all video type cards", () => {
     expect(typeArtwork[id]).toContain(`/${id}.webp`);
     return thumbnail.getAttribute("src");
   });
-  expect(new Set(urls).size).toBe(15);
+  expect(new Set(urls).size).toBe(Object.keys(formats).length + 2);
 });

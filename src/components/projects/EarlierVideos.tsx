@@ -17,11 +17,13 @@ type Row = Pick<VideoRecord, "id" | "format" | "topic" | "state" | "created_at" 
 const SCAN = 200;
 
 /** Explainer videos that no project holds yet (made before projects kept their own video), newest first. */
-async function unfiledVideos() {
+async function unfiledVideos(format?: string) {
+  const exports = supabase.from("explainer_exports").select("id,format,topic,state,created_at,output_path");
+  const matchingExports = format ? exports.eq("format", format) : exports;
   const [projects, videos] = await Promise.all([
     // Only each project's video link is read, not its whole saved state; the generated types cannot describe a JSON path.
     supabase.from("story_projects").select("video:state->video" as "id").eq("category", "explainer").order("id").range(0, 999),
-    supabase.from("explainer_exports").select("id,format,topic,state,created_at,output_path").order("created_at", { ascending: false }).order("id").range(0, SCAN - 1),
+    matchingExports.order("created_at", { ascending: false }).order("id").range(0, SCAN - 1),
   ]);
   if (projects.error || videos.error) throw new Error((projects.error ?? videos.error)!.message);
   const filed = new Set((projects.data ?? []).flatMap((row) => { const ids = (row as unknown as { video?: { ids?: unknown } | null }).video?.ids; return Array.isArray(ids) ? ids as string[] : []; }));
@@ -29,14 +31,14 @@ async function unfiledVideos() {
 }
 
 /** Lets a video made before projects become a project of its own, so it can be reviewed, continued and edited there. */
-export default function EarlierVideos() {
+export default function EarlierVideos({ format }: { format?: string } = {}) {
   const navigate = useNavigate();
   const owner = useAuth().user?.id;
   const client = useQueryClient();
   const [shown, setShown] = useState(6);
   const [opening, setOpening] = useState("");
   const [error, setError] = useState("");
-  const query = useQuery({ queryKey: ["unfiled-explainer-videos", owner], queryFn: unfiledVideos });
+  const query = useQuery({ queryKey: ["unfiled-explainer-videos", owner, format], queryFn: () => unfiledVideos(format) });
   const videos = query.data ?? [];
   const visibleVideos = videos.slice(0, shown);
   const thumbnails = useProjectThumbnails(owner, "export", visibleVideos.map(video => video.id));

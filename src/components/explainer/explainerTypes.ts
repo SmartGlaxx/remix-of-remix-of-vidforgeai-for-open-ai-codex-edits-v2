@@ -1,4 +1,4 @@
-import { Image, PenTool, Drama, PanelsTopLeft, Film, Eclipse, Layers, Shapes, ChartColumn, Type, MapPinned, Microscope, Mountain } from "lucide-react";
+import { Image, PenTool, Drama, PanelsTopLeft, Film, Eclipse, Layers, Shapes, ChartColumn, Type, MapPinned, Microscope, Mountain, Pencil, Box, Camera, ScanLine } from "lucide-react";
 
 /** Every explainer type: icon, name and one-line description. */
 export const formats = {
@@ -14,6 +14,10 @@ export const formats = {
   kinetic: [Type,"Kinetic Typography","Choreograph words to the voice."],
   maps: [MapPinned,"Maps and Timelines","Trace places, journeys, and dated events."],
   scientific: [Microscope,"Scientific and Technical","Reveal how a system works, part by part."],
+  "frame-by-frame": [Pencil,"Frame-by-Frame Animation","Hand-drawn poses with an animated drawing cadence."],
+  "3d-animation": [Box,"3D Animation","Generate animated clips with a dimensional CGI look."],
+  "stop-motion": [Camera,"Stop Motion","Give your story the feel of handmade puppets and miniature sets."],
+  rotoscoping: [ScanLine,"Rotoscoping","Generate traced illustrations with live-action-inspired motion."],
   parallax: [Mountain,"2.5D Parallax","Move through layered illustrated scenes."],
 } as const;
 export type ExplainerType = keyof typeof formats;
