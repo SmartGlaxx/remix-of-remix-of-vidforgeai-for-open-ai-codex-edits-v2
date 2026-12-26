@@ -280,9 +280,9 @@ it("confirms the visible count before deleting and never deletes rows hidden by 
   const search = screen.getByRole("searchbox",{name:"Search saved titles"});
   fireEvent.change(search,{target:{value:"Beta"}});
   const beta = await screen.findByRole("checkbox",{name:"Select “Beta title”"});
-  expect(beta).not.toBeChecked();
+  expect(beta).toBeChecked();
+  expect(screen.getByText("1 selected")).toBeVisible();
   expect(screen.queryByRole("checkbox",{name:"Select “Alpha title”"})).not.toBeInTheDocument();
-  fireEvent.click(screen.getByRole("checkbox",{name:"Select all visible"}));
   fireEvent.click(screen.getByRole("button",{name:"Delete selected"}));
   fireEvent.click(within(screen.getByRole("alertdialog",{name:"Delete 1 title?"})).getByRole("button",{name:"Delete 1 title"}));
   expect(await screen.findByText("1 title deleted.")).toBeVisible();

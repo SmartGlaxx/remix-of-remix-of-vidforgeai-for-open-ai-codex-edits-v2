@@ -217,7 +217,7 @@ function SavedTitles({ onTest }: { onTest: OpenLab }) {
   const [limit, setLimit] = useState(SAVED_PAGE);
   const [own, setOwn] = useState("");
   const [note, setNote] = useState("");
-  const [selection, setSelection] = useState({ search, ids: new Set<string>() });
+  const [selection, setSelection] = useState(() => new Set<string>());
   const selectAll = useRef<HTMLButtonElement>(null);
   const { save, star, remove, removeMany, starMany } = useSavedTitleActions();
   const { data, error, isPending } = useQuery({
@@ -226,7 +226,7 @@ function SavedTitles({ onTest }: { onTest: OpenLab }) {
     placeholderData: (previous, query) => query?.queryKey.at(-2) === search ? previous : undefined,
   });
   const rows = data?.titles;
-  const selected = selection.search === search ? rows?.filter(row => selection.ids.has(row.id)) ?? [] : [];
+  const selected = rows?.filter(row => selection.has(row.id)) ?? [];
   const ids = selected.map(row => row.id);
   const bulkBusy = removeMany.isPending || starMany.isPending;
   const busy = bulkBusy || star.isPending || remove.isPending;
@@ -234,16 +234,15 @@ function SavedTitles({ onTest }: { onTest: OpenLab }) {
   const countLabel = `${ids.length} ${ids.length === 1 ? "title" : "titles"}`;
 
   useEffect(() => {
+    if (!rows) return;
     setSelection(current => {
-      if (current.search !== search) return { search, ids: new Set() };
-      if (!rows) return current;
-      const visible = new Set(rows.filter(row => current.ids.has(row.id)).map(row => row.id));
-      return visible.size === current.ids.size ? current : { search, ids: visible };
+      const visible = new Set(rows.filter(row => current.has(row.id)).map(row => row.id));
+      return visible.size === current.size ? current : visible;
     });
-  }, [rows, search]);
+  }, [rows]);
 
   function select(next: string[]) {
-    setSelection({ search, ids: new Set(next) });
+    setSelection(new Set(next));
   }
 
   async function copy(text: string, message: string) {
@@ -324,7 +323,7 @@ function SavedTitles({ onTest }: { onTest: OpenLab }) {
     </div>}
     {!!rows?.length && <ul className="divide-y" aria-label="Saved titles">{rows.map(item => <li key={item.id} className="title-row">
       <div className="flex items-start gap-2">
-        <Checkbox className="mt-0.5" aria-label={`Select “${item.title}”`} checked={ids.includes(item.id)} disabled={busy}
+        <Checkbox className="mt-0.5" aria-label={`Select “${item.title}”`} checked={selection.has(item.id)} disabled={busy}
           onCheckedChange={checked => select(checked ? [...ids, item.id] : ids.filter(id => id !== item.id))} />
         <div className="min-w-0"><p className="break-words text-sm font-medium">{item.title}</p>
         <p className="text-xs text-muted-foreground">{[item.style, item.niche, new Date(item.created_at).toLocaleDateString()].filter(Boolean).join(" · ")}</p></div></div>
