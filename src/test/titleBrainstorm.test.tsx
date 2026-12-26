@@ -113,3 +113,87 @@ it("resets the Title Lab save button when a different title is opened", async ()
   fireEvent.click(secondSave);
   await waitFor(() => expect(backend.insert).toHaveBeenLastCalledWith({ title: "5 Money Habits Before 25", niche: "Money for graduates", style: null }));
 });
+
+const researched = {
+  ideas:[{title:"Use Your First Payslip",style:"How-To",angle:"Shows a real decision.",mobile_character_safe:true,
+    backed_by:"New wage report and the payslip walkthrough.",hook_suggestion:"Circle one deduction.",target_format:"Explainer"}],
+  live_trends:[{topic:"New wage report",why_now:"Fresh regional figures.",freshness_label:"Today",source_title:"Public report",source_url:"https://public.test/report"}],
+  trend_research:{available:true,fetched_at:"2026-12-26T00:00:00Z",cached:false},
+  action_guide:{summary:"Short walkthroughs lead this sample.", content_gaps:["Explain the first deduction."],
+    recommended_specs:{title_length:"25–60 characters",title_style:"How-To",video_duration:"120–220 seconds",posting_cadence:"Test this week."},
+    next_steps:["Choose a title.","Hook the viewer.","Write the script.","Publish and compare."]},
+  competitors:{source:"youtube",fetched_at:"2026-12-26T00:00:00Z",cached:false,summary:{
+    sample_size:2,median_duration:240,median_views:1500,top_style:"How-To",outlier_count:0,breakout_count:1,
+    newest_winner:{id:"fast",title:"Fresh salary guide",published_at:"2026-12-26"},recency:{last_24h:1,last_7d:1,last_30d:1},
+  },videos:[
+    {id:"slow",title:"Older salary guide",channel:"Old Channel",channel_id:"old",published_at:"2026-12-01",age_days:25,
+      view_count:2000,views_per_day:80,like_count:50,comment_count:9,like_ratio:2.5,engagement_ratio:2.95,
+      duration_seconds:200,channel_subscriber_count:9000,viral_outlier:false,small_channel_breakout:false},
+    {id:"fast",title:"Fresh salary guide",channel:"Fast Channel",channel_id:"new",published_at:"2026-12-26",age_days:0.5,
+      view_count:1000,views_per_day:1000,like_count:56,comment_count:16,like_ratio:5.6,engagement_ratio:7.2,
+      duration_seconds:280,channel_subscriber_count:300,viral_outlier:false,small_channel_breakout:true},
+  ]},
+};
+
+it("shows cited live trends, charts, a sortable public table, and the action guide", async () => {
+  vi.stubGlobal("ResizeObserver",class { observe() {} disconnect() {} });
+  const bounds = vi.spyOn(HTMLElement.prototype,"getBoundingClientRect").mockReturnValue({
+    width:680,height:280,left:0,right:680,top:0,bottom:280,x:0,y:0,toJSON:()=>({}),
+  });
+  try {
+    backend.invoke.mockResolvedValue({data:researched,error:null});
+    show("pro");
+    fireEvent.change(screen.getByLabelText("Niche or video idea"),{target:{value:"Paychecks"}});
+    fireEvent.change(screen.getByLabelText("Competitor recency"),{target:{value:"24h"}});
+    fireEvent.click(screen.getByRole("button",{name:"Brainstorm titles"}));
+    const trends = await screen.findByRole("region",{name:"Live trends today"});
+    expect(within(trends).getByRole("link",{name:"Public report"})).toHaveAttribute("href","https://public.test/report");
+    const table = within(screen.getByRole("region",{name:"Competitor data table"})).getByRole("table");
+    expect(within(table).getAllByRole("row")[1]).toHaveTextContent("Older salary guide");
+    fireEvent.click(within(table).getByRole("button",{name:"Views/Day"}));
+    const first = within(table).getAllByRole("row")[1];
+    expect(first).toHaveTextContent("Fresh salary guide");
+    expect(within(first).getByRole("link",{name:"Fresh salary guide"})).toHaveAttribute("href","https://www.youtube.com/watch?v=fast");
+    expect(within(first).getByRole("link",{name:"Fast Channel"})).toHaveAttribute("href","https://www.youtube.com/channel/new");
+    for (const name of ["Comments","Subscribers","Duration"]) expect(within(table).getByRole("columnheader",{name})).toBeInTheDocument();
+    expect(screen.getByRole("figure",{name:"Top competitors chart"}).querySelector("svg")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button",{name:"Views per Day"}));
+    expect(screen.getByRole("button",{name:"Views per Day"})).toHaveAttribute("aria-pressed","true");
+    expect(screen.getByRole("figure",{name:"Duration and performance chart"})).toBeInTheDocument();
+    const guide = screen.getByRole("region",{name:"What to do next"});
+    for (const value of ["Explain the first deduction.","120–220 seconds","Publish and compare."])
+      expect(within(guide).getByText(value,{exact:false})).toBeInTheDocument();
+    expect(screen.getByText("Opening hook: Circle one deduction.")).toBeInTheDocument();
+    expect(backend.invoke.mock.lastCall?.[1].body.recency).toBe("24h");
+  } finally { bounds.mockRestore(); vi.unstubAllGlobals(); }
+});
+
+it("labels demo data on Free and keeps More ideas deduplicated", async () => {
+  const {videos:_,...summary} = researched.competitors;
+  const demo = {...researched,competitors:{...summary,source:"demo",reason:"YouTube’s quota is temporarily exhausted."}};
+  backend.invoke.mockResolvedValue({data:demo,error:null});
+  show("free");
+  fireEvent.change(screen.getByLabelText("Niche or video idea"),{target:{value:"Paychecks"}});
+  fireEvent.click(screen.getByRole("button",{name:"Brainstorm titles"}));
+  expect(await screen.findByText(/Demo YouTube data. YouTube’s quota/)).toBeInTheDocument();
+  expect(screen.queryByRole("table")).not.toBeInTheDocument();
+  backend.invoke.mockResolvedValueOnce({data:{...demo,ideas:[...demo.ideas,{...demo.ideas[0],title:"Five Paycheck Questions"}]},error:null});
+  fireEvent.click(screen.getByRole("button",{name:"More ideas"}));
+  const ideas = screen.getByRole("list",{name:"Title ideas"});
+  await within(ideas).findByText("Five Paycheck Questions");
+  expect(within(ideas).getAllByRole("listitem")).toHaveLength(2);
+  expect(backend.invoke.mock.lastCall?.[1].body.avoid).toEqual(["Use Your First Payslip"]);
+});
+
+it("only requests a cache refresh when the user uses Refresh research", async () => {
+  const {videos:_,...summary} = researched.competitors;
+  backend.invoke.mockResolvedValue({data:{...researched,competitors:summary},error:null});
+  show("free");
+  fireEvent.change(screen.getByLabelText("Niche or video idea"),{target:{value:"Paychecks"}});
+  fireEvent.click(screen.getByRole("button",{name:"Brainstorm titles"}));
+  const refresh = await screen.findByRole("button",{name:"Refresh research"});
+  expect(backend.invoke.mock.calls[0][1].body.force_refresh).toBeUndefined();
+  fireEvent.click(refresh);
+  await waitFor(()=>expect(backend.invoke.mock.lastCall?.[1].body.force_refresh).toBe(true));
+  await waitFor(()=>expect(refresh).toBeEnabled());
+});
