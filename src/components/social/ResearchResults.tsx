@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { Bar, BarChart, CartesianGrid, Cell, Scatter, ScatterChart, XAxis, YAxis } from "recharts";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -16,6 +16,8 @@ const columns = {
   tags:"Tags", category_id:"Category",
 } as const;
 type Column = keyof typeof columns;
+const allColumns = Object.keys(columns) as Column[];
+const defaultColumns: Column[] = ["title", "channel", "view_count", "views_per_day", "age_days", "duration_seconds", "engagement_ratio"];
 const metrics = new Intl.NumberFormat(undefined,{maximumFractionDigits:1});
 const compact = new Intl.NumberFormat(undefined,{notation:"compact",maximumFractionDigits:1});
 const valueText = (value?: number | null) => value == null ? "—" : metrics.format(value);
@@ -34,13 +36,19 @@ function freshness(date?: string, cached?: boolean) {
 
 type TableData = Pick<CompetitorSnapshot,"source"|"videos"> & Partial<Omit<CompetitorSnapshot,"source"|"videos">>;
 
-function CellValue({video,column,live}:{video:RankedVideo;column:Column;live:boolean}) {
-  if (column === "title") return <div className="flex items-center gap-2">
+function CellValue({video,column,live,badgesInTitle = false}:{video:RankedVideo;column:Column;live:boolean;badgesInTitle?:boolean}) {
+  if (column === "title") return <div className="flex max-w-72 items-start gap-2">
     {live && video.thumbnail_url && <img src={video.thumbnail_url} alt="" loading="lazy" width={64} height={36} className="aspect-video w-16 shrink-0 rounded object-cover" />}
-    {live && video.id ? <a className="underline" href={watchLink(video.id)} target="_blank" rel="noreferrer">{video.title}</a> : video.title}
+    <div className="min-w-0 space-y-1">
+      <div className="break-words">{live && video.id ? <a className="underline" href={watchLink(video.id)} target="_blank" rel="noreferrer">{video.title}</a> : video.title}</div>
+      {badgesInTitle && outlier(video) && <div className="flex flex-wrap gap-1">
+        {video.viral_outlier && <Badge variant="secondary">Viral</Badge>}
+        {video.small_channel_breakout && <Badge variant="secondary">Breakout</Badge>}
+      </div>}
+    </div>
   </div>;
   if (column === "channel") return live && video.channel_id
-    ? <a className="underline" href={`https://www.youtube.com/channel/${encodeURIComponent(video.channel_id)}`} target="_blank" rel="noreferrer">{video.channel}</a> : video.channel;
+    ? <a className="break-words underline" href={`https://www.youtube.com/channel/${encodeURIComponent(video.channel_id)}`} target="_blank" rel="noreferrer">{video.channel}</a> : video.channel;
   if (column === "published_at") return video.published_at.slice(0,10);
   if (column === "tags") return video.tags?.join(", ") || "—";
   if (column === "category_id") return video.category_id ?? "—";
@@ -57,6 +65,10 @@ export function CompetitorTable({results, showSource = true}:{results: TableData
   const [query,setQuery] = useState("");
   const [filter,setFilter] = useState("all");
   const [sort,setSort] = useState<{key: Column; desc:boolean}>({key:"view_count",desc:true});
+  const [showAll,setShowAll] = useState(false);
+  const [scrollState,setScrollState] = useState({left:false,right:false});
+  const scroller = useRef<HTMLDivElement>(null);
+  const tableId = useId();
   const term = query.trim().toLowerCase();
   const rows = results.videos.filter(video=>
     (filter === "all" || (filter === "outliers" ? outlier(video) : video.age_days != null && video.age_days <= 7)) &&
@@ -66,6 +78,28 @@ export function CompetitorTable({results, showSource = true}:{results: TableData
     const compare=typeof a === "number" && typeof b === "number" ? a-b : String(a).localeCompare(String(b));
     return sort.desc ? -compare : compare;
   });
+  const visibleColumns = showAll ? allColumns : defaultColumns;
+  // A column-view change starts at Video, rather than retaining an unrelated sideways offset.
+  useEffect(() => {
+    if (scroller.current) scroller.current.scrollLeft = 0;
+  }, [showAll]);
+  // Show the sideways cue only when the visible columns really overflow their container.
+  useEffect(() => {
+    const node = scroller.current;
+    if (!node) return;
+    const update = () => {
+      const left = node.scrollLeft > 1;
+      const right = node.scrollLeft + node.clientWidth < node.scrollWidth - 1;
+      setScrollState(current => current.left === left && current.right === right ? current : {left,right});
+    };
+    update();
+    node.addEventListener("scroll",update);
+    window.addEventListener("resize",update);
+    return () => {
+      node.removeEventListener("scroll",update);
+      window.removeEventListener("resize",update);
+    };
+  }, [showAll, rows.length, query, filter, results.videos]);
   return <div className="min-w-0 space-y-3">
     {showSource && <SourceStatus source={results}/>}
     {!results.videos.length ? <p className="text-sm text-muted-foreground">No videos found for this keyword.</p> : <>
@@ -75,20 +109,30 @@ export function CompetitorTable({results, showSource = true}:{results: TableData
           <option value="all">All results</option><option value="outliers">Outliers and breakouts</option><option value="recent">Last 7 days</option>
         </select></label>
       </div>
-      <div role="region" aria-label="Competitor data table" tabIndex={0} className="max-w-full overflow-x-auto rounded-md border focus-visible:outline-ring">
-        <table className="w-full text-left text-sm">
-          <caption className="sr-only">Video benchmarks. Viral outliers have at least three times the sample average views. Small-channel breakouts have fewer than 100,000 subscribers and at least twice as many views as subscribers.</caption>
-          <thead><tr>{(Object.keys(columns) as Column[]).map(key=><th key={key} scope="col" className="whitespace-nowrap bg-muted p-2"
-            aria-sort={sort.key===key ? sort.desc ? "descending" : "ascending" : "none"}>
-            <Button type="button" variant="ghost" size="sm" onClick={()=>setSort({key,desc:sort.key===key ? !sort.desc : !["title","channel","tags","category_id"].includes(key)})}>
-              {columns[key]}{sort.key===key && <span aria-hidden>{sort.desc ? " ↓" : " ↑"}</span>}
-            </Button>
-          </th>)}</tr></thead>
-          <tbody>{rows.map(video=><tr key={video.id ?? video.title} className="border-t">
-            {(Object.keys(columns) as Column[]).map(column=><td key={column} className={column==="title" ? "min-w-64 p-2" : column==="tags" ? "min-w-36 p-2" : "whitespace-nowrap p-2"}><CellValue video={video} column={column} live={results.source==="youtube"} /></td>)}
-          </tr>)}</tbody>
-        </table>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <p className="text-xs text-muted-foreground">{showAll ? `All ${allColumns.length} columns shown.` : `Key columns shown: ${defaultColumns.length} of ${allColumns.length}. Subscribers, likes, tags and more are available.`}</p>
+        <Button type="button" size="sm" variant="outline" aria-pressed={showAll} aria-controls={tableId} onClick={()=>setShowAll(current=>!current)}>
+          {showAll ? "Show key columns" : "Show all columns"}
+        </Button>
       </div>
+      <div className="relative">
+        <div ref={scroller} role="region" aria-label="Competitor data table" tabIndex={0} className="max-w-full overflow-x-auto rounded-md border focus-visible:outline-ring">
+          <table id={tableId} className="w-full text-left text-sm">
+            <caption className="sr-only">Video benchmarks. Viral outliers have at least three times the sample average views. Small-channel breakouts have fewer than 100,000 subscribers and at least twice as many views as subscribers.</caption>
+            <thead><tr>{visibleColumns.map(key=><th key={key} scope="col" className={`whitespace-nowrap bg-muted p-2 ${key === "title" ? "sticky left-0 z-20 min-w-56 border-r" : ""}`}
+              aria-sort={sort.key===key ? sort.desc ? "descending" : "ascending" : "none"}>
+              <Button type="button" variant="ghost" size="sm" className="h-auto px-1 py-1 text-xs font-semibold" onClick={()=>setSort({key,desc:sort.key===key ? !sort.desc : !["title","channel","tags","category_id"].includes(key)})}>
+                {columns[key]}{sort.key===key && <span aria-hidden>{sort.desc ? " ↓" : " ↑"}</span>}
+              </Button>
+            </th>)}</tr></thead>
+            <tbody>{rows.map(video=><tr key={video.id ?? video.title} className="border-t">
+              {visibleColumns.map(column=><td key={column} className={column==="title" ? "sticky left-0 z-10 min-w-56 max-w-72 border-r bg-background p-2 align-top" : column==="channel" ? "min-w-28 max-w-40 whitespace-normal break-words p-2 align-top" : column==="tags" ? "min-w-48 max-w-72 whitespace-normal break-words p-2 align-top" : "whitespace-nowrap p-2 align-top"}><CellValue video={video} column={column} live={results.source==="youtube"} badgesInTitle={!showAll} /></td>)}
+            </tr>)}</tbody>
+          </table>
+        </div>
+        {scrollState.right && <div aria-hidden className="pointer-events-none absolute inset-y-0 right-0 w-10 rounded-r-md bg-gradient-to-l from-background to-transparent" />}
+      </div>
+      {scrollState.right && <p className="text-xs text-muted-foreground">More table columns are off to the right <span aria-hidden>→</span></p>}
       {!rows.length && <p className="text-sm text-muted-foreground">No matches for these filters.</p>}
     </>}
   </div>;

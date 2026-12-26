@@ -271,7 +271,7 @@ function Locked({ children }: { children: ReactNode }) {
 function TitleLab({ lab, onClose }: { lab: { title: string; niche: string; run: number } | null; onClose: () => void }) {
   const { save } = useSavedTitleActions();
   return <Sheet open={!!lab} onOpenChange={open => { if (!open) onClose(); }}>
-    <SheetContent className="w-full overflow-y-auto sm:max-w-xl">
+    <SheetContent className="w-full overflow-y-auto sm:max-w-4xl">
       {lab && <div key={lab.run} className="space-y-6">
         <SheetHeader><p className="ws-mono text-xs text-primary">TITLE LAB</p><SheetTitle className="text-left">{lab.title}</SheetTitle>
           <SheetDescription className="text-left">{lab.niche ? `Tested for the niche “${lab.niche}”.` : "Tested on its own. Add a niche in Title Brainstorm to compare it with a specific audience."}</SheetDescription></SheetHeader>
