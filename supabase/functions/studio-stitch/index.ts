@@ -4,7 +4,6 @@ import { renderWatermark } from "../_shared/exportBranding.ts";
 import { resolveAccountTier } from "../_shared/accountAccess.ts";
 import { exportResolution } from "../_shared/watermark.ts";
 import { z } from "npm:zod@3";
-import { animationVideoTypeIds } from "../_shared/animationVideoTypes.ts";
 import { STITCH_ENDPOINT, stitchEnvelope } from "./contract.ts";
 
 const admin = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!);
@@ -15,7 +14,6 @@ const httpsUrl = z.string().url().refine((value) => {
 const Request = z.discriminatedUnion("action", [
   z.object({ action: z.literal("submit"),
     video_clips: z.array(z.object({ url: httpsUrl, shot_index: z.number().int().nonnegative() })).min(2).max(200),
-    animation_type: z.enum(animationVideoTypeIds).optional(),
     soundtrack_url: httpsUrl.optional(),
     voiceover_url: httpsUrl.optional(),
     resolution: z.enum(["1280x720", "720x1280", "1920x1080", "1080x1920", "3840x2160", "2160x3840"]).optional(),
@@ -52,7 +50,6 @@ Deno.serve(async (req) => {
       headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
       ...(input.action === "submit" ? { body: JSON.stringify(stitchEnvelope({
         video_clips: input.video_clips, soundtrack_url: input.soundtrack_url, voiceover_url: input.voiceover_url,
-        ...(input.animation_type ? { animation_type: input.animation_type } : {}),
         resolution: exportResolution(tier, input.resolution),
         watermark: await renderWatermark(admin.storage, user.id, tier, input.watermark),
       })) } : {}),

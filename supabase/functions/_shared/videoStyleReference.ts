@@ -1,9 +1,8 @@
 import { whiteboardStyleSamples } from "./whiteboardStyleSamples.ts";
 import { videoTypeStyleSamples } from "./videoTypeStyleSamples.ts";
-import { animationVideoTypes, isAnimationVideoType, storyPictureStyle } from "./animationVideoTypes.ts";
 import { getWhiteboardStyle } from "./whiteboardStyles.mjs";
 import { formatArt } from "./formatArt.mjs";
-import { availableCharacterImageStyles } from "./characterImageStyles.ts";
+import { characterImageStyles } from "./characterImageStyles.ts";
 import { characterStyleReference } from "./characterStyleReference.ts";
 import type { ImageStyleReference } from "./imageStyleReference.ts";
 
@@ -17,10 +16,6 @@ export function videoStyleReference(format?: string, whiteboardStyle?: string, d
   if (format === "whiteboard") {
     const preset = getWhiteboardStyle(whiteboardStyle);
     return sample(whiteboardStyleSamples[preset.id], preset.name + ". " + preset.direction);
-  }
-  if (format && isAnimationVideoType(format)) {
-    const style = animationVideoTypes[format].styles[0];
-    return storyStyleReference(storyPictureStyle(style, format));
   }
   if (format && format !== "director" && videoTypeStyleSamples[format]) {
     return sample(videoTypeStyleSamples[format], (formatArt as Partial<Record<string, string>>)[format] ?? "Match the selected video type's visual medium and color treatment.");
@@ -36,6 +31,6 @@ export function videoStyleReference(format?: string, whiteboardStyle?: string, d
 }
 
 export function storyStyleReference(style: string): ImageStyleReference | undefined {
-  const preset = availableCharacterImageStyles.find(p => style === p.id || style === p.name || style.startsWith(p.name + "."));
+  const preset = characterImageStyles.find(p => style === p.id || style === p.name || style.startsWith(p.name + "."));
   return preset ? characterStyleReference(preset.id) : undefined;
 }

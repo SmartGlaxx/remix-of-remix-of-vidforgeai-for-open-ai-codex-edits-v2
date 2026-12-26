@@ -35,8 +35,7 @@ import { useAuth } from "@/contexts/AuthContext";
 import { supabase } from "@/integrations/supabase/client";
 import { Film, ArrowRight, BookOpen, Images, Clapperboard, LoaderCircle, PencilLine } from "lucide-react";
 import { CardHead, Pill, Kv, EmptyState, pad2, clock } from "@/components/dashboard/WorkspaceUI";
-import { formats, projectVideoType } from "./explainerTypes";
-import { isAnimationVideoType, type AnimationVideoType } from "../../../supabase/functions/_shared/animationVideoTypes";
+import { formats } from "./explainerTypes";
 import CharacterFilm from "./CharacterFilm";
 import StoryFramesPage from "@/components/dashboard/StoryFramesPage";
 import { ManuscriptLine } from "./ManuscriptTagBar";
@@ -153,7 +152,7 @@ function ProjectStudio({id}:{id:string}) {
 function Studio({project,onType,typeError,status}:{project?:{id:string;title:string;type:string|null;slot:ProjectSlot};onType?:(id:string)=>void;typeError?:string;status?:SaveStatus}) {
   const [params,setParams] = useSearchParams();
   const [sending,setSending] = useState(false);
-  const selected = projectVideoType(project ? project.type : params.get("format"));
+  const selected = project ? project.type : params.get("format");
   const known = !!selected && Object.prototype.hasOwnProperty.call(formats,selected);
   const format:Format = known ? selected as Format : "character";
   const pick = (id:string) => project ? onType?.(id) : setParams(previous => { const next = new URLSearchParams(previous); next.set("format", id); return next; });
@@ -161,8 +160,7 @@ function Studio({project,onType,typeError,status}:{project?:{id:string;title:str
   const {user} = useAuth();
   const stage = stages.find(item => item.id === params.get("stage")) || stages[0];
   const canvas = useRef<HTMLElement>(null);
-  const animationType = isAnimationVideoType(format) ? format : undefined;
-  const animated = format === "character" || format === "stick-figure" || isAnimationVideoType(format);
+  const animated = format === "character" || format === "stick-figure";
   const stageGuidance = animated ? {
     script: "Write or expand your narration, then choose the audio and visual style.",
     visuals: "Review the picture plan and draw or revise the frames. Start with Plan the pictures if you have no plan yet.",
@@ -208,11 +206,11 @@ function Studio({project,onType,typeError,status}:{project?:{id:string;title:str
         </SelectContent>
       </Select>
     </div>}</div>
-    {animated ?
+    {format === "character" || format === "stick-figure" ?
       <div className="space-y-8">
         <section>
           <StoryFramesPage key={format + (project?.id ?? "")} project={project?.slot} videoTitle={project?.title}
-            stickMode={format === "stick-figure"} animationType={animationType} workspaceStage={stage.id} renderStageFooter={progress => {
+            stickMode={format === "stick-figure"} workspaceStage={stage.id} renderStageFooter={progress => {
               if (!upcoming) return null;
               const reason = progress.busy ? "Wait for the current action to finish." : {
                 script: progress.narration ? undefined : "Write or paste narration first.",
@@ -233,7 +231,7 @@ function Studio({project,onType,typeError,status}:{project?:{id:string;title:str
   </section>;
 }
 function ExportForm({owner,format,project,projectTitle,stage,sending,setSending}:{
-  owner:string; format:Exclude<Format,"character" | "stick-figure" | AnimationVideoType>; project?:ProjectSlot; projectTitle?:string;
+  owner:string; format:Exclude<Format,"character" | "stick-figure">; project?:ProjectSlot; projectTitle?:string;
   stage:string; sending:boolean; setSending:(busy:boolean)=>void;
 }) {
   const [params,setParams] = useSearchParams();

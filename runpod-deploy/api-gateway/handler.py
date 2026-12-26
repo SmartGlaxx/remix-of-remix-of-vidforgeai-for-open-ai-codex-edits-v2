@@ -730,29 +730,11 @@ def apply_stitch_watermark(source, target, folder, width, height, config):
     return target
 
 
-def stitch_cadence_filter(video_filter, animation_type, width, height, seed):
-    """Keep the 24 fps timeline and cover it with a held pose at each original timestamp."""
-    if animation_type not in ("frame-by-frame", "stop-motion"):
-        return video_filter
-    hold = 2 if animation_type == "frame-by-frame" else 3
-    poses = f"select='not(mod(n,{hold}))'"
-    if animation_type == "stop-motion":
-        # Keep shifts on even pixels for subsampled video. A 4 px overscan fills
-        # the edges. Crop coordinates update only on a new pose.
-        x = f"2*mod(floor(abs(sin(n+{seed}+1))*997),3)"
-        y = f"2*mod(floor(abs(cos(n+{seed}+1))*991),3)"
-        poses += f",scale={width+4}:{height+4},crop={width}:{height}:'{x}':'{y}'"
-    # The base stream owns the timing, including a partial hold at the end of
-    # a clip. The overlay repeats a pose until the next one is due.
-    return (f"{video_filter},split[clock][poses];[poses]{poses}[held];"
-            "[clock][held]overlay=eof_action=repeat")
-
-
 def capscify_stitch_final(params):
     """
     Phase 2 contract:
       input:  { video_clips: [{url, shot_index}],
-                voiceover_url?, soundtrack_url?, subtitles?, animation_type?,
+                voiceover_url?, soundtrack_url?, subtitles?,
                 resolution? ("1280x720"), music_volume? (0-1),
                 ducking? (default true),
                 preserve_clip_audio? (default true) }
@@ -776,10 +758,6 @@ def capscify_stitch_final(params):
     if not clips or not isinstance(clips, list):
         return {"error": "video_clips[] is required (non-empty array)"}
     clips = sorted(clips, key=lambda c: c.get("shot_index", 0))
-
-    animation_type = params.get("animation_type")
-    if animation_type is not None and animation_type not in ("frame-by-frame", "stop-motion"):
-        return {"error": "Unsupported animation_type"}
 
     voiceover_url = params.get("voiceover_url")
     soundtrack_url = params.get("soundtrack_url")
@@ -857,8 +835,6 @@ def capscify_stitch_final(params):
                     length = min(4, (frames - 1) // 2)
                     start = 0 if kind == "in" else frames - 1 - length
                     vf += f",fade=t={kind}:s={start}:n={length}:color={color}"
-            if animation_type:
-                vf = stitch_cadence_filter(vf, animation_type, W, H, i)
             if preserve_clip_audio and _clip_has_audio(src):
                 # keep native audio, normalized to AAC 48kHz stereo
                 cmd = ["ffmpeg", "-y", "-i", src, "-vf", vf,

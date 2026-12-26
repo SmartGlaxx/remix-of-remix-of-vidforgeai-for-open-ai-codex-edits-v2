@@ -1,4 +1,3 @@
-import { animationVideoTypes } from "../../../supabase/functions/_shared/animationVideoTypes";
 import { Link, useSearchParams } from "react-router-dom";
 import { Clapperboard, Play, Plus } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -7,7 +6,7 @@ import { formats, type ExplainerType } from "@/components/explainer/explainerTyp
 import { typeArtwork as artwork, directorArtwork } from "@/components/projects/projectArt";
 
 const filters = ["All types", "Story", "Educate"] as const;
-const storyTypes = new Set(["character", "stick-figure", "illustrated", "comic", "silhouette", "papercut", "parallax", ...Object.keys(animationVideoTypes)]);
+const storyTypes = new Set(["character", "stick-figure", "illustrated", "comic", "silhouette", "papercut", "parallax"]);
 
 export default function CreatePage() {
   const [params, setParams] = useSearchParams();
@@ -16,7 +15,7 @@ export default function CreatePage() {
     { id: "director" as const, name: "Short Film", description: "Scenes, dialogue, and cinematic shots.", category: "Story", image: directorArtwork, Icon: Clapperboard },
     ...(Object.keys(formats) as ExplainerType[]).map(id => {
       const [Icon, name, description] = formats[id];
-      return { id, name, description,
+      return { id, name: id === "character" ? "Animation" : name, description,
         category: storyTypes.has(id) ? "Story" : "Educate", image: artwork[id], Icon };
     }),
   ].filter(card => filter === "All types" || card.category === filter);

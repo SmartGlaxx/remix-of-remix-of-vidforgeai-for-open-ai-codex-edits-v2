@@ -2,7 +2,6 @@ import { readFileSync } from "node:fs";
 import { expect, it, vi, afterEach } from "vitest";
 import ts from "typescript";
 import { whiteboardStyles } from "../../supabase/functions/_shared/whiteboardStyles.mjs";
-import { animationVideoTypes, storyPictureStyle, type AnimationVideoType } from "../../supabase/functions/_shared/animationVideoTypes";
 import { characterImageStyles } from "../../supabase/functions/_shared/characterImageStyles";
 import { videoStyleReference, storyStyleReference } from "../../supabase/functions/_shared/videoStyleReference";
 import { characterStyleSample } from "../../supabase/functions/_shared/characterImageStyleSamples";
@@ -24,14 +23,6 @@ it.each(["illustrated", "comic", "silhouette", "papercut", "motiongraphics", "ki
 it.each(characterImageStyles)("keeps the approved Story Frames sample for $name", async preset => {
   const reference = storyStyleReference(preset.name + ". " + preset.direction)!;
   expect(Buffer.from(await bytes(reference.image)).toString("base64")).toBe(characterStyleSample(preset.id));
-});
-it.each(Object.keys(animationVideoTypes) as AnimationVideoType[])("uses the matching artwork for every %s style", async type => {
-  expect(Buffer.from(await bytes(videoStyleReference(type)!.image)))
-    .toEqual(Buffer.from(characterStyleSample(animationVideoTypes[type].styles[0]), "base64"));
-  for (const id of animationVideoTypes[type].styles) {
-    const reference = storyStyleReference(storyPictureStyle(id, type))!;
-    expect(Buffer.from(await bytes(reference.image)).toString("base64")).toBe(characterStyleSample(id));
-  }
 });
 it("keeps unknown legacy styles safe and defaults missing Whiteboard IDs to classic", async () => {
   expect(storyStyleReference("custom owner's ink style")).toBeUndefined();

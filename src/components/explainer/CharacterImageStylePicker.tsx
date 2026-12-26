@@ -6,11 +6,10 @@ import { characterImageStyle, type CharacterImageStyleId } from "../../../supaba
 
 const CharacterImageStyleGallery = lazy(() => import("./CharacterImageStyleGallery"));
 
-export default function CharacterImageStylePicker({ value, disabled, allowAuto = true, styles, onChange }: {
+export default function CharacterImageStylePicker({ value, disabled, allowAuto = true, onChange }: {
   value?: CharacterImageStyleId;
   disabled?: boolean;
   allowAuto?: boolean;
-  styles?: readonly CharacterImageStyleId[];
   onChange: (value?: CharacterImageStyleId) => void;
 }) {
   const id = useId();
@@ -27,7 +26,7 @@ export default function CharacterImageStylePicker({ value, disabled, allowAuto =
     </div>
     <DialogContent className="max-h-[88dvh] w-[calc(100%-1.5rem)] max-w-5xl grid-rows-[auto_auto_minmax(0,1fr)] sm:p-5">
       <DialogHeader>
-        <DialogTitle>{styles ? "Choose an image type" : "Character image styles"}</DialogTitle>
+        <DialogTitle>Character image styles</DialogTitle>
         <DialogDescription>The sample guides how each shot is drawn. Your prompt determines the characters, setting, and action.</DialogDescription>
       </DialogHeader>
       {allowAuto && <DialogClose asChild>
@@ -36,7 +35,7 @@ export default function CharacterImageStylePicker({ value, disabled, allowAuto =
         </Button>
       </DialogClose>}
       <Suspense fallback={<p role="status" className="text-sm text-muted-foreground">Loading style previews…</p>}>
-        <CharacterImageStyleGallery styles={styles} value={value} onChange={onChange} />
+        <CharacterImageStyleGallery value={value} onChange={onChange} />
       </Suspense>
     </DialogContent>
   </Dialog>;

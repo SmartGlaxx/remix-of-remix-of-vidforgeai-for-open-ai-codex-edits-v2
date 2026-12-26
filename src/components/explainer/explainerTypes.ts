@@ -1,4 +1,4 @@
-import { Image, PenTool, Drama, PanelsTopLeft, Film, Eclipse, Layers, Shapes, ChartColumn, Type, MapPinned, Microscope, Mountain, Pencil, Camera } from "lucide-react";
+import { Image, PenTool, Drama, PanelsTopLeft, Film, Eclipse, Layers, Shapes, ChartColumn, Type, MapPinned, Microscope, Mountain } from "lucide-react";
 
 /** Every explainer type: icon, name and one-line description. */
 export const formats = {
@@ -14,16 +14,7 @@ export const formats = {
   kinetic: [Type,"Kinetic Typography","Choreograph words to the voice."],
   maps: [MapPinned,"Maps and Timelines","Trace places, journeys, and dated events."],
   scientific: [Microscope,"Scientific and Technical","Reveal how a system works, part by part."],
-  "frame-by-frame": [Pencil,"Frame-by-Frame Animation","Hand-drawn poses with an animated drawing cadence."],
-  "stop-motion": [Camera,"Stop Motion","Give your story the feel of handmade puppets and miniature sets."],
   parallax: [Mountain,"2.5D Parallax","Move through layered illustrated scenes."],
 } as const;
 export type ExplainerType = keyof typeof formats;
-export const retiredCharacterFormats = ["3d-animation", "rotoscoping"] as const;
-
-/** The earlier look-only formats use the same saved story and clips as Character Animation. */
-export function projectVideoType(id: string | null) {
-  return retiredCharacterFormats.some(retired => retired === id) ? "character" : id;
-}
-
-export const explainerTypeName = (id: string) => (formats as Record<string, readonly [unknown, string, string]>)[projectVideoType(id)!]?.[1] ?? "Explainer";
+export const explainerTypeName = (id: string) => (formats as Record<string, readonly [unknown, string, string]>)[id]?.[1] ?? "Explainer";
