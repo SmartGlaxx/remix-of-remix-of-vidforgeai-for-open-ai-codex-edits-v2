@@ -156,7 +156,7 @@ export default function CharacterFilmEditor({ owner, film, shots, takes, onChang
         {accepted.length > 0 && <details className="rounded-lg border p-3"><summary className="cursor-pointer text-sm">Saved takes ({accepted.length})</summary><div className="mt-3 space-y-3">{accepted.map(take => <div key={take.id} className="space-y-2 rounded-lg bg-muted/20 p-2"><div className="flex flex-wrap items-center justify-between gap-2 text-xs"><span>{take.state === "current" ? "Current take" : "Earlier take"} · {new Date(take.created_at).toLocaleString()}</span><div className="flex flex-wrap gap-2"><Button size="sm" variant="ghost" disabled={!!busy} onClick={() => void download(take)}><Download className="mr-1 h-3 w-3" />Download</Button>{take.state === "archived" && <Button size="sm" variant="outline" disabled={!!busy || !ready || !!active || !!candidate} onClick={() => void action({ action: "restore_take", take_id: take.id }, "Restoring earlier take")}><RotateCcw className="mr-1 h-3 w-3" />Restore without rendering</Button>}</div></div><AdaptiveVideo src={take.video_url!} controls playsInline preload="none" className="aspect-video w-full rounded bg-muted" aria-label={`Saved take from ${new Date(take.created_at).toLocaleString()}`} /></div>)}</div></details>}
       </div>}
     </>}
-    <div className="space-y-2 rounded-xl border bg-muted/20 p-3"><h4 className="flex items-center gap-2 font-medium"><Music2 className="h-4 w-4" />Background music</h4><p className="text-xs text-muted-foreground">Upload your own MP3, WAV, or M4A (30 MB maximum). Music plays softly beneath narration and scene audio.</p>
+    <div className="space-y-2 rounded-xl border bg-muted/20 p-3"><h4 className="flex items-center gap-2 font-medium"><Music2 className="h-4 w-4" />Background music</h4><p className="text-xs text-muted-foreground">Upload your own MP3, WAV, or M4A (30 MB maximum). Music plays softly beneath narration.</p>
       <input ref={musicInput} aria-label="Character film music file" type="file" accept=".mp3,.wav,.m4a,audio/mpeg,audio/wav,audio/mp4" disabled={!!busy} onChange={event => setMusic(event.target.files?.[0] ?? null)} />
       <div className="flex flex-wrap gap-2"><Button variant="outline" disabled={!ready || !!busy || !music} onClick={() => void addMusic()}>{film.music_path ? "Replace music" : "Add music to film"}</Button>{film.music_path && <Button variant="ghost" disabled={!ready || !!busy} onClick={() => void action({ action: "music", id: film.id, path: null }, "Removing music")}>Remove music</Button>}</div>
       {film.music_path && <p className="text-xs text-primary">Music added · {film.music_path.split("/").pop()}</p>}
@@ -168,7 +168,7 @@ export default function CharacterFilmEditor({ owner, film, shots, takes, onChang
           <AlertDialogTitle>{retake?.emotion ? "Record replacement narration?" : "Render a paid replacement?"}</AlertDialogTitle>
           <AlertDialogDescription>
             {retake?.emotion ? "Uses narration credits to record the same words with the selected delivery. You can listen before replacing the scene narration."
-              : `This submits one new LTX video render, estimated at US$${ESTIMATED_COST.toFixed(2)}. Your current scene and finished film stay saved while you review the replacement.`}
+              : `This submits one new video render, estimated at US$${ESTIMATED_COST.toFixed(2)}. Your current scene and finished film stay saved while you review the replacement.`}
           </AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>

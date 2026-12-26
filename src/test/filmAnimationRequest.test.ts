@@ -2,16 +2,16 @@ import { expect, it } from "vitest";
 import { readFileSync } from "node:fs";
 import ts from "typescript";
 import { z } from "zod";
-import { filmAnimationRequest } from "../../supabase/functions/_shared/filmAnimationRequest";
+import { filmAnimationRequest, openingAnimationRequest } from "../../supabase/functions/_shared/filmAnimationRequest";
 import { providerInput } from "../../supabase/functions/_shared/prunaContract";
 import type { Shot } from "../../supabase/functions/_shared/filmEngine";
-import { PRESET } from "../../supabase/functions/_shared/prunaContract";
+import { CHARACTER_CLIP_SECONDS, characterVideoInput, characterVideoResult } from "../../supabase/functions/_shared/characterVideo";
 
 // Execute the actual endpoint schema with local Zod; no network or GPU calls.
 const endpointSource = readFileSync("supabase/functions/character-animation/index.ts", "utf8");
 const schemaSource = endpointSource.slice(endpointSource.indexOf("const schema ="), endpointSource.indexOf("const url ="));
 const schemaCode = ts.transpile(schemaSource, { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.None });
-const endpointSchema = new Function("z", "PRESET", schemaCode + "\nreturn schema;")(z, PRESET) as z.ZodType;
+const endpointSchema = new Function("z", "CHARACTER_CLIP_SECONDS", schemaCode + "\nreturn schema;")(z, CHARACTER_CLIP_SECONDS) as z.ZodType;
 const submit = { action: "submit", request_id: "e710bbbe-7319-4e5a-b827-de1a32389be0", image_path: "owner/start.png", prompt: "Host waves", duration: 10 };
 
 const shot: Shot = { id: "shot-1", request_id: "request-1", index: 0, chapter: 0, duration: 10, line: "Daniel sits down.", purpose: "Sit", visual: "Café", action: "Sit down and remain seated", transition: "cut", state: "pending", image_path: "owner/start.png", board_start_path: "owner/start.png", board_end_path: "owner/seated.png" };
@@ -43,9 +43,25 @@ it("omits a database-null ending frame from independent cut submissions", () => 
   expect(endpointSchema.safeParse({ ...request, request_id: submit.request_id, owner_id: "64d11fba-17f2-44ea-b78d-98d3fa0c3f07" }).success).toBe(true);
 });
 
-it("accepts absent and paired ending frames but rejects oversized or invalid endings", () => {
-  expect(endpointSchema.parse(submit).end_image_path).toBeUndefined();
-  expect(endpointSchema.parse({ ...submit, end_image_path: "owner/seated.png" }).end_image_path).toBe("owner/seated.png");
-  expect(endpointSchema.safeParse({ ...submit, end_image_path: "x".repeat(251) }).success).toBe(false);
-  expect(endpointSchema.safeParse({ ...submit, end_image_path: 123 }).success).toBe(false);
+it("ignores the old ending and native audio fields on Character Animation requests", () => {
+  const parsed = endpointSchema.parse({ ...submit, end_image_path: "owner/seated.png", audio_enabled:true, model:"ltx" });
+  expect(parsed).toEqual(submit);
+  const request = openingAnimationRequest({ ...shot, duration: 5, index:1, transition:"continue",
+    frame_path:"owner/actual-final.jpg", board_start_path:"owner/planned-opening.png" }, "owner");
+  expect(request).toMatchObject({image_path:"owner/planned-opening.png",duration:10});
+  expect(request).not.toHaveProperty("end_image_path");
+  expect(request).not.toHaveProperty("audio_enabled");
+  expect(characterVideoInput("https://frames.test/open.png", request.prompt, submit.request_id, 5))
+    .toEqual({image_url:"https://frames.test/open.png",prompt:request.prompt,duration_seconds:10,
+      seed:0xe710bbbe,fps:24,image_strength:1,cpu_offload:true});
+});
+
+it("reads both saved legacy receipts and exact errors from completed provider jobs", () => {
+  const error = "CUDA out of memory. Tried to allocate 224.00 MiB.";
+  expect(characterVideoResult({status:"FAILED",error})).toEqual({error});
+  expect(characterVideoResult({status:"COMPLETED",output:{status:"error",error}})).toEqual({error});
+  expect(characterVideoResult({status:"COMPLETED",output:{output:{url:"https://r2.test/clip.mp4"}}}))
+    .toEqual({url:"https://r2.test/clip.mp4"});
+  expect(characterVideoResult({status:"COMPLETED",output:{video_url:"https://legacy.test/clip.mp4"}}))
+    .toEqual({url:"https://legacy.test/clip.mp4"});
 });

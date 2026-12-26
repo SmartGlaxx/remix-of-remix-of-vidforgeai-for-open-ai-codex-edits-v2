@@ -174,13 +174,14 @@ it("plans independent chapters concurrently and keeps review-only films off the 
   expect(dispatch).not.toHaveBeenCalled();
 });
 
-it.each([false, true])("generates each Speed opening separately with uploaded image = %s", async uploaded => {
+it.each([[false, false], [true, false], [true, true]] as const)
+  ("generates each Speed opening separately with uploaded image = %s and 10-second opening-only clips = %s", async (uploaded, openingOnly) => {
   const { film, shots, services } = fixture(2);
   const suppliedImage = uploaded ? "owner/style.png" : "owner/awaiting-illustration.png";
   film.image_path = suppliedImage;
   film.scenes = [];
   Object.assign(film.preparation!, {
-    phase: "scene", authorized: false, image_policy: "independent",
+    phase: "scene", authorized: false, image_policy: "independent", clip_seconds: openingOnly ? 10 : undefined,
     auto_reference: !uploaded, prompt: "Cut from a studio to a garden.",
     budget: automaticBudget(20, "independent"),
   });
@@ -233,9 +234,13 @@ it.each([false, true])("generates each Speed opening separately with uploaded im
     [openings[0], expect.stringContaining("Wide view of the desk")],
     [openings[1], expect.stringContaining("A leaf fills the frame")],
   ]);
-  expect(draw.mock.calls).toEqual(openings.map((opening, index) => [opening, endings[index], expect.any(String)]));
+  expect(draw.mock.calls).toEqual(openingOnly ? [] : openings.map((opening, index) => [opening, endings[index], expect.any(String)]));
+  if (openingOnly) {
+    expect(plan.mock.calls[0][11]).toBe(10);
+    expect(shots.every(shot=>shot.duration===10 && shot.direction?.single_opening && !shot.board_end_path)).toBe(true);
+  }
   expect(film).toMatchObject({ state: "draft", image_path: uploaded ? suppliedImage : openings[0] });
-  expect(film.preparation?.budget.image_calls).toBe(4);
+  expect(film.preparation?.budget.image_calls).toBe(openingOnly ? 2 : 4);
   expect(dispatch).not.toHaveBeenCalled();
 });
 

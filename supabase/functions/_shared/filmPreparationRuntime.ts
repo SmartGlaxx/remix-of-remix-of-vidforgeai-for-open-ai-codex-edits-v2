@@ -216,9 +216,9 @@ export function preparationServices(id: string, owner: string, signal?: AbortSig
       return spatialResultSchema.parse(await planner({ automatic: true, cameraMode, parallelShots: true,
         defaultEmotion, shotLines, chapterSeconds, sceneRecords: [scene], spatialContext }, () => reserve("plan")));
     },
-    async plan(lines, seconds, scenes, previous, maxShots, adaptiveAction, cameraMode, parallelShots, mixed, defaultEmotion, independentVisualBrief) {
+    async plan(lines, seconds, scenes, previous, maxShots, adaptiveAction, cameraMode, parallelShots, mixed, defaultEmotion, independentVisualBrief, clipSeconds) {
       await reserve("plan");
-      return directedChapterSchema.parse(await planner({ automatic: true, adaptiveAction, cameraMode, parallelShots, mixed, defaultEmotion, independentVisualBrief, shotLines: lines, chapterSeconds: seconds, sceneRecords: scenes, previousBeat: previous?.direction ?? null, ...(maxShots ? { maxShots } : {}) },()=>reserve("plan")));
+      return directedChapterSchema.parse(await planner({ automatic: true, adaptiveAction, cameraMode, parallelShots, mixed, defaultEmotion, independentVisualBrief, clipSeconds, shotLines: lines, chapterSeconds: seconds, sceneRecords: scenes, previousBeat: previous?.direction ?? null, ...(maxShots ? { maxShots } : {}) },()=>reserve("plan")));
     },
     async replan(shots, scene, check) {
       const first = shots[0];

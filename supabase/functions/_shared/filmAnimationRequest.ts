@@ -1,6 +1,19 @@
+import { CHARACTER_CLIP_SECONDS } from "./characterVideo.ts";
 import type { Shot } from "./filmEngine.ts";
 import { assertPreparedShot, requiresExtraction, sharesBoundary } from "./automaticDirection.ts";
 import { sharesSpatialKeyframe } from "./spatialBoundary.ts";
+
+/** New submissions start from a saved storyboard opening, including on older chained drafts. */
+export function openingAnimationRequest(shot: Shot, owner: string) {
+  if (shot.direction) assertPreparedShot(shot);
+  const image_path = shot.board_start_path ?? shot.frame_path ?? shot.image_path;
+  const motion = shot.direction?.motion_prompt ?? `${shot.visual}
+Physical action: ${shot.action}`;
+  return {
+    action:"submit", request_id:shot.request_id, owner_id:owner, duration:CHARACTER_CLIP_SECONDS, image_path,
+    prompt:("Animate one continuous take from the supplied opening picture. Keep the cast, props and setting consistent. No on-screen text. " + motion).slice(0,4000),
+  };
+}
 
 // Chained shots use the decoded predecessor ending; older paired shots can render independently.
 export function filmAnimationRequest(shot: Shot, owner: string, audioMode: string, previous?: Shot) {
