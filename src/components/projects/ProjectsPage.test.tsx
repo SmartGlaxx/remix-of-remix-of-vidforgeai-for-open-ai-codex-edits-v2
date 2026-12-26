@@ -27,6 +27,7 @@ afterEach(() => { cleanup(); list.mockReset(); });
 it("filters by concrete video types and opens existing projects through the same route", async () => {
   const projects = [
     { id: "board", title: "My existing whiteboard", category: "explainer", project_type: "whiteboard" },
+    { id: "old", title: "My older 3D draft", category: "explainer", project_type: "3d-animation" },
     { id: "clay", title: "My stop-motion video", category: "explainer", project_type: "stop-motion" },
   ].map(project => ({ progress: "Video ready", updated_at: new Date().toISOString(), ...project }));
   list.mockImplementation(async (_limit, { type }) => {
@@ -41,8 +42,12 @@ it("filters by concrete video types and opens existing projects through the same
   expect(filter).toHaveValue("");
   expect(within(filter).queryByRole("option", { name: /explainers?/i })).not.toBeInTheDocument();
   expect(within(filter).getByRole("option", { name: "Stop Motion" })).toBeInTheDocument();
+  expect(within(filter).queryByRole("option", { name: "3D Animation" })).not.toBeInTheDocument();
+  expect(within(filter).queryByRole("option", { name: "Rotoscoping" })).not.toBeInTheDocument();
   await screen.findByRole("button", { name: "Open My existing whiteboard" });
   expect(screen.getByRole("button", { name: "Open My stop-motion video" })).toBeInTheDocument();
+  expect(within(screen.getByRole("button", { name: "Open My older 3D draft" }).closest("article")!)
+    .getByText("Character Animation")).toBeInTheDocument();
   fireEvent.change(filter, { target: { value: "whiteboard" } });
   await waitFor(() => expect(list).toHaveBeenLastCalledWith(24, { search: "", category: "explainer", type: "whiteboard" }));
   await waitFor(() => expect(screen.queryByRole("button", { name: "Open My stop-motion video" })).not.toBeInTheDocument());

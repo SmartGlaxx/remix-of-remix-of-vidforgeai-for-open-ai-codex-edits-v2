@@ -2,8 +2,10 @@
 export const characterImageStyles = [
   { id: "cinematic", name: "Cinematic photorealism", direction: "Live-action feature-film lighting, natural anatomy, lens depth and rich tonal contrast." },
   { id: "stylized-3d", name: "Stylized 3D cartoon", direction: "Sculpted rounded shapes, expressive facial proportions and soft animated-feature lighting." },
-  { id: "anime", name: "Anime", direction: "Precise Japanese animation linework, expressive eyes, sharp cel shadows and atmospheric backgrounds." },
   { id: "photoreal-3d", name: "Photorealistic 3D", direction: "Physically based CGI with lifelike proportions, rendered fabric and realistic reflections." },
+  { id: "clay", name: "Clay stop-motion", direction: "Photographed plasticine puppets and miniature sets with sculpted shapes and visible impressions." },
+  { id: "felt", name: "Felt puppet", direction: "Handmade fabric puppets with visible wool fibers, seams and soft stitch details." },
+  { id: "anime", name: "Anime", direction: "Precise Japanese animation linework, expressive eyes, sharp cel shadows and atmospheric backgrounds." },
   { id: "film-35mm", name: "Vintage 35 mm film", direction: "Analog film grain, soft highlight bloom, faded warm color and lifted blacks." },
   { id: "cel", name: "Hand-drawn cel animation", direction: "Organic contour lines, painted backgrounds and defined, limited-tone cel shading." },
   { id: "documentary", name: "Documentary realism", direction: "Candid natural-light photography, realistic skin and everyday textures, restrained color grading." },
@@ -12,6 +14,7 @@ export const characterImageStyles = [
   { id: "comic-ink", name: "Comic-book ink", direction: "Heavy ink contours, halftone dots and punchy colors in one illustration." },
   { id: "action-cartoon", name: "Saturday-morning action cartoon", direction: "Angular faces, bold tapered outlines and strong, graphic blocks of shadow." },
   { id: "ligne-claire", name: "Ligne claire (clear-line comics)", direction: "Uniform fine contours, precise perspective and flat restrained color." },
+  { id: "rotoscope", name: "Rotoscope traced", direction: "Contours traced over live-action forms, with natural proportions and weight, flattened colors and slightly uneven hand-traced edges." },
   { id: "manga", name: "Manga screentone", direction: "Black-and-white linework, crisp negative space and patterned screentone shading." },
   { id: "silhouette", name: "Black silhouette", direction: "Opaque black figures, clearly readable outer contours and open negative space with no interior facial detail." },
   { id: "vector", name: "Flat vector cartoon", direction: "Clean geometric shapes, simple facial marks, flat color and minimal texture." },
@@ -31,8 +34,6 @@ const legacyCharacterImageStyles = [
   { id: "low-poly", name: "Low-poly 3D", direction: "Visible polygon facets, angular silhouettes, flat shading and simplified geometric sets." },
   { id: "shadow-puppet", name: "Shadow-puppet theatre", direction: "Hinged puppet shapes and soft shadows on an amber backlit screen. Extend the artwork to every edge." },
   { id: "paper-cutout", name: "Paper cutout", direction: "Layered cut-paper shapes, visible fibers and crisp physical edges with subtle cast shadows." },
-  { id: "clay", name: "Clay stop-motion", direction: "Photographed plasticine puppets and miniature sets with sculpted shapes and visible impressions." },
-  { id: "felt", name: "Felt puppet", direction: "Handmade fabric puppets with visible wool fibers, seams and soft stitch details." },
   { id: "pixel-art", name: "16-bit pixel art", direction: "Crisp square pixel clusters, hard edges and a limited 16-bit game palette." },
 ] as const;
 

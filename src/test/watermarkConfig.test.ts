@@ -40,3 +40,8 @@ it("never downloads arbitrary URLs or another owner's logo", async () => {
   expect((await renderWatermark(storage, owner, "starter", { ...bad, logo_path: `${owner}/watermark-${file}.png` })).type).toBe("default_badge");
   expect(download).not.toHaveBeenCalled();
 });
+
+it("adds animation cadence only for callers that select it", () => {
+  expect(stitchEnvelope({ video_clips: [] }).input.params).not.toHaveProperty("animation_type");
+  expect(stitchEnvelope({ video_clips: [], animation_type: "stop-motion" }).input.params.animation_type).toBe("stop-motion");
+});

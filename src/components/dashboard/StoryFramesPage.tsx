@@ -212,7 +212,8 @@ export default function StoryFramesPage({ project, stickMode = false, animationT
     if (needsNarration(audioMode) && !voiceoverUrl) throw new Error("Generate the narration audio before joining the film.");
     const ready = clips.filter((c) => c.video);
     const { job_id } = await call("studio-stitch", { action: "submit", video_clips: ready.map((c, i) => ({ url: c.video, shot_index: i })),
-      ...(needsNarration(audioMode) ? { voiceover_url: voiceoverUrl } : {}) });
+      ...(needsNarration(audioMode) ? { voiceover_url: voiceoverUrl } : {}),
+      ...(animationType ? { animation_type: animationType } : {}) });
     for (;;) {
       await wait(8000);
       const r = await call("studio-stitch", { action: "status", job_id });
@@ -282,7 +283,8 @@ export default function StoryFramesPage({ project, stickMode = false, animationT
       <section data-story-stage="visuals" className="workspace-card space-y-4"><div className="ws-panel-head"><h3>Visual direction</h3><span className="ws-mono text-xs text-muted-foreground">STYLE & CONTINUITY</span></div>
         {stickMode ? <StickFigureSettings value={stickFigures} onChange={setStickFigures} disabled={!!busy} /> :
         <div className="space-y-2 rounded-xl border border-border p-4">
-          <div><h4 className="text-sm font-semibold">Image types</h4><p className="text-sm text-muted-foreground">The sample guides the first picture, and the same style stays anchored through every later edit.</p></div>
+          <div><h4 className="text-sm font-semibold">Image types</h4><p className="text-sm text-muted-foreground">The sample guides the first picture, and the same style stays anchored through every later edit.</p>
+            {animationType && <p className="text-sm text-muted-foreground">Join your clips to preview the finished {animationType === "frame-by-frame" ? "12-drawing-per-second" : "8-pose-per-second"} motion.</p>}</div>
           <CharacterImageStylePicker styles={animationType ? animationVideoTypes[animationType].styles : undefined} value={imageStyle} allowAuto={false} disabled={!!busy} onChange={(next) => { if (!next || next === imageStyle) return; setImageStyle(next); clearPlannedWork(); }} />
         </div>}
       </section>

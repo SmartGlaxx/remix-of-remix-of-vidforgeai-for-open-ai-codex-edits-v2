@@ -331,3 +331,11 @@ it("waits for the project video, prevents duplicate renders and unlocks delivery
   expect(screen.getByRole("button", { name: "Download SRT" })).toBeEnabled();
   expect(db.insert).not.toHaveBeenCalled();
 }, 10000);
+
+it.each(["3d-animation", "rotoscoping"])("opens a saved %s project in Character Animation", async project_type => {
+  db.fetchProject.mockResolvedValue({ id: "project", title: "Saved animation", category: "explainer", project_type,
+    state: { story: { imageStyle: project_type === "3d-animation" ? "low-poly" : "ink-wash" } }, caption_config: null, progress: "" });
+  render(<QueryClientProvider client={new QueryClient()}><MemoryRouter initialEntries={["/?project=project"]}><FormatStudio /></MemoryRouter></QueryClientProvider>);
+  expect(await screen.findByText("Character Animation", { exact: true })).toBeInTheDocument();
+  expect(screen.queryByText("Choose the explainer type")).not.toBeInTheDocument();
+});

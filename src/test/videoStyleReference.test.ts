@@ -27,7 +27,7 @@ it.each(characterImageStyles)("keeps the approved Story Frames sample for $name"
 });
 it.each(Object.keys(animationVideoTypes) as AnimationVideoType[])("uses the matching artwork for every %s style", async type => {
   expect(Buffer.from(await bytes(videoStyleReference(type)!.image)))
-    .toEqual(readFileSync(`src/assets/create/video-types/${type}.webp`));
+    .toEqual(Buffer.from(characterStyleSample(animationVideoTypes[type].styles[0]), "base64"));
   for (const id of animationVideoTypes[type].styles) {
     const reference = storyStyleReference(storyPictureStyle(id, type))!;
     expect(Buffer.from(await bytes(reference.image)).toString("base64")).toBe(characterStyleSample(id));
