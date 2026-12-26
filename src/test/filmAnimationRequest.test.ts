@@ -2,7 +2,7 @@ import { expect, it } from "vitest";
 import { readFileSync } from "node:fs";
 import ts from "typescript";
 import { z } from "zod";
-import { filmAnimationRequest, openingAnimationRequest } from "../../supabase/functions/_shared/filmAnimationRequest";
+import { filmAnimationRequest, pairedAnimationRequest } from "../../supabase/functions/_shared/filmAnimationRequest";
 import { providerInput } from "../../supabase/functions/_shared/prunaContract";
 import type { Shot } from "../../supabase/functions/_shared/filmEngine";
 import { CHARACTER_CLIP_SECONDS, characterVideoInput, characterVideoResult } from "../../supabase/functions/_shared/characterVideo";
@@ -39,21 +39,29 @@ it("omits a database-null ending frame from independent cut submissions", () => 
   const request = filmAnimationRequest(fromDatabase, "owner", "native");
   expect(request.image_path).toBe("owner/start.png");
   expect(JSON.parse(JSON.stringify(request))).not.toHaveProperty("end_image_path");
-  expect(endpointSchema.parse({ ...submit, end_image_path: null }).end_image_path).toBeUndefined();
+  expect(endpointSchema.parse(submit).end_image_path).toBeUndefined();
   expect(endpointSchema.safeParse({ ...request, request_id: submit.request_id, owner_id: "64d11fba-17f2-44ea-b78d-98d3fa0c3f07" }).success).toBe(true);
 });
 
-it("ignores the old ending and native audio fields on Character Animation requests", () => {
+it("keeps both Character Animation keyframes while ignoring old native audio and model fields", () => {
   const parsed = endpointSchema.parse({ ...submit, end_image_path: "owner/seated.png", audio_enabled:true, model:"ltx" });
-  expect(parsed).toEqual(submit);
-  const request = openingAnimationRequest({ ...shot, duration: 5, index:1, transition:"continue",
+  expect(parsed).toEqual({...submit,end_image_path:"owner/seated.png"});
+  const request = pairedAnimationRequest({ ...shot, duration: 5, index:1, transition:"continue",
     frame_path:"owner/actual-final.jpg", board_start_path:"owner/planned-opening.png" }, "owner");
   expect(request).toMatchObject({image_path:"owner/planned-opening.png",duration:10});
-  expect(request).not.toHaveProperty("end_image_path");
+  expect(request.end_image_path).toBe("owner/seated.png");
   expect(request).not.toHaveProperty("audio_enabled");
-  expect(characterVideoInput("https://frames.test/open.png", request.prompt, submit.request_id, 5))
-    .toEqual({image_url:"https://frames.test/open.png",prompt:request.prompt,duration_seconds:10,
+  expect(characterVideoInput("https://frames.test/open.png", request.prompt, submit.request_id, 5, "https://frames.test/end.png"))
+    .toEqual({image_url:"https://frames.test/open.png",end_image_url:"https://frames.test/end.png",prompt:request.prompt,duration_seconds:10,
       seed:0xe710bbbe,fps:24,image_strength:1,cpu_offload:true});
+});
+
+it("uses the next storyboard opening at a shared boundary without crossing a cut", () => {
+  const next = { ...shot, transition:"continue" as const, board_start_path:"owner/next.png",
+    direction:{continuity:"shared"} as Shot["direction"] };
+  expect(pairedAnimationRequest(shot,"owner",next).end_image_path).toBe("owner/next.png");
+  expect(pairedAnimationRequest(shot,"owner",{...next,transition:"cut"}).end_image_path).toBe("owner/seated.png");
+  expect(pairedAnimationRequest({...shot,board_end_path:null},"owner").end_image_path).toBe("owner/start.png");
 });
 
 it("reads both saved legacy receipts and exact errors from completed provider jobs", () => {

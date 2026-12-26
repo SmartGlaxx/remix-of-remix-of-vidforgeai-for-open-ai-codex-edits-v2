@@ -164,7 +164,7 @@ function Studio({project,onType,typeError,status}:{project?:{id:string;title:str
   const stageGuidance = animated ? {
     script: "Write or expand your narration, then choose the audio and visual style.",
     visuals: "Review the picture plan and draw or revise the frames. Start with Plan the pictures if you have no plan yet.",
-    generate: "Animate the prepared opening pictures. Each clip starts from a saved opening picture.",
+    generate: "Animate between the prepared opening and ending pictures for each clip.",
     edit: "Review the clips and join them into a film. Change individual pictures without restarting unrelated clips.",
     export: "Play the finished film and use its download control. Captions are available when narration is present.",
   } : {

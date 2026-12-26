@@ -46,6 +46,37 @@ class BenchmarkContractTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             ltx.parse_input({**self.basic, "image_strength": 1.1})
 
+    def test_paired_conditions_and_export_use_the_sampled_endpoint(self):
+        params = ltx.parse_input({**self.basic, "end_image_url": "https://images.example/end.png"})
+        condition = Mock(side_effect=lambda **kwargs: kwargs)
+        self.assertEqual(ltx.keyframe_conditions(condition, params, "start", "end"), [
+            {"image": "start", "frame_index": 0, "strength": 1.0},
+            {"image": "end", "frame_index": 240, "strength": 1.0},
+        ])
+        sampled = list(range(241))
+        paired = ltx.export_frames(sampled, params, "start", "end")
+        self.assertEqual((len(paired), paired[0], paired[-2], paired[-1]), (240, "start", 239, "end"))
+        self.assertEqual(len(paired) / params["fps"], 10)
+        self.assertEqual(ltx.export_frames(sampled, params, "start", None), sampled[:240])
+        self.assertEqual(ltx.keyframe_conditions(condition, params, "start", None), [
+            {"image": "start", "frame_index": 0, "strength": 1.0},
+        ])
+
+    def test_invalid_end_url_rejected_before_downloading_or_loading_the_model(self):
+        with patch.object(ltx, "download_image") as download, patch.object(ltx, "run_video") as run:
+            job = {"input": {**self.basic, "end_image_url": "http://images.example/end.png"}}
+            self.assertEqual(ltx.handler(job), {"status": "error", "error": "end_image_url must be an HTTPS image URL."})
+            download.assert_not_called()
+            run.assert_not_called()
+
+    def test_paired_job_loads_the_end_image_and_forwards_it_to_generation(self):
+        with patch.object(ltx, "download_image", return_value="decoded end") as download, patch.object(ltx, "run_video") as run:
+            job = {"input": {**self.basic, "end_image_url": "https://images.example/end.png"}}
+            ltx.handler(job)
+            download.assert_called_once_with(job["input"]["end_image_url"])
+            self.assertEqual(run.call_args.args[3], self.basic["image_url"])
+            self.assertEqual(run.call_args.args[5].keywords, {"end_image": "decoded end"})
+
     def test_metadata(self):
         payload = metadata(ltx.MODEL, ltx.parse_input({**self.basic, "cpu_offload": True}), 120.2, 42_000_000_000, fp8_enabled=True)
         self.assertEqual(payload, {

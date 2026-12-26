@@ -3,15 +3,18 @@ import type { Shot } from "./filmEngine.ts";
 import { assertPreparedShot, requiresExtraction, sharesBoundary } from "./automaticDirection.ts";
 import { sharesSpatialKeyframe } from "./spatialBoundary.ts";
 
-/** New submissions start from a saved storyboard opening, including on older chained drafts. */
-export function openingAnimationRequest(shot: Shot, owner: string) {
+/** Use saved storyboard boundaries so paired clips can render in parallel. */
+export function pairedAnimationRequest(shot: Shot, owner: string, next?: Shot) {
   if (shot.direction) assertPreparedShot(shot);
   const image_path = shot.board_start_path ?? shot.frame_path ?? shot.image_path;
+  // Old independently planned drafts may only have an opening picture.
+  const sharedEnd = next?.direction?.continuity === "shared" && next.transition === "continue" ? next.board_start_path : undefined;
+  const end_image_path = sharedEnd ?? shot.board_end_path ?? image_path;
   const motion = shot.direction?.motion_prompt ?? `${shot.visual}
 Physical action: ${shot.action}`;
   return {
-    action:"submit", request_id:shot.request_id, owner_id:owner, duration:CHARACTER_CLIP_SECONDS, image_path,
-    prompt:("Animate one continuous take from the supplied opening picture. Keep the cast, props and setting consistent. No on-screen text. " + motion).slice(0,4000),
+    action:"submit", request_id:shot.request_id, owner_id:owner, duration:CHARACTER_CLIP_SECONDS, image_path, end_image_path,
+    prompt:("Animate one continuous take between the supplied opening and ending keyframes. Keep the cast, props and setting consistent. No on-screen text. " + motion).slice(0,4000),
   };
 }
 
