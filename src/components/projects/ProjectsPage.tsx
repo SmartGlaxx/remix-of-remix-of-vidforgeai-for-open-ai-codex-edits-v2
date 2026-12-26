@@ -11,7 +11,7 @@ import { useAuth } from "@/contexts/AuthContext";
 import { ProjectThumbnail } from "./ProjectThumbnail";
 import { useProjectThumbnails } from "./projectThumbnail";
 import { useProject } from "@/contexts/ProjectContext";
-import { formats } from "@/components/explainer/explainerTypes";
+import { formats, projectVideoType } from "@/components/explainer/explainerTypes";
 import ProjectComponentsInspector from "@/components/dashboard/ProjectComponentsInspector";
 import NewProjectButton from "./NewProjectButton";
 import EarlierVideos from "./EarlierVideos";
@@ -28,7 +28,7 @@ const kinds = [
 ];
 
 function formatName(project: StoryProjectSummary) {
-  return kinds.find(({ id }) => id === (project.category === "director" ? "director" : project.project_type))?.label ?? "Type not chosen";
+  return kinds.find(({ id }) => id === (project.category === "director" ? "director" : projectVideoType(project.project_type)))?.label ?? "Type not chosen";
 }
 const directorStages = ["Script in draft", "storyboard frames", "shots directed"];
 /** The library's status and how far along a video is, read from its saved progress line. */
@@ -52,7 +52,7 @@ export default function ProjectsPage() {
   const [error, setError] = useState("");
   const [params, setParams] = useSearchParams();
   const search = params.get("q") ?? "";
-  const kind = kinds.find((item) => item.id === params.get("kind"))?.id ?? "";
+  const kind = kinds.find((item) => item.id === projectVideoType(params.get("kind")))?.id ?? "";
   const view = params.get("view") === "list" ? "list" : "grid";
   const setParam = (key: string, value: string) => setParams((previous) => { const next = new URLSearchParams(previous); if (value) next.set(key, value); else next.delete(key); return next; }, { replace: true });
   const term = useDeferredValue(search);

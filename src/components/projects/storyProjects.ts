@@ -1,3 +1,4 @@
+import { retiredCharacterFormats } from "@/components/explainer/explainerTypes";
 import { supabase } from "@/integrations/supabase/client";
 import type { Json } from "@/integrations/supabase/types";
 
@@ -22,7 +23,8 @@ export type ProjectFilters = { search?: string; category?: ProjectCategory; type
 export async function listProjects(limit: number, filters: ProjectFilters = {}) {
   let query = supabase.from("story_projects").select(SUMMARY, { count: "exact" });
   if (filters.category) query = query.eq("category", filters.category);
-  if (filters.type) query = query.eq("project_type", filters.type);
+  if (filters.type === "character") query = query.in("project_type", ["character", ...retiredCharacterFormats]);
+  else if (filters.type) query = query.eq("project_type", filters.type);
   // Escape the pattern characters so a typed % or _ is matched literally.
   if (filters.search?.trim()) query = query.ilike("title", `%${filters.search.trim().replace(/[\\%_]/g, "\\$&")}%`);
   const { data, error, count } = await query.order("updated_at", { ascending: false }).order("id").range(0, limit - 1);

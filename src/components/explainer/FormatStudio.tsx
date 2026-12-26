@@ -35,7 +35,7 @@ import { useAuth } from "@/contexts/AuthContext";
 import { supabase } from "@/integrations/supabase/client";
 import { Film, ArrowRight, BookOpen, Images, Clapperboard, LoaderCircle, PencilLine } from "lucide-react";
 import { CardHead, Pill, Kv, EmptyState, pad2, clock } from "@/components/dashboard/WorkspaceUI";
-import { formats } from "./explainerTypes";
+import { formats, projectVideoType } from "./explainerTypes";
 import { isAnimationVideoType, type AnimationVideoType } from "../../../supabase/functions/_shared/animationVideoTypes";
 import CharacterFilm from "./CharacterFilm";
 import StoryFramesPage from "@/components/dashboard/StoryFramesPage";
@@ -153,7 +153,7 @@ function ProjectStudio({id}:{id:string}) {
 function Studio({project,onType,typeError,status}:{project?:{id:string;title:string;type:string|null;slot:ProjectSlot};onType?:(id:string)=>void;typeError?:string;status?:SaveStatus}) {
   const [params,setParams] = useSearchParams();
   const [sending,setSending] = useState(false);
-  const selected = project ? project.type : params.get("format");
+  const selected = projectVideoType(project ? project.type : params.get("format"));
   const known = !!selected && Object.prototype.hasOwnProperty.call(formats,selected);
   const format:Format = known ? selected as Format : "character";
   const pick = (id:string) => project ? onType?.(id) : setParams(previous => { const next = new URLSearchParams(previous); next.set("format", id); return next; });

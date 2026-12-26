@@ -338,16 +338,15 @@ it("records exactly six LTX jobs for a six-clip storyboard film", async () => {
 
 it.each([
   ["frame-by-frame", "Hand-drawn cel animation", "Graphite pencil", "drawings held for two frames"],
-  ["3d-animation", "Stylized 3D cartoon", "Low-poly 3D", "Smooth dimensional CGI motion"],
   ["stop-motion", "Clay stop-motion", "Felt puppet", "Tabletop stop-motion cadence"],
-  ["rotoscoping", "Ligne claire (clear-line comics)", "Charcoal drawing", "realistic live-action timing"],
 ] as const)("uses the selected %s artwork through planning and clip submission", async (type, initial, selected, cadence) => {
   const nativeTimeout = globalThis.setTimeout;
   const timer = vi.spyOn(globalThis, "setTimeout").mockImplementation(((callback, delay, ...args) =>
-    nativeTimeout(callback, delay === 10000 ? 0 : delay, ...args)) as typeof setTimeout);
+    nativeTimeout(callback, delay === 10000 || delay === 8000 ? 0 : delay, ...args)) as typeof setTimeout);
   try {
     db.invoke.mockImplementation(async (name, { body }) => {
       if (body.action === "plan") return { data: { plan: { ...picturePlan, visual_style: body.style } } };
+      if (name === "studio-stitch") return { data: { job_id: "assembled", status: "COMPLETED", output: { final_video_url: "https://video.test/assembled.mp4" } } };
       if (name === "character-animation") return { data: { job: body.action === "submit"
         ? { id: body.image_path } : { state: "ready", video_url: `https://video.test/${body.id}.mp4` } } };
       return { data: { path: `picture-${body.shot}.png`, url: `https://image.test/${body.shot}.png` } };
@@ -358,13 +357,20 @@ it.each([
     const option = await screen.findByRole("button", { name: selected });
     expect(option.querySelector("img")?.src).toMatch(/^data:image\/webp;base64,/);
     fireEvent.click(option);
+    fireEvent.click(screen.getByRole("radio", { name: /^In-video sound/i }));
     fireEvent.click(screen.getByRole("button", { name: "Plan the pictures" }));
     const draw = await screen.findByRole("button", { name: "Draw the pictures" });
     fireEvent.click(draw);
     const animate = await screen.findByRole("button", { name: "Animate clips" });
     await waitFor(() => expect(animate).toBeEnabled());
     fireEvent.click(animate);
-    await screen.findByRole("button", { name: "Join 2 clips into a film" });
+    fireEvent.click(await screen.findByRole("button", { name: "Join 2 clips into a film" }));
+    await waitFor(() => expect(db.invoke).toHaveBeenCalledWith("studio-stitch", {
+      body: { action: "submit", animation_type: type, video_clips: [
+        { url: "https://video.test/picture-1.png.mp4", shot_index: 0 },
+        { url: "https://video.test/picture-2.png.mp4", shot_index: 1 },
+      ] },
+    }));
     const calls = db.invoke.mock.calls;
     expect(calls.find(([, { body }]) => body.action === "plan")?.[1].body.style).toContain(selected);
     expect(calls.filter(([, { body }]) => body.action === "render_step").map(([, { body }]) => body.source_path))
@@ -379,3 +385,10 @@ it.each([
     }
   } finally { timer.mockRestore(); }
 });
+
+it.each(["stylized-3d", "photoreal-3d", "low-poly", "chibi", "ligne-claire", "comic-ink", "ink-wash", "charcoal"] as const)
+  ("retains the saved %s image style in Character Animation", async imageStyle => {
+    const { characterImageStyle } = await import("../../../supabase/functions/_shared/characterImageStyles");
+    render(<StoryFramesPage project={{ id: "saved", state: { story: { imageStyle } }, caption_config: null, save: vi.fn() }} />);
+    expect(screen.getByLabelText("Image style")).toHaveTextContent(characterImageStyle(imageStyle)!.name);
+  });
