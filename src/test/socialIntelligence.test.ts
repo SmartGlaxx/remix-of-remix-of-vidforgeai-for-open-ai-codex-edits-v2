@@ -140,7 +140,10 @@ it("reuses live snapshots for More ideas and drops unsupported links and non-Pro
   expect(second.trend_research.cached).toBe(true);
   expect(fetcher.mock.calls.filter(([url])=>new URL(url).host==="www.googleapis.com")).toHaveLength(3);
   expect(requests.filter(request=>request.tools)).toHaveLength(1);
-  expect(JSON.parse(String(requests[0].input)).today_utc).toBe(now.toISOString().slice(0,10));
+  expect(JSON.parse(String(requests[0].input[1].content)).today_utc).toBe(now.toISOString().slice(0,10));
+  // The provider refuses web search with JSON mode, and free-form JSON drifted from the guide's shape.
+  expect(requests.map(request=>(request.text as {format:{type:string}}).format.type)).toEqual(["json_schema","json_schema","json_schema"]);
+  expect(requests.every(request=>(request.text as {format:{strict:boolean}}).format.strict && request.input[0].role==="developer")).toBe(true);
   expect(requests.filter(request=>!request.tools)).toHaveLength(2);
   quotaExhausted = true;
   const quotaDemo = await exports.competitorSnapshot(db,"A third niche","24h");

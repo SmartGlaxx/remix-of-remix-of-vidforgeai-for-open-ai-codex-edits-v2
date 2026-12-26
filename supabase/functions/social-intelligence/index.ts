@@ -71,7 +71,9 @@ Deno.serve(async request => {
     }
     if (action.action === "analyze_title") return await analyzeTitle(action.title,action.topic);
     return json(await competitorSnapshot(admin,action.keyword,action.recency,action.force_refresh));
-  } catch {
+  } catch (error) {
+    // The caller sees a generic message; the cause is kept in the function log.
+    console.error("social-intelligence", action.action, error instanceof Error ? error.message.slice(0, 600) : "unknown");
     return json({ error: "The research provider is temporarily unavailable." }, 502);
   }
 });
