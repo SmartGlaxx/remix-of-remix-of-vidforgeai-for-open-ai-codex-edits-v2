@@ -1,14 +1,19 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { Link, useSearchParams } from "react-router-dom";
-import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Bookmark, BookmarkCheck, Clapperboard, Copy, FlaskConical, Lock, Star, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
+import {
+  AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription,
+  AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger,
+} from "@/components/ui/alert-dialog";
 import { Input } from "@/components/ui/input";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
 import FeatureGate from "@/components/common/FeatureGate";
 import { supabase } from "@/integrations/supabase/client";
 import { titleKey, type BrainstormResult, type CompetitorSnapshot, type ResearchRecency } from "../../../supabase/functions/_shared/socialIntelligence";
-import { listSavedTitles, removeTitle, saveTitle, setFavorite } from "./titleIdeas";
+import { listSavedTitles, removeTitle, removeTitles, saveTitle, setFavorite, setFavorites } from "./titleIdeas";
 import { BrainstormActionGuide, BrainstormResearchResults, CompetitorTable } from "./ResearchResults";
 import TitleField, { savedTitlesKey as savedKey } from "./TitleField";
 
@@ -124,6 +129,8 @@ function useSavedTitleActions() {
     save: useMutation({ mutationFn: saveTitle, onSuccess: refresh }),
     star: useMutation({ mutationFn: (input: { id: string; favorite: boolean }) => setFavorite(input.id, input.favorite), onSuccess: refresh }),
     remove: useMutation({ mutationFn: removeTitle, onSuccess: refresh }),
+    removeMany: useMutation({ mutationFn: removeTitles, onSuccess: refresh }),
+    starMany: useMutation({ mutationFn: ({ ids, favorite }: { ids: string[]; favorite: boolean }) => setFavorites(ids, favorite), onSuccess: refresh }),
   };
 }
 
@@ -210,9 +217,60 @@ function SavedTitles({ onTest }: { onTest: OpenLab }) {
   const [limit, setLimit] = useState(SAVED_PAGE);
   const [own, setOwn] = useState("");
   const [note, setNote] = useState("");
-  const { save, star, remove } = useSavedTitleActions();
-  const { data, error, isPending } = useQuery({ queryKey: [...savedKey, search, limit], queryFn: () => listSavedTitles(limit, search), placeholderData: keepPreviousData });
-  const failure = (error ?? save.error ?? star.error ?? remove.error) as Error | null;
+  const [selection, setSelection] = useState(() => new Set<string>());
+  const selectAll = useRef<HTMLButtonElement>(null);
+  const { save, star, remove, removeMany, starMany } = useSavedTitleActions();
+  const { data, error, isPending } = useQuery({
+    queryKey: [...savedKey, search, limit],
+    queryFn: () => listSavedTitles(limit, search),
+    placeholderData: (previous, query) => query?.queryKey.at(-2) === search ? previous : undefined,
+  });
+  const rows = data?.titles;
+  const selected = rows?.filter(row => selection.has(row.id)) ?? [];
+  const ids = selected.map(row => row.id);
+  const bulkBusy = removeMany.isPending || starMany.isPending;
+  const busy = bulkBusy || star.isPending || remove.isPending;
+  const failure = error ?? save.error ?? star.error ?? remove.error ?? removeMany.error ?? starMany.error;
+  const countLabel = `${ids.length} ${ids.length === 1 ? "title" : "titles"}`;
+
+  useEffect(() => {
+    if (!rows) return;
+    setSelection(current => {
+      const visible = new Set(rows.filter(row => current.has(row.id)).map(row => row.id));
+      return visible.size === current.size ? current : visible;
+    });
+  }, [rows]);
+
+  function select(next: string[]) {
+    setSelection(new Set(next));
+  }
+
+  async function copy(text: string, message: string) {
+    try {
+      await navigator.clipboard.writeText(text);
+      setNote(message);
+    } catch {
+      setNote("Clipboard access is unavailable.");
+    }
+  }
+
+  async function updateSelected(action: "delete" | "star" | "unstar") {
+    if (!ids.length || busy) return;
+    setNote("");
+    removeMany.reset();
+    starMany.reset();
+    try {
+      if (action === "delete") {
+        await removeMany.mutateAsync(ids);
+        select([]);
+      } else {
+        await starMany.mutateAsync({ ids, favorite: action === "star" });
+      }
+      setNote(`${countLabel} ${action === "delete" ? "deleted" : action === "star" ? "starred" : "unstarred"}.`);
+    } catch {
+      // The mutation error is shown in the shared alert.
+    }
+  }
   async function add(event: FormEvent) {
     event.preventDefault();
     if (!own.trim() || save.isPending) return;
@@ -234,16 +292,48 @@ function SavedTitles({ onTest }: { onTest: OpenLab }) {
     {failure && <p role="alert" className="text-sm text-destructive">{failure.message}</p>}
     {isPending && <p className="text-sm text-muted-foreground">Loading saved titles…</p>}
     {data && !data.titles.length && <p className="text-sm text-muted-foreground">{search ? "No saved titles match your search." : "Nothing saved yet. Brainstorm some ideas and save the ones you like."}</p>}
-    {!!data?.titles.length && <ul className="divide-y" aria-label="Saved titles">{data.titles.map(item => <li key={item.id} className="title-row">
-      <div className="min-w-0"><p className="text-sm font-medium">{item.title}</p>
-        <p className="text-xs text-muted-foreground">{[item.style, item.niche, new Date(item.created_at).toLocaleDateString()].filter(Boolean).join(" · ")}</p></div>
+    {!!rows?.length && <div className="space-y-2">
+      <label className="flex w-fit items-center gap-2 text-sm">
+        <Checkbox ref={selectAll} checked={ids.length === rows.length ? true : ids.length ? "indeterminate" : false}
+          disabled={busy} onCheckedChange={checked => select(checked ? rows.map(row => row.id) : [])} />
+        Select all visible
+      </label>
+      {!!ids.length && <div role="group" aria-label="Selected title actions" className="flex flex-wrap items-center gap-2 rounded-md border bg-muted/30 p-2">
+        <span className="text-sm font-medium">{ids.length} selected</span>
+        <AlertDialog>
+          <AlertDialogTrigger asChild><Button type="button" size="sm" variant="outline" disabled={busy}>Delete selected</Button></AlertDialogTrigger>
+          <AlertDialogContent className="max-w-[calc(100%-2rem)] sm:max-w-lg"
+            onCloseAutoFocus={event => { event.preventDefault(); selectAll.current?.focus(); }}>
+            <AlertDialogHeader>
+              <AlertDialogTitle>Delete {countLabel}?</AlertDialogTitle>
+              <AlertDialogDescription>This permanently removes the selected titles from your saved list.</AlertDialogDescription>
+            </AlertDialogHeader>
+            <AlertDialogFooter>
+              <AlertDialogCancel>Cancel</AlertDialogCancel>
+              <AlertDialogAction className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
+                onClick={() => void updateSelected("delete")}>Delete {countLabel}</AlertDialogAction>
+            </AlertDialogFooter>
+          </AlertDialogContent>
+        </AlertDialog>
+        <Button type="button" size="sm" variant="outline" disabled={busy || selected.every(row => row.favorite)} onClick={() => void updateSelected("star")}>Star selected</Button>
+        <Button type="button" size="sm" variant="outline" disabled={busy || selected.every(row => !row.favorite)} onClick={() => void updateSelected("unstar")}>Unstar selected</Button>
+        <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => void copy(selected.map(row => row.title).join("\n"), `${countLabel} copied.`)}>Copy selected</Button>
+        <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={() => select([])}>Clear</Button>
+      </div>}
+    </div>}
+    {!!rows?.length && <ul className="divide-y" aria-label="Saved titles">{rows.map(item => <li key={item.id} className="title-row">
+      <div className="flex items-start gap-2">
+        <Checkbox className="mt-0.5" aria-label={`Select “${item.title}”`} checked={selection.has(item.id)} disabled={busy}
+          onCheckedChange={checked => select(checked ? [...ids, item.id] : ids.filter(id => id !== item.id))} />
+        <div className="min-w-0"><p className="break-words text-sm font-medium">{item.title}</p>
+        <p className="text-xs text-muted-foreground">{[item.style, item.niche, new Date(item.created_at).toLocaleDateString()].filter(Boolean).join(" · ")}</p></div></div>
       <div className="title-row-actions">
         <Button type="button" size="sm" variant="outline" aria-label={`Test “${item.title}”`} onClick={() => onTest(item.title, item.niche)}><FlaskConical className="size-4" />Test</Button>
         <Button asChild size="sm" variant="ghost"><Link to={createPath(item.title)} aria-label={`Make a video titled “${item.title}”`}><Clapperboard className="size-4" />Make video</Link></Button>
-        <Button type="button" size="sm" variant="ghost" aria-pressed={item.favorite} aria-label={`${item.favorite ? "Unstar" : "Star"} “${item.title}”`} onClick={() => star.mutate({ id: item.id, favorite: !item.favorite })}>
+        <Button type="button" size="sm" variant="ghost" aria-pressed={item.favorite} disabled={bulkBusy} aria-label={`${item.favorite ? "Unstar" : "Star"} “${item.title}”`} onClick={() => star.mutate({ id: item.id, favorite: !item.favorite })}>
           <Star className={`size-4 ${item.favorite ? "fill-primary text-primary" : ""}`} /></Button>
-        <Button type="button" size="sm" variant="ghost" aria-label={`Copy “${item.title}”`} onClick={() => navigator.clipboard?.writeText(item.title).then(() => setNote("Title copied."), () => setNote("Clipboard access is unavailable."))}><Copy className="size-4" /></Button>
-        <Button type="button" size="sm" variant="ghost" aria-label={`Delete “${item.title}”`} disabled={remove.isPending} onClick={() => remove.mutate(item.id)}><Trash2 className="size-4" /></Button>
+        <Button type="button" size="sm" variant="ghost" aria-label={`Copy “${item.title}”`} onClick={() => void copy(item.title, "Title copied.")}><Copy className="size-4" /></Button>
+        <Button type="button" size="sm" variant="ghost" aria-label={`Delete “${item.title}”`} disabled={remove.isPending || bulkBusy} onClick={() => remove.mutate(item.id)}><Trash2 className="size-4" /></Button>
       </div>
     </li>)}</ul>}
     {data && data.total > data.titles.length && <Button type="button" variant="outline" size="sm" onClick={() => setLimit(limit + SAVED_PAGE)}>Show more ({data.total - data.titles.length} more)</Button>}
