@@ -30,3 +30,17 @@ export async function removeTitle(id: string) {
   const { error } = await supabase.from("title_ideas").delete().eq("id", id);
   if (error) throw new Error(error.message);
 }
+
+export async function removeTitles(ids: string[]) {
+  const uniqueIds = [...new Set(ids)];
+  if (!uniqueIds.length) return;
+  const { error } = await supabase.from("title_ideas").delete().in("id", uniqueIds);
+  if (error) throw new Error(error.message);
+}
+
+export async function setFavorites(ids: string[], favorite: boolean) {
+  const uniqueIds = [...new Set(ids)];
+  if (!uniqueIds.length) return;
+  const { error } = await supabase.from("title_ideas").update({ favorite }).in("id", uniqueIds);
+  if (error) throw new Error(error.message);
+}

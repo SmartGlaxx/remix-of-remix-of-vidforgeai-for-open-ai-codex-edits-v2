@@ -1,8 +1,9 @@
 import { useEffect, useId, useRef, useState } from "react";
-import { Bar, BarChart, CartesianGrid, Cell, Scatter, ScatterChart, XAxis, YAxis } from "recharts";
+import { Bar, BarChart, CartesianGrid, Rectangle, Scatter, ScatterChart, XAxis, YAxis } from "recharts";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { ChartContainer, ChartTooltip, ChartTooltipContent } from "@/components/ui/chart";
 import {
   median, type BrainstormResult, type CompetitorSnapshot, type RankedVideo,
@@ -16,15 +17,21 @@ const columns = {
   tags:"Tags", category_id:"Category",
 } as const;
 type Column = keyof typeof columns;
-const allColumns = Object.keys(columns) as Column[];
-const defaultColumns: Column[] = ["title", "channel", "view_count", "views_per_day", "age_days", "duration_seconds", "engagement_ratio"];
+const sortColumns = Object.keys(columns) as Column[];
+const allColumns = sortColumns.filter(key => key !== "channel_subscriber_count");
+const textColumns: Column[] = ["title", "channel", "tags", "category_id"];
+const initialDescending = (key: Column) => !textColumns.includes(key);
+const defaultColumns: Column[] = ["title", "channel", "view_count", "views_per_day", "age_days", "duration_seconds", "engagement_ratio", "views_to_subs_ratio"];
 const metrics = new Intl.NumberFormat(undefined,{maximumFractionDigits:1});
+const subscribers = new Intl.NumberFormat("en-US");
 const compact = new Intl.NumberFormat(undefined,{notation:"compact",maximumFractionDigits:1});
 const valueText = (value?: number | null) => value == null ? "—" : metrics.format(value);
 const percents = (value?: number | null) => value == null ? "—" : value.toFixed(2)+"%";
 const duration = (value?: number | null) => value == null ? "—" : value >= 60
   ? Math.floor(value/60)+"m "+Math.round(value%60)+"s" : Math.round(value)+"s";
 const watchLink = (id: string) => `https://www.youtube.com/watch?v=${encodeURIComponent(id)}`;
+const publishedDate = (date?: string | null) => date && Number.isFinite(Date.parse(date)) ? date.slice(0, 10) : "—";
+const selectClass = "h-9 min-w-0 max-w-full rounded-md border border-input bg-background px-2 text-sm";
 const outlier = (video: RankedVideo) => video.viral_outlier || video.small_channel_breakout;
 function freshness(date?: string, cached?: boolean) {
   if (!date) return "";
@@ -35,6 +42,28 @@ function freshness(date?: string, cached?: boolean) {
 }
 
 type TableData = Pick<CompetitorSnapshot,"source"|"videos"> & Partial<Omit<CompetitorSnapshot,"source"|"videos">>;
+
+function ChannelName({ video, live }: { video: RankedVideo; live: boolean }) {
+  return live && video.channel_id
+    ? <a className="break-words underline" href={`https://www.youtube.com/channel/${encodeURIComponent(video.channel_id)}`} target="_blank" rel="noreferrer">{video.channel}</a>
+    : video.channel;
+}
+
+function subscriberText(count?: number | null) {
+  return count == null ? "—" : subscribers.format(count);
+}
+
+function sortValue(video: RankedVideo, key: Column) {
+  const value = video[key];
+  if (value == null || value === "" || (Array.isArray(value) && !value.length)) return null;
+  if (key === "published_at") {
+    const timestamp = Date.parse(video.published_at);
+    return Number.isFinite(timestamp) ? timestamp : null;
+  }
+  if (typeof value === "number") return Number.isFinite(value) ? value : null;
+  if (typeof value === "boolean") return Number(value);
+  return Array.isArray(value) ? value.join(", ") : value;
+}
 
 function CellValue({video,column,live,badgesInTitle = false}:{video:RankedVideo;column:Column;live:boolean;badgesInTitle?:boolean}) {
   if (column === "title") return <div className="flex max-w-72 items-start gap-2">
@@ -47,9 +76,8 @@ function CellValue({video,column,live,badgesInTitle = false}:{video:RankedVideo;
       </div>}
     </div>
   </div>;
-  if (column === "channel") return live && video.channel_id
-    ? <a className="break-words underline" href={`https://www.youtube.com/channel/${encodeURIComponent(video.channel_id)}`} target="_blank" rel="noreferrer">{video.channel}</a> : video.channel;
-  if (column === "published_at") return video.published_at.slice(0,10);
+  if (column === "channel") return <><ChannelName video={video} live={live} /> / {subscriberText(video.channel_subscriber_count)}</>;
+  if (column === "published_at") return publishedDate(video.published_at);
   if (column === "tags") return video.tags?.join(", ") || "—";
   if (column === "category_id") return video.category_id ?? "—";
   if (column === "duration_seconds") return duration(video.duration_seconds);
@@ -65,6 +93,8 @@ export function CompetitorTable({results, showSource = true}:{results: TableData
   const [query,setQuery] = useState("");
   const [filter,setFilter] = useState("all");
   const [sort,setSort] = useState<{key: Column; desc:boolean}>({key:"view_count",desc:true});
+  const [page,setPage] = useState(1);
+  const [pageSize,setPageSize] = useState(10);
   const [showAll,setShowAll] = useState(false);
   const [scrollState,setScrollState] = useState({left:false,right:false});
   const scroller = useRef<HTMLDivElement>(null);
@@ -73,12 +103,19 @@ export function CompetitorTable({results, showSource = true}:{results: TableData
   const rows = results.videos.filter(video=>
     (filter === "all" || (filter === "outliers" ? outlier(video) : video.age_days != null && video.age_days <= 7)) &&
     [video.title,video.channel,...(video.tags ?? [])].some(text=>text.toLowerCase().includes(term))).sort((left,right)=>{
-    const a=left[sort.key], b=right[sort.key];
+    const a=sortValue(left,sort.key), b=sortValue(right,sort.key);
     if (a == null || b == null) return Number(a == null)-Number(b == null);
-    const compare=typeof a === "number" && typeof b === "number" ? a-b : String(a).localeCompare(String(b));
+    const compare=typeof a === "number" && typeof b === "number" ? a-b : String(a).localeCompare(String(b),undefined,{sensitivity:"base",numeric:true});
     return sort.desc ? -compare : compare;
   });
+  const pages = Math.max(1,Math.ceil(rows.length/pageSize));
+  const currentPage = Math.min(page,pages);
+  const start = (currentPage-1)*pageSize;
+  const pageRows = rows.slice(start,start+pageSize);
   const visibleColumns = showAll ? allColumns : defaultColumns;
+  useEffect(() => { setPage(1); }, [results.videos, query, filter, sort, pageSize]);
+  useEffect(() => { setPage(current => Math.min(current,pages)); }, [pages]);
+
   // A column-view change starts at Video, rather than retaining an unrelated sideways offset.
   useEffect(() => {
     if (scroller.current) scroller.current.scrollLeft = 0;
@@ -99,7 +136,7 @@ export function CompetitorTable({results, showSource = true}:{results: TableData
       node.removeEventListener("scroll",update);
       window.removeEventListener("resize",update);
     };
-  }, [showAll, rows.length, query, filter, results.videos]);
+  }, [showAll, rows.length, currentPage, pageSize, sort, query, filter, results.videos]);
   return <div className="min-w-0 space-y-3">
     {showSource && <SourceStatus source={results}/>}
     {!results.videos.length ? <p className="text-sm text-muted-foreground">No videos found for this keyword.</p> : <>
@@ -110,22 +147,44 @@ export function CompetitorTable({results, showSource = true}:{results: TableData
         </select></label>
       </div>
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <p className="text-xs text-muted-foreground">{showAll ? `All ${allColumns.length} columns shown.` : `Key columns shown: ${defaultColumns.length} of ${allColumns.length}. Subscribers, likes, tags and more are available.`}</p>
+        <p className="text-xs text-muted-foreground">{showAll ? `All ${allColumns.length} columns shown.` : `Key columns shown: ${defaultColumns.length} of ${allColumns.length}. Likes, tags and more are available.`}</p>
         <Button type="button" size="sm" variant="outline" aria-pressed={showAll} aria-controls={tableId} onClick={()=>setShowAll(current=>!current)}>
           {showAll ? "Show key columns" : "Show all columns"}
         </Button>
+      </div>
+      <div className="flex flex-wrap items-end gap-2">
+        <label className="grid min-w-0 gap-1 text-xs">Sort by
+          <select className={selectClass} value={sort.key} onChange={event => {
+            const key = event.target.value as Column;
+            setSort({key,desc:initialDescending(key)});
+          }}>
+            {sortColumns.map(key => <option key={key} value={key}>{columns[key]}</option>)}
+          </select>
+        </label>
+        <Button type="button" size="sm" variant="outline" aria-label={`Sort direction: ${sort.desc ? "descending" : "ascending"}`}
+          onClick={() => setSort(current => ({...current,desc:!current.desc}))}>{sort.desc ? "Descending ↓" : "Ascending ↑"}</Button>
+        <label className="grid gap-1 text-xs">Rows per page
+          <select className={selectClass} value={pageSize} onChange={event => setPageSize(Number(event.target.value))}>
+            <option value={10}>10</option><option value={20}>20</option>
+          </select>
+        </label>
       </div>
       <div className="relative">
         <div ref={scroller} role="region" aria-label="Competitor data table" tabIndex={0} className="max-w-full overflow-x-auto rounded-md border focus-visible:outline-ring">
           <table id={tableId} className="w-full text-left text-sm">
             <caption className="sr-only">Video benchmarks. Viral outliers have at least three times the sample average views. Small-channel breakouts have fewer than 100,000 subscribers and at least twice as many views as subscribers.</caption>
-            <thead><tr>{visibleColumns.map(key=><th key={key} scope="col" className={`whitespace-nowrap bg-muted p-2 ${key === "title" ? "sticky left-0 z-20 min-w-56 border-r" : ""}`}
-              aria-sort={sort.key===key ? sort.desc ? "descending" : "ascending" : "none"}>
-              <Button type="button" variant="ghost" size="sm" className="h-auto px-1 py-1 text-xs font-semibold" onClick={()=>setSort({key,desc:sort.key===key ? !sort.desc : !["title","channel","tags","category_id"].includes(key)})}>
-                {columns[key]}{sort.key===key && <span aria-hidden>{sort.desc ? " ↓" : " ↑"}</span>}
-              </Button>
-            </th>)}</tr></thead>
-            <tbody>{rows.map(video=><tr key={video.id ?? video.title} className="border-t">
+            <thead><tr>{visibleColumns.map(key => {
+              const sortKey = key === "channel" && sort.key === "channel_subscriber_count" ? sort.key : key;
+              const active = sort.key === sortKey;
+              return <th key={key} scope="col" className={`whitespace-nowrap bg-muted p-2 ${key === "title" ? "sticky left-0 z-20 min-w-56 border-r" : ""}`}
+                aria-sort={active ? sort.desc ? "descending" : "ascending" : "none"}>
+                <Button type="button" variant="ghost" size="sm" className="h-auto px-1 py-1 text-xs font-semibold"
+                  onClick={() => setSort({key:sortKey,desc:active ? !sort.desc : initialDescending(sortKey)})}>
+                  {key === "channel" ? "Channel / Subscribers" : columns[key]}{active && <span aria-hidden>{sort.desc ? " ↓" : " ↑"}</span>}
+                </Button>
+              </th>;
+            })}</tr></thead>
+            <tbody>{pageRows.map(video=><tr key={video.id ?? video.title} className="border-t">
               {visibleColumns.map(column=><td key={column} className={column==="title" ? "sticky left-0 z-10 min-w-56 max-w-72 border-r bg-background p-2 align-top" : column==="channel" ? "min-w-28 max-w-40 whitespace-normal break-words p-2 align-top" : column==="tags" ? "min-w-48 max-w-72 whitespace-normal break-words p-2 align-top" : "whitespace-nowrap p-2 align-top"}><CellValue video={video} column={column} live={results.source==="youtube"} badgesInTitle={!showAll} /></td>)}
             </tr>)}</tbody>
           </table>
@@ -133,6 +192,13 @@ export function CompetitorTable({results, showSource = true}:{results: TableData
         {scrollState.right && <div aria-hidden className="pointer-events-none absolute inset-y-0 right-0 w-10 rounded-r-md bg-gradient-to-l from-background to-transparent" />}
       </div>
       {scrollState.right && <p className="text-xs text-muted-foreground">More table columns are off to the right <span aria-hidden>→</span></p>}
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <p role="status" className="text-sm text-muted-foreground">{rows.length ? `Showing ${start+1}–${start+pageRows.length} of ${rows.length}` : "Showing 0 of 0"}</p>
+        <div className="flex flex-wrap gap-2">
+          <Button type="button" variant="outline" size="sm" disabled={currentPage===1} onClick={() => setPage(currentPage-1)}>Previous</Button>
+          <Button type="button" variant="outline" size="sm" disabled={currentPage===pages} onClick={() => setPage(currentPage+1)}>Next</Button>
+        </div>
+      </div>
       {!rows.length && <p className="text-sm text-muted-foreground">No matches for these filters.</p>}
     </>}
   </div>;
@@ -152,8 +218,45 @@ const chartConfig = {
 };
 const primary = "hsl(var(--primary))", highlighted = "hsl(var(--destructive))";
 const shortLabel = (title: string) => title.length > 18 ? title.slice(0,16)+"…" : title;
-export function CompetitorCharts({videos}:{videos:RankedVideo[]}) {
+const detailMetrics: Column[] = [
+  "view_count", "views_per_day", "like_count", "comment_count", "like_ratio", "engagement_ratio",
+  "views_to_subs_ratio", "duration_seconds", "published_at", "age_days",
+];
+
+function ChannelDetails({video, live}:{video: RankedVideo; live: boolean}) {
+  return <>
+    <DialogHeader className="text-left">
+      <DialogTitle>Channel details</DialogTitle>
+      <DialogDescription>Video performance and channel metrics</DialogDescription>
+    </DialogHeader>
+    {live && video.thumbnail_url && <img src={video.thumbnail_url} alt="" className="aspect-video w-full rounded-md object-cover" />}
+    <div className="min-w-0 space-y-1 break-words">
+      <p className="font-semibold">{live && video.id
+        ? <a className="underline" href={watchLink(video.id)} target="_blank" rel="noreferrer">{video.title}</a> : video.title}</p>
+      <p className="text-sm"><ChannelName video={video} live={live} /> · Subscribers {subscriberText(video.channel_subscriber_count)}</p>
+      <div className="flex flex-wrap gap-1">
+        {video.viral_outlier && <Badge variant="secondary">Viral outlier</Badge>}
+        {video.small_channel_breakout && <Badge variant="secondary">Small-channel breakout</Badge>}
+      </div>
+    </div>
+    <dl className="grid grid-cols-2 gap-3 text-sm sm:grid-cols-3">
+      {detailMetrics.map(column => <div key={column} className="min-w-0"><dt className="text-muted-foreground">{columns[column]}</dt>
+        <dd className="font-medium"><CellValue video={video} column={column} live={live} /></dd></div>)}
+      {video.category_id && <div><dt className="text-muted-foreground">Category</dt><dd>{video.category_id}</dd></div>}
+      {!!video.tags?.length && <div className="col-span-full min-w-0 break-words"><dt className="text-muted-foreground">Tags</dt><dd>{video.tags.join(", ")}</dd></div>}
+    </dl>
+  </>;
+}
+
+type CompetitorBar = { x: number; y: number; width: number; height: number; payload: RankedVideo };
+export function CompetitorCharts({videos, live = false}:{videos:RankedVideo[]; live?: boolean}) {
   const [metric,setMetric] = useState<"view_count"|"views_per_day">("view_count");
+  const [selected,setSelected] = useState<RankedVideo | null>(null);
+  const trigger = useRef<SVGGElement | null>(null);
+  function open(video: RankedVideo, bar: SVGGElement) {
+    trigger.current = bar;
+    setSelected(video);
+  }
   const top = [...videos].filter(video=>video[metric]!=null).sort((a,b)=>(b[metric]??0)-(a[metric]??0)).slice(0,7);
   const durations = [
     {name:"Under 3 min", min:0, max:180}, {name:"3–10 min",min:180,max:600}, {name:"10 min and up",min:600,max:Infinity},
@@ -165,15 +268,35 @@ export function CompetitorCharts({videos}:{videos:RankedVideo[]}) {
         <Button size="sm" type="button" variant="outline" aria-pressed={metric==="view_count"} onClick={()=>setMetric("view_count")}>Total Views</Button>
         <Button size="sm" type="button" variant="outline" aria-pressed={metric==="views_per_day"} onClick={()=>setMetric("views_per_day")}>Views per Day</Button>
       </div>
-      <p className="text-xs text-muted-foreground">Highlighted bars mark a viral outlier or small-channel breakout.</p>
+      <p className="text-xs text-muted-foreground">Click a bar for channel details. Highlighted bars mark a viral outlier or small-channel breakout.</p>
       <ChartContainer config={chartConfig} className="h-60 w-full">
         <BarChart accessibilityLayer data={top} margin={{left:0,right:12}}>
           <CartesianGrid vertical={false} stroke="hsl(var(--border))" />
           <XAxis dataKey="title" tickFormatter={shortLabel} minTickGap={18} /><YAxis tickFormatter={compact.format} width={46} />
           <ChartTooltip content={<ChartTooltipContent />} />
-          <Bar dataKey={metric} fill={primary} isAnimationActive={false}>{top.map(video=><Cell key={video.id??video.title} fill={outlier(video) ? highlighted : primary} />)}</Bar>
+          <Bar dataKey={metric} fill={primary} isAnimationActive={false} minPointSize={3}
+            shape={({x,y,width,height,payload}: CompetitorBar) =>
+              <g role="button" tabIndex={0} aria-label={`Channel details for ${payload.title}`} aria-haspopup="dialog"
+                className="cursor-pointer focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring"
+                onClick={event => open(payload,event.currentTarget)}
+                onKeyDown={event => {
+                  if (event.key !== "Enter" && event.key !== " ") return;
+                  event.preventDefault();
+                  open(payload,event.currentTarget);
+                }}>
+                <Rectangle x={x} y={y} width={width} height={height} fill={outlier(payload) ? highlighted : primary} />
+              </g>
+            } />
         </BarChart>
       </ChartContainer>
+      <Dialog open={!!selected} onOpenChange={open => { if (!open) setSelected(null); }}>
+        <DialogContent className="max-h-[90dvh] w-[calc(100vw_-_2rem)] overflow-y-auto rounded-lg" onCloseAutoFocus={event => {
+          event.preventDefault();
+          trigger.current?.focus();
+        }}>
+          {selected && <ChannelDetails video={selected} live={live} />}
+        </DialogContent>
+      </Dialog>
     </figure>
     <figure className="min-w-0 space-y-2 rounded-md border p-3" aria-label="Recency versus performance chart">
       <figcaption className="text-sm font-semibold">Recency vs. performance</figcaption>
@@ -239,7 +362,7 @@ export function BrainstormResearchResults({result}:{result:BrainstormResult}) {
     </section>}
     {competitors?.videos && <section className="min-w-0 space-y-3" aria-label="YouTube competitors">
       <h4 className="font-semibold">YouTube competitors</h4>
-      {!!competitors.videos.length && <CompetitorCharts videos={competitors.videos} />}
+      {!!competitors.videos.length && <CompetitorCharts videos={competitors.videos} live={competitors.source==="youtube"} />}
       <CompetitorTable results={{...competitors,videos:competitors.videos}} showSource={false}/>
     </section>}
   </div>;

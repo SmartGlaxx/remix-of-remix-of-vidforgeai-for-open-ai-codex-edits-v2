@@ -4,16 +4,30 @@ import { MemoryRouter } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { AuthContext } from "@/contexts/authState";
 
-const backend = vi.hoisted(() => ({ invoke: vi.fn(), insert: vi.fn(), rows: [] as Record<string, unknown>[] }));
+const backend = vi.hoisted(() => ({ invoke: vi.fn(), insert: vi.fn(), update: vi.fn(), remove: vi.fn(), rows: [] as Record<string, unknown>[] }));
 vi.mock("@/integrations/supabase/client", () => {
   const list = () => {
     const query: Record<string, unknown> = {};
-    for (const method of ["select", "ilike", "order"]) query[method] = () => query;
-    query.range = async () => ({ data: backend.rows, error: null, count: backend.rows.length });
+    let search = "";
+    for (const method of ["select", "order"]) query[method] = () => query;
+    query.ilike = (_column: string, pattern: string) => { search = pattern.slice(1,-1).toLowerCase(); return query; };
+    query.range = async (start: number, end: number) => {
+      const matched = backend.rows.filter(row => String(row.title).toLowerCase().includes(search));
+      return { data: matched.slice(start,end+1), error: null, count: matched.length };
+    };
     return query;
   };
-  return { supabase: { functions: { invoke: backend.invoke }, from: () => ({ ...list(), insert: backend.insert }) } };
+  return { supabase: { functions: { invoke: backend.invoke }, from: () => ({
+    ...list(), insert: backend.insert,
+    delete: () => ({
+      in: (column: string, ids: string[]) => backend.remove(column,ids),
+      eq: (column: string, id: string) => backend.remove(column,[id]),
+    }),
+    update: (patch: {favorite: boolean}) => ({ in: (column: string, ids: string[]) => backend.update(patch,column,ids) }),
+  }) } };
+
 });
+import { removeTitles, setFavorites } from "@/components/social/titleIdeas";
 import SocialReadinessPage from "@/components/social/SocialReadinessPage";
 
 function show(plan: string) {
@@ -32,6 +46,14 @@ beforeEach(() => {
     { title: "5 Money Habits Before 25", style: "Numbered", angle: "", mobile_character_safe: true },
   ] }, error: null });
   backend.insert.mockReset().mockImplementation(async row => { backend.rows = [{ id: "1", favorite: false, created_at: "2026-01-01T00:00:00Z", ...row }]; return { error: null }; });
+  backend.remove.mockReset().mockImplementation(async (_column, ids: string[]) => {
+    backend.rows = backend.rows.filter(row => !ids.includes(String(row.id)));
+    return { error: null };
+  });
+  backend.update.mockReset().mockImplementation(async (patch, _column, ids: string[]) => {
+    backend.rows = backend.rows.map(row => ids.includes(String(row.id)) ? {...row,...patch} : row);
+    return { error: null };
+  });
 });
 
 it("brainstorms titles for a niche, stores a chosen one and hands it to the tester", async () => {
@@ -163,7 +185,7 @@ it("shows cited live trends, charts, a sortable public table, and the action gui
     const allColumnsButton = screen.getByRole("button",{name:"Show all columns"});
     expect(allColumnsButton).toHaveAttribute("aria-pressed","false");
     fireEvent.click(allColumnsButton);
-    for (const name of ["Comments","Subscribers","Duration","Tags","Category"]) expect(within(table).getByRole("columnheader",{name})).toBeInTheDocument();
+    for (const name of ["Comments","Channel / Subscribers","Duration","Tags","Category"]) expect(within(table).getByRole("columnheader",{name})).toBeInTheDocument();
     Object.defineProperties(scroller,{clientWidth:{value:320,configurable:true},scrollWidth:{value:960,configurable:true}});
     fireEvent.scroll(scroller);
     expect(await screen.findByText(/More table columns are off to the right/)).toBeInTheDocument();
@@ -211,4 +233,99 @@ it("only requests a cache refresh when the user uses Refresh research", async ()
   fireEvent.click(refresh);
   await waitFor(()=>expect(backend.invoke.mock.lastCall?.[1].body.force_refresh).toBe(true));
   await waitFor(()=>expect(refresh).toBeEnabled());
+});
+
+
+function savedFixture() {
+  backend.rows = ["Alpha title","Beta title","Gamma title"].map((title,index) => ({
+    id:String(index+1), title, niche:"", style:null, favorite:index===2, created_at:"2026-01-01",
+  }));
+  show("free");
+}
+
+it("selects individual rows and all visible rows, copies titles in display order, and clears selection", async () => {
+  savedFixture();
+  const all = await screen.findByRole("checkbox",{name:"Select all visible"});
+  const copy = vi.fn().mockResolvedValue(undefined);
+  const previous = Object.getOwnPropertyDescriptor(navigator,"clipboard");
+  Object.defineProperty(navigator,"clipboard",{value:{writeText:copy},configurable:true});
+  try {
+    fireEvent.click(screen.getByRole("checkbox",{name:"Select “Alpha title”"}));
+    expect(all).toHaveAttribute("aria-checked","mixed");
+    fireEvent.click(all);
+    expect(all).toBeChecked();
+    fireEvent.click(screen.getByRole("button",{name:"Copy selected"}));
+    expect(copy).toHaveBeenCalledWith("Alpha title\nBeta title\nGamma title");
+    expect(await screen.findByText("3 titles copied.")).toBeVisible();
+    copy.mockRejectedValueOnce(new Error("Denied"));
+    fireEvent.click(screen.getByRole("button",{name:"Copy selected"}));
+    expect(await screen.findByText("Clipboard access is unavailable.")).toBeVisible();
+    fireEvent.click(screen.getByRole("button",{name:"Clear"}));
+    expect(all).not.toBeChecked();
+    expect(screen.queryByRole("group",{name:"Selected title actions"})).not.toBeInTheDocument();
+  } finally {
+    if (previous) Object.defineProperty(navigator,"clipboard",previous);
+    else Reflect.deleteProperty(navigator,"clipboard");
+  }
+});
+
+it("confirms the visible count before deleting and never deletes rows hidden by search", async () => {
+  savedFixture();
+  fireEvent.click(await screen.findByRole("checkbox",{name:"Select all visible"}));
+  fireEvent.click(screen.getByRole("button",{name:"Delete selected"}));
+  const confirmation = screen.getByRole("alertdialog",{name:"Delete 3 titles?"});
+  fireEvent.click(within(confirmation).getByRole("button",{name:"Cancel"}));
+  expect(backend.remove).not.toHaveBeenCalled();
+
+  const search = screen.getByRole("searchbox",{name:"Search saved titles"});
+  fireEvent.change(search,{target:{value:"Beta"}});
+  const beta = await screen.findByRole("checkbox",{name:"Select “Beta title”"});
+  expect(beta).not.toBeChecked();
+  expect(screen.queryByRole("checkbox",{name:"Select “Alpha title”"})).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole("checkbox",{name:"Select all visible"}));
+  fireEvent.click(screen.getByRole("button",{name:"Delete selected"}));
+  fireEvent.click(within(screen.getByRole("alertdialog",{name:"Delete 1 title?"})).getByRole("button",{name:"Delete 1 title"}));
+  expect(await screen.findByText("1 title deleted.")).toBeVisible();
+  expect(backend.remove).toHaveBeenCalledExactlyOnceWith("id",["2"]);
+  fireEvent.change(search,{target:{value:""}});
+  expect(await screen.findByRole("checkbox",{name:"Select “Alpha title”"})).not.toBeChecked();
+  expect(screen.getByRole("checkbox",{name:"Select “Gamma title”"})).not.toBeChecked();
+});
+
+it("stars and unstars a selection, keeps it after refresh, and exposes request errors", async () => {
+  savedFixture();
+  fireEvent.click(await screen.findByRole("checkbox",{name:"Select all visible"}));
+  const star = screen.getByRole("button",{name:"Star selected"});
+  const unstar = screen.getByRole("button",{name:"Unstar selected"});
+  backend.update.mockResolvedValueOnce({error:{message:"Could not update titles."}});
+  fireEvent.click(star);
+  expect(await screen.findByRole("alert")).toHaveTextContent("Could not update titles.");
+  fireEvent.click(star);
+  expect(await screen.findByText("3 titles starred.")).toBeVisible();
+  expect(star).toBeDisabled();
+  expect(screen.getByRole("checkbox",{name:"Select all visible"})).toBeChecked();
+  fireEvent.click(unstar);
+  expect(await screen.findByText("3 titles unstarred.")).toBeVisible();
+  expect(backend.update).toHaveBeenLastCalledWith({favorite:false},"id",["1","2","3"]);
+  expect(unstar).toBeDisabled();
+});
+
+it("prunes a selected row after single-row deletion and list refresh", async () => {
+  savedFixture();
+  fireEvent.click(await screen.findByRole("checkbox",{name:"Select all visible"}));
+  fireEvent.click(screen.getByRole("button",{name:"Delete “Alpha title”"}));
+  await waitFor(() => expect(screen.getByText("2 selected")).toBeVisible());
+  expect(screen.queryByRole("checkbox",{name:"Select “Alpha title”"})).not.toBeInTheDocument();
+  expect(screen.getByRole("checkbox",{name:"Select all visible"})).toBeChecked();
+});
+
+it("deduplicates bulk helper IDs and skips empty requests", async () => {
+  await removeTitles([]);
+  await setFavorites([],true);
+  expect(backend.remove).not.toHaveBeenCalled();
+  expect(backend.update).not.toHaveBeenCalled();
+  await setFavorites(["a","a","b"],true);
+  await removeTitles(["b","b"]);
+  expect(backend.update).toHaveBeenCalledExactlyOnceWith({favorite:true},"id",["a","b"]);
+  expect(backend.remove).toHaveBeenCalledExactlyOnceWith("id",["b"]);
 });
