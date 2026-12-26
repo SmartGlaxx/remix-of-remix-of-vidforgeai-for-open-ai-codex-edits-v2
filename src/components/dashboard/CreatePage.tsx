@@ -1,3 +1,4 @@
+import { animationVideoTypes } from "../../../supabase/functions/_shared/animationVideoTypes";
 import { Link, useSearchParams } from "react-router-dom";
 import { Clapperboard, Film, Play, Plus } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -6,7 +7,7 @@ import { formats, type ExplainerType } from "@/components/explainer/explainerTyp
 import { typeArtwork as artwork, directorArtwork, explainerArtwork } from "@/components/projects/projectArt";
 
 const filters = ["All types", "Story", "Educate"] as const;
-const storyTypes = new Set(["character", "stick-figure", "illustrated", "comic", "silhouette", "papercut", "parallax"]);
+const storyTypes = new Set(["character", "stick-figure", "illustrated", "comic", "silhouette", "papercut", "parallax", ...Object.keys(animationVideoTypes)]);
 
 export default function CreatePage() {
   const [params, setParams] = useSearchParams();

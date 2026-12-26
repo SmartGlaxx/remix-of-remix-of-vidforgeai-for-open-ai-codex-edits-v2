@@ -40,11 +40,13 @@ export const characterImageStyleGroups = [
   { label: "Choose one style for the whole film", styles: characterImageStyles },
 ] as const;
 
+export const availableCharacterImageStyles = [...characterImageStyles, ...legacyCharacterImageStyles];
+
 export type CharacterImageStyle = typeof characterImageStyles[number] | typeof legacyCharacterImageStyles[number];
 export type CharacterImageStyleId = CharacterImageStyle["id"];
 
 export function characterImageStyle(id: unknown): CharacterImageStyle | undefined {
-  return [...characterImageStyles, ...legacyCharacterImageStyles].find(style => style.id === id);
+  return availableCharacterImageStyles.find(style => style.id === id);
 }
 
 // Stick Figures has its own entry because the silhouette, palette and cast are configured independently.
