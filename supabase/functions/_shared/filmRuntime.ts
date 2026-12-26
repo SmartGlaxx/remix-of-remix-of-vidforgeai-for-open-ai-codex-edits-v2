@@ -9,7 +9,7 @@ import type { Assembly } from "./filmWorkflow.ts";
 import { sectionWav } from "./filmSections.ts";
 import { narrationCue } from "./narratedCuts.ts";
 import { musicForAssembly } from "./filmEditing.ts";
-import { openingAnimationRequest } from "./filmAnimationRequest.ts";
+import { pairedAnimationRequest } from "./filmAnimationRequest.ts";
 import { continuityFades } from "./continuityTransition.ts";
 declare global {
   const EdgeRuntime: { waitUntil(promise: Promise<unknown>): void };
@@ -67,7 +67,7 @@ export function filmServices(id:string,owner:string,token?:string):FilmServices 
       if (lookupError) throw lookupError;
       const context=await loadFilm(id);
       if (token && !current && !["running","preparing"].includes(context.film.state)) throw new Error("Film paused");
-      const body=current?{action:"status",id:current.id,owner_id:owner}:openingAnimationRequest(shot,owner);
+      const body=current?{action:"status",id:current.id,owner_id:owner}:pairedAnimationRequest(shot,owner,context.shots.find(next=>next.index === shot.index + 1));
       const response=await fetch(`${backend}/functions/v1/character-animation`,{method:"POST",headers:{Authorization:`Bearer ${serviceKey}`,"Content-Type":"application/json"},body:JSON.stringify({...body,film_id:token ? id : undefined}),signal:AbortSignal.timeout(100000)});
       const result=await response.json();if(!result.job)throw new Error(result.error??"Could not check the clip attempt");return {...result.job,execution_ms:result.job.settings?.execution_ms};
     },

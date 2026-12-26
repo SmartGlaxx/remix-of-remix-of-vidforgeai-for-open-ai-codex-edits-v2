@@ -102,7 +102,7 @@ it("rebuilds only clips affected by a picture revision and keeps the other scene
     await waitFor(() => expect(screen.getByRole("button", { name: "Join 3 clips into a film" })).toBeInTheDocument());
     expect(submissions()).toHaveLength(5);
     expect(submissions().slice(3).map(([, { body }]) => body.image_path)).toEqual(["picture-1.png", "revised.png"]);
-    expect(submissions().every(([, {body}]) => !body.end_image_path && body.duration===10)).toBe(true);
+    expect(submissions().every(([, {body}]) => body.end_image_path && body.duration===10)).toBe(true);
     expect(container.querySelector('video[src="https://video.test/picture-4.png.mp4"]')).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Animate clips" })).toBeDisabled();
   } finally { timer.mockRestore(); }
@@ -125,7 +125,7 @@ it("accepts plain narration and sends it unchanged to the picture planner", asyn
   render(<StoryFramesPage />);
   fireEvent.change(screen.getByLabelText("Narration"), { target: { value: "He walks in. He opens the book." } });
   fireEvent.click(screen.getByRole("button", { name: "Plan the pictures" }));
-  await waitFor(() => expect(db.invoke).toHaveBeenCalledWith("visual-director", { body: { action: "plan", narration: "He walks in. He opens the book.", style: "Cinematic photorealism. Live-action feature-film lighting, natural anatomy, lens depth and rich tonal contrast.", opening_only:true, audio_mode: "narration" } }));
+  await waitFor(() => expect(db.invoke).toHaveBeenCalledWith("visual-director", { body: { action: "plan", narration: "He walks in. He opens the book.", style: "Cinematic photorealism. Live-action feature-film lighting, natural anatomy, lens depth and rich tonal contrast.", paired_10s:true, audio_mode: "narration" } }));
   expect(db.invoke).toHaveBeenCalledTimes(1);
 });
 
@@ -192,7 +192,7 @@ it("submits the selected Stick Figures style and recurring cast and keeps the ol
   const draw = await screen.findByRole("button", { name: "Draw the pictures" });
   expect(draw).toBeEnabled();
   expect(db.invoke).toHaveBeenCalledWith("visual-director", { body: {
-    action: "plan", narration: "My exact finished narration.", opening_only:true, audio_mode: "narration",
+    action: "plan", narration: "My exact finished narration.", paired_10s:true, audio_mode: "narration",
     stick_figures: {
       preset: "sculpted-3d", world: "preset", cast: [expect.objectContaining({ id: "A", name: "Ada", nationality: "Nigerian" })],
     },
@@ -287,8 +287,8 @@ it("records exactly six LTX jobs for a six-clip storyboard film", async () => {
     .replace(/^import .*;\n/gm, ""), { target: ts.ScriptTarget.ES2022 });
   new Function(...Object.keys(dependencies), code)(...Object.values(dependencies));
   const plan = {
-    ...picturePlan, opening_only:true,
-    shots: Array.from({ length: 6 }, (_, index) => ({
+    ...picturePlan, paired_10s:true,
+    shots: Array.from({ length: 7 }, (_, index) => ({
       ...picturePlan.shots[index === 0 ? 0 : 1],
       shot_index: index + 1,
       source_shot_index: index || null,
@@ -319,6 +319,8 @@ it("records exactly six LTX jobs for a six-clip storyboard film", async () => {
     await screen.findByRole("button", { name: "Join 6 clips into a film" });
     const submits = db.invoke.mock.calls.filter(([name, { body }]) => name === "character-animation" && body.action === "submit");
     expect(submits).toHaveLength(6);
+    const unauthorized = await animation({ ...submits[0][1].body, request_id:crypto.randomUUID(), end_image_path:"another-owner/end.png" });
+    expect(unauthorized.data.error).toBe("Choose your own uploaded illustrations.");
     await animation(submits[0][1].body); // Replaying a browser request must reuse its saved row.
     const providerSubmissions = runpod.mock.calls.filter(([, path]) => path === "/run");
     expect(providerSubmissions).toHaveLength(6);
@@ -326,6 +328,7 @@ it("records exactly six LTX jobs for a six-clip storyboard film", async () => {
       expect(endpoint).toBe("13b-tested");
       expect(JSON.parse(String(options?.body))).toEqual({input:{
         prompt:expect.any(String), image_url:`https://images.test/${owner}/picture-${index+1}.png`,
+        end_image_url:`https://images.test/${owner}/picture-${index+2}.png`,
         duration_seconds:10, seed:expect.any(Number), fps:24, image_strength:1, cpu_offload:true,
       }});
     }

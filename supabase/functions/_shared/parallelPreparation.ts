@@ -46,7 +46,7 @@ export async function prepareIndependent(s: PreparationServices, film: Film, sho
       }
       if (p.clip_seconds && (plan.shots.length !== group.length || plan.shots.some(shot=>shot.duration !== p.clip_seconds)))
         throw new Error("The director must return one planned shot per 10-second clip.");
-      if (p.clip_seconds) plan.shots.forEach(shot=>{ shot.direction.single_opening = true; });
+      if (p.clip_seconds) plan.shots.forEach(shot=>{ shot.direction.single_opening = false; });
       if (!mixed && !p.clip_seconds) {
         if (plan.shots.length!==group.length) throw Error("Expected one independent shot per planned slot.");
         plan.shots.forEach((shot,i)=>{

@@ -196,7 +196,7 @@ export async function prepareFilm(s: PreparationServices) {
     const selected = p.style === "mixed" && !p.expressive_narration
       ? mixedChapter(directed, recording?.seconds ?? directionTarget, p.animation_density ?? 20, independentMixed) : directed;
     const plan = independentMixed ? (p.expressive_narration ? cutDirectedChapter(selected) : selected) : p.camera_mode ? frameChainChapter(selected, previous?.direction, film.scenes![0], p.camera_mode, p.parallel_shots) : p.shot_style==="adaptive" ? performanceChapter(directed,previous) : p.shot_style === "cuts" ? cutDirectedChapter(directed) : anchorDirectedChapter(directed, previous);
-    if (p.clip_seconds) plan.shots.forEach(shot=>{ shot.direction.single_opening = true; });
+    if (p.clip_seconds) plan.shots.forEach(shot=>{ shot.direction.single_opening = false; });
     validateDirectedChapter(plan, chapterSeconds, maxShots, previous, film.scenes);
     if (plan.shots.map(shot => shot.line).join(" ").replace(/\s+/g, " ").trim() !== line.replace(/\s+/g, " ").trim()) throw new Error("The director changed the narration. Saved script retained; no video submitted.");
     await s.install(p.chapter, plan);

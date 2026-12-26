@@ -23,11 +23,11 @@ def seconds(inputs):
     return value
 
 
-def common_inputs(inputs):
+def common_inputs(inputs, *, allow_end_image=False):
     prompt = inputs.get("prompt")
     if not isinstance(prompt, str) or not prompt.strip():
         raise ValueError("prompt is required.")
-    if inputs.get("last_frame_url") or inputs.get("end_image_url"):
+    if inputs.get("last_frame_url") or (inputs.get("end_image_url") and not allow_end_image):
         raise ValueError("This benchmark only accepts opening-frame conditioning.")
     return {
         "prompt": prompt,
@@ -43,12 +43,16 @@ def boolean(inputs, key):
     return value
 
 
+def validate_image_url(url, field="image_url"):
+    if not isinstance(url, str) or urlsplit(url).scheme != "https":
+        raise ValueError(f"{field} must be an HTTPS image URL.")
+
+
 def download_image(url):
     import requests
     from PIL import Image
 
-    if not isinstance(url, str) or urlsplit(url).scheme != "https":
-        raise ValueError("image_url must be an HTTPS image URL.")
+    validate_image_url(url)
     with requests.get(url, stream=True, timeout=30) as response:
         response.raise_for_status()
         if not response.headers.get("content-type", "").startswith("image/"):

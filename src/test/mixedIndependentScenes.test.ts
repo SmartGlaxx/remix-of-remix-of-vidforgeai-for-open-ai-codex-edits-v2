@@ -57,11 +57,12 @@ it.each(["chapter", "segmented", "directed"] as const)("assembles unrelated Mixe
   expect(planner).toHaveBeenCalledTimes(1);
   expect(planner.mock.calls[0][6]).toBeUndefined(); // No chained camera mode.
   expect(forbidden).not.toHaveBeenCalled();
-  expect(illustrate).toHaveBeenCalledTimes(5); // Five missing openings; animated beats use one opening image, no ending.
+  expect(illustrate).toHaveBeenCalledTimes(7); // Five missing openings plus two animated endings.
   expect(illustrate.mock.calls.some(call => call[1] === "owner/boards/shot-1-mixed-start.png")).toBe(false);
   expect(shots.every(shot => shot.transition === "cut" && !shot.direction?.chain)).toBe(true);
   expect(shots.filter(shot => shot.direction?.still_motion)).toHaveLength(4);
-  expect(shots.every(shot => !shot.board_end_path && shot.direction?.single_opening)).toBe(true);
+  expect(shots.filter(shot => shot.direction?.still_motion).every(shot => !shot.board_end_path)).toBe(true);
+  expect(shots.filter(shot => !shot.direction?.still_motion).every(shot => !!shot.board_end_path)).toBe(true);
   expect(() => assertPreparedShot(shots[0])).not.toThrow();
 
   const submitted: number[] = [];

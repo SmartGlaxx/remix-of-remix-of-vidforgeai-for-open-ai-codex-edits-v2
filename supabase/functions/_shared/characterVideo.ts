@@ -2,13 +2,13 @@ export const CHARACTER_CLIP_SECONDS = 10;
 export const CHARACTER_CLIP_FPS = 24;
 export const CHARACTER_VIDEO_ENDPOINT_ENV = "RUNPOD_LTXV13B_ENDPOINT_ID";
 
-export function characterVideoInput(imageUrl: string, prompt: string, requestId: string, duration: number) {
+export function characterVideoInput(imageUrl: string, prompt: string, requestId: string, duration: number, endImageUrl?: string) {
   // Older callers may still send a 5-second duration. Only supported whole units reach the engine.
   const seconds = duration === 15 || duration === 20 ? duration : CHARACTER_CLIP_SECONDS;
   if (new URL(imageUrl).protocol !== "https:") throw new Error("The opening image needs an HTTPS URL.");
-  // This engine conditions on one opening image. It has no ending-frame or audio input.
+  if (endImageUrl && new URL(endImageUrl).protocol !== "https:") throw new Error("The ending image needs an HTTPS URL.");
   return {
-    prompt, image_url: imageUrl, duration_seconds: seconds, seed: Number.parseInt(requestId.slice(0, 8), 16),
+    prompt, image_url: imageUrl, ...(endImageUrl && {end_image_url:endImageUrl}), duration_seconds: seconds, seed: Number.parseInt(requestId.slice(0, 8), 16),
     fps: CHARACTER_CLIP_FPS, image_strength: 1.0, cpu_offload: true,
   };
 }

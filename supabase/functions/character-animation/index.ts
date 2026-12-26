@@ -8,7 +8,7 @@ import { filmLimits } from "../_shared/filmLimits.ts";
 import { LTX_ENDPOINT, isRunpodJob, runpodState, ownsImage, shouldSubmit, canSave, imageError } from "./contract.ts";
 
 const schema = z.discriminatedUnion("action", [
-  z.object({action:z.literal("submit"),film_id:z.string().uuid().optional(),request_id:z.string().uuid(),duration:z.number().int().min(1).max(20).default(CHARACTER_CLIP_SECONDS),image_path:z.string().max(250),prompt:z.string().max(4000).refine(s=>s.trim().length>0),owner_id:z.string().uuid().optional()}),
+  z.object({action:z.literal("submit"),film_id:z.string().uuid().optional(),request_id:z.string().uuid(),duration:z.number().int().min(1).max(20).default(CHARACTER_CLIP_SECONDS),image_path:z.string().max(250),end_image_path:z.string().min(1).max(250).optional(),prompt:z.string().max(4000).refine(s=>s.trim().length>0),owner_id:z.string().uuid().optional()}),
   z.object({action:z.literal("limits"),owner_id:z.string().uuid().optional()}),
   z.object({action:z.literal("list"),owner_id:z.string().uuid().optional()}),
   z.object({action:z.literal("status"),id:z.string().uuid(),owner_id:z.string().uuid().optional()}),
@@ -122,19 +122,25 @@ Deno.serve(async req => {
       if (existing.owner_id !== owner) return json({error:"Animation not found."},404);
       return json({job:await view(existing)});
     }
-    if (!ownsImage(owner,body.image_path)) return json({error:"Choose your own uploaded illustration."},400);
-    const file = await admin.storage.from("character-inputs").info(body.image_path);
-    if (file.error || !file.data) return json({error:"Upload your illustration first."},400);
-    const invalid = imageError(file.data.contentType ?? file.data.metadata?.mimetype ?? "",Number(file.data.size ?? file.data.metadata?.size ?? 0));
-    if (invalid) return json({error:invalid},400);
-    const signed = await admin.storage.from("character-inputs").createSignedUrl(body.image_path,86400);
-    if (!signed.data) return json({error:"Could not prepare the illustration."},503);
+    const paths = [...new Set([body.image_path, body.end_image_path ?? body.image_path])];
+    if (paths.some(path=>!ownsImage(owner,path))) return json({error:"Choose your own uploaded illustrations."},400);
+    const bucket = admin.storage.from("character-inputs");
+    const files = await Promise.all(paths.map(path=>bucket.info(path)));
+    for (const file of files) {
+      if (file.error || !file.data) return json({error:"Upload both selected keyframes first."},400);
+      const invalid = imageError(file.data.contentType ?? file.data.metadata?.mimetype ?? "",Number(file.data.size ?? file.data.metadata?.size ?? 0));
+      if (invalid) return json({error:invalid},400);
+    }
+    const signed = await Promise.all(paths.map(path=>bucket.createSignedUrl(path,86400)));
+    const startUrl = signed[0].data?.signedUrl;
+    const endUrl = body.end_image_path ? signed[signed.length - 1].data?.signedUrl : undefined;
+    if (!startUrl || (body.end_image_path && !endUrl)) return json({error:"Could not prepare the keyframes."},503);
     const endpoint = Deno.env.get(CHARACTER_VIDEO_ENDPOINT_ENV)?.trim();
     if (!endpoint) return json({error:"The animation engine is not configured."},503);
-    const input = characterVideoInput(signed.data.signedUrl,body.prompt,body.request_id,body.duration);
+    const input = characterVideoInput(startUrl,body.prompt,body.request_id,body.duration,endUrl);
     const settings = {duration:input.duration_seconds,resolution:"720p",fps:CHARACTER_CLIP_FPS,audio_enabled:false,
-      ...(bearer===serviceKey && body.film_id && {film_id:body.film_id}),endpoint,seed:input.seed};
-    const {data:job,error} = await admin.from(table).insert({owner_id:owner,request_id:body.request_id,image_path:body.image_path,prompt:body.prompt,settings,signed_input_url:signed.data.signedUrl}).select().single();
+      ...(bearer===serviceKey && body.film_id && {film_id:body.film_id}),endpoint,seed:input.seed,...(body.end_image_path && {end_image_path:body.end_image_path})};
+    const {data:job,error} = await admin.from(table).insert({owner_id:owner,request_id:body.request_id,image_path:body.image_path,prompt:body.prompt,settings,signed_input_url:startUrl}).select().single();
     if (error) {
       if (error.code === "23505") {
         const {data:duplicate} = await admin.from(table).select().eq("request_id",body.request_id).eq("owner_id",owner).single();

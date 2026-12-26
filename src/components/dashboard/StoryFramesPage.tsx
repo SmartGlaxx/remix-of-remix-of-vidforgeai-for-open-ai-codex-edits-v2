@@ -45,7 +45,7 @@ const STORY_PROMPT_SUGGESTIONS = [
   { label: "The first customer", prompt: "A baker prepares a tiny shop before dawn, kneads dough, lights the oven, and welcomes the very first customer." },
 ];
 
-/** Visual Director flow: plan → storyboard openings → silent clips → narrated film. */
+/** Visual Director flow: plan → storyboard keyframes → silent clips → narrated film. */
 export default function StoryFramesPage({ project, stickMode = false, videoTitle = "", workspaceStage, seedScript = !project, renderStageFooter }: {
   project?: ProjectSlot; stickMode?: boolean; videoTitle?: string; workspaceStage?: string; seedScript?: boolean;
   renderStageFooter?: (progress: { busy: boolean; narration: boolean; pictures: boolean; clips: boolean; film: boolean }) => React.ReactNode;
@@ -140,7 +140,7 @@ export default function StoryFramesPage({ project, stickMode = false, videoTitle
   };
   const makePlan = () => run("Planning the story…", async () => {
     const style = `${selectedStyle.name}. ${selectedStyle.direction}`;
-    const data = await call("visual-director", { action: "plan", narration, opening_only:true, audio_mode: "narration",
+    const data = await call("visual-director", { action: "plan", narration, paired_10s:true, audio_mode: "narration",
       ...(stickMode ? { stick_figures: stickFigures } : { style }) });
     setPlan(data.plan); setFrames({}); setClips([]); setFilm("");
   });
@@ -193,7 +193,7 @@ export default function StoryFramesPage({ project, stickMode = false, videoTitle
       }
       try {
         const data = await call("character-animation", { action: "submit", request_id: c.requestId ?? crypto.randomUUID(), image_path: frames[c.start].path,
-          prompt: c.prompt, duration: CHARACTER_CLIP_SECONDS });
+          end_image_path: frames[c.end].path, prompt: c.prompt, duration: CHARACTER_CLIP_SECONDS });
         if (!data.job?.id) throw new Error("Check this submission again before starting another take.");
         list[i] = { ...c, jobId: data.job.id, state: data.job.state ?? c.state, video: data.job.video_url ?? undefined, error: data.job.error ?? undefined };
         return data.job;
@@ -219,7 +219,7 @@ export default function StoryFramesPage({ project, stickMode = false, videoTitle
     const ready = clips.filter((c) => c.video);
     const { job_id } = await call("studio-stitch", { action: "submit",
       video_clips: ready.map((c, i) => ({ url: c.video, shot_index: i,
-        words: Math.max(1,countSpokenWords(plan!.shots.find(shot=>shot.shot_index===c.end)?.narration_line ?? "")) })),
+        words: Math.max(1,countSpokenWords(plan!.shots.find(shot=>shot.shot_index===(plan!.paired_10s ? c.start : c.end))?.narration_line ?? "")) })),
       voiceover_url: voiceoverUrl, preserve_clip_audio:false, narrated_cuts:true,
       ...(soundtrackUrl.trim() ? {soundtrack_url:soundtrackUrl.trim()} : {}),
     });
@@ -237,7 +237,10 @@ export default function StoryFramesPage({ project, stickMode = false, videoTitle
   const readyClips = clips.filter((c) => c.video).length;
   const wordCount = countSpokenWords(narration);
   const captionSeconds = voiceoverSeconds || estimatedNarrationSeconds(wordCount);
-  const cues = captions && plan ? spreadCues(plan.shots.map((s) => s.narration_line), captionSeconds) : [];
+  const cues = captions && plan ? spreadCues(
+    plan.paired_10s ? keyframeClips(plan).map(({start})=>plan.shots[start - 1].narration_line) :
+      plan.shots.map(shot=>shot.narration_line), captionSeconds,
+  ) : [];
   const drawn = Object.keys(frames).length;
   const progress = film ? "Film ready" : readyClips ? `${readyClips} clips animated` : plan ? `${drawn} of ${plan.shots.length} pictures drawn` : narration.trim() ? "Narration written" : "Not started";
   const story: SavedStory = { narration, storyPrompt, inputMode, targetMode, targetValue, imageStyle, ...(stickMode ? { stickFigures } : {}), soundtrackUrl, ...(ownsVoice ? { voice, voiceEmotion } : {}), voiceoverUrl, plan, frames, clips, film };
@@ -254,7 +257,7 @@ export default function StoryFramesPage({ project, stickMode = false, videoTitle
     : targetValue >= MIN_NARRATION_SECONDS && targetValue <= MAX_NARRATION_SECONDS;
   return (
     <div className="story-workspace space-y-5" data-active-stage={workspaceStage}>
-      <div hidden={!!workspaceStage} className="workspace-page-head"><div><h2>{stickMode ? "Stick Figures" : "Story Frames"}</h2><p>Plan the opening image for each clip, review the motion, then join the clips with narration and optional music.</p></div><div className="flex flex-wrap items-center gap-2"><ViralTitleDrawer title={videoTitle} topic={storyPrompt || narration} /><Button asChild variant="outline" size="sm"><Link to="/dashboard/social-readiness">Social Readiness Lab</Link></Button></div></div>
+      <div hidden={!!workspaceStage} className="workspace-page-head"><div><h2>{stickMode ? "Stick Figures" : "Story Frames"}</h2><p>Plan the opening and ending images for each clip, review the motion, then join the clips with narration and optional music.</p></div><div className="flex flex-wrap items-center gap-2"><ViralTitleDrawer title={videoTitle} topic={storyPrompt || narration} /><Button asChild variant="outline" size="sm"><Link to="/dashboard/social-readiness">Social Readiness Lab</Link></Button></div></div>
       <section data-story-stage="script" className="workspace-card space-y-4">
         <div data-video-stage="script"><h3 className="font-bold">1 · Narration</h3><p className="text-sm text-muted-foreground">Start with a short idea, or paste narration you have already written.</p></div>
         <div className="flex w-fit rounded-lg bg-muted p-1" role="group" aria-label="Narration input method">
@@ -365,7 +368,7 @@ export default function StoryFramesPage({ project, stickMode = false, videoTitle
       {film && <section data-story-stage="edit export" data-video-stage="export" className="workspace-card space-y-3"><h3 className="font-bold">4 · Film</h3>
         <AdaptiveVideo src={film} controls className="w-full rounded-lg">{cues.length > 0 && <CaptionTrack cues={cues} />}</AdaptiveVideo>
         {cues.length > 0 && <CaptionDownload cues={cues} />}</section>}
-      {workspaceStage === "generate" && !allFrames && <section className="ws-panel"><div className="ws-panel-head"><h3>Generation room</h3></div><div className="ws-empty"><h3>Prepare your pictures first</h3><p>Open Visuals to plan and draw the opening pictures for your clips. Saved pictures and completed clips are reused.</p></div></section>}
+      {workspaceStage === "generate" && !allFrames && <section className="ws-panel"><div className="ws-panel-head"><h3>Generation room</h3></div><div className="ws-empty"><h3>Prepare your pictures first</h3><p>Open Visuals to plan and draw the opening and ending pictures for your clips. Saved pictures and completed clips are reused.</p></div></section>}
       {workspaceStage === "edit" && !allFrames && <section className="ws-panel"><div className="ws-panel-head"><h3>Film review</h3></div><div className="ws-empty"><h3>No clips to review yet</h3><p>Prepare your pictures in Visuals, then animate them in Generate. Your clips will appear here for review and joining.</p></div></section>}
       {workspaceStage === "export" && !film && <section className="ws-panel"><div className="ws-panel-head"><h3>Delivery</h3></div><div className="ws-empty"><h3>Your film is not joined yet</h3><p>Review and join your ready clips in Edit, then return here for the finished film and captions.</p></div></section>}
       <Dialog open={editingPicture != null} onOpenChange={(open) => { if (!open && !busy) closeEditor(); }}>

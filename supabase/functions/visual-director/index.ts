@@ -3,7 +3,7 @@ import { CHARACTER_CLIP_SECONDS } from "../_shared/characterVideo.ts";
 import { corsHeaders } from "npm:@supabase/supabase-js@2/cors";
 import { createClient } from "npm:@supabase/supabase-js@2";
 import { z } from "npm:zod@3";
-import { VISUAL_DIRECTOR_SYSTEM, audioDirection, endKeyframesSchema, insertEndKeyframes, loneSceneShots, visualDirectorSchema, validateVisualPlan, visualDirectorSystem, executionSteps, pictureStyle, narrationLines, trackObjects, type StoryAudioMode, type VisualDirectorPlan } from "../_shared/visualDirector.ts";
+import { VISUAL_DIRECTOR_SYSTEM, audioDirection, endKeyframesSchema, insertEndKeyframes, loneSceneShots, terminalSceneShots, keyframeClips, visualDirectorSchema, validateVisualPlan, visualDirectorSystem, executionSteps, pictureStyle, narrationLines, trackObjects, type StoryAudioMode, type VisualDirectorPlan } from "../_shared/visualDirector.ts";
 import { stickAges, stickCastIds, stickPictureDirection, stickPresetIds, stickPresets, stickWorlds, type StickFigures, type StickPresetId } from "../_shared/stickFigures.ts";
 import { storyStyleReference, videoStyleReference } from "../_shared/videoStyleReference.ts";
 import { generateAndStore } from "../_shared/openai-image.ts";
@@ -34,27 +34,26 @@ const StickFiguresInput = z.object({
   })).max(stickCastIds.length).refine(cast => new Set(cast.map(person => person.id)).size === cast.length, "Character IDs must be distinct."),
 });
 const Body = z.discriminatedUnion("action", [
-  z.object({ action: z.literal("plan"), narration: z.string().trim().min(1).max(12000), opening_only: z.literal(true).optional(), style: z.string().max(400).optional(), stick_figures: StickFiguresInput.optional(), audio_mode: z.enum(["narration", "in_video", "mixed"]).default("narration") }),
+  z.object({ action: z.literal("plan"), narration: z.string().trim().min(1).max(12000), opening_only: z.literal(true).optional(), paired_10s: z.literal(true).optional(), style: z.string().max(400).optional(), stick_figures: StickFiguresInput.optional(), audio_mode: z.enum(["narration", "in_video", "mixed"]).default("narration") }),
   z.object({ action: z.literal("write_narration"), prompt: z.string().trim().min(1).max(4000), target: NarrationTargetWire }),
-  z.object({ action: z.literal("render_step"), plan: z.any(), shot: z.number().int().min(1).max(96), source_path: z.string().max(250).optional(), aspectRatio: z.enum(["16:9", "9:16", "1:1"]).default("16:9") }),
-  z.object({ action: z.literal("revise_image"), plan: z.any(), shot: z.number().int().min(1).max(96), source_path: z.string().min(1).max(250), changes: z.string().trim().min(1).max(2000), region: Region.optional(), aspectRatio: z.enum(["16:9", "9:16", "1:1"]).default("16:9") }),
+  z.object({ action: z.literal("render_step"), plan: z.any(), shot: z.number().int().min(1).max(192), source_path: z.string().max(250).optional(), aspectRatio: z.enum(["16:9", "9:16", "1:1"]).default("16:9") }),
+  z.object({ action: z.literal("revise_image"), plan: z.any(), shot: z.number().int().min(1).max(192), source_path: z.string().min(1).max(250), changes: z.string().trim().min(1).max(2000), region: Region.optional(), aspectRatio: z.enum(["16:9", "9:16", "1:1"]).default("16:9") }),
 ]);
 
 /** Small follow-up request: writes only the missing end keyframes, so a long plan is not rewritten (and re-broken) in full. */
-async function addEndKeyframes(key: string, p: VisualDirectorPlan, audioMode: StoryAudioMode) {
-  const lone = loneSceneShots(p);
-  if (!lone.length) return p;
-  const openers = p.shots.filter((s) => lone.includes(s.shot_index));
+async function addEndKeyframes(key: string, p: VisualDirectorPlan, audioMode: StoryAudioMode, targets = loneSceneShots(p)) {
+  if (!targets.length) return p;
+  const openers = p.shots.filter((s) => targets.includes(s.shot_index));
   const castIds = p.stick_figures?.cast.map(person => person.id) ?? [];
   const r = await fetch("https://api.openai.com/v1/chat/completions", {
     method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${key}` },
     body: JSON.stringify({ model: "gpt-4.1", messages: [
       { role: "system", content: VISUAL_DIRECTOR_SYSTEM },
-      { role: "user", content: `Visual style: ${pictureStyle(p)}\n${castDirection(p.stick_figures)}\n${audioDirection(audioMode)}\nEach picture guide below opens a scene but has no end keyframe, so its clip has nowhere to move to. For each one, write exactly one END keyframe guide: an edit_previous of that exact image a few seconds later in the same location and camera, showing where the action on its narration line naturally ends (a step taken, a hand reaching, a head turning, an object moved). Set after_shot_index to the opener's shot_index. Follow the DELTA-FIRST rule, give a physical motion_direction and fill object_ledger against the ledger of the opener.\n${JSON.stringify(openers)}` },
+      { role: "user", content: `Visual style: ${pictureStyle(p)}\n${castDirection(p.stick_figures)}\n${audioDirection(audioMode)}\nEach picture guide below starts a clip that needs a dedicated end keyframe before the next cut. For each one, write exactly one END keyframe guide: an edit_previous of that exact image a few seconds later in the same location and camera, showing where the action on its narration line naturally ends (a step taken, a hand reaching, a head turning, an object moved). Set after_shot_index to the opener's shot_index. Follow the DELTA-FIRST rule, give a physical motion_direction and fill object_ledger against the ledger of the opener.\n${JSON.stringify(openers)}` },
     ], response_format: { type: "json_schema", json_schema: { name: "end_keyframes", strict: true, schema: endKeyframesSchema(castIds) } } }),
   });
   if (!r.ok) return p;
-  try { return insertEndKeyframes(p, JSON.parse((await r.json())?.choices?.[0]?.message?.content ?? "{}").keyframes ?? []); } catch { return p; }
+  try { return insertEndKeyframes(p, JSON.parse((await r.json())?.choices?.[0]?.message?.content ?? "{}").keyframes ?? [], targets); } catch { return p; }
 }
 
 function castDirection(settings?: StickFigures) {
@@ -65,22 +64,23 @@ function castDirection(settings?: StickFigures) {
   return `Treat the Stick Figures style and saved identities as locked invariants. ${presence} Name characters and describe their permanent identity markers and beat-specific expression explicitly in each new and edited keyframe. Put fixed identities in locked_invariants and changing expressions in the image prompt and delta action.`;
 }
 
-async function plan(key: string, narration: string, audioMode: StoryAudioMode, style?: string, stickFigures?: StickFigures, openingOnly = false) {
-  const lines = openingOnly
+async function plan(key: string, narration: string, audioMode: StoryAudioMode, style?: string, stickFigures?: StickFigures, openingOnly = false, paired = false) {
+  const timed = openingOnly || paired;
+  const lines = timed
     ? spokenBeats(narration, Math.max(1, Math.ceil(countSpokenWords(narration) / (CHARACTER_CLIP_SECONDS * 2.5))))
     : narrationLines(narration);
-  if (openingOnly && lines.length > 96) return { error:"Use up to 96 storyboard clips per draft.", status:400 };
-  if (openingOnly) audioMode = "narration";
+  if (timed && lines.length > 96) return { error:"Use up to 96 storyboard clips per draft.", status:400 };
+  if (timed) audioMode = "narration";
   const castIds = stickFigures?.cast.map(person => person.id) ?? [];
   const messages: { role: string; content: string }[] = [
-    { role: "system", content: [visualDirectorSystem(openingOnly), castDirection(stickFigures)].filter(Boolean).join("\n") },
+    { role: "system", content: [visualDirectorSystem(timed), paired && "For an uninterrupted take, the next opening is also the current clip's ending: show the exact pose and state reached after the current beat's action. Use new_canvas for a deliberate cut. Each guide's motion_direction describes what will happen after that guide.", castDirection(stickFigures)].filter(Boolean).join("\n") },
     { role: "user", content: `Visual style: ${stickFigures ? stickPictureDirection(stickFigures) : style ?? "Flat 2D cartoon illustration, clean line art, warm light"}\n${audioDirection(audioMode)}\nNarration lines:\n${lines.map((l, i) => `${i + 1}. ${l}`).join("\n")}` },
   ];
   let last: string[] = [];
   for (let attempt = 0; attempt < 2; attempt++) {
     const r = await fetch("https://api.openai.com/v1/chat/completions", {
       method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${key}` },
-      body: JSON.stringify({ model: "gpt-4.1", messages, response_format: { type: "json_schema", json_schema: { name: "visual_director_plan", strict: true, schema: visualDirectorSchema(castIds, openingOnly) } } }),
+      body: JSON.stringify({ model: "gpt-4.1", messages, response_format: { type: "json_schema", json_schema: { name: "visual_director_plan", strict: true, schema: visualDirectorSchema(castIds, timed) } } }),
     });
     if (!r.ok) return { error: `Planner request failed (${r.status})`, status: r.status === 429 ? 429 : 502 };
     const content = (await r.json())?.choices?.[0]?.message?.content ?? "{}";
@@ -90,11 +90,20 @@ async function plan(key: string, narration: string, audioMode: StoryAudioMode, s
       p.stick_figures = stickFigures;
       p.visual_style = stickPresets[stickFigures.preset].name;
     } else if (style) p.visual_style = style;
-    p = trackObjects(openingOnly ? { ...p, opening_only:true } : await addEndKeyframes(key, p, audioMode));
+    if (paired) {
+      last = validateVisualPlan(p, lines, audioMode, true);
+      if (!last.length) p = { ...await addEndKeyframes(key, p, audioMode, terminalSceneShots(p)), paired_10s: true };
+    } else {
+      p = openingOnly ? { ...p, opening_only:true } : await addEndKeyframes(key, p, audioMode);
+    }
+    p = trackObjects(p);
     // The selected audio method decides whether clips carry sound, so it is recorded by the server, not the planner.
     p.audio_mode = audioMode;
     if (audioMode === "narration") p.shots?.forEach((s) => { s.sound_cue = ""; });
-    last = validateVisualPlan(p, lines, audioMode, openingOnly);
+    if (!paired || p.paired_10s) last = validateVisualPlan(p, lines, audioMode, openingOnly && !paired);
+    if (paired && p.paired_10s && keyframeClips(p).length !== lines.length) {
+      last.push("Supply exactly one playable start/end keyframe pair per 10-second beat.");
+    }
     if (!last.length) return { plan: p, steps: executionSteps(p) };
     messages.push({ role: "assistant", content }, { role: "user", content: `Fix these continuity problems and return the full plan:\n- ${last.join("\n- ")}` });
   }
@@ -142,7 +151,7 @@ Deno.serve(async (req) => {
     const body = parsed.data;
 
     if (body.action === "plan") {
-      const { status, ...result } = await plan(key, body.narration, body.audio_mode, body.style, body.stick_figures, body.opening_only) as any;
+      const { status, ...result } = await plan(key, body.narration, body.audio_mode, body.style, body.stick_figures, body.opening_only, body.paired_10s) as any;
       return json(result, status ?? 200);
     }
     if (body.action === "write_narration") {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { audioDirection, insertEndKeyframes, loneSceneShots, validateVisualPlan, executionSteps, narrationLines, keyframeClips, trackObjects, type ShotGuide, type VisualDirectorPlan } from "../../supabase/functions/_shared/visualDirector";
+import { audioDirection, insertEndKeyframes, loneSceneShots, terminalSceneShots, validateVisualPlan, executionSteps, narrationLines, keyframeClips, trackObjects, type ShotGuide, type VisualDirectorPlan } from "../../supabase/functions/_shared/visualDirector";
 
 const shot = (n: number, mode: "new_canvas" | "edit_previous", line: string, loc = "study"): ShotGuide => ({
   shot_index: n, narration_line: line, location_id: loc, generation_mode: mode,
@@ -71,6 +71,19 @@ describe("visual director continuity", () => {
     expect(fixed.shots[1].image_prompt).toBe("Edit this exact image. He reaches the table.");
     expect(validateVisualPlan(fixed, lines)).toEqual([]);
     expect(keyframeClips(fixed).map((c) => [c.start, c.end])).toEqual([[1, 2], [3, 4], [5, 6]]);
+  });
+  it("adds endings at cuts and the final beat, and reuses the next opening on continuations", () => {
+    const p = { ...plan([shot(1, "new_canvas", lines[0]), { ...shot(2, "edit_previous", lines[1]), motion_direction: "starts writing" },
+      shot(3, "new_canvas", lines[2], "street")]), paired_10s: true as const };
+    const targets = terminalSceneShots(p);
+    expect(targets).toEqual([2, 3]);
+    const guide = shot(9, "edit_previous", "");
+    const fixed = insertEndKeyframes(p, targets.map(after_shot_index=>({after_shot_index,guide})), targets);
+    expect(validateVisualPlan(fixed, lines)).toEqual([]);
+    const clips = keyframeClips(fixed);
+    expect(clips.map(({start,end})=>[start,end])).toEqual([[1,2],[2,3],[4,5]]);
+    expect(clips[1].prompt).toContain("starts writing");
+    expect(clips.map(({start})=>fixed.shots[start - 1].narration_line)).toEqual(lines);
   });
   it("splits narration into sentences", () => {
     expect(narrationLines(lines.join(" "))).toEqual(lines);

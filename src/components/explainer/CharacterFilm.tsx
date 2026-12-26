@@ -414,7 +414,7 @@ function Builder({ owner,simple }: { owner: string; simple:boolean }) {
     {style==="mixed" && <label className="block">Animation per minute<select className="block w-full rounded border bg-background p-2" value={density} disabled={running||!!busy} onChange={e=>setDensity(Number(e.target.value))}>
       {animationDensities.map(n=><option key={n} value={n}>{n} seconds</option>)}
     </select></label>}
-    {style!=="talking" && <p className="text-sm text-muted-foreground">Each animation clip uses a storyboard opening and renders 10 seconds of silent motion. Narration and optional music are added at assembly.</p>}
+    {style!=="talking" && <p className="text-sm text-muted-foreground">Each animation clip uses storyboard opening and ending images and renders 10 seconds of silent motion. Narration and optional music are added at assembly.</p>}
     {style!=="talking" && <fieldset disabled={running||!!busy} className="space-y-2">
       <div className="grid grid-cols-2 gap-3">
         <label>Parallel clips<Input type="number" min="1" step="1" placeholder={`Auto (${view?.progress.ceiling ?? defaultParallelShots})`}

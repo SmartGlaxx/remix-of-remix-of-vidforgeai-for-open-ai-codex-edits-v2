@@ -27,7 +27,7 @@ export type PlacedObject = { object: string; position: string };
 export type MovedObject = { object: string; from: string; to: string; path: string };
 /** stationary: things in the same place as the previous keyframe; moving: things that changed place since it. */
 export type ObjectLedger = { stationary: PlacedObject[]; moving: MovedObject[] };
-export type VisualDirectorPlan = { title: string; visual_style: string; audio_mode?: StoryAudioMode; opening_only?: true; stick_figures?: StickFigures; shots: ShotGuide[] };
+export type VisualDirectorPlan = { title: string; visual_style: string; audio_mode?: StoryAudioMode; opening_only?: true; paired_10s?: true; stick_figures?: StickFigures; shots: ShotGuide[] };
 
 export function visualDirectorSystem(openingOnly = false) {
   return `You are an expert film director and visual continuity supervisor.
@@ -108,9 +108,14 @@ export function loneSceneShots(plan: VisualDirectorPlan) {
   return (plan?.shots ?? []).filter((s, i, all) => s.generation_mode === "new_canvas" && all[i + 1]?.generation_mode !== "edit_previous").map((s) => s.shot_index);
 }
 
+/** A cut needs its own outgoing keyframe. A continuation reuses its next opening. */
+export function terminalSceneShots(plan: VisualDirectorPlan) {
+  return plan.shots.filter((_, i) => plan.shots[i + 1]?.generation_mode !== "edit_previous").map(shot => shot.shot_index);
+}
+
 /** Inserts an end keyframe after each named scene opener and renumbers the chain; the scene facts come from the opener, not the model. */
-export function insertEndKeyframes(plan: VisualDirectorPlan, ends: { after_shot_index: number; guide: ShotGuide }[]): VisualDirectorPlan {
-  const lone = new Set(loneSceneShots(plan));
+export function insertEndKeyframes(plan: VisualDirectorPlan, ends: { after_shot_index: number; guide: ShotGuide }[], targets = loneSceneShots(plan)): VisualDirectorPlan {
+  const lone = new Set(targets);
   const shots = plan.shots.flatMap((opener) => {
     const end = lone.has(opener.shot_index) ? ends.find((e) => e.after_shot_index === opener.shot_index)?.guide : undefined;
     if (!end) return [opener];
@@ -247,10 +252,11 @@ export function keyframeClips(plan: VisualDirectorPlan, silent = false) {
   const heard = !silent && !!plan.audio_mode && plan.audio_mode !== "narration";
   return plan.shots.slice(1).flatMap((end, i) => {
     if (end.generation_mode !== "edit_previous") return [];
-    const motion = `${end.motion_direction}. Camera ${end.camera.camera_motion.replace(/_/g, " ")}. Keep the room, lighting and character identical.${clipMoves(end)}`;
+    const start = plan.shots[i];
+    const action = plan.paired_10s ? start.motion_direction : end.motion_direction;
+    const motion = `${action}. Camera ${end.camera.camera_motion.replace(/_/g, " ")}. Keep the room, lighting and character identical.${clipMoves(end)}`;
     const sound = heard && end.sound_cue?.trim() ? ` Sound: ${end.sound_cue.trim()}` : "";
     if (!plan.stick_figures) return [{ start: i + 1, end: end.shot_index, prompt: (motion + sound).slice(0, 3900) }];
-    const start = plan.shots[i];
     const castIds = [...new Set([...(start.cast_ids ?? []), ...(end.cast_ids ?? [])])];
     const continuity = stickPictureDirection(plan.stick_figures, castIds);
     // Leave room for the planned action and dialogue even with a full cast.
