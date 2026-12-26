@@ -478,6 +478,40 @@ export type Database = {
         }
         Relationships: []
       }
+      social_research_cache: {
+        Row: {
+          expires_at: string
+          fetched_at: string | null
+          kind: string
+          lease_id: string | null
+          lease_until: string | null
+          normalized_query: string
+          payload: Json | null
+          recency: string
+        }
+        ComputedFields: never
+        Insert: {
+          expires_at?: string
+          fetched_at?: string | null
+          kind: string
+          lease_id?: string | null
+          lease_until?: string | null
+          normalized_query: string
+          payload?: Json | null
+          recency: string
+        }
+        Update: {
+          expires_at?: string
+          fetched_at?: string | null
+          kind?: string
+          lease_id?: string | null
+          lease_until?: string | null
+          normalized_query?: string
+          payload?: Json | null
+          recency?: string
+        }
+        Relationships: []
+      }
       story_projects: {
         Row: {
           caption_config: Json | null
@@ -632,6 +666,16 @@ export type Database = {
           isOneToOne: false
           isSetofReturn: true
         }
+      }
+      claim_social_research: {
+        Args: {
+          p_force: boolean
+          p_kind: string
+          p_lease_id: string
+          p_query: string
+          p_recency: string
+        }
+        Returns: Json
       }
       has_role: {
         Args: {

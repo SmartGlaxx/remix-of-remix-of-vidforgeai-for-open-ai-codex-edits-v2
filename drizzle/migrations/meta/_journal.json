@@ -351,6 +351,13 @@
       "when": 1798216391045,
       "tag": "0049_allow_chapter_narration_scene_fields",
       "breakpoints": true
+    },
+    {
+      "idx": 50,
+      "version": "7",
+      "when": 1798319801939,
+      "tag": "0050_social_research_cache",
+      "breakpoints": true
     }
   ]
 }
