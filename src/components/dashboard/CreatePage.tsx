@@ -1,9 +1,9 @@
 import { Link, useSearchParams } from "react-router-dom";
-import { Clapperboard, Film, Play, Plus } from "lucide-react";
+import { Clapperboard, Play, Plus } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import NewProjectButton from "@/components/projects/NewProjectButton";
 import { formats, type ExplainerType } from "@/components/explainer/explainerTypes";
-import { typeArtwork as artwork, directorArtwork, explainerArtwork } from "@/components/projects/projectArt";
+import { typeArtwork as artwork, directorArtwork } from "@/components/projects/projectArt";
 
 const filters = ["All types", "Story", "Educate"] as const;
 const storyTypes = new Set(["character", "stick-figure", "illustrated", "comic", "silhouette", "papercut", "parallax"]);
@@ -13,7 +13,6 @@ export default function CreatePage() {
   const filter = filters.find(item => item === params.get("category")) ?? "All types";
   const cards = [
     { id: "director" as const, name: "Short Film", description: "Scenes, dialogue, and cinematic shots.", category: "Story", image: directorArtwork, Icon: Clapperboard },
-    { id: "explainer" as const, name: "Explainer", description: "Narration-led visuals and clear ideas.", category: "Educate", image: explainerArtwork, Icon: Film },
     ...(Object.keys(formats) as ExplainerType[]).map(id => {
       const [Icon, name, description] = formats[id];
       return { id, name: id === "character" ? "Animation" : name, description,
@@ -47,7 +46,7 @@ export default function CreatePage() {
     <div className="create-type-grid">
       {cards.map(({ id, name, description, image, Icon }) => <NewProjectButton key={id} label={`Create ${name}`} className="create-type-card"
         initialCategory={id === "director" ? "director" : "explainer"}
-        initialType={id === "director" || id === "explainer" ? undefined : id}>
+        initialType={id === "director" ? undefined : id}>
         <span className="create-type-art"><img src={image} alt="" loading="lazy" decoding="async" width={420} height={280} /><span className="create-type-icon"><Icon size={16} /></span></span>
         <span className="create-type-body"><span className="flex items-center justify-between gap-2"><strong>{name}</strong><Plus size={15} className="shrink-0 text-muted-foreground" /></span><span className="create-type-description">{description}</span></span>
       </NewProjectButton>)}

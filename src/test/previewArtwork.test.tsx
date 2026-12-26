@@ -51,7 +51,8 @@ it("orders Whiteboard tabs and keeps the original styles in each category", () =
 
 it("shows distinct artwork mapped to all video type cards", () => {
   render(<MemoryRouter><CreatePage /></MemoryRouter>);
-  const titles = { director: "Short Film", explainer: "Explainer", ...Object.fromEntries(
+  expect(screen.queryByRole("button", { name: "Create Explainer" })).not.toBeInTheDocument();
+  const titles = { director: "Short Film", ...Object.fromEntries(
     Object.entries(formats).map(([id, [, title]]) => [id, id === "character" ? "Animation" : title]),
   ) };
   const urls = Object.entries(titles).map(([id, title]) => {
@@ -60,5 +61,5 @@ it("shows distinct artwork mapped to all video type cards", () => {
     expect(typeArtwork[id]).toContain(`/${id}.webp`);
     return thumbnail.getAttribute("src");
   });
-  expect(new Set(urls).size).toBe(15);
+  expect(new Set(urls).size).toBe(14);
 });

@@ -90,19 +90,17 @@ it("creates a named Short Film in Director without asking for a format", async (
   expect(db.openDirector).toHaveBeenCalledWith(expect.objectContaining({ id: "new-id", category: "director" }));
 });
 
-it.each(["Create Explainer", "New Video"])("requires a format before creating from %s", async button => {
+it("requires a format before creating from New Video", async () => {
   openCreate();
-  const dialog = chooseCard(button, "Saving for college");
-  if (button === "New Video") {
-    expect(screen.getByRole("dialog", { name: "New project" })).toHaveClass("sm:max-w-4xl");
-    const director = dialog.getByRole("button", { name: "Director", description: /storyboard and direct/i });
-    const explainer = dialog.getByRole("button", { name: "Explainer" });
-    expect(director).toBeEnabled();
-    expect(director.querySelector("img")).toHaveAttribute("src", directorArtwork);
-    expect(explainer.querySelector("img")).toHaveAttribute("src", explainerArtwork);
-    expect(explainer).toHaveAccessibleDescription();
-    fireEvent.click(explainer);
-  }
+  const dialog = chooseCard("New Video", "Saving for college");
+  expect(screen.getByRole("dialog", { name: "New project" })).toHaveClass("sm:max-w-4xl");
+  const director = dialog.getByRole("button", { name: "Director", description: /storyboard and direct/i });
+  const explainer = dialog.getByRole("button", { name: "Explainer" });
+  expect(director).toBeEnabled();
+  expect(director.querySelector("img")).toHaveAttribute("src", directorArtwork);
+  expect(explainer.querySelector("img")).toHaveAttribute("src", explainerArtwork);
+  expect(explainer).toHaveAccessibleDescription();
+  fireEvent.click(explainer);
   const submit = dialog.getByRole("button", { name: "Create project" });
   expect(submit).toBeDisabled();
   fireEvent.submit(submit.closest("form")!);
