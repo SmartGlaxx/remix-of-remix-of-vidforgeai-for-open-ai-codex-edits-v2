@@ -11,25 +11,17 @@ import { useAuth } from "@/contexts/AuthContext";
 import { ProjectThumbnail } from "./ProjectThumbnail";
 import { useProjectThumbnails } from "./projectThumbnail";
 import { useProject } from "@/contexts/ProjectContext";
-import { formats, projectVideoType } from "@/components/explainer/explainerTypes";
+import { explainerTypeName } from "@/components/explainer/explainerTypes";
 import ProjectComponentsInspector from "@/components/dashboard/ProjectComponentsInspector";
 import NewProjectButton from "./NewProjectButton";
 import EarlierVideos from "./EarlierVideos";
 import { directorProgress, hasFilmContent, readDeviceFilm, useDirectorProjects } from "./DirectorProjects";
-import { createProject, deleteProject, fetchProject, listProjects, projectPath, type StoryProjectSummary } from "./storyProjects";
+import { createProject, deleteProject, fetchProject, listProjects, projectPath, type ProjectCategory, type StoryProjectSummary } from "./storyProjects";
 
 const PAGE = 24;
 let adopting = false;
 
-const kinds = [
-  { id: "", label: "All types" },
-  { id: "director", label: "Short Film" },
-  ...Object.entries(formats).map(([id, [, label]]) => ({ id, label })),
-];
-
-function formatName(project: StoryProjectSummary) {
-  return kinds.find(({ id }) => id === (project.category === "director" ? "director" : projectVideoType(project.project_type)))?.label ?? "Type not chosen";
-}
+const kinds: { id: "" | ProjectCategory; label: string }[] = [{ id: "", label: "All types" }, { id: "director", label: "Director films" }, { id: "explainer", label: "Explainers" }];
 const directorStages = ["Script in draft", "storyboard frames", "shots directed"];
 /** The library's status and how far along a video is, read from its saved progress line. */
 export function projectStatus(project: Pick<StoryProjectSummary, "category" | "progress">) {
@@ -52,12 +44,12 @@ export default function ProjectsPage() {
   const [error, setError] = useState("");
   const [params, setParams] = useSearchParams();
   const search = params.get("q") ?? "";
-  const kind = kinds.find((item) => item.id === projectVideoType(params.get("kind")))?.id ?? "";
+  const kind = kinds.find((item) => item.id === params.get("kind"))?.id ?? "";
   const view = params.get("view") === "list" ? "list" : "grid";
   const setParam = (key: string, value: string) => setParams((previous) => { const next = new URLSearchParams(previous); if (value) next.set(key, value); else next.delete(key); return next; }, { replace: true });
   const term = useDeferredValue(search);
   const filtered = !!(term.trim() || kind);
-  const query = useQuery({ queryKey: ["story-projects", owner, limit, term, kind], queryFn: () => listProjects(limit, { search: term, ...(kind === "director" ? { category: "director" } : kind ? { category: "explainer", type: kind } : {}) }), placeholderData: keepPreviousData });
+  const query = useQuery({ queryKey: ["story-projects", owner, limit, term, kind], queryFn: () => listProjects(limit, { search: term, category: kind || undefined }), placeholderData: keepPreviousData });
   const { refetch } = query;
 
   // A film made before projects existed lives only on this device: keep it by turning it into a project once.
@@ -93,13 +85,15 @@ export default function ProjectsPage() {
   const total = query.data?.total ?? 0;
   const thumbnails = useProjectThumbnails(owner, "project", projects.map(project => project.id));
   const latest = !filtered ? projects[0] : undefined;
+  const kindName = (project: StoryProjectSummary) => project.category === "director" ? "Director film" : "Explainer";
+  const formatName = (project: StoryProjectSummary) => project.category === "director" ? "Short film" : project.project_type ? explainerTypeName(project.project_type) : "Type not chosen";
   return <div>
     <div className="workspace-page-head"><div><h2>Projects</h2><p>Your video library</p></div><NewProjectButton label="New Video" /></div>
     {error && <p role="alert" className="mb-4 text-sm text-destructive">{error}</p>}
     {latest && <section className="ws-feature" aria-label="Continue editing">
       <ProjectThumbnail fallback={projectArtwork(latest)} candidates={thumbnails[latest.id]} />
       <div className="ws-feature-content"><span className="kicker">Continue editing</span><h3>{latest.title}</h3>
-        <div className="ws-feature-meta"><span>{latest.progress || "Not started"}</span><span>·</span><span>Saved {timeAgo(latest.updated_at)}</span></div>
+        <div className="ws-feature-meta"><span>{kindName(latest)}</span><span>·</span><span>{latest.progress || "Not started"}</span><span>·</span><span>Saved {timeAgo(latest.updated_at)}</span></div>
         <Button className="ws-feature-resume" disabled={!!opening} onClick={() => void openProject(latest)}><Play size={15} />{opening === latest.id ? "Opening…" : "Resume"}</Button></div>
       <span className="ws-feature-index ws-mono">{formatName(latest)}</span>
     </section>}
@@ -119,18 +113,18 @@ export default function ProjectsPage() {
       return <article key={project.id} className="video-card">
         <div className="video-poster"><ProjectThumbnail fallback={projectArtwork(project)} candidates={thumbnails[project.id]} />
           <button type="button" className="video-poster-open" aria-label={`Open ${project.title}`} disabled={!!opening} onClick={() => void openProject(project)} />
-          <span className="badge">{formatName(project)}</span>{project.id === director.activeId && <span className="runtime ws-mono">Open now</span>}</div>
+          <span className="badge">{kindName(project)}</span>{project.id === director.activeId && <span className="runtime ws-mono">Open now</span>}</div>
         <div className="video-card-body">
           <div className="video-card-row"><button type="button" className="video-card-title" disabled={!!opening} onClick={() => void openProject(project)}>{opening === project.id ? "Opening…" : project.title}</button>
             <Button variant="ghost" size="icon" className="size-8 shrink-0" aria-label={`Delete ${project.title}`} disabled={!!opening} onClick={() => setRemoving(project)}><Trash2 size={15} /></Button></div>
-          <div className="video-card-row video-card-attrs"><span className="shrink-0">Saved {timeAgo(project.updated_at)}</span></div>
+          <div className="video-card-row video-card-attrs"><span className="truncate">{formatName(project)}</span><span className="shrink-0">Saved {timeAgo(project.updated_at)}</span></div>
           <div className="video-card-row video-card-stage"><Pill tone={status.tone}>{status.label}</Pill>
             <div className="flex min-w-0 items-center gap-2"><span className="truncate">{project.progress || "Not started"}</span>{status.share > 0 && <div className="line-meter" role="progressbar" aria-label="Production stages" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(status.share * 100)}><span style={{ width: `${Math.round(status.share * 100)}%` }} /></div>}</div></div>
         </div>
       </article>;
     })}</div>
     {projects.length < total && <Button className="mt-4" variant="outline" disabled={query.isFetching} onClick={() => setLimit((n) => n + PAGE)}>Show more videos</Button>}
-    {kind !== "director" && !term.trim() && <EarlierVideos format={kind || undefined} />}
+    {kind !== "director" && !term.trim() && <EarlierVideos />}
     <div className="mt-6"><ProjectComponentsInspector title={topic || selectedTitle || "Untitled film"} /></div>
     <AlertDialog open={!!removing} onOpenChange={(open) => { if (!open) setRemoving(null); }}><AlertDialogContent>
       <AlertDialogHeader><AlertDialogTitle>Delete “{removing?.title}”?</AlertDialogTitle><AlertDialogDescription>This removes the project and its saved progress. An explainer video it made stays in your account and is listed again under Videos made before projects. This cannot be undone.</AlertDialogDescription></AlertDialogHeader>

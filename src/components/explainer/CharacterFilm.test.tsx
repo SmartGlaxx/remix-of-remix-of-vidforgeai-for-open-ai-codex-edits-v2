@@ -254,8 +254,8 @@ it("sends a selected Character Animation style with image generation and storybo
   invoke.mockImplementation(async (_name, { body }) => ({ data: body.action === "generate_image" ? { asset } : view, error: null }));
   render(<CharacterFilm simple />);
   fireEvent.click(screen.getByLabelText("Image style"));
-  const watercolor = await screen.findByRole("button", { name: "Watercolor storybook" }, { timeout: 5000 });
-  expect(screen.getAllByRole("button", { pressed: false })).toHaveLength(27);
+  const watercolor = await screen.findByRole("button", { name: "Watercolor storybook" });
+  expect(screen.getAllByRole("button", { pressed: false })).toHaveLength(24);
   fireEvent.click(watercolor);
   fireEvent.change(screen.getByLabelText("Image prompt"), { target: { value: "A dancing fox" } });
   fireEvent.click(screen.getByRole("button", { name: "Generate image with OpenAI" }));

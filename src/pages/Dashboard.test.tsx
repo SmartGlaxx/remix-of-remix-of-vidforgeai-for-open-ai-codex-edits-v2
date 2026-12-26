@@ -244,7 +244,7 @@ it("opens the missing Create page from dashboard home and keeps project creation
   expect(sidebar.getByRole("link", { name: "Create" })).toHaveAttribute("aria-current", "page");
   fireEvent.click(screen.getByRole("button", { name: "Story" }));
   expect(screen.queryByRole("button", { name: "Create Data Animation" })).not.toBeInTheDocument();
-  fireEvent.click(screen.getByRole("button", { name: "Create Character Animation" }));
+  fireEvent.click(screen.getByRole("button", { name: "Create Animation" }));
   expect(screen.getByRole("dialog", { name: "New project" })).toBeInTheDocument();
   expect(screen.getByLabelText("Project name")).toBeInTheDocument();
 });

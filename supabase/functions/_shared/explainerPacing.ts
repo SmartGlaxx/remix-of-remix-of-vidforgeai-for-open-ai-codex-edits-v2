@@ -4,6 +4,7 @@ export const visualIntervals = {
   character:[5,15], illustrated:[4,8], whiteboard:[5,15], comic:[3,7],
   silhouette:[4,10], papercut:[4,10], motiongraphics:[3,6], data:[5,15],
   kinetic:[2,4], maps:[5,15], scientific:[5,20], parallax:[4,10],
+  framebyframe:[5,15], animation3d:[5,15], stopmotion:[5,15], rotoscoping:[5,15],
 } as const;
 
 const modes = {very_fast:[1,3],fast:[3,5],balanced:[5,8],relaxed:[8,12],cinematic:[10,20]} as const;

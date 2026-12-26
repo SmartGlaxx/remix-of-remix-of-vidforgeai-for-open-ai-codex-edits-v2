@@ -20,7 +20,6 @@ import StickFigureSettings from "@/components/explainer/StickFigureSettings";
 import { defaultStickFigures, stickPresets, stickSettingsSignature, type StickFigures } from "../../../supabase/functions/_shared/stickFigures";
 import { VoiceSettings } from "@/components/explainer/VoiceSettings";
 import { characterImageStyle, type CharacterImageStyleId } from "../../../supabase/functions/_shared/characterImageStyles";
-import { animationClipPrompt, animationStyle, animationVideoTypes, storyPictureStyle, type AnimationVideoType } from "../../../supabase/functions/_shared/animationVideoTypes";
 import { clipAudioEnabled, needsNarration, type StoryAudioMode } from "./storyAudio";
 import { CaptionDownload, CaptionTrack, ClosedCaptionToggle } from "@/components/explainer/ClosedCaptions";
 import { spreadCues } from "@/components/explainer/closedCaptions";
@@ -47,8 +46,8 @@ const STORY_PROMPT_SUGGESTIONS = [
 ];
 
 /** Visual Director flow: plan → chained keyframes → one clip per start/end pair → joined film. */
-export default function StoryFramesPage({ project, stickMode = false, animationType, videoTitle = "", workspaceStage, seedScript = !project, renderStageFooter }: {
-  project?: ProjectSlot; stickMode?: boolean; animationType?: AnimationVideoType; videoTitle?: string; workspaceStage?: string; seedScript?: boolean;
+export default function StoryFramesPage({ project, stickMode = false, videoTitle = "", workspaceStage, seedScript = !project, renderStageFooter }: {
+  project?: ProjectSlot; stickMode?: boolean; videoTitle?: string; workspaceStage?: string; seedScript?: boolean;
   renderStageFooter?: (progress: { busy: boolean; narration: boolean; pictures: boolean; clips: boolean; film: boolean }) => React.ReactNode;
 } = {}) {
   const { scriptSections, voice, setVoice, voiceEmotion, setVoiceEmotion } = useProject();
@@ -65,9 +64,7 @@ export default function StoryFramesPage({ project, stickMode = false, animationT
   }, []);
   const [stickFigures, setStickFigures] = useState<StickFigures>(saved.stickFigures ?? defaultStickFigures);
   const [narration, setNarration] = useState(() => saved.narration ?? (seedScript ? scriptSections.map((s) => s.text).join(" ") : ""));
-  const [imageStyle, setImageStyle] = useState<CharacterImageStyleId>(() => animationType
-    ? animationStyle(animationType, saved.imageStyle)
-    : saved.imageStyle && characterImageStyle(saved.imageStyle) ? saved.imageStyle : "cinematic");
+  const [imageStyle, setImageStyle] = useState<CharacterImageStyleId>(saved.imageStyle && characterImageStyle(saved.imageStyle) ? saved.imageStyle : "cinematic");
   const [audioMode, setAudioMode] = useState<StoryAudioMode>(saved.audioMode ?? "narration");
   const [voiceoverUrl, setVoiceoverUrl] = useState(saved.voiceoverUrl ?? "");
   const [voiceoverSeconds, setVoiceoverSeconds] = useState(0);
@@ -142,7 +139,7 @@ export default function StoryFramesPage({ project, stickMode = false, animationT
     }, controller.signal).finally(() => { if (narrationController.current === controller) narrationController.current = null; });
   };
   const makePlan = () => run("Planning the story…", async () => {
-    const style = storyPictureStyle(imageStyle, animationType);
+    const style = `${selectedStyle.name}. ${selectedStyle.direction}`;
     const data = await call("visual-director", { action: "plan", narration, audio_mode: audioMode,
       ...(stickMode ? { stick_figures: stickFigures } : { style }) });
     setPlan(data.plan); setFrames({}); setClips([]); setFilm("");
@@ -183,8 +180,7 @@ export default function StoryFramesPage({ project, stickMode = false, animationT
     // A clip still being made when the page was left is picked up again, never paid for twice.
     const list: Clip[] = keyframeClips(plan!).map((c) => {
       const kept = clips.find((item) => item.start === c.start && item.end === c.end);
-      return kept && (kept.video || (!done(kept.state) && (kept.jobId || kept.requestId))) ? kept : { ...c, state: "submitting", requestId: crypto.randomUUID(),
-        ...(animationType ? { prompt: animationClipPrompt(animationType, plan!.visual_style, c.prompt) } : {}) };
+      return kept && (kept.video || (!done(kept.state) && (kept.jobId || kept.requestId))) ? kept : { ...c, state: "submitting", requestId: crypto.randomUUID() };
     });
     setClips(list);
     const jobs = await Promise.all(list.map(async (c, i) => {
@@ -212,8 +208,7 @@ export default function StoryFramesPage({ project, stickMode = false, animationT
     if (needsNarration(audioMode) && !voiceoverUrl) throw new Error("Generate the narration audio before joining the film.");
     const ready = clips.filter((c) => c.video);
     const { job_id } = await call("studio-stitch", { action: "submit", video_clips: ready.map((c, i) => ({ url: c.video, shot_index: i })),
-      ...(needsNarration(audioMode) ? { voiceover_url: voiceoverUrl } : {}),
-      ...(animationType ? { animation_type: animationType } : {}) });
+      ...(needsNarration(audioMode) ? { voiceover_url: voiceoverUrl } : {}) });
     for (;;) {
       await wait(8000);
       const r = await call("studio-stitch", { action: "status", job_id });
@@ -283,9 +278,8 @@ export default function StoryFramesPage({ project, stickMode = false, animationT
       <section data-story-stage="visuals" className="workspace-card space-y-4"><div className="ws-panel-head"><h3>Visual direction</h3><span className="ws-mono text-xs text-muted-foreground">STYLE & CONTINUITY</span></div>
         {stickMode ? <StickFigureSettings value={stickFigures} onChange={setStickFigures} disabled={!!busy} /> :
         <div className="space-y-2 rounded-xl border border-border p-4">
-          <div><h4 className="text-sm font-semibold">Image types</h4><p className="text-sm text-muted-foreground">The sample guides the first picture, and the same style stays anchored through every later edit.</p>
-            {animationType && <p className="text-sm text-muted-foreground">Join your clips to preview the finished {animationType === "frame-by-frame" ? "12-drawing-per-second" : "8-pose-per-second"} motion.</p>}</div>
-          <CharacterImageStylePicker styles={animationType ? animationVideoTypes[animationType].styles : undefined} value={imageStyle} allowAuto={false} disabled={!!busy} onChange={(next) => { if (!next || next === imageStyle) return; setImageStyle(next); clearPlannedWork(); }} />
+          <div><h4 className="text-sm font-semibold">Visual style · 24 presets</h4><p className="text-sm text-muted-foreground">The sample guides the first picture, and the same style stays anchored through every later edit.</p></div>
+          <CharacterImageStylePicker value={imageStyle} allowAuto={false} disabled={!!busy} onChange={(next) => { if (!next || next === imageStyle) return; setImageStyle(next); clearPlannedWork(); }} />
         </div>}
       </section>
       <section data-story-stage="script" className="workspace-card space-y-4">

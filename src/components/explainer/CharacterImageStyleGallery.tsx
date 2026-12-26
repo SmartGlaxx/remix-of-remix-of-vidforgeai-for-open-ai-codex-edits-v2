@@ -1,17 +1,15 @@
 import { Check } from "lucide-react";
 import { DialogClose } from "@/components/ui/dialog";
 import { cn } from "@/lib/utils";
-import { characterImageStyle, characterImageStyleGroups, type CharacterImageStyleId } from "../../../supabase/functions/_shared/characterImageStyles";
+import { characterImageStyleGroups, type CharacterImageStyleId } from "../../../supabase/functions/_shared/characterImageStyles";
 import { characterStyleSample } from "../../../supabase/functions/_shared/characterImageStyleSamples";
 
-export default function CharacterImageStyleGallery({ value, styles, onChange }: {
+export default function CharacterImageStyleGallery({ value, onChange }: {
   value?: CharacterImageStyleId;
-  styles?: readonly CharacterImageStyleId[];
   onChange: (value?: CharacterImageStyleId) => void;
 }) {
-  const groups = styles ? [{ label: "Choose one style for the whole film", styles: styles.map(id => characterImageStyle(id)!) }] : characterImageStyleGroups;
   return <div className="min-h-0 overflow-y-auto overscroll-contain pr-2">
-    {groups.map(group => <section key={group.label} className="mb-5">
+    {characterImageStyleGroups.map(group => <section key={group.label} className="mb-5">
       <h3 className="mb-2 text-sm font-semibold">{group.label}</h3>
       <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 md:grid-cols-6">
         {group.styles.map(style => <DialogClose key={style.id} asChild>
