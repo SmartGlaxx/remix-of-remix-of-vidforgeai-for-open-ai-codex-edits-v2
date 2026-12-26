@@ -13,7 +13,9 @@ const httpsUrl = z.string().url().refine((value) => {
 }, "Public HTTPS URL required");
 const Request = z.discriminatedUnion("action", [
   z.object({ action: z.literal("submit"),
-    video_clips: z.array(z.object({ url: httpsUrl, shot_index: z.number().int().nonnegative() })).min(2).max(200),
+    video_clips: z.array(z.object({ url: httpsUrl, shot_index: z.number().int().nonnegative(), words: z.number().int().positive().optional() })).min(1).max(200),
+    preserve_clip_audio: z.boolean().optional(),
+    narrated_cuts: z.literal(true).optional(),
     soundtrack_url: httpsUrl.optional(),
     voiceover_url: httpsUrl.optional(),
     resolution: z.enum(["1280x720", "720x1280", "1920x1080", "1080x1920", "3840x2160", "2160x3840"]).optional(),
@@ -43,6 +45,9 @@ Deno.serve(async (req) => {
     const parsed = Request.safeParse(await req.json());
     if (!parsed.success) return json({ error: "Invalid stitch request", details: parsed.error.flatten() }, 400);
     const input = parsed.data;
+    if (input.action === "submit" && input.video_clips.length < 2 &&
+      !(input.narrated_cuts && input.voiceover_url && input.preserve_clip_audio === false))
+      return json({error:"Stitching requires two clips or one narrated clip."},400);
     const base = `https://api.runpod.ai/v2/${STITCH_ENDPOINT}`;
     const status = input.action === "status";
     const response = await fetch(input.action === "status" ? `${base}/status/${encodeURIComponent(input.job_id)}` : `${base}/run`, {
@@ -50,6 +55,8 @@ Deno.serve(async (req) => {
       headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
       ...(input.action === "submit" ? { body: JSON.stringify(stitchEnvelope({
         video_clips: input.video_clips, soundtrack_url: input.soundtrack_url, voiceover_url: input.voiceover_url,
+        ...(input.preserve_clip_audio !== undefined ? {preserve_clip_audio:input.preserve_clip_audio} : {}),
+        ...(input.narrated_cuts && input.voiceover_url && input.preserve_clip_audio === false ? {narrated_cuts:true} : {}),
         resolution: exportResolution(tier, input.resolution),
         watermark: await renderWatermark(admin.storage, user.id, tier, input.watermark),
       })) } : {}),

@@ -1,9 +1,9 @@
 import { narrationEmotions } from "../_shared/narrationEmotion.ts";
+import { CHARACTER_CLIP_SECONDS } from "../_shared/characterVideo.ts";
 import { NARRATION_FPS } from "../_shared/narratedCuts.ts";
 import { animationDensities, filmImagePrompt, mixedBudget } from "../_shared/characterCreative.ts";
 import { generateAndStore } from "../_shared/openai-image.ts";
 /// <reference types="jsr:@supabase/functions-js/edge-runtime.d.ts" />
-import { frameChainBudget } from "../_shared/characterFrameChain.ts";
 import { deleteFilm, lockFilm, retryFilm, retryableFilmStates, unlockFilm } from "./manage.ts";
 import type { Film } from "../_shared/filmEngine.ts";
 // Client API for the long-film workflow. Video requires explicit authorization.
@@ -184,8 +184,7 @@ Deno.serve(async request => {
       if(body.action==="create" && !body.script && !body.topic && !body.prompt)return json({error:"Enter a topic or script."},400);
       if(body.action==="create" && body.audio_mode==="uploaded")return json({error:"Plan a draft and attach chapter narration before creating the video."},400);
       const schedule = body.action==="create" && body.style!=="talking"
-        ? (body.style==="mixed" ? "speed" : body.schedule) : undefined;
-      const camera = body.action==="create" && schedule==="quality" ? body.camera_mode ?? "automatic" : undefined;
+        ? "speed" : undefined;
       const shortChapters = !!schedule;
       const id = await insertFilm(owner, { script: body.script || (body.action==="create"?(body.topic || body.prompt || ""):""), seconds: body.seconds, image_path: imagePath, audio_mode: body.audio_mode, request_id: body.request_id }, shortChapters);
       if(body.action==="create"){
@@ -193,15 +192,15 @@ Deno.serve(async request => {
         const imageStyle = style === "talking" ? undefined : body.image_style;
         const imagePolicy = schedule === "speed" && style === "animated" ? "independent" : "economy";
         const budget = style === "talking" ? { max_image_calls:0,image_calls:0,max_video_clips:0,max_check_calls:0,check_calls:0 }
-          : style === "mixed" ? mixedBudget(body.seconds) : camera ? frameChainBudget(body.seconds,true) : automaticBudget(body.seconds,imagePolicy);
-        if (imagePolicy !== "independent") budget.max_image_calls += Number(automaticReference || !!camera);
+          : style === "mixed" ? mixedBudget(body.seconds) : automaticBudget(body.seconds,imagePolicy);
+        if (imagePolicy !== "independent") budget.max_image_calls += Number(automaticReference);
         const {clips:maxParallelShots,sections} = currentLimits(body.maxParallelShots);
         // Freeze section boundaries on creation, including across retries.
         const sectionCount = schedule==="speed" && style==="animated" && Deno.env.get("FILM_SECTION_STITCH")!=="false"
           ? Math.min(sections,Math.ceil(body.seconds/30)) : undefined;
         const cap_cents = style==="talking" ? null : body.cap_cents ?? (50+budget.max_video_clips*40);
 
-        const {error}=await admin.from("character_films").update({state:"preparing",cap_cents,preparation:{style,schedule,spatial_version:camera ? 1 : undefined,continuity_transition:camera ? body.continuity_transition : undefined,maxParallelShots,sectionCount,scene_narration:style !== "talking" ? true : undefined,expressive_narration:style !== "talking" ? true : undefined,voice_emotion:body.voice_emotion,narrator_voice:body.narrator_voice,animation_density:style==="mixed" ? body.animation_density ?? 20 : undefined,auto_reference:automaticReference,image_style:imageStyle,image_prompt:automaticReference || imagePolicy === "independent" || imageStyle ? body.image_prompt : undefined,asset_paths:body.asset_paths,camera_mode:camera,parallel_shots:schedule ? true : undefined,narrated:true,phase:body.script?"scene":"script",chapter:0,authorized:style!=="talking" && body.prepare_only===false,shot_style:"cuts",image_policy:imagePolicy,topic:body.topic,prompt:body.prompt,budget},estimated_usd:budget.max_video_clips*0.08}).eq("id",id).eq("owner_id",owner);
+        const {error}=await admin.from("character_films").update({state:"preparing",cap_cents,preparation:{style,schedule,clip_seconds:schedule ? CHARACTER_CLIP_SECONDS : undefined,maxParallelShots,sectionCount,scene_narration:style !== "talking" ? true : undefined,expressive_narration:style !== "talking" ? true : undefined,voice_emotion:body.voice_emotion,narrator_voice:body.narrator_voice,animation_density:style==="mixed" ? body.animation_density ?? 20 : undefined,auto_reference:automaticReference,image_style:imageStyle,image_prompt:automaticReference || imagePolicy === "independent" || imageStyle ? body.image_prompt : undefined,asset_paths:body.asset_paths,parallel_shots:schedule ? true : undefined,narrated:true,phase:body.script?"scene":"script",chapter:0,authorized:style!=="talking" && body.prepare_only===false,shot_style:"cuts",image_policy:imagePolicy,topic:body.topic,prompt:body.prompt,budget},estimated_usd:budget.max_video_clips*0.08}).eq("id",id).eq("owner_id",owner);
         if(error)throw error;
         kick(id);
       }

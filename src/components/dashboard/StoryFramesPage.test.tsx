@@ -7,7 +7,7 @@ import StoryFramesPage from "./StoryFramesPage";
 const render = (ui: ReactElement) => renderUI(<MemoryRouter>{ui}</MemoryRouter>);
 
 const db = vi.hoisted(() => ({ invoke: vi.fn(), setVoice: vi.fn(), setVoiceEmotion: vi.fn() }));
-vi.mock("@/integrations/supabase/client", () => ({ supabase: { functions: { invoke: db.invoke } } }));
+vi.mock("@/integrations/supabase/client", () => ({ supabase: { functions: { invoke: db.invoke }, storage:{from:()=>({createSignedUrls:async()=>({data:[]}),createSignedUrl:async(path:string)=>({data:{signedUrl:`https://storage.test/${path}`}})})} } }));
 vi.mock("@/contexts/ProjectContext", () => ({ useProject: () => ({ scriptSections: [{ text: "My exact finished narration." }], voice: "eleven_test_voice", setVoice: db.setVoice, voiceEmotion: "neutral", setVoiceEmotion: db.setVoiceEmotion }) }));
 vi.mock("@/components/explainer/VoiceSettings", () => ({ VoiceSettings: () => <div>Voice settings</div> }));
 
@@ -101,9 +101,8 @@ it("rebuilds only clips affected by a picture revision and keeps the other scene
     fireEvent.click(screen.getByRole("button", { name: "Animate clips" }));
     await waitFor(() => expect(screen.getByRole("button", { name: "Join 3 clips into a film" })).toBeInTheDocument());
     expect(submissions()).toHaveLength(5);
-    expect(submissions().slice(3).map(([, { body }]) => [body.image_path, body.end_image_path])).toEqual([
-      ["picture-1.png", "revised.png"], ["revised.png", "picture-3.png"],
-    ]);
+    expect(submissions().slice(3).map(([, { body }]) => body.image_path)).toEqual(["picture-1.png", "revised.png"]);
+    expect(submissions().every(([, {body}]) => !body.end_image_path && body.duration===10)).toBe(true);
     expect(container.querySelector('video[src="https://video.test/picture-4.png.mp4"]')).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Animate clips" })).toBeDisabled();
   } finally { timer.mockRestore(); }
@@ -126,7 +125,7 @@ it("accepts plain narration and sends it unchanged to the picture planner", asyn
   render(<StoryFramesPage />);
   fireEvent.change(screen.getByLabelText("Narration"), { target: { value: "He walks in. He opens the book." } });
   fireEvent.click(screen.getByRole("button", { name: "Plan the pictures" }));
-  await waitFor(() => expect(db.invoke).toHaveBeenCalledWith("visual-director", { body: { action: "plan", narration: "He walks in. He opens the book.", style: "Cinematic photorealism. Live-action feature-film lighting, natural anatomy, lens depth and rich tonal contrast.", audio_mode: "narration" } }));
+  await waitFor(() => expect(db.invoke).toHaveBeenCalledWith("visual-director", { body: { action: "plan", narration: "He walks in. He opens the book.", style: "Cinematic photorealism. Live-action feature-film lighting, natural anatomy, lens depth and rich tonal contrast.", opening_only:true, audio_mode: "narration" } }));
   expect(db.invoke).toHaveBeenCalledTimes(1);
 });
 
@@ -158,10 +157,9 @@ it("expands a prompt to the exact requested word count and leaves the result edi
   expect(db.invoke).toHaveBeenCalledTimes(1);
 });
 
-it("generates editable narration audio for narration and mixed audio modes", async () => {
+it("generates a separate editable narration track", async () => {
   db.invoke.mockResolvedValue({ data: { audio_url: "https://audio.test/narration.mp3" } });
   render(<StoryFramesPage />);
-  fireEvent.click(screen.getByRole("radio", { name: /Narration \+ in-video sound/ }));
   fireEvent.click(screen.getByRole("button", { name: "Generate narration" }));
   await waitFor(() => expect(db.invoke).toHaveBeenCalledWith("generate-speech", { body: { text: "My exact finished narration.", voice: "eleven_test_voice", emotion: "neutral", response_format: "mp3" } }));
   expect(screen.getByLabelText("Generated narration")).toHaveAttribute("src", "https://audio.test/narration.mp3");
@@ -194,7 +192,7 @@ it("submits the selected Stick Figures style and recurring cast and keeps the ol
   const draw = await screen.findByRole("button", { name: "Draw the pictures" });
   expect(draw).toBeEnabled();
   expect(db.invoke).toHaveBeenCalledWith("visual-director", { body: {
-    action: "plan", narration: "My exact finished narration.", audio_mode: "narration",
+    action: "plan", narration: "My exact finished narration.", opening_only:true, audio_mode: "narration",
     stick_figures: {
       preset: "sculpted-3d", world: "preset", cast: [expect.objectContaining({ id: "A", name: "Ada", nationality: "Nigerian" })],
     },
@@ -230,9 +228,11 @@ it("restores an explainer project's saved narrator and saves the narrator with l
 });
 
 it("records exactly six LTX jobs for a six-clip storyboard film", async () => {
-  const [{ readFileSync }, { default: ts }, { z }, contract] = await Promise.all([
+  const [{ readFileSync }, { default: ts }, { z }, contract, video, limits] = await Promise.all([
     import("node:fs"), import("typescript"), import("zod"),
     import("../../../supabase/functions/character-animation/contract"),
+    import("../../../supabase/functions/_shared/characterVideo"),
+    import("../../../supabase/functions/_shared/filmLimits"),
   ]);
   const filmId = "7d02d706-0000-4000-8000-000000000006";
   const owner = "11111111-1111-4111-8111-111111111111";
@@ -276,19 +276,19 @@ it("records exactly six LTX jobs for a six-clip storyboard film", async () => {
       providerIds.push(id);
       return Response.json({ id, status: "IN_QUEUE" });
     }
-    return Response.json({ status: "COMPLETED", output: { video_url: `https://videos.test${path}.mp4` } });
+    return Response.json({ status: "COMPLETED", output: { status:"success",output:{url: `https://videos.test${path}.mp4` } } });
   });
   let handler!: (request: Request) => Promise<Response>;
   const dependencies = {
-    ...contract, createClient, z, runpod, corsHeaders: {},
-    Deno: { env: { get: () => "local-test" }, serve: (fn: typeof handler) => { handler = fn; } },
+    ...contract, ...video, ...limits, createClient, z, runpod, corsHeaders: {},
+    Deno: { env: { get: (name:string) => name === video.CHARACTER_VIDEO_ENDPOINT_ENV ? "13b-tested" : name === "FILM_LTX_WORKERS" ? "2" : "local-test" }, serve: (fn: typeof handler) => { handler = fn; } },
   };
   const code = ts.transpile(readFileSync("supabase/functions/character-animation/index.ts", "utf8")
     .replace(/^import .*;\n/gm, ""), { target: ts.ScriptTarget.ES2022 });
   new Function(...Object.keys(dependencies), code)(...Object.values(dependencies));
   const plan = {
-    ...picturePlan,
-    shots: Array.from({ length: 7 }, (_, index) => ({
+    ...picturePlan, opening_only:true,
+    shots: Array.from({ length: 6 }, (_, index) => ({
       ...picturePlan.shots[index === 0 ? 0 : 1],
       shot_index: index + 1,
       source_shot_index: index || null,
@@ -322,16 +322,46 @@ it("records exactly six LTX jobs for a six-clip storyboard film", async () => {
     await animation(submits[0][1].body); // Replaying a browser request must reuse its saved row.
     const providerSubmissions = runpod.mock.calls.filter(([, path]) => path === "/run");
     expect(providerSubmissions).toHaveLength(6);
-    for (const [endpoint, , options] of providerSubmissions) {
-      expect(endpoint).toBe(contract.LTX_ENDPOINT);
-      expect(JSON.parse(String(options?.body)).input).toMatchObject({
-        model_id: "ltx-2.5-nvfp4", duration_seconds: 5, resolution: "720p",
-      });
+    for (const [index,[endpoint, , options]] of providerSubmissions.entries()) {
+      expect(endpoint).toBe("13b-tested");
+      expect(JSON.parse(String(options?.body))).toEqual({input:{
+        prompt:expect.any(String), image_url:`https://images.test/${owner}/picture-${index+1}.png`,
+        duration_seconds:10, seed:expect.any(Number), fps:24, image_strength:1, cpu_offload:true,
+      }});
     }
     expect(rows.map(row => row.prediction_id).sort()).toEqual(providerIds.map(id => `runpod:${id}`).sort());
     expect(save).toHaveBeenLastCalledWith("story", expect.objectContaining({
       clips: expect.arrayContaining(rows.map(row => expect.objectContaining({ jobId: row.id, state: "ready" }))),
     }), expect.any(Object));
+    const oom = "CUDA out of memory. Tried to allocate 224.00 MiB.";
+    runpod.mockResolvedValueOnce(Response.json({id:"oom-job",status:"IN_QUEUE"}));
+    const rejected = await animation({ ...submits[0][1].body, request_id:crypto.randomUUID() });
+    runpod.mockResolvedValueOnce(Response.json({status:"COMPLETED",output:{status:"error",error:oom}}));
+    const failed = await animation({action:"status",id:rejected.data.job.id});
+    expect(failed.data.job).toMatchObject({state:"failed",error:oom,image_path:`${owner}/picture-1.png`});
+    expect(runpod.mock.calls.filter(([, path])=>path==="/run")).toHaveLength(7);
     console.info(`Mocked LTX trace for film ${filmId}: ${providerSubmissions.length} real jobs, zero warm-ups.`);
+  } finally { timer.mockRestore(); }
+});
+
+it("joins one opening-only clip with narration and music while suppressing clip audio", async () => {
+  const nativeTimeout = globalThis.setTimeout;
+  const timer = vi.spyOn(globalThis, "setTimeout").mockImplementation(((callback, delay, ...args) =>
+    nativeTimeout(callback, delay === 8000 ? 0 : delay, ...args)) as typeof setTimeout);
+  try {
+    db.invoke.mockResolvedValue({data:{job_id:"stitch",status:"COMPLETED",output:{final_video_url:"https://video.test/final.mp4"}}});
+    const saved = {
+      narration:"He writes.", voiceoverUrl:"https://audio.test/narration.mp3", soundtrackUrl:"https://storage.test/owner/story-music.mp3",
+      plan:{...picturePlan, opening_only:true, shots:picturePlan.shots.slice(0,1)},
+      frames:{1:{path:"owner/one.png",url:"https://images.test/one.png"}},
+      clips:[{start:1,end:1,state:"ready",video:"https://video.test/silent.mp4"}],
+    };
+    render(<StoryFramesPage project={{id:"story",save:vi.fn(),caption_config:null,state:{story:saved}}} />);
+    fireEvent.click(screen.getByRole("button",{name:"Join 1 clip into a film"}));
+    await waitFor(()=>expect(db.invoke).toHaveBeenCalledWith("studio-stitch",{body:{
+      action:"submit",video_clips:[{url:"https://video.test/silent.mp4",shot_index:0,words:2}],
+      voiceover_url:saved.voiceoverUrl, preserve_clip_audio:false, narrated_cuts:true,
+      soundtrack_url:"https://storage.test/owner/story-music.mp3",
+    }}));
   } finally { timer.mockRestore(); }
 });

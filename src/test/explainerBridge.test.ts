@@ -34,7 +34,7 @@ describe("presenter bridge authorization", () => {
     const response = await bridge.call();
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual({ job: { id: jobId } });
-    expect(bridge.invoke).toHaveBeenCalledWith("character-animation", { headers: { Authorization: `Bearer ${serverKey}` }, body: { action: "submit", model: "ltx", request_id: requestId, duration: 10, image_path: `${owner}/host.png`, prompt: "The same presenter in a steady medium shot, making subtle conversational gestures. Hello", owner_id: owner } });
+    expect(bridge.invoke).toHaveBeenCalledWith("character-animation", { headers: { Authorization: `Bearer ${serverKey}` }, body: { action: "submit", request_id: requestId, duration: 10, image_path: `${owner}/host.png`, prompt: "The same presenter in a steady medium shot, making subtle conversational gestures. Hello", owner_id: owner } });
   });
   it("polls an existing job without submitting another generation", async () => {
     const bridge = setup();

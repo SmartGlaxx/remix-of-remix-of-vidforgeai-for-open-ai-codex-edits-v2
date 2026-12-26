@@ -3,10 +3,13 @@ import { corsHeaders } from "npm:@supabase/supabase-js@2/cors";
 import { z } from "npm:zod@3";
 import { reserveCost } from "../_shared/filmRuntime.ts";
 import { runpod } from "../_shared/characterLtx.ts";
-import { PRESET, ltxInput, LTX_ENDPOINT, LTX_PRIMARY_MODEL, isRunpodJob, runpodState, ownsImage, shouldSubmit, canSave, imageError } from "./contract.ts";
+import { CHARACTER_CLIP_SECONDS, CHARACTER_CLIP_FPS, CHARACTER_VIDEO_ENDPOINT_ENV, characterVideoInput, characterVideoResult } from "../_shared/characterVideo.ts";
+import { filmLimits } from "../_shared/filmLimits.ts";
+import { LTX_ENDPOINT, isRunpodJob, runpodState, ownsImage, shouldSubmit, canSave, imageError } from "./contract.ts";
 
 const schema = z.discriminatedUnion("action", [
-  z.object({action:z.literal("submit"),film_id:z.string().uuid().optional(),audio_enabled:z.boolean().default(true),request_id:z.string().uuid(),require_end_frame:z.boolean().optional(),spatial_frames:z.number().int().min(2).max(1440).optional(),duration:z.number().int().min(1).max(PRESET.duration).default(PRESET.duration),image_path:z.string().max(250),end_image_path:z.string().max(250).nullish().transform(path=>path??undefined),prompt:z.string().max(4000).refine(s=>s.trim().length>0),model:z.enum(["pruna","ltx"]).default("ltx"),owner_id:z.string().uuid().optional()}),
+  z.object({action:z.literal("submit"),film_id:z.string().uuid().optional(),request_id:z.string().uuid(),duration:z.number().int().min(1).max(20).default(CHARACTER_CLIP_SECONDS),image_path:z.string().max(250),prompt:z.string().max(4000).refine(s=>s.trim().length>0),owner_id:z.string().uuid().optional()}),
+  z.object({action:z.literal("limits"),owner_id:z.string().uuid().optional()}),
   z.object({action:z.literal("list"),owner_id:z.string().uuid().optional()}),
   z.object({action:z.literal("status"),id:z.string().uuid(),owner_id:z.string().uuid().optional()}),
 ]);
@@ -16,22 +19,12 @@ const admin = createClient(url, serviceKey);
 const table = "character_animation_jobs";
 const json = (data: unknown, status=200) => new Response(JSON.stringify(data), {status,headers:{...corsHeaders,"Content-Type":"application/json"}});
 async function applyRunpod(job: any, data: any): Promise<Awaited<ReturnType<typeof patch>>> {
-  const out = data.output?.output ?? data.output;
-  const failed = ["FAILED","CANCELLED","TIMED_OUT"].includes(data.status);
-  if ((failed || data.status==="COMPLETED" && !out?.video_url) && !job.settings?.failover) return primaryFailure(job,String(data.error??data.status).slice(0,180));
-  if (data.status === "COMPLETED" && out?.video_url && job.settings?.require_end_frame &&
-    out.generation_metadata?.end_frame_configured !== true) {
-    return patch(job.id, {state:"failed", error:"LTX did not confirm ending-frame conditioning. Verify IMAGE_ARG and the endpoint workflow before retrying."}, job.prediction_id);
-  }
-  if (data.status === "COMPLETED" && out?.video_url && job.settings?.spatial_frames &&
-      out.generation_metadata?.spatial_frames !== job.settings.spatial_frames) {
-    return patch(job.id, {state:"failed", output_url:out.video_url, error:"The worker did not verify spatial endpoints. Check the deployed LTX image before retrying."}, job.prediction_id);
-  }
+  const result = characterVideoResult(data);
+  if (result.error) return patch(job.id,{state:"failed",error:result.error},job.prediction_id);
   const timing = Number.isFinite(data.executionTime) && data.executionTime > 0
     ? {settings:{...job.settings,execution_ms:Math.round(data.executionTime)}} : {};
-  const next = await patch(job.id,{...timing,state:runpodState(data.status),output_url:out?.video_url ?? job.output_url,error:failed ? (job.settings?.failover ? job.settings.failover.reason+"; " : "")+"LTX generation failed: "+String(data.error ?? data.status).slice(0,500) : null},job.prediction_id);
-  if (data.status === "COMPLETED" && !out?.video_url) return patch(job.id,{state:"failed",error:"LTX finished but returned no video."});
-  return data.status === "COMPLETED" ? save(next) : next;
+  const next = await patch(job.id,{...timing,state:runpodState(data.status),output_url:result.url ?? job.output_url,error:null},job.prediction_id);
+  return result.url ? save(next) : next;
 }
 async function patch(id: string, values: Record<string, unknown>, expectedPrediction?:string) {
   const update = admin.from(table).update({...values,updated_at:new Date().toISOString()}).eq("id",id).neq("state","ready");
@@ -66,17 +59,14 @@ async function save(job: any) {
   }
 }
 class RejectedSubmission extends Error {}
-async function submitTo(endpoint:string,input:ReturnType<typeof ltxInput> & { spatial_frames?: number }) {
+async function submitTo(endpoint:string,input:ReturnType<typeof characterVideoInput>) {
   const response=await runpod(endpoint,"/run",{method:"POST",body:JSON.stringify({input})});
+  const result=await response.json().catch(()=>null);
   if (response.status>=400 && response.status<500 && response.status!==408) {
-    throw new RejectedSubmission("LTX submission HTTP "+response.status);
+    throw new RejectedSubmission(typeof result?.error === "string" ? result.error : "Animation submission HTTP "+response.status);
   }
-  const result=await response.json();
-  if (!result?.id) throw new Error("LTX submission HTTP "+response.status);
+  if (!result?.id) throw new Error("Animation submission HTTP "+response.status);
   return result;
-}
-async function primaryFailure(job:any,reason:string): Promise<Awaited<ReturnType<typeof patch>>> {
-  return patch(job.id,{state:"failed",error:"Primary LTX failed. Backup paused. "+reason},job.prediction_id);
 }
 async function refresh(job:any) {
   if(job.state==="ready"||job.state==="failed")return job;
@@ -86,9 +76,10 @@ async function refresh(job:any) {
       return patch(job.id,{state:"failed",error:"Submission uncertain. Reconcile with the provider before confirming a paid retry."});
     return job;
   }
-  if(!isRunpodJob(job.prediction_id))return patch(job.id,{state:"failed",error:"This previous engine has been retired. Start a new LTX take."});
+  if(!isRunpodJob(job.prediction_id))return patch(job.id,{state:"failed",error:"This previous engine has been retired. Start a new animation take."});
+  // Poll existing receipts against their original endpoint, including older rows.
   const response=await runpod(job.settings?.endpoint??LTX_ENDPOINT,"/status/"+encodeURIComponent(job.prediction_id.slice(7)));
-  if (!response.ok) throw new Error("LTX status HTTP "+response.status);
+  if (!response.ok) throw new Error("Animation status HTTP "+response.status);
   return applyRunpod(job,await response.json());
 }
 async function view(job: any) {
@@ -115,6 +106,7 @@ Deno.serve(async req => {
       if (authError || !user) return json({error:"Sign in to animate an image."},401);
       owner = user.id;
     }
+    if (body.action === "limits") return json({parallel_clips:filmLimits(name=>Deno.env.get(name)).clips});
     if (body.action === "list") {
       const {data,error} = await admin.from(table).select().eq("owner_id",owner).order("created_at",{ascending:false}).limit(100);
       if (error) throw error;
@@ -137,22 +129,11 @@ Deno.serve(async req => {
     if (invalid) return json({error:invalid},400);
     const signed = await admin.storage.from("character-inputs").createSignedUrl(body.image_path,86400);
     if (!signed.data) return json({error:"Could not prepare the illustration."},503);
-    let endUrl:string|undefined;
-    if (body.spatial_frames && (!body.require_end_frame || body.audio_enabled || !body.film_id))
-      return json({error:"Spatial shots require a narrated film and both keyframes."},400);
-    if (body.require_end_frame && (bearer !== serviceKey || !body.end_image_path ||
-        (!body.spatial_frames && body.end_image_path === body.image_path) ||
-        body.duration < 2 || body.duration > (body.spatial_frames ? 10 : 5))) return json({error:"A chained clip requires distinct frames and a valid shot duration."},400);
-    if (body.spatial_frames && body.end_image_path === body.image_path) {
-      endUrl = signed.data.signedUrl;
-    } else if(body.end_image_path){
-      if(!ownsImage(owner,body.end_image_path))return json({error:"Choose your own ending frame"},400);
-      const bucket=admin.storage.from("character-inputs");
-      if(!(await bucket.info(body.end_image_path)).data)return json({error:"Ending frame is missing"},400);
-      endUrl=(await bucket.createSignedUrl(body.end_image_path,86400)).data?.signedUrl;
-      if(!endUrl)return json({error:"Could not prepare the ending frame"},503);
-    }
-    const settings = {...PRESET,...(body.spatial_frames ? {spatial_frames:body.spatial_frames} : {}),...(bearer===serviceKey && body.film_id && {film_id:body.film_id}),audio_enabled:body.audio_enabled,duration:body.duration,model:"ltx",endpoint:LTX_ENDPOINT,end_url:endUrl,end_image_path:body.end_image_path,...(body.require_end_frame ? {require_end_frame:true} : {})};
+    const endpoint = Deno.env.get(CHARACTER_VIDEO_ENDPOINT_ENV)?.trim();
+    if (!endpoint) return json({error:"The animation engine is not configured."},503);
+    const input = characterVideoInput(signed.data.signedUrl,body.prompt,body.request_id,body.duration);
+    const settings = {duration:input.duration_seconds,resolution:"720p",fps:CHARACTER_CLIP_FPS,audio_enabled:false,
+      ...(bearer===serviceKey && body.film_id && {film_id:body.film_id}),endpoint,seed:input.seed};
     const {data:job,error} = await admin.from(table).insert({owner_id:owner,request_id:body.request_id,image_path:body.image_path,prompt:body.prompt,settings,signed_input_url:signed.data.signedUrl}).select().single();
     if (error) {
       if (error.code === "23505") {
@@ -167,11 +148,10 @@ Deno.serve(async req => {
         try { await reserveCost(settings.film_id,owner,"clip"); }
         catch (error) { return json({job:await view(await patch(job.id,{state:"failed",error:String(error)}))}); }
       }
-      const input = ltxInput(body.duration,signed.data.signedUrl,body.prompt,endUrl,LTX_PRIMARY_MODEL,body.audio_enabled);
-      result=await submitTo(LTX_ENDPOINT, body.spatial_frames ? { ...input, spatial_frames: body.spatial_frames } : input);
+      result=await submitTo(endpoint,input);
     } catch(e) {
-      if (e instanceof RejectedSubmission) return json({job:await view(await primaryFailure(job,e.message))});
-      return json({job:await view(await patch(job.id,{state:"failed",error:"Primary submission uncertain. Check RunPod before confirming another paid attempt."}))});
+      if (e instanceof RejectedSubmission) return json({job:await view(await patch(job.id,{state:"failed",error:e.message}))});
+      return json({job:await view(await patch(job.id,{state:"failed",error:"Animation submission uncertain. Check RunPod before confirming another paid attempt."}))});
     }
     const started=await patch(job.id,{prediction_id:"runpod:"+result.id});
     return json({job:await view(await applyRunpod(started,{...result,status:result.status??"IN_QUEUE"}))});

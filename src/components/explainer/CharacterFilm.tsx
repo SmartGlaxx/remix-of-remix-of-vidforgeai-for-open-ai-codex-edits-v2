@@ -3,8 +3,6 @@ import { countSpokenWords } from "../../../supabase/functions/_shared/narrationP
 import { VoiceSettings, defaultVoice, narrationVoice } from "./VoiceSettings";
 import type { NarrationEmotion } from "../../../supabase/functions/_shared/narrationEmotion";
 import { animationDensities, mixedBudget, type FilmImage, type FilmStyle } from "../../../supabase/functions/_shared/characterCreative";
-import type { ContinuityTransition } from "../../../supabase/functions/_shared/continuityTransition";
-import { frameChainBudget, type CameraMode } from "../../../supabase/functions/_shared/characterFrameChain";
 import { assembleScript } from "../../../supabase/functions/_shared/spokenScript";
 import { NARRATION_FPS } from "../../../supabase/functions/_shared/narratedCuts";
 import CharacterVideoHistory from "./CharacterVideoHistory";
@@ -75,11 +73,8 @@ function Builder({ owner,simple }: { owner: string; simple:boolean }) {
   const [script, setScript] = useState("");
   const [topic, setTopic] = useState("");
   const [prompt, setPrompt] = useState("");
-  const [schedule,setSchedule] = useState<"speed"|"quality">("speed");
   const [parallel,setParallel] = useState("");
   const [cap,setCap] = useState("");
-  const [cameraMode, setCameraMode] = useState<CameraMode>("automatic");
-  const [continuityTransition, setContinuityTransition] = useState<ContinuityTransition>("cut");
   const [seconds, setSeconds] = useState(30);
   const [narrator,setNarrator] = useState(defaultVoice);
   const [emotion,setEmotion] = useState<NarrationEmotion>("neutral");
@@ -134,8 +129,7 @@ function Builder({ owner,simple }: { owner: string; simple:boolean }) {
         if (simple && !filmId && !pending) return;
         const first = await call(filmId ? { action: "status", id: filmId } : pending ? JSON.parse(pending) : { action: "prepare" });
         if(pending&&!filmId)localStorage.removeItem(`film-create-${owner}`);
-        setView(first); setScript(first.film.preparation?.topic || first.film.preparation?.prompt ? "" : first.film.script); setTopic(first.film.preparation?.topic ?? ""); setPrompt(first.film.preparation?.prompt ?? ""); setSeconds(first.film.seconds); setEmotion(first.film.preparation?.voice_emotion ?? "neutral"); setNarrator(narrationVoice(first.film.preparation?.narrator_voice)); setCameraMode(first.film.preparation?.camera_mode ?? "automatic"); setContinuityTransition(first.film.preparation?.continuity_transition ?? "cut"); setAudioMode(first.film.audio_mode as "native" | "uploaded");
-        setSchedule(first.film.preparation?.camera_mode ? "quality" : "speed");
+        setView(first); setScript(first.film.preparation?.topic || first.film.preparation?.prompt ? "" : first.film.script); setTopic(first.film.preparation?.topic ?? ""); setPrompt(first.film.preparation?.prompt ?? ""); setSeconds(first.film.seconds); setEmotion(first.film.preparation?.voice_emotion ?? "neutral"); setNarrator(narrationVoice(first.film.preparation?.narrator_voice)); setAudioMode(first.film.audio_mode as "native" | "uploaded");
         setParallel(first.film.preparation?.maxParallelShots?.toString() ?? "");
         setCap(first.film.cap_cents ? (first.film.cap_cents/100).toFixed(2) : "");
         setStyle(first.film.preparation?.style ?? "animated");
@@ -302,8 +296,6 @@ function Builder({ owner,simple }: { owner: string; simple:boolean }) {
   const matchesBrief = Boolean(topic.trim() || prompt.trim())
     ? (view?.film.preparation?.topic ?? "") === topic.trim() && (view?.film.preparation?.prompt ?? "") === prompt.trim() && !script.trim()
     : view?.film.script === script.trim();
-  const matchesCamera = !simple || style !== "animated" || (schedule==="quality"
-    ? view?.film.preparation?.camera_mode === cameraMode && (view.film.preparation.continuity_transition ?? "cut") === continuityTransition : !view?.film.preparation?.camera_mode);
   const matchesStyle = !simple || ((view?.film.preparation?.style ?? "animated") === style &&
     (style !== "mixed" || view?.film.preparation?.animation_density === density));
   const matchesDelivery = !simple || ((view?.film.preparation?.voice_emotion ?? "neutral") === emotion &&
@@ -316,19 +308,16 @@ function Builder({ owner,simple }: { owner: string; simple:boolean }) {
 
   async function createVideo(prepareOnly = false) {
     const sameContent = matchesBrief;
-    if (prepareOnly && view?.film.state === "stopped" && view.film.preparation?.authorized === false && view.film.preparation.phase !== "ready" && !view.film.preparation.task && sameContent && matchesCamera && matchesStyle && matchesDelivery && matchesImage && view.film.seconds === seconds && view.film.audio_mode === audioMode) {
+    if (prepareOnly && view?.film.state === "stopped" && view.film.preparation?.authorized === false && view.film.preparation.phase !== "ready" && !view.film.preparation.task && sameContent && matchesStyle && matchesDelivery && matchesImage && view.film.seconds === seconds && view.film.audio_mode === audioMode) {
       await act({ action: "resume", id: view.film.id });
       return;
     }
-    if(view?.film.state==="draft" && view.film.preparation?.phase==="ready" && sameContent && matchesCamera && matchesStyle && matchesDelivery && matchesImage && view.film.seconds===seconds && view.film.audio_mode===audioMode){if(!prepareOnly)await generate();return;}
+    if(view?.film.state==="draft" && view.film.preparation?.phase==="ready" && sameContent && matchesStyle && matchesDelivery && matchesImage && view.film.seconds===seconds && view.film.audio_mode===audioMode){if(!prepareOnly)await generate();return;}
     setBusy(prepareOnly?"Preparing draft":"Creating video");setError("");
     const key=`film-create-${owner}`;
     try {
       const input={action:"create",script:script.trim(),topic:topic.trim(),prompt:prompt.trim(),seconds,image_path:simple ? path : await referencePath(),audio_mode:audioMode,prepare_only:prepareOnly,...(simple ? {
         style, ...(style !== "talking" && {
-          schedule:style==="mixed" ? "speed" : schedule,
-          camera_mode:style==="animated" && schedule==="quality" ? cameraMode : undefined,
-          continuity_transition:style==="animated" && schedule==="quality" ? continuityTransition : undefined,
           maxParallelShots:parallel ? Number(parallel) : undefined, cap_cents:capCents,
         }), ...(emotion !== "neutral" && {voice_emotion:emotion}), ...(narrator !== defaultVoice && {narrator_voice:narrator}), image_prompt:imagePrompt.trim(), image_style:selectedImageStyle, animation_density:style==="mixed" ? density : undefined, asset_paths:assets.map(a=>a.path),
       } : {})};
@@ -393,13 +382,13 @@ function Builder({ owner,simple }: { owner: string; simple:boolean }) {
   const running = view ? ["preparing", "running", "assembling"].includes(view.film.state) : false;
   const draft = view?.film.state === "draft";
   const estimate = plan_ ? plan_.shotCount * ESTIMATED_COST : 0;
-  const independentArt = simple && style === "animated" && schedule === "speed";
-  const allowance=simple ? style === "mixed" ? mixedBudget(seconds) : schedule==="quality" ? frameChainBudget(seconds,true) : automaticBudget(seconds,"independent") : automaticBudget(seconds,"paired");
+  const independentArt = simple && style === "animated";
+  const allowance=simple ? style === "mixed" ? mixedBudget(seconds) : automaticBudget(seconds,"independent") : automaticBudget(seconds,"paired");
   const suggestedCap = 50 + allowance.max_video_clips * 40;
   const capCents = cap ? Math.round(Number(cap)*100) : suggestedCap;
   const invalidLimits = style!=="talking" && (capCents<4 || capCents>1000000 ||
     Boolean(parallel && (!Number.isSafeInteger(Number(parallel)) || Number(parallel)<1)));
-  const imageCount = simple ? (style==="talking" ? 0 : allowance.max_image_calls) + Number(!independentArt && (!path || (style==="animated" && schedule==="quality"))) : allowance.max_image_calls;
+  const imageCount = simple ? (style==="talking" ? 0 : allowance.max_image_calls) + Number(!independentArt && !path) : allowance.max_image_calls;
   const imageEstimate=imageCount*0.05;
   const animatedShots=view?.shots.filter(item=>!item.direction?.still_motion) ?? [];
   const timelineSeconds=(item:Shot)=>(item.direction?.narration_frames ?? item.duration*NARRATION_FPS)/NARRATION_FPS;
@@ -410,7 +399,7 @@ function Builder({ owner,simple }: { owner: string; simple:boolean }) {
   const displaySeconds=(value:number)=>Number(value.toFixed(1));
   const imageAssets=[...new Map([...(view?.film.asset_paths ?? []),...assets].map(asset=>[asset.path,asset])).values()];
   const sameContent=matchesBrief;
-  const prepared=view?.film.state==="draft" && view.film.preparation?.phase==="ready" && sameContent && matchesCamera && matchesStyle && matchesDelivery && matchesImage && view.film.seconds===seconds && view.film.audio_mode===audioMode;
+  const prepared=view?.film.state==="draft" && view.film.preparation?.phase==="ready" && sameContent && matchesStyle && matchesDelivery && matchesImage && view.film.seconds===seconds && view.film.audio_mode===audioMode;
   const createEstimate=prepared&&view?animatedShots.length*ESTIMATED_COST:allowance.max_video_clips*ESTIMATED_COST;
   const editor = view && editing && (view.film.final_video_url || view.film.state === "ready") ? <CharacterFilmEditor key={view.film.id} owner={owner} film={view.film} shots={view.shots} takes={view.takes ?? []} onChanged={() => { void load(view.film.id).catch(cause => setError(cause instanceof Error ? cause.message : "Could not refresh the edited film.")); }} /> : null;
   const editToggle = view && (view.film.final_video_url || view.film.state === "ready") ? <Button variant="outline" disabled={!!busy} onClick={() => setEditing(value => !value)}>{editing ? "Close scene editor" : "Edit scenes & music"}</Button> : null;
@@ -425,13 +414,7 @@ function Builder({ owner,simple }: { owner: string; simple:boolean }) {
     {style==="mixed" && <label className="block">Animation per minute<select className="block w-full rounded border bg-background p-2" value={density} disabled={running||!!busy} onChange={e=>setDensity(Number(e.target.value))}>
       {animationDensities.map(n=><option key={n} value={n}>{n} seconds</option>)}
     </select></label>}
-    {style==="animated" && <label className="block">Generation mode
-      <select className="block w-full rounded border bg-background p-2" value={schedule} disabled={running||!!busy}
-        onChange={e=>{setCap("");setSchedule(e.target.value as "speed"|"quality");}}>
-        <option value="speed">Speed · Independent shots</option>
-        <option value="quality">Quality · Chained shots</option>
-      </select>
-    </label>}
+    {style!=="talking" && <p className="text-sm text-muted-foreground">Each animation clip uses a storyboard opening and renders 10 seconds of silent motion. Narration and optional music are added at assembly.</p>}
     {style!=="talking" && <fieldset disabled={running||!!busy} className="space-y-2">
       <div className="grid grid-cols-2 gap-3">
         <label>Parallel clips<Input type="number" min="1" step="1" placeholder={`Auto (${view?.progress.ceiling ?? defaultParallelShots})`}
@@ -442,15 +425,6 @@ function Builder({ owner,simple }: { owner: string; simple:boolean }) {
       <p className="text-xs text-muted-foreground">New films stop starting work when estimated charges reach this limit. Provider bills vary with usage. Parallel clips are capped by available workers.</p>
       {invalidLimits && <p role="alert">Enter a positive whole number of clips and a budget between $0.04 and $10,000.</p>}
     </fieldset>}
-    {style==="animated" && schedule==="quality" && <label className="block">Scene movement<select className="block w-full rounded border bg-background p-2" value={cameraMode} disabled={running || !!busy} onChange={e=>setCameraMode(e.target.value as CameraMode)}>
-      <option value="automatic">Automatic</option><option value="static">Static camera</option><option value="moving">Moving camera</option>
-    </select></label>}
-    {style==="animated" && schedule==="quality" && <label className="block">Transition when a shot cannot continue
-      <select className="block w-full rounded border bg-background p-2" value={continuityTransition} disabled={running || !!busy}
-        onChange={e=>setContinuityTransition(e.target.value as ContinuityTransition)}>
-        <option value="cut">Direct cut</option><option value="fade_black">Fade through black</option><option value="fade_white">Fade through white</option>
-      </select>
-    </label>}
     <VoiceSettings value={narrator} onChange={setNarrator} emotion={emotion} onEmotionChange={setEmotion} disabled={running||!!busy} />
     <details><summary>Use your own script</summary><Label htmlFor="simple-film-script">Script</Label><Textarea id="simple-film-script" value={script} disabled={running||!!busy} maxLength={20000} onChange={e=>{setScript(e.target.value);setTopic("");setPrompt("");}} /></details>
     {style !== "talking" && <CharacterImageStylePicker value={selectedImageStyle} disabled={running || !!busy} onChange={setImageStyle} />}
@@ -478,7 +452,7 @@ function Builder({ owner,simple }: { owner: string; simple:boolean }) {
       onClick={()=>createVideo(false)}>Prepare and render · US${(capCents/100).toFixed(2)} budget</Button>}
     <Button variant="outline" disabled={invalidLimits||(!topic.trim()&&!prompt.trim()&&!script.trim())||running||!!busy} onClick={()=>createVideo(true)}><Wand2 className="mr-2 h-4 w-4"/>Prepare storyboard</Button>
     </div>
-    {!prepared && <p className="text-xs text-muted-foreground">Prepare storyboard pauses for review. {style==="animated" && schedule==="quality" ? "Prepare and render checks the entire storyboard before starting paid clips." : style!=="talking" && "Prepare and render starts paid clips as soon as they’re ready."}</p>}
+    {!prepared && <p className="text-xs text-muted-foreground">Prepare storyboard pauses for review. {style!=="talking" && "Prepare and render starts paid clips as soon as they’re ready."}</p>}
     <p className="text-xs text-muted-foreground">Storyboard image allowance: approximately US${imageEstimate.toFixed(2)} for up to {imageCount} storyboard images, plus reference-image input charges. OpenAI image generation and narration use credits. {style==="talking" ? "Talking-person rendering is billed separately." : "Video rendering is billed separately."}</p>
     </div><div className="min-w-0 space-y-5"><div className="explainer-panel space-y-4"><h3 className="font-semibold">Film preview</h3>{!view?.film.final_video_url && image && <img alt="Selected film image" src={image} className="aspect-video w-full rounded-xl bg-muted object-contain"/>}<FallbackNotice reason={view?.shots.find(s=>s.fallback)?.fallback} ready={view?.film.state==="ready"}/>
     {view && style!=="talking" && view.progress.clips !== undefined && <div className="space-y-1 text-sm">
@@ -565,7 +539,7 @@ function Builder({ owner,simple }: { owner: string; simple:boolean }) {
         <div className="space-y-2">
           <Label>Sound</Label>
           <div className="flex flex-wrap gap-2">
-            <Button size="sm" variant={audioMode === "native" ? "default" : "outline"} disabled={!!busy || running} onClick={() => setAudioMode("native")}>Native scene audio</Button>
+            <Button size="sm" variant={audioMode === "native" ? "default" : "outline"} disabled={!!busy || running} onClick={() => setAudioMode("native")}>Automatic narration</Button>
             <Button size="sm" variant={audioMode === "uploaded" ? "default" : "outline"} disabled={!!busy || running} onClick={() => setAudioMode("uploaded")}>Uploaded narration</Button>
           </div>
           {audioMode === "uploaded" && <div className="space-y-2">

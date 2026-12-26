@@ -27,13 +27,14 @@ export type PlacedObject = { object: string; position: string };
 export type MovedObject = { object: string; from: string; to: string; path: string };
 /** stationary: things in the same place as the previous keyframe; moving: things that changed place since it. */
 export type ObjectLedger = { stationary: PlacedObject[]; moving: MovedObject[] };
-export type VisualDirectorPlan = { title: string; visual_style: string; audio_mode?: StoryAudioMode; stick_figures?: StickFigures; shots: ShotGuide[] };
+export type VisualDirectorPlan = { title: string; visual_style: string; audio_mode?: StoryAudioMode; opening_only?: true; stick_figures?: StickFigures; shots: ShotGuide[] };
 
-export const VISUAL_DIRECTOR_SYSTEM = `You are an expert film director and visual continuity supervisor.
-Translate finished narration into a sequence of picture guides. Each guide is one keyframe image; the video model animates the motion between consecutive keyframes.
+export function visualDirectorSystem(openingOnly = false) {
+  return `You are an expert film director and visual continuity supervisor.
+Translate finished narration into a sequence of picture guides. ${openingOnly ? "Each guide is the opening image of its own 10-second silent clip." : "Each guide is one keyframe image; the video model animates the motion between consecutive keyframes."}
 
 Think like a storyboard artist before writing anything:
-- Break every physical action into its natural stages (approach, arrive, reach, sit, write, rise, close). An action that takes motion must never be represented by a single static picture: give it a keyframe where it starts and where it ends.
+${openingOnly ? "- Plan one achievable motion per 10-second clip." : "- Break every physical action into its natural stages (approach, arrive, reach, sit, write, rise, close). An action that takes motion must never be represented by a single static picture: give it a keyframe where it starts and where it ends."}
 - Track exact relative distances to room landmarks and the camera (for example "two paces from the table, left of frame") and keep them consistent.
 - Track every prop state (closed, open, written in, held in right hand) from shot to shot.
 
@@ -41,14 +42,17 @@ Continuity rules:
 1. SPATIAL PERMANENCE: when a shot stays in the same location as the previous shot, use generation_mode "edit_previous" with source_shot_index set to the previous shot. Only use "new_canvas" for the first shot, a different location, a large time jump, or a reverse angle showing unseen background.
 2. DELTA-FIRST: for edit_previous, image_prompt must begin "Edit this exact image." then name what stays identical (room, camera, lighting, art style, furniture, character face, hair and clothing) and then state only what changes (pose, position, prop states).
 3. For new_canvas, image_prompt fully describes the location, lighting, character appearance and pose in the visual style.
-4. motion_direction describes in physical real-world terms how the subject moves from the previous keyframe to this one.
+${openingOnly ? "4. motion_direction describes movement starting from this guide's opening pose." : "4. motion_direction describes in physical real-world terms how the subject moves from the previous keyframe to this one."}
 5. Every image is one borderless full-bleed frame from one camera at one instant. Never grids, panels, turnarounds, collages or text.
-6. TWO IMAGES PER SCENE: every scene (run of shots in one location) has at least two keyframes. The video model animates each clip from one keyframe (start) to the next keyframe in the same scene (end), so the next clip starts exactly where the last one ended. A new_canvas opens a scene and must be followed by at least one edit_previous shot.
+${openingOnly ? "6. Use one opening image per narration line. Plan a deliberate cut between clips. An edit_previous changes a previous opening into the next opening for continuity." : "6. TWO IMAGES PER SCENE: every scene (run of shots in one location) has at least two keyframes. The video model animates each clip from one keyframe (start) to the next keyframe in the same scene (end), so the next clip starts exactly where the last one ended. A new_canvas opens a scene and must be followed by at least one edit_previous shot."}
 7. OBJECT LEDGER: for every shot fill object_ledger. Name each person, piece of furniture and prop the same way in every shot of a scene ("the man", "red book", "wooden table").
    - In a new_canvas shot, stationary lists every visible person, furniture piece and prop with its exact position in the room and in the frame ("red book: closed, centre of the table top, right of frame"); moving is empty.
    - In an edit_previous shot, moving lists ONLY what is in a different place than in the previous keyframe: where it was (from), where it is now (to) and the physical route between (path), for example the man from "doorway, left of frame" to "seated at the table, centre" via "walks four paces across the rug and sits". A prop carried, lifted, opened or put down is moving. stationary lists everything else, each at exactly the position it had before.
    - Nothing may appear, vanish or change place unless it is in moving. The image_prompt must agree with the ledger.
-8. Every narration line is covered by at least one shot, in order. Copy each line exactly into narration_line; a line may span several shots.`;
+${openingOnly ? "8. Copy each supplied line exactly, once and in order." : "8. Every narration line is covered by at least one shot, in order. Copy each line exactly into narration_line; a line may span several shots."}`;
+}
+
+export const VISUAL_DIRECTOR_SYSTEM = visualDirectorSystem();
 
 /** Tells the planner how the film will be heard, so blocking, framing and sound cues suit the chosen audio. */
 export function audioDirection(mode: StoryAudioMode) {
@@ -58,12 +62,12 @@ export function audioDirection(mode: StoryAudioMode) {
 }
 
 const str = { type: "string" };
-export function visualDirectorSchema(castIds: string[] = []) {
+export function visualDirectorSchema(castIds: string[] = [], openingOnly = false) {
   return {
     type: "object", additionalProperties: false, required: ["title", "visual_style", "shots"],
     properties: {
       title: str, visual_style: str,
-      shots: { type: "array", minItems: 1, maxItems: 48, items: shotWire(castIds) },
+      shots: { type: "array", minItems: 1, maxItems: openingOnly ? 96 : 48, items: shotWire(castIds) },
     },
   };
 }
@@ -158,7 +162,7 @@ export function ledgerDirections(s: ShotGuide) {
 }
 
 /** Returns a list of continuity problems; empty means the plan is executable. */
-export function validateVisualPlan(plan: VisualDirectorPlan, lines: string[], audioMode: StoryAudioMode = "narration"): string[] {
+export function validateVisualPlan(plan: VisualDirectorPlan, lines: string[], audioMode: StoryAudioMode = "narration", openingOnly = false): string[] {
   const issues: string[] = [];
   const shots = plan?.shots ?? [];
   const cast = plan?.stick_figures?.cast ?? [];
@@ -187,11 +191,14 @@ export function validateVisualPlan(plan: VisualDirectorPlan, lines: string[], au
     if (s.generation_mode === "new_canvas" && s.location_id === shots[i].location_id && !/time|reverse|angle/i.test(s.motion_direction))
       issues.push(`Shot ${i + 2} stays in ${s.location_id}; edit the previous image instead of drawing a new one.`);
   });
-  // Each scene needs a start and end keyframe for the video model.
-  shots.forEach((s, i) => {
+  // Older plans still use pairs to identify saved clip attempts.
+  if (!openingOnly) shots.forEach((s, i) => {
     if (s.generation_mode === "new_canvas" && shots[i + 1]?.generation_mode !== "edit_previous")
       issues.push(`Shot ${i + 1} opens a scene with only one image; add an edit_previous end keyframe after it.`);
   });
+  if (openingOnly && (shots.length !== lines.length || shots.some((shot,i) =>
+    shot.narration_line?.trim().replace(/\s+/g, " ") !== lines[i] || !shot.motion_direction?.trim())))
+    issues.push("Return exactly one opening and one motion direction per narration beat, in order.");
   let cursor = 0;
   const norm = (t: string) => t.trim().replace(/\s+/g, " ").toLowerCase();
   for (const line of lines.map(norm).filter(Boolean)) {
@@ -228,9 +235,16 @@ function clipMoves(s: ShotGuide) {
 }
 
 /** Clips to animate: each consecutive keyframe pair inside a scene, start = previous image, end = edited image. */
-export function keyframeClips(plan: VisualDirectorPlan) {
+export function keyframeClips(plan: VisualDirectorPlan, silent = false) {
+  if (plan.opening_only) return plan.shots.map(shot => ({
+    start: shot.shot_index,
+    end: shot.shot_index,
+    prompt: [plan.stick_figures && stickPictureDirection(plan.stick_figures, shot.cast_ids),
+      shot.motion_direction, "Camera " + shot.camera.camera_motion.replace(/_/g, " "),
+      "Preserve the characters, location and props from the opening picture."].filter(Boolean).join(". ").slice(0,3900),
+  }));
   // Sound cues reach the video model only when the clip keeps its own audio.
-  const heard = !!plan.audio_mode && plan.audio_mode !== "narration";
+  const heard = !silent && !!plan.audio_mode && plan.audio_mode !== "narration";
   return plan.shots.slice(1).flatMap((end, i) => {
     if (end.generation_mode !== "edit_previous") return [];
     const motion = `${end.motion_direction}. Camera ${end.camera.camera_motion.replace(/_/g, " ")}. Keep the room, lighting and character identical.${clipMoves(end)}`;

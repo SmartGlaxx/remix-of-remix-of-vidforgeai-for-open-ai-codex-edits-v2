@@ -28,11 +28,11 @@ export async function prepareIndependent(s: PreparationServices, film: Film, sho
   for (const chapter of missing.slice(0, limits.chapters)) {
     work.push({name:"plan " + chapter, async run() {
       const group = groups[chapter];
-      const seconds = group.reduce((sum,shot) => sum + shot.duration, 0);
-      const max = Math.ceil(seconds / (mixed ? 5 : 10));
+      const seconds = p.clip_seconds ? group.length * p.clip_seconds : group.reduce((sum,shot) => sum + shot.duration, 0);
+      const max = p.clip_seconds ? group.length : Math.ceil(seconds / (mixed ? 5 : 10));
       const line = lines[chapter];
       const directed = await s.plan(spokenBeats(line,group.length),seconds,film.scenes ?? [],undefined,
-        max,false,undefined,true,mixed,p.voice_emotion,visualBrief);
+        max,false,undefined,true,mixed,p.voice_emotion,visualBrief,p.clip_seconds);
       const plan = cutDirectedChapter(directed);
       // Concurrent planners can assign the same name to different new locations.
       // Keep existing shared IDs and scope new ones to this chapter.
@@ -44,7 +44,10 @@ export async function prepareIndependent(s: PreparationServices, film: Film, sho
         for (const scene of plan.scenes) scene.id=names.get(scene.id) ?? scene.id;
         for (const {direction} of plan.shots) direction.scene_id=names.get(direction.scene_id) ?? direction.scene_id;
       }
-      if (!mixed) {
+      if (p.clip_seconds && (plan.shots.length !== group.length || plan.shots.some(shot=>shot.duration !== p.clip_seconds)))
+        throw new Error("The director must return one planned shot per 10-second clip.");
+      if (p.clip_seconds) plan.shots.forEach(shot=>{ shot.direction.single_opening = true; });
+      if (!mixed && !p.clip_seconds) {
         if (plan.shots.length!==group.length) throw Error("Expected one independent shot per planned slot.");
         plan.shots.forEach((shot,i)=>{
           shot.duration=Math.max(2,group[i].duration);

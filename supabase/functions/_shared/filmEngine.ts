@@ -8,6 +8,7 @@ export type Shot = FilmDirection & {started_ms?:number;render_ms?:number;poll_af
 export type Film = {stitch_sections?:Assembly[];cap_cents?:number;reserved_cents?:number;asset_paths?:FilmImage[];id:string;owner_id:string;state:string;seconds:number;estimated_usd?:number;script?:string;image_path?:string;scenes?:SceneRecord[];preparation?:Preparation|null;audio_mode:string;narration:{chapter:number;path:string;seconds:number}[];chapters:Assembly[];final_video_path?:string;music_path?:string|null;output_history?:string[];error?:string};
 export type AssemblyClip = {url:string;shot_index:number;still_motion?:StillMotion;narration_frames?:number};
 export interface FilmServices {
+  openingClips?: boolean;
   limits?: { clips: number; stitch: number; boards?: number };
   load():Promise<{film:Film;shots:Shot[]}>;
   film(values:Partial<Film>):Promise<void>;
@@ -61,7 +62,7 @@ export async function advanceFilm(s:FilmServices, dispatchOnly = false) {
   if (!dispatchOnly) await settleWork(active.slice(0,limit).map(reconcile));
   ({film,shots}=await s.load());
   if (!generating(film) && film.state !== "assembling") return;
-  if (film.preparation?.camera_mode) {
+  if (!s.openingClips && film.preparation?.camera_mode) {
     const completed = pendingExtraction(shots, parallel);
     if (completed?.direction?.chain) {
       if (!s.lastFrame) throw new Error("The final-frame extractor is unavailable.");
@@ -78,7 +79,7 @@ export async function advanceFilm(s:FilmServices, dispatchOnly = false) {
       ({film,shots}=await s.load());
     }
   }
-  const candidates = readyShots(shots, shots.length, parallel).filter(shot =>
+  const candidates = readyShots(shots, shots.length, parallel, s.openingClips).filter(shot =>
     (film.state !== "preparing" || shot.direction && hasPreparedFrames(shot)) &&
     (!sceneNarration || (film.preparation?.schedule==="speed" && film.preparation.style==="animated") || shot.direction?.scene_audio && (!film.preparation?.expressive_narration || shot.direction.narration_frames)));
   const slots = Math.max(0, limit - shots.filter(x=>["submitting","checking","queued","generating","saving"].includes(x.state)).length);
@@ -87,7 +88,7 @@ export async function advanceFilm(s:FilmServices, dispatchOnly = false) {
     const previousIndex=shot.index-1;
     const previous=shots.find(x=>x.index===previousIndex);
     if (shot.direction) assertPreparedShot(shot);
-    if (shot.direction?.chain) {
+    if (!s.openingClips && shot.direction?.chain) {
       const chain = shot.direction.chain;
       const incoming = requiresExtraction(shot) ? previous?.direction?.chain?.last_frame : undefined;
       if (!chain.boards || (requiresExtraction(shot) && !incoming)) return;
@@ -97,7 +98,7 @@ export async function advanceFilm(s:FilmServices, dispatchOnly = false) {
       const direction = { ...shot.direction, chain: { ...chain, first_frame } };
       await s.shot(shot.id, { direction, ...(incoming ? { frame_path: incoming.path } : {}) });
       shot = { ...shot, direction, ...(incoming ? { frame_path: incoming.path } : {}) };
-    } else if(requiresExtraction(shot)) {
+    } else if(!s.openingClips && requiresExtraction(shot)) {
       if(!previous?.video_path)return;
       const frame=await s.frame(shot,previous);
       await s.shot(shot.id,{frame_path:frame.path,frame_job_id:frame.job_id,error:frame.error});

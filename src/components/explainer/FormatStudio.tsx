@@ -164,7 +164,7 @@ function Studio({project,onType,typeError,status}:{project?:{id:string;title:str
   const stageGuidance = animated ? {
     script: "Write or expand your narration, then choose the audio and visual style.",
     visuals: "Review the picture plan and draw or revise the frames. Start with Plan the pictures if you have no plan yet.",
-    generate: "Animate the prepared frames. Only ready frames can become clips.",
+    generate: "Animate the prepared opening pictures. Each clip starts from a saved opening picture.",
     edit: "Review the clips and join them into a film. Change individual pictures without restarting unrelated clips.",
     export: "Play the finished film and use its download control. Captions are available when narration is present.",
   } : {
@@ -215,7 +215,7 @@ function Studio({project,onType,typeError,status}:{project?:{id:string;title:str
               const reason = progress.busy ? "Wait for the current action to finish." : {
                 script: progress.narration ? undefined : "Write or paste narration first.",
                 visuals: progress.pictures ? undefined : "Plan and draw the pictures first.",
-                generate: progress.clips ? undefined : "Animate at least two clips to start editing.",
+                generate: progress.clips ? undefined : "Animate your clips to start editing.",
                 edit: progress.film ? undefined : "Join your clips into a film first.",
               }[stage.id];
               return <footer className="explainer-stage-footer">

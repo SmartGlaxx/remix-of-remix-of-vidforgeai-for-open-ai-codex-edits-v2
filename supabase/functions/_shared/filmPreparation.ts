@@ -26,7 +26,7 @@ export interface PreparationServices {
   generateReference?(path: string, prompt: string): Promise<void>;
   illustrate?(source: string, target: string, prompt: string, quality: "low" | "medium"): Promise<void>;
   observe(path: string, script: string, spatial?: boolean): Promise<SceneRecord>;
-  plan(lines: string[], seconds: number, scenes: SceneRecord[], previous?: Shot, maxShots?: number, adaptiveAction?:boolean, cameraMode?:CameraMode, parallelShots?:boolean, mixed?:boolean, defaultEmotion?:NarrationEmotion, independentVisualBrief?: string): Promise<DirectedChapter>;
+  plan(lines: string[], seconds: number, scenes: SceneRecord[], previous?: Shot, maxShots?: number, adaptiveAction?:boolean, cameraMode?:CameraMode, parallelShots?:boolean, mixed?:boolean, defaultEmotion?:NarrationEmotion, independentVisualBrief?: string, clipSeconds?: 10): Promise<DirectedChapter>;
   replan(shots: Shot[], scene: SceneRecord, check: FrameCheck): Promise<DirectedChapter>;
   install(chapter: number, plan: DirectedChapter): Promise<void>;
   draw(source: string, target: string, prompt: string, region?: FrameCheck["edit_region"], spatial?: boolean): Promise<void | FrameEditReceipt>;
@@ -142,7 +142,7 @@ export async function prepareFilm(s: PreparationServices) {
     const chapter = film.chapters[p.chapter];
     if (!chapter) { await persist({ ...p, phase: "frames", task: null }); return; }
     const group = shots.filter(shot => shot.chapter === p.chapter);
-    const chapterSeconds = group.reduce((sum, shot) => sum + shot.duration, 0);
+    const chapterSeconds = p.clip_seconds ? group.length * p.clip_seconds : group.reduce((sum, shot) => sum + shot.duration, 0);
     // Use script slices by chapter, not stale generic lines after topic writing.
     const script = checkedScript(film.script ?? "");
     const words = narrationTokens(script);
@@ -167,9 +167,9 @@ export async function prepareFilm(s: PreparationServices) {
     const previous = previousIndex === undefined ? undefined : shots.find(shot => shot.index === previousIndex);
     await persist({ ...p, task: "direction chapter " + (p.chapter + 1) });
     const lines = spokenBeats(line, group.length);
-    const maxShots = p.camera_mode ? Math.ceil(chapterSeconds / 3) : Math.ceil(chapterSeconds / (independentMixed ? 5 : economy ? 10 : 5));
+    const maxShots = p.clip_seconds ? group.length : p.camera_mode ? Math.ceil(chapterSeconds / 3) : Math.ceil(chapterSeconds / (independentMixed ? 5 : economy ? 10 : 5));
     const recording = film.narration?.find(track => track.chapter === p.chapter);
-    const directionTarget = (p.camera_mode || independentMixed) && recording ? Math.max(2, Math.min(120, Math.round(recording.seconds))) : chapterSeconds;
+    const directionTarget = !p.clip_seconds && (p.camera_mode || independentMixed) && recording ? Math.max(2, Math.min(120, Math.round(recording.seconds))) : chapterSeconds;
     if (p.spatial_version === 1) {
       const scene = film.scenes?.[0];
       if (!scene || !p.camera_mode || !s.spatialPlan) throw new Error("Spatial planner unavailable.");
@@ -190,10 +190,13 @@ export async function prepareFilm(s: PreparationServices) {
       await persist({ ...p, master_components: plan.master_components, chapter: p.chapter + 1, task: null });
       return;
     }
-    const directed = await s.plan(lines, directionTarget, film.scenes ?? [], previous, economy || p.camera_mode || independentMixed ? maxShots : undefined, p.shot_style==="adaptive", p.camera_mode, p.parallel_shots, p.style === "mixed", p.voice_emotion);
+    const directed = await s.plan(lines, directionTarget, film.scenes ?? [], previous, economy || p.camera_mode || independentMixed ? maxShots : undefined, p.shot_style==="adaptive", p.camera_mode, p.parallel_shots, p.style === "mixed", p.voice_emotion, undefined, p.clip_seconds);
+    if (p.clip_seconds && (directed.shots.length !== group.length || directed.shots.some(shot=>shot.duration !== p.clip_seconds)))
+      throw new Error("The director must return one planned shot per 10-second clip.");
     const selected = p.style === "mixed" && !p.expressive_narration
       ? mixedChapter(directed, recording?.seconds ?? directionTarget, p.animation_density ?? 20, independentMixed) : directed;
     const plan = independentMixed ? (p.expressive_narration ? cutDirectedChapter(selected) : selected) : p.camera_mode ? frameChainChapter(selected, previous?.direction, film.scenes![0], p.camera_mode, p.parallel_shots) : p.shot_style==="adaptive" ? performanceChapter(directed,previous) : p.shot_style === "cuts" ? cutDirectedChapter(directed) : anchorDirectedChapter(directed, previous);
+    if (p.clip_seconds) plan.shots.forEach(shot=>{ shot.direction.single_opening = true; });
     validateDirectedChapter(plan, chapterSeconds, maxShots, previous, film.scenes);
     if (plan.shots.map(shot => shot.line).join(" ").replace(/\s+/g, " ").trim() !== line.replace(/\s+/g, " ").trim()) throw new Error("The director changed the narration. Saved script retained; no video submitted.");
     await s.install(p.chapter, plan);

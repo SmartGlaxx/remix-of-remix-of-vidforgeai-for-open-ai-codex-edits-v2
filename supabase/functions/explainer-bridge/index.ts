@@ -133,7 +133,7 @@ Deno.serve(async (req) => {
   if(b.action==="presenter"){
     const scene=job.scenes?.[b.index];
     if(job.presenter_mode!=="animated_presenter" || !scene || scene.presenter_request!==b.request_id || !job.presenter_reference?.startsWith(job.owner_id+"/")) return json({error:"Invalid presenter request"},400);
-    const body=b.job_id?{action:"status",id:b.job_id}:{action:"submit",model:"ltx",request_id:b.request_id,duration:10,image_path:job.presenter_reference,prompt:"The same presenter in a steady medium shot, making subtle conversational gestures. "+String(scene.line).slice(0,600)};
+    const body=b.job_id?{action:"status",id:b.job_id}:{action:"submit",request_id:b.request_id,duration:10,image_path:job.presenter_reference,prompt:"The same presenter in a steady medium shot, making subtle conversational gestures. "+String(scene.line).slice(0,600)};
     return invokeInternal("character-animation",{...body,owner_id:job.owner_id});
   }
   if (b.action === "invoke") {

@@ -266,7 +266,7 @@ it("sends a selected Character Animation style with image generation and storybo
   fireEvent.change(screen.getByLabelText("Script"), { target: { value: "A fox dances through the forest." } });
   fireEvent.click(screen.getByRole("button", { name: "Prepare storyboard" }));
   await waitFor(() => expect(invoke).toHaveBeenCalledWith("character-film", { body: expect.objectContaining({
-    action: "create", schedule: "speed", image_path: asset.path, image_style: "watercolor",
+    action: "create", image_path: asset.path, image_style: "watercolor",
   }) }));
 });
 

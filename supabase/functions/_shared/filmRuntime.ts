@@ -9,7 +9,7 @@ import type { Assembly } from "./filmWorkflow.ts";
 import { sectionWav } from "./filmSections.ts";
 import { narrationCue } from "./narratedCuts.ts";
 import { musicForAssembly } from "./filmEditing.ts";
-import { filmAnimationRequest } from "./filmAnimationRequest.ts";
+import { openingAnimationRequest } from "./filmAnimationRequest.ts";
 import { continuityFades } from "./continuityTransition.ts";
 declare global {
   const EdgeRuntime: { waitUntil(promise: Promise<unknown>): void };
@@ -52,6 +52,7 @@ export async function reserveCost(id:string, owner:string, kind:FilmOperation) {
 
 export function filmServices(id:string,owner:string,token?:string):FilmServices {
   return {
+    openingClips:true,
     limits:token ? currentLimits() : undefined,
     load:()=>loadFilm(id),
     async film(values){
@@ -66,8 +67,7 @@ export function filmServices(id:string,owner:string,token?:string):FilmServices 
       if (lookupError) throw lookupError;
       const context=await loadFilm(id);
       if (token && !current && !["running","preparing"].includes(context.film.state)) throw new Error("Film paused");
-      const previous=context.shots.find(s=>s.index===shot.index-1);
-      const body=current?{action:"status",id:current.id,owner_id:owner}:filmAnimationRequest(shot,owner,context.film.preparation?.narrated ? "uploaded" : context.film.audio_mode,previous);
+      const body=current?{action:"status",id:current.id,owner_id:owner}:openingAnimationRequest(shot,owner);
       const response=await fetch(`${backend}/functions/v1/character-animation`,{method:"POST",headers:{Authorization:`Bearer ${serviceKey}`,"Content-Type":"application/json"},body:JSON.stringify({...body,film_id:token ? id : undefined}),signal:AbortSignal.timeout(100000)});
       const result=await response.json();if(!result.job)throw new Error(result.error??"Could not check the clip attempt");return {...result.job,execution_ms:result.job.settings?.execution_ms};
     },
@@ -167,9 +167,12 @@ export function filmServices(id:string,owner:string,token?:string):FilmServices 
           }) : inputs;
           const musicPath = musicForAssembly(context.film, a.key);
           const soundtrack_url = musicPath ? await signed("film-media", musicPath) : undefined;
-          const envelope=stitchEnvelope({video_clips:clips,voiceover_url:narration,soundtrack_url,...(narrated ? { narrated_cuts:true } : {})});
-          // Narration replaces scene speech, instead of merely ducking a second voice.
-          if(narration)envelope.input.params.preserve_clip_audio=false;
+          // Chapter/scene takes are silent. Final assembly and chapters using
+          // pre-mixed scene exports keep their saved narration tracks.
+          const silentInputs = !!narration || !!context.film.preparation?.clip_seconds &&
+            a.key !== "final" && !context.film.preparation.scene_narration;
+          const envelope=stitchEnvelope({video_clips:clips,voiceover_url:narration,soundtrack_url,
+            ...(narrated ? { narrated_cuts:true } : {}), ...(silentInputs ? { preserve_clip_audio:false } : {})});
           const payload = talking ? { input:{image_url:await signed("character-inputs",context.film.image_path!),audio_url:narration,pose_weight:0.35} } : envelope;
           const result=await rpcVideo(endpoint,"run",{...payload,webhook:`${backend}/functions/v1/character-film?callback=${id}`});
           if(!result.id)return {state:"checking",error:"Stitch submission has no job ID; reconcile before retrying."};
