@@ -2,17 +2,20 @@ import { z } from "npm:zod@3";
 import { chapterBudget, lockedVoicePrefix, maxChapterCharacters, narrationMaxCharacters, sceneSlices, targetNarrationWords } from "../_shared/explainerPlan.ts";
 
 const text = (max: number) => z.string().trim().min(1).max(max);
+const outlineLimits = { summary: 600, voiceText: 240, voiceList: 14, voiceItem: 100, title: 100, beats: 9, chapterText: 320 };
 const voice = z.object({
-  persona: text(240), tone: text(240), rhythm: text(240),
-  vocabulary: z.array(text(100)).max(14), avoid: z.array(text(100)).max(14),
+  persona: text(outlineLimits.voiceText), tone: text(outlineLimits.voiceText), rhythm: text(outlineLimits.voiceText),
+  vocabulary: z.array(text(outlineLimits.voiceItem)).max(outlineLimits.voiceList),
+  avoid: z.array(text(outlineLimits.voiceItem)).max(outlineLimits.voiceList),
 }).strict();
 const outlineChapter = z.object({
-  title: text(100), beats: z.array(text(320)).min(1).max(9), transition: text(320),
+  title: text(outlineLimits.title), beats: z.array(text(outlineLimits.chapterText)).min(1).max(outlineLimits.beats),
+  transition: text(outlineLimits.chapterText),
 }).strict();
 const maxChapters = 16;
 const budget = { scenes: z.number().int().min(1).max(60), targetWords: z.number().int().positive() };
 const outlineSchema = z.object({
-  hook: text(600), takeaway: text(600), voice,
+  hook: text(outlineLimits.summary), takeaway: text(outlineLimits.summary), voice,
   chapters: z.array(outlineChapter.extend(budget)).min(1).max(maxChapters),
   targetWords: z.number().int().min(1).max(6000),
 }).strict();
@@ -31,6 +34,72 @@ const requestSchema = z.discriminatedUnion("action", [
       openings: z.array(z.object({ strategy: text(180), words: z.string().max(800) })).max(maxChapters - 1) }) }),
 ]);
 
+function outlineResponseFormat(chapterCount: number) {
+  const string = { type: "string" };
+  const strings = { type: "array", items: string };
+  const object = (properties: Record<string, unknown>) => ({
+    type: "object", properties, required: Object.keys(properties), additionalProperties: false,
+  });
+  return {
+    type: "json_schema",
+    json_schema: {
+      name: "explainer_outline",
+      strict: true,
+      schema: object({
+        hook: string, takeaway: string,
+        voice: object({ persona: string, tone: string, rhythm: string, vocabulary: strings, avoid: strings }),
+        chapters: {
+          type: "array", minItems: chapterCount, maxItems: chapterCount,
+          items: object({ title: string, beats: strings, transition: string }),
+        },
+      }),
+    },
+  };
+}
+
+function capText(value: unknown, limit: number) {
+  if (typeof value !== "string") return value;
+  const trimmed = value.trim();
+  if (trimmed.length <= limit) return trimmed;
+  const clipped = trimmed.slice(0, limit).replace(/[\uD800-\uDBFF]$/u, "");
+  if (/\s/u.test(trimmed.charAt(limit))) return clipped.trimEnd();
+  const atWordBoundary = clipped.replace(/\s+\S*$/u, "");
+  return atWordBoundary || clipped;
+}
+
+function capList(value: unknown, items: number, length: number) {
+  if (!Array.isArray(value) || value.some(item => typeof item !== "string" || !item.trim())) return value;
+  return value.slice(0, items).map(item => capText(item, length));
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+function normalizeOutline(value: unknown) {
+  if (!isRecord(value)) return value;
+  const { voice, chapters } = value;
+  return {
+    ...value,
+    hook: capText(value.hook, outlineLimits.summary),
+    takeaway: capText(value.takeaway, outlineLimits.summary),
+    voice: isRecord(voice) ? {
+      ...voice,
+      persona: capText(voice.persona, outlineLimits.voiceText),
+      tone: capText(voice.tone, outlineLimits.voiceText),
+      rhythm: capText(voice.rhythm, outlineLimits.voiceText),
+      vocabulary: capList(voice.vocabulary, outlineLimits.voiceList, outlineLimits.voiceItem),
+      avoid: capList(voice.avoid, outlineLimits.voiceList, outlineLimits.voiceItem),
+    } : voice,
+    chapters: Array.isArray(chapters) ? chapters.map(chapter => isRecord(chapter) ? {
+      ...chapter,
+      title: capText(chapter.title, outlineLimits.title),
+      transition: capText(chapter.transition, outlineLimits.chapterText),
+      beats: capList(chapter.beats, outlineLimits.beats, outlineLimits.chapterText),
+    } : chapter) : chapters,
+  };
+}
+
 class ManuscriptTimeout extends Error {}
 
 export async function writeExplainer(body: unknown, env: (name: string) => string | undefined) {
@@ -43,7 +112,7 @@ export async function writeExplainer(body: unknown, env: (name: string) => strin
   const plain = input.action === "story_narration";
   const openaiModel = "gpt-6.3-astra";
   const deadline = Date.now() + 140_000;
-  const modelRequest = async (system: string, request: string) => {
+  const modelRequest = async (system: string, request: string, responseFormat?: Record<string, unknown>) => {
     const remaining = deadline - Date.now();
     if (remaining < 10_000) throw new ManuscriptTimeout();
     const signal = AbortSignal.timeout(Math.min(remaining, 135_000));
@@ -56,7 +125,7 @@ export async function writeExplainer(body: unknown, env: (name: string) => strin
           model: openaiModel,
           max_completion_tokens: plain ? 24_000 : 12_000,
           reasoning_effort: "low",
-          ...(!plain ? { response_format: { type: "json_object" } } : {}),
+          ...(!plain ? { response_format: responseFormat ?? { type: "json_object" } } : {}),
           messages: [{ role: "system", content: system }, { role: "user", content: request }],
         }),
       });
@@ -94,18 +163,32 @@ Aim for about ${target} words for a ${input.seconds / 60}-minute video. Treat th
     if (input.action === "story_outline") {
       const budgets = chapterBudget(input.totalScenes, input.seconds);
       const schema = outlineSchema.omit({ targetWords: true }).extend({ chapters: z.array(outlineChapter).length(budgets.length) });
-      const result = schema.safeParse(await modelRequest(
-        "Plan a complete explainer as an author would plan a book. Plan only. Lock one narrator voice and its vocabulary, rhythm and limits. " + jsonInstruction,
-        `Brief: ${input.explainerBrief}\nFormat: ${input.format}. Delivery: ${input.defaultEmotion ?? "natural"}; pacing: ${input.pacing ?? "adaptive"}.
+      const responseFormat = outlineResponseFormat(budgets.length);
+      const system = "Plan a complete explainer as an author would plan a book. Plan only. Lock one narrator voice and its vocabulary, rhythm and limits. " + jsonInstruction;
+      const instructions = `Brief: ${input.explainerBrief}\nFormat: ${input.format}. Delivery: ${input.defaultEmotion ?? "natural"}; pacing: ${input.pacing ?? "adaptive"}.
 The length is a guide. Cover the entire arc and use exactly ${budgets.length} chapters. Chapter scene and word budgets: ${JSON.stringify(budgets)}.
 Define a specific hook, ordered chapters with grounded beats and meaningful handoffs, and a final takeaway. For Data Animation explain concrete numerical facts aloud and distinguish examples from documented data.
-JSON: {hook,takeaway,voice:{persona,tone,rhythm,vocabulary:[string],avoid:[string]},chapters:[{title,beats:[string],transition}]}.`,
-      ));
-      if (!result.success) return { status: 502, data: { error: "The writer returned an incomplete master outline." } };
-      return { status: 200, data: { outline: {
-        ...result.data, targetWords: budgets.reduce((n, item) => n + item.targetWords, 0),
-        chapters: result.data.chapters.map((chapter, i) => ({ ...chapter, ...budgets[i] })),
-      } } };
+Keep all strings nonempty and within these character limits:
+- hook and takeaway: up to ${outlineLimits.summary} characters each.
+- voice.persona, voice.tone and voice.rhythm: up to ${outlineLimits.voiceText} characters each.
+- voice.vocabulary and voice.avoid: up to ${outlineLimits.voiceList} entries each, with up to ${outlineLimits.voiceItem} characters per entry.
+- Each chapter: title up to ${outlineLimits.title} characters, 1–${outlineLimits.beats} beats with up to ${outlineLimits.chapterText} characters each, and transition up to ${outlineLimits.chapterText} characters.
+JSON: {hook,takeaway,voice:{persona,tone,rhythm,vocabulary:[string],avoid:[string]},chapters:[{title,beats:[string],transition}]}.`;
+      let correction = "";
+      for (let attempt = 1; attempt <= 2; attempt++) {
+        const result = schema.safeParse(normalizeOutline(await modelRequest(system, instructions + correction, responseFormat)));
+        if (result.success) {
+          return { status: 200, data: { outline: {
+            ...result.data, targetWords: budgets.reduce((n, item) => n + item.targetWords, 0),
+            chapters: result.data.chapters.map((chapter, i) => ({ ...chapter, ...budgets[i] })),
+          } } };
+        }
+        const issues = result.error.issues.map(({ path, code }) => ({ path, code }));
+        console.warn("Invalid explainer master outline", { attempt, issues });
+        const fields = [...new Set(issues.map(({ path }) => path.join(".") || "outline"))];
+        correction = `\nFix the invalid fields from the previous attempt: ${fields.join(", ")}. Return the full outline with exactly ${budgets.length} chapters.`;
+      }
+      return { status: 502, data: { error: "The writer returned an incomplete master outline." } };
     }
 
     const { outline, chapterIndex, continuity } = input;
