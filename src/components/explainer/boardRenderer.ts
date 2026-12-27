@@ -211,7 +211,8 @@ export function finishedBoard(image: HTMLImageElement, timeline: BoardTimeline, 
 }
 
 const slides = {
-  board_pan: [-1, 0], slide_left: [-1, 0], slide_right: [1, 0],
+  board_pan: [-1, 0],
+  slide_left: [-1, 0], slide_right: [1, 0], slide_up: [0, -1], slide_down: [0, 1],
   push_left: [-1, 0], push_right: [1, 0], push_up: [0, -1], push_down: [0, 1],
 } as const;
 

@@ -76,14 +76,17 @@ it("filters whiteboard image types and submits the selected style and transition
   expect(preset).toHaveAttribute("aria-pressed", "true");
   const transitions = screen.getByLabelText("Scene transitions");
   expect(within(transitions).getByRole("option", { name: "Board pan" })).toBeInTheDocument();
-  fireEvent.change(transitions, { target: { value: "zoom_in_fade" } });
+  for (const direction of ["left", "right", "up", "down"]) {
+    expect(within(transitions).getByRole("option", { name: `Slide ${direction}` })).toBeInTheDocument();
+  }
+  fireEvent.change(transitions, { target: { value: "slide_up" } });
   fireEvent.change(screen.getByLabelText("Board camera"), { target: { value: "pan_right" } });
   fireEvent.click(screen.getByRole("checkbox", { name: /float and bounce/i }));
   visit("generate");
   expect(screen.getByRole("region", { name: "Draft summary" })).toHaveTextContent("Hyper-realistic studio photo");
   fireEvent.click(screen.getByRole("button", { name: "Generate video" }));
   await waitFor(() => expect(db.insert).toHaveBeenCalledWith(expect.objectContaining({
-    whiteboard_style: "hyper-realistic", whiteboard_transition: "zoom_in_fade",
+    whiteboard_style: "hyper-realistic", whiteboard_transition: "slide_up",
     whiteboard_motion: { camera: "pan_right", floatObjects: true },
   })));
 });
