@@ -89,7 +89,7 @@ describe("Explainer direction reconciliation through the actual planner", () => 
     const { response, fetchMock } = await runPlanner([batch(count)], count, "silhouette");
     expect(response.status).toBe(200);
     const request = JSON.parse(String(fetchMock.mock.calls[0][1]?.body));
-    expect(request).toMatchObject({ model: "gpt-6.2-sol", reasoning_effort: "low", max_completion_tokens: 24_000 });
+    expect(request).toMatchObject({ model: "gpt-6.3-astra", reasoning_effort: "low", max_completion_tokens: 24_000 });
     expect(request.response_format.type).toBe("json_schema");
     expect(request.response_format.json_schema.strict).toBe(true);
     expect(request.response_format.json_schema.schema.properties.scenes).toMatchObject({ minItems: count, maxItems: count });

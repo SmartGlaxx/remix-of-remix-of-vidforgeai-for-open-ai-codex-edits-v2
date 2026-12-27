@@ -34,42 +34,32 @@ export async function writeExplainer(body: unknown, env: (name: string) => strin
   const parsed = requestSchema.safeParse(body);
   if (!parsed.success) return { status: 400, data: { error: "The whole-story writing request is incomplete." } };
   const input = parsed.data;
-  const anthropic = env("ANTHROPIC_API_KEY");
   const openai = env("OPENAI_API_KEY");
-  if (!anthropic && !openai) return { status: 500, data: { error: "No prose model is configured." } };
+  if (!openai) return { status: 500, data: { error: "No prose model is configured." } };
   const jsonInstruction = "Return one valid JSON object, with no Markdown or other text.";
   const plain = input.action === "story_narration";
-  const openaiModel = env("EXPLAINER_PROSE_OPENAI_MODEL")?.trim() || "gpt-6.2-sol";
-  const usesSol = openaiModel === "gpt-6.2-sol" || openaiModel.startsWith("gpt-6.2-sol-");
+  const openaiModel = "gpt-6.3-astra";
   const deadline = Date.now() + 140_000;
   const modelRequest = async (system: string, request: string) => {
     const remaining = deadline - Date.now();
     if (remaining < 10_000) throw new Error("The manuscript request ran out of time. Try drafting again.");
-    const response = await fetch(anthropic ? "https://api.anthropic.com/v1/messages" : "https://api.openai.com/v1/chat/completions", {
+    const response = await fetch("https://api.openai.com/v1/chat/completions", {
       method: "POST",
-      signal: AbortSignal.timeout(Math.min(remaining, plain ? 135_000 : usesSol && !anthropic ? 83_000 : 59_000)),
-      headers: anthropic
-        ? { "Content-Type": "application/json", "x-api-key": anthropic, "anthropic-version": "2023-06-01" }
-        : { "Content-Type": "application/json", Authorization: `Bearer ${openai}` },
-      body: JSON.stringify(anthropic ? {
-        model: env("EXPLAINER_PROSE_ANTHROPIC_MODEL") || "claude-sonnet-4-6", max_tokens: plain ? 10_000 : 5_000,
-        system: [{ type: "text", text: system, cache_control: { type: "ephemeral" } }],
-        messages: [{ role: "user", content: request }],
-      } : {
+      signal: AbortSignal.timeout(Math.min(remaining, plain ? 135_000 : 83_000)),
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${openai}` },
+      body: JSON.stringify({
         model: openaiModel,
-        max_completion_tokens: usesSol ? (plain ? 24_000 : 12_000) : (plain ? 10_000 : 5_000),
-        ...(usesSol ? { reasoning_effort: "low" } : {}),
+        max_completion_tokens: plain ? 24_000 : 12_000,
+        reasoning_effort: "low",
         ...(!plain ? { response_format: { type: "json_object" } } : {}),
         messages: [{ role: "system", content: system }, { role: "user", content: request }],
       }),
     });
     if (!response.ok) throw new Error(`The prose model returned HTTP ${response.status}.`);
     const result = await response.json();
-    const content = anthropic
-      ? result.content?.filter((part: { type: string }) => part.type === "text").map((part: { text: string }) => part.text).join("")
-      : result.choices?.[0]?.message?.content;
+    const content = result.choices?.[0]?.message?.content;
     if (plain) {
-      const completed = anthropic ? result.stop_reason === "end_turn" : result.choices?.[0]?.finish_reason === "stop";
+      const completed = result.choices?.[0]?.finish_reason === "stop";
       if (!completed) throw new Error("The model did not finish the narration. Try drafting again.");
       return content;
     }

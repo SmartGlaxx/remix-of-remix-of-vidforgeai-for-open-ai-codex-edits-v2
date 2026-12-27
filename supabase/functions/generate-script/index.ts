@@ -340,8 +340,8 @@ Chapter context: ${JSON.stringify(visualContext?.success ? visualContext.data : 
     if (speedShots) Object.assign(plannerOutput.properties.shots as Record<string,unknown>, {minItems:shotAllowance,maxItems:shotAllowance});
     if (shotGoal) Object.assign((plannerOutput as unknown as { properties: { shots: Record<string, unknown> } }).properties.shots, { minItems: shotGoal.minimum, maxItems: shotAllowance });
     // A fixed visual pass and directed shots already receive narration.
-    const narrationModel = !directing && !fixedLines ? Deno.env.get("EXPLAINER_PROSE_OPENAI_MODEL")?.trim() || "gpt-6.2-sol" : undefined;
-    const solNarration = narrationModel === "gpt-6.2-sol" || narrationModel?.startsWith("gpt-6.2-sol-");
+    const narrationModel = !directing && !fixedLines ? "gpt-6.3-astra" : undefined;
+    const solNarration = narrationModel === "gpt-6.3-astra";
     async function completion(options: {messages?: typeof messages; schema?: unknown; timeoutMs?: number; stage?: string} = {}){
       // Bound each completion by the time left before the platform's 150s idle limit.
       const remaining = 135_000 - (Date.now() - startTime);

@@ -1,3 +1,7 @@
+# Highest-quality manuscript drafting
+
+- [x] Switch all new prose drafting to GPT-6.3 Astra, preserving saved work and leaving visual-only planning unchanged. All 70 focused mocked tests pass; compilation and independent review are clean. Deployed generate-script and visual-director; no paid draft was generated.
+
 # PR #137 paired-keyframe release
 
 - [x] Owner confirmed Muse pinned the PR #137 worker image after registry and template readback; no duplicate paid smoke test submitted here.

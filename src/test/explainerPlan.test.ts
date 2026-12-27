@@ -61,13 +61,12 @@ it("keeps a locked outline and chapter memory through a stopped and resumed draf
   expect(saved.scenes[2]).toMatchObject({ chapterIndex:1, passageIndex:0 });
 });
 
-it.each([false, true])("uses the configured chapter prose provider, Claude connected: %s", async anthropic => {
+it.each([false, true])("uses the configured chapter prose provider, ignores Claude configuration: %s", async anthropic => {
   const source = readFileSync("supabase/functions/generate-script/explainerWriter.ts", "utf8")
     .replace(/^import .*;\n/gm, "").replace("export async function", "async function");
   const code = ts.transpile(source, { target: ts.ScriptTarget.ES2022 });
   const content = JSON.stringify(chapters[0]);
-  const fetch = vi.fn().mockResolvedValue(new Response(JSON.stringify(anthropic
-    ? {content:[{type:"text",text:content}]} : {choices:[{message:{content}}]})));
+  const fetch = vi.fn().mockResolvedValue(new Response(JSON.stringify({choices:[{message:{content}}]})));
   const writer = new Function("z", "chapterBudget", "lockedVoicePrefix", "sceneSlices", "narrationMaxCharacters", "fetch", "AbortSignal", code+"\nreturn writeExplainer;")(
     z, chapterBudget, lockedVoicePrefix, sceneSlices, narrationMaxCharacters, fetch, {timeout: () => new AbortController().signal},
   );
@@ -78,18 +77,18 @@ it.each([false, true])("uses the configured chapter prose provider, Claude conne
   expect(result).toMatchObject({status:200,data:{chapter:chapters[0]}});
   expect(fetch).toHaveBeenCalledOnce();
   const [url, options] = fetch.mock.calls[0];
-  expect(url).toBe(anthropic ? "https://api.anthropic.com/v1/messages" : "https://api.openai.com/v1/chat/completions");
+  expect(url).toBe("https://api.openai.com/v1/chat/completions");
   const payload = JSON.parse(options.body);
-  expect(payload.model).toBe(anthropic ? "claude-sonnet-4-6" : "gpt-6.2-sol");
-  if (!anthropic) expect(payload).toMatchObject({
+  expect(payload.model).toBe("gpt-6.3-astra");
+  expect(payload).toMatchObject({
     reasoning_effort: "low", max_completion_tokens: 12_000, response_format: { type: "json_object" },
   });
-  expect(anthropic ? payload.system[0].text : payload.messages[0].content).toContain(lockedVoicePrefix(outline.voice));
+  expect(payload.messages[0].content).toContain(lockedVoicePrefix(outline.voice));
   const included = payload.messages.at(-1).content.split("Full locked outline: ")[1].split("\nHandoff:")[0];
   expect(JSON.parse(included)).toEqual(outline);
 });
 
-it.each([undefined, "gpt-4.1"])("plans a JSON outline and respects the OpenAI model override %s", async override => {
+it.each([undefined, "gpt-4.1"])("plans a JSON outline and ignores older model overrides %s", async override => {
   const source = readFileSync("supabase/functions/generate-script/explainerWriter.ts", "utf8")
     .replace(/^import .*;\n/gm, "").replace("export async function", "async function");
   const code = ts.transpile(source, { target: ts.ScriptTarget.ES2022 });
@@ -104,19 +103,17 @@ it.each([undefined, "gpt-4.1"])("plans a JSON outline and respects the OpenAI mo
   expect(await writer({ action: "story_outline", explainerBrief: "Explain telecom.", format: "whiteboard", seconds: 60, totalScenes: 6 }, env))
     .toMatchObject({ status: 200, data: { outline: { hook, targetWords: 135 } } });
   const request = JSON.parse(fetch.mock.calls[0][1].body);
-  expect(request).toMatchObject({ model: override ?? "gpt-6.2-sol", response_format: { type: "json_object" } });
-  expect(request.reasoning_effort).toBe(override ? undefined : "low");
+  expect(request).toMatchObject({ model: "gpt-6.3-astra", response_format: { type: "json_object" } });
+  expect(request.reasoning_effort).toBe("low");
 });
 
 const longNarration = Array.from({length:180}, (_,i) => `At point ${i+1}, the author gives listeners a specific example so they can connect each practical idea to an experience they remember.`).join(" ");
 
-it.each([false, true])("gets a 30-minute narration in one plain response, Claude configured: %s", async anthropic => {
+it.each([false, true])("gets a 30-minute narration in one plain response, ignores Claude configuration: %s", async anthropic => {
   const source = readFileSync("supabase/functions/generate-script/explainerWriter.ts", "utf8")
     .replace(/^import .*;\n/gm, "").replace("export async function", "async function");
   const code = ts.transpile(source, { target: ts.ScriptTarget.ES2022 });
-  const response = (complete: boolean) => new Response(JSON.stringify(anthropic
-    ? {stop_reason:complete?"end_turn":"max_tokens",content:[{type:"text",text:longNarration}]}
-    : {choices:[{finish_reason:complete?"stop":"length",message:{content:longNarration}}]}));
+  const response = (complete: boolean) => new Response(JSON.stringify({choices:[{finish_reason:complete?"stop":"length",message:{content:longNarration}}]}));
   const fetch = vi.fn().mockResolvedValueOnce(response(true)).mockResolvedValueOnce(response(false));
   const timeout = vi.fn(() => new AbortController().signal);
   const writer = new Function("z", "chapterBudget", "lockedVoicePrefix", "sceneSlices", "narrationMaxCharacters", "fetch", "AbortSignal", code+"\nreturn writeExplainer;")(
@@ -128,9 +125,9 @@ it.each([false, true])("gets a 30-minute narration in one plain response, Claude
   expect(fetch).toHaveBeenCalledOnce();
   const [, options] = fetch.mock.calls[0];
   const payload = JSON.parse(options.body);
-  expect(payload.model).toBe(anthropic ? "claude-sonnet-4-6" : "gpt-6.2-sol");
-  expect(payload.max_tokens ?? payload.max_completion_tokens).toBe(anthropic ? 10_000 : 24_000);
-  expect(payload.reasoning_effort).toBe(anthropic ? undefined : "low");
+  expect(payload.model).toBe("gpt-6.3-astra");
+  expect(payload.max_tokens ?? payload.max_completion_tokens).toBe(24_000);
+  expect(payload.reasoning_effort).toBe("low");
   expect(timeout).toHaveBeenCalledWith(135_000);
   expect(payload.messages.at(-1).content).toContain("about 4050 words");
   expect(payload.response_format).toBeUndefined();
@@ -168,4 +165,17 @@ it("keeps scene counts from saved narration within the format budget", async () 
   });
   expect(result.story?.sceneCount).toBe(2);
   expect(narrationFromScenes(result.scenes)).toBe(narration);
+});
+
+
+it("drafts Director narration with GPT-6.3 Astra", async () => {
+  const source = readFileSync("supabase/functions/visual-director/index.ts", "utf8");
+  const start = source.indexOf("async function writeNarration(");
+  const code = ts.transpile(source.slice(start, source.indexOf("Deno.serve(", start)), { target: ts.ScriptTarget.ES2022 });
+  const fetch = vi.fn().mockResolvedValue(new Response(JSON.stringify({choices:[{message:{content:JSON.stringify({narration:"A clear story begins here."})}}]})));
+  const writer = new Function("fetch", "targetWordCount", "narrationWordBounds", "countSpokenWords", "withinNarrationTolerance", "estimatedNarrationSeconds", code+"\nreturn writeNarration;")(
+    fetch, () => 5, () => ({min:4,max:6}), (text:string) => text.split(" ").length, (actual:number) => actual === 5, () => 2,
+  );
+  expect(await writer("test-only", "Explain a practical idea.", {mode:"words",value:5})).toMatchObject({narration:"A clear story begins here."});
+  expect(JSON.parse(fetch.mock.calls[0][1].body)).toMatchObject({model:"gpt-6.3-astra",reasoning_effort:"low",max_completion_tokens:24_000});
 });

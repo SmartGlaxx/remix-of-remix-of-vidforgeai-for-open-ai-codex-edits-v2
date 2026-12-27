@@ -123,7 +123,7 @@ async function writeNarration(key: string, prompt: string, target: NarrationTarg
   for (let attempt = 0; attempt < 2; attempt++) {
     const r = await fetch("https://api.openai.com/v1/chat/completions", {
       method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${key}` },
-      body: JSON.stringify({ model: "gpt-4.1", messages, response_format: { type: "json_schema", json_schema: { name: "narration_draft", strict: true, schema: { type: "object", additionalProperties: false, required: ["narration"], properties: { narration: { type: "string" } } } } } }),
+      body: JSON.stringify({ model: "gpt-6.3-astra", reasoning_effort: "low", max_completion_tokens: 24_000, messages, response_format: { type: "json_schema", json_schema: { name: "narration_draft", strict: true, schema: { type: "object", additionalProperties: false, required: ["narration"], properties: { narration: { type: "string" } } } } } }),
     });
     if (!r.ok) return { error: `Narration request failed (${r.status})`, status: r.status === 429 ? 429 : 502 };
     const content = (await r.json())?.choices?.[0]?.message?.content ?? "{}";
