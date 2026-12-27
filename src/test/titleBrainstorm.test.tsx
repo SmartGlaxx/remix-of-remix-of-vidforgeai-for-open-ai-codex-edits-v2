@@ -173,6 +173,14 @@ it("shows cited live trends, charts, a sortable public table, and the action gui
     const scroller = screen.getByRole("region",{name:"Competitor data table"});
     const table = within(scroller).getByRole("table");
     expect(within(table).getAllByRole("row")[1]).toHaveTextContent("Older salary guide");
+    const combined = within(table).getByRole("columnheader",{name:"Channel / Subscribers"});
+    const combinedSort = within(combined).getByRole("button",{name:"Channel / Subscribers"});
+    fireEvent.click(combinedSort);
+    expect(combined).toHaveAttribute("aria-sort","descending");
+    expect(within(table).getAllByRole("row")[1]).toHaveTextContent("Old Channel / 9,000");
+    fireEvent.click(combinedSort);
+    expect(combined).toHaveAttribute("aria-sort","ascending");
+    expect(within(table).getAllByRole("row")[1]).toHaveTextContent("Fast Channel / 300");
     fireEvent.click(within(table).getByRole("button",{name:"Views/Day"}));
     const first = within(table).getAllByRole("row")[1];
     expect(first).toHaveTextContent("Fresh salary guide");
