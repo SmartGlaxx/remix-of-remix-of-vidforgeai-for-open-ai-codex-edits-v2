@@ -1,3 +1,4 @@
+import VideoDurationPicker, { CustomVideoDuration, useVideoDuration } from "./VideoDurationPicker";
 import AdaptiveVideo from "@/components/common/VideoViewport";
 import { countSpokenWords } from "../../../supabase/functions/_shared/narrationPerformance";
 import { VoiceSettings, defaultVoice, narrationVoice } from "./VoiceSettings";
@@ -23,7 +24,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/contexts/AuthContext";
 import { defaultParallelShots } from "../../../supabase/functions/_shared/filmLimits";
-import { filmPresets, planCharacterFilm } from "../../../supabase/functions/_shared/characterFilmPlan";
+import { MIN_FILM_SECONDS, filmPresets, planCharacterFilm } from "../../../supabase/functions/_shared/characterFilmPlan";
 import { ESTIMATED_COST, imageError } from "../../../supabase/functions/character-animation/contract";
 import { automaticBudget, openingImageEstimate, singleOpening, type Preparation, type SceneRecord, type EventDirection, type FrameCheck } from "../../../supabase/functions/_shared/automaticDirection";
 import ProductionProgress from "./ProductionProgress";
@@ -75,7 +76,8 @@ function Builder({ owner,simple }: { owner: string; simple:boolean }) {
   const [prompt, setPrompt] = useState("");
   const [parallel,setParallel] = useState("");
   const [cap,setCap] = useState("");
-  const [seconds, setSeconds] = useState(30);
+  const duration = useVideoDuration(30, MIN_FILM_SECONDS);
+  const { seconds, setSeconds } = duration;
   const [narrator,setNarrator] = useState(defaultVoice);
   const [emotion,setEmotion] = useState<NarrationEmotion>("neutral");
   const [audioMode, setAudioMode] = useState<"native" | "uploaded">("native");
@@ -101,7 +103,7 @@ function Builder({ owner,simple }: { owner: string; simple:boolean }) {
         setSeconds(current => current === next.film.preparation?.requested_seconds ? next.film.seconds : current);
       }
     }
-  }, []);
+  }, [setSeconds]);
 
   function historyChanged(id: string, action: "retry" | "delete") {
     if (view?.film.id !== id) return;
@@ -230,7 +232,7 @@ function Builder({ owner,simple }: { owner: string; simple:boolean }) {
   }
 
   async function writeScript() {
-    if (busy || (!topic.trim()&&!prompt.trim())) return;
+    if (busy || duration.error || (!topic.trim()&&!prompt.trim())) return;
     const controller = new AbortController();
     scriptController.current = controller;
     setBusy("Writing"); setError("");
@@ -248,6 +250,7 @@ function Builder({ owner,simple }: { owner: string; simple:boolean }) {
   }
 
   async function plan() {
+    if (duration.error) return;
     setBusy("Planning"); setError("");
     try {
       const next = await call({ action: "plan", request_id: crypto.randomUUID(), script: script.trim(), seconds, image_path: await referencePath(), audio_mode: audioMode });
@@ -286,7 +289,7 @@ function Builder({ owner,simple }: { owner: string; simple:boolean }) {
   }
 
   async function generate() {
-    if (!view) return;
+    if (!view || duration.error) return;
     setBusy("Starting"); setError("");
     try { setView(await call({ action: "generate", id: view.film.id })); }
     catch (e) { setError(e instanceof Error ? e.message : "Could not start this film."); }
@@ -307,6 +310,7 @@ function Builder({ owner,simple }: { owner: string; simple:boolean }) {
       (view.film.preparation?.image_prompt ?? "") === imagePrompt.trim()));
 
   async function createVideo(prepareOnly = false) {
+    if (duration.error) return;
     const sameContent = matchesBrief;
     if (prepareOnly && view?.film.state === "stopped" && view.film.preparation?.authorized === false && view.film.preparation.phase !== "ready" && !view.film.preparation.task && sameContent && matchesStyle && matchesDelivery && matchesImage && view.film.seconds === seconds && view.film.audio_mode === audioMode) {
       await act({ action: "resume", id: view.film.id });
@@ -377,7 +381,7 @@ function Builder({ owner,simple }: { owner: string; simple:boolean }) {
     finally { setDownloading(false); }
   }
 
-  const plan_ = (() => { try { return planCharacterFilm(seconds, simple && style !== "talking"); } catch { return null; } })();
+  const plan_ = duration.error ? null : (() => { try { return planCharacterFilm(seconds, simple && style !== "talking"); } catch { return null; } })();
   const shot = view?.shots[selected];
   const running = view ? ["preparing", "running", "assembling"].includes(view.film.state) : false;
   const draft = view?.film.state === "draft";
@@ -407,7 +411,8 @@ function Builder({ owner,simple }: { owner: string; simple:boolean }) {
   if(simple) return <section className="grid items-start gap-5 lg:grid-cols-2"><div className="explainer-panel space-y-4">
     <label className="block">Topic<Input value={topic} maxLength={300} disabled={running} onChange={e=>{setTopic(e.target.value);setScript("");}} placeholder="What should the video explain?"/></label>
     <label className="block">Prompt<Textarea value={prompt} rows={5} maxLength={4500} disabled={running} onChange={e=>{setPrompt(e.target.value);setScript("");}} placeholder="Describe the story, visual style, host actions and what viewers should learn…"/></label>
-    <label className="block">Target length<select className="block w-full rounded border bg-background p-2" value={seconds} disabled={running} onChange={e=>{setCap("");setSeconds(Number(e.target.value));}}>{!presets.some(([,n])=>n===seconds) && <option value={seconds}>{seconds} seconds · adjusted</option>}{presets.map(([label,n])=><option key={n} value={n}>{label}</option>)}</select></label>
+    <VideoDurationPicker label="Target length" presets={filmPresets} duration={duration} disabled={running||!!busy} onChange={()=>setCap("")}
+      selectClassName="block w-full rounded border bg-background p-2" />
     <label className="block">Video style<select className="block w-full rounded border bg-background p-2" value={style} disabled={running||!!busy} onChange={e=>{setCap("");setStyle(e.target.value as FilmStyle);}}>
       <option value="animated">Fully animated</option><option value="mixed">Mixed animation and stills</option><option value="talking">Talking person</option>
     </select></label>
@@ -447,10 +452,10 @@ function Builder({ owner,simple }: { owner: string; simple:boolean }) {
       {image && view?.film.final_video_url && <img alt="Selected film image" src={image} className="aspect-video w-full rounded-xl bg-muted object-contain"/>}
       {!!imageAssets.length && <FilmImages assets={imageAssets} selected={path||savedReference} onSelect={selectImage} disabled={running||!!busy}/>}
     </div>
-    <div className="flex flex-wrap gap-2"><Button disabled={!prepared||running||!!busy} onClick={()=>generate()}>{style==="talking" ? "Render talking person" : `Generate video · estimated US${createEstimate.toFixed(2)}`}</Button>
-    {style!=="talking" && !prepared && <Button disabled={invalidLimits||running||!!busy||(!topic.trim()&&!prompt.trim()&&!script.trim())}
+    <div className="flex flex-wrap gap-2"><Button disabled={!prepared||!!duration.error||running||!!busy} onClick={()=>generate()}>{style==="talking" ? "Render talking person" : `Generate video · estimated US${createEstimate.toFixed(2)}`}</Button>
+    {style!=="talking" && !prepared && <Button disabled={!!duration.error||invalidLimits||running||!!busy||(!topic.trim()&&!prompt.trim()&&!script.trim())}
       onClick={()=>createVideo(false)}>Prepare and render · US${(capCents/100).toFixed(2)} budget</Button>}
-    <Button variant="outline" disabled={invalidLimits||(!topic.trim()&&!prompt.trim()&&!script.trim())||running||!!busy} onClick={()=>createVideo(true)}><Wand2 className="mr-2 h-4 w-4"/>Prepare storyboard</Button>
+    <Button variant="outline" disabled={!!duration.error||invalidLimits||(!topic.trim()&&!prompt.trim()&&!script.trim())||running||!!busy} onClick={()=>createVideo(true)}><Wand2 className="mr-2 h-4 w-4"/>Prepare storyboard</Button>
     </div>
     {!prepared && <p className="text-xs text-muted-foreground">Prepare storyboard pauses for review. {style!=="talking" && "Prepare and render starts paid clips as soon as they’re ready."}</p>}
     <p className="text-xs text-muted-foreground">Storyboard image allowance: approximately US${imageEstimate.toFixed(2)} for up to {imageCount} storyboard images, plus reference-image input charges. OpenAI image generation and narration use credits. {style==="talking" ? "Talking-person rendering is billed separately." : "Video rendering is billed separately."}</p>
@@ -496,7 +501,7 @@ function Builder({ owner,simple }: { owner: string; simple:boolean }) {
           <Label htmlFor="film-topic">Topic</Label>
           <div className="flex gap-2">
             <Input id="film-topic" value={topic} maxLength={300} disabled={!!busy || running} placeholder="Why saving $5 a day changes a year" onChange={e => {setTopic(e.target.value);if(e.target.value.trim())setScript("");}} />
-            {busy === "Writing" ? <Button variant="outline" onClick={() => scriptController.current?.abort()}>Stop writing</Button> : <Button variant="outline" disabled={!!busy || running || !topic.trim()} onClick={writeScript}><Wand2 className="mr-2 h-4 w-4" />Write</Button>}
+            {busy === "Writing" ? <Button variant="outline" onClick={() => scriptController.current?.abort()}>Stop writing</Button> : <Button variant="outline" disabled={!!busy || running || !!duration.error || !topic.trim()} onClick={writeScript}><Wand2 className="mr-2 h-4 w-4" />Write</Button>}
           </div>
         </div>
 
@@ -530,10 +535,7 @@ function Builder({ owner,simple }: { owner: string; simple:boolean }) {
         <div className="space-y-2">
           <Label>Length</Label>
           <div className="flex flex-wrap gap-2">{presets.map(([label, value]) => <Button key={value} size="sm" variant={seconds === value ? "default" : "outline"} disabled={!!busy || running} onClick={() => setSeconds(value)}>{label}</Button>)}</div>
-          <div className="flex items-center gap-2">
-            <Label htmlFor="film-custom" className="text-xs text-muted-foreground">Custom seconds</Label>
-            <Input id="film-custom" type="number" min={30} max={1800} step={1} value={seconds} disabled={!!busy || running} className="h-8 w-28" onChange={e => setSeconds(Number(e.target.value))} />
-          </div>
+          <CustomVideoDuration duration={duration} disabled={!!busy || running} />
         </div>
 
         <div className="space-y-2">

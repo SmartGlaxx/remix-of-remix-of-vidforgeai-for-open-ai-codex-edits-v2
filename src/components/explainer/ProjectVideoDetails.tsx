@@ -13,12 +13,12 @@ import { ProjectThumbnail } from "@/components/projects/ProjectThumbnail";
 import { projectArtwork } from "@/components/projects/projectArt";
 import type { PreviewCandidate } from "@/components/projects/projectThumbnail";
 import ProductionProgress from "./ProductionProgress";
+import { durationLabel } from "./VideoDurationPicker";
 import { exportProductionProgress } from "./productionProgress";
 import { retrySummary, sceneStatus, videoStateLabel, type VideoRecord } from "./projectVideo";
 
 const pacingNames: Record<string, string> = { adaptive: "Automatic", very_fast: "Very fast", fast: "Fast", balanced: "Balanced", relaxed: "Relaxed", cinematic: "Cinematic" };
 const hostNames: Record<string, string> = { studio: "Studio presenter", finance: "Finance storyteller", none: "No host" };
-const length = (seconds: number) => seconds < 60 ? `${seconds} seconds` : `${seconds / 60} min`;
 const Mark = ({ done, label }: { done: boolean; label: string }) => <span className={`relative inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs ${done ? "bg-primary/15 text-primary" : "bg-muted text-muted-foreground"}`}>{done ? <Check size={11} aria-hidden /> : <Minus size={11} aria-hidden />}{label}<span className="sr-only">{done ? " saved" : " not saved yet"}</span></span>;
 
 /** Everything saved for one project video: the film (or a placeholder), its manuscript, scene guides, settings and what a retry keeps. */
@@ -58,7 +58,7 @@ export default function ProjectVideoDetails({ video, format, formatName, expecte
         </section>}
         <section aria-label="Settings used" className="space-y-2"><h4 className="font-semibold">Settings used</h4>
           <div className="grid gap-x-6 sm:grid-cols-2">
-            <Kv label="Title">{video.topic}</Kv><Kv label="Type">{formatName}</Kv><Kv label="Length">{length(video.seconds)}</Kv>
+            <Kv label="Title">{video.topic}</Kv><Kv label="Type">{formatName}</Kv><Kv label="Length">{durationLabel(video.seconds)}</Kv>
             <Kv label="Visual pacing">{pacingNames[video.pacing || "adaptive"] ?? video.pacing}</Kv>
             {format === "whiteboard" && <>
               <Kv label="Drawing hand">{video.drawing_hand || "white"}</Kv>

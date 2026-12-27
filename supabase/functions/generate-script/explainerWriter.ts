@@ -1,5 +1,5 @@
 import { z } from "npm:zod@3";
-import { chapterBudget, lockedVoicePrefix, narrationMaxCharacters, sceneSlices } from "../_shared/explainerPlan.ts";
+import { chapterBudget, lockedVoicePrefix, maxChapterCharacters, narrationMaxCharacters, sceneSlices, targetNarrationWords } from "../_shared/explainerPlan.ts";
 
 const text = (max: number) => z.string().trim().min(1).max(max);
 const voice = z.object({
@@ -9,14 +9,15 @@ const voice = z.object({
 const outlineChapter = z.object({
   title: text(100), beats: z.array(text(320)).min(1).max(9), transition: text(320),
 }).strict();
-const budget = { scenes: z.number().int().min(1).max(17), targetWords: z.number().int().positive() };
+const maxChapters = 16;
+const budget = { scenes: z.number().int().min(1).max(60), targetWords: z.number().int().positive() };
 const outlineSchema = z.object({
   hook: text(600), takeaway: text(600), voice,
-  chapters: z.array(outlineChapter.extend(budget)).min(1).max(11),
+  chapters: z.array(outlineChapter.extend(budget)).min(1).max(maxChapters),
   targetWords: z.number().int().min(1).max(6000),
 }).strict();
 const chapterSchema = z.object({
-  text: text(600 * 17), summary: text(1700), openingStrategy: text(180),
+  text: text(maxChapterCharacters), summary: text(1700), openingStrategy: text(180),
 }).strict();
 const requestSchema = z.discriminatedUnion("action", [
   z.object({ action: z.literal("story_narration"), explainerBrief: text(5000), format: text(32),
@@ -25,10 +26,12 @@ const requestSchema = z.discriminatedUnion("action", [
     seconds: z.number().int().min(1).max(1800), totalScenes: z.number().int().min(1).max(180),
     defaultEmotion: z.string().max(60).optional(), pacing: z.string().max(60).optional() }),
   z.object({ action: z.literal("story_chapter"), explainerBrief: text(5000), format: text(32),
-    outline: outlineSchema, chapterIndex: z.number().int().min(0).max(10),
+    outline: outlineSchema, chapterIndex: z.number().int().min(0).max(maxChapters - 1),
     continuity: z.object({ previousEnding: z.string().max(1200), covered: z.string().max(1700),
-      openings: z.array(z.object({ strategy: text(180), words: z.string().max(800) })).max(10) }) }),
+      openings: z.array(z.object({ strategy: text(180), words: z.string().max(800) })).max(maxChapters - 1) }) }),
 ]);
+
+class ManuscriptTimeout extends Error {}
 
 export async function writeExplainer(body: unknown, env: (name: string) => string | undefined) {
   const parsed = requestSchema.safeParse(body);
@@ -42,21 +45,29 @@ export async function writeExplainer(body: unknown, env: (name: string) => strin
   const deadline = Date.now() + 140_000;
   const modelRequest = async (system: string, request: string) => {
     const remaining = deadline - Date.now();
-    if (remaining < 10_000) throw new Error("The manuscript request ran out of time. Try drafting again.");
-    const response = await fetch("https://api.openai.com/v1/chat/completions", {
-      method: "POST",
-      signal: AbortSignal.timeout(Math.min(remaining, plain ? 135_000 : 83_000)),
-      headers: { "Content-Type": "application/json", Authorization: `Bearer ${openai}` },
-      body: JSON.stringify({
-        model: openaiModel,
-        max_completion_tokens: plain ? 24_000 : 12_000,
-        reasoning_effort: "low",
-        ...(!plain ? { response_format: { type: "json_object" } } : {}),
-        messages: [{ role: "system", content: system }, { role: "user", content: request }],
-      }),
-    });
-    if (!response.ok) throw new Error(`The prose model returned HTTP ${response.status}.`);
-    const result = await response.json();
+    if (remaining < 10_000) throw new ManuscriptTimeout();
+    const signal = AbortSignal.timeout(Math.min(remaining, 135_000));
+    let result;
+    try {
+      const response = await fetch("https://api.openai.com/v1/chat/completions", {
+        method: "POST", signal,
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${openai}` },
+        body: JSON.stringify({
+          model: openaiModel,
+          max_completion_tokens: plain ? 24_000 : 12_000,
+          reasoning_effort: "low",
+          ...(!plain ? { response_format: { type: "json_object" } } : {}),
+          messages: [{ role: "system", content: system }, { role: "user", content: request }],
+        }),
+      });
+      if (response.status === 408 || response.status === 504) throw new ManuscriptTimeout();
+      if (!response.ok) throw new Error(`The prose model returned HTTP ${response.status}.`);
+      result = await response.json();
+    } catch (error) {
+      if (signal.aborted || (error as { name?: string } | null)?.name === "TimeoutError") throw new ManuscriptTimeout();
+      throw error;
+    }
+
     const content = result.choices?.[0]?.message?.content;
     if (plain) {
       const completed = result.choices?.[0]?.finish_reason === "stop";
@@ -68,7 +79,7 @@ export async function writeExplainer(body: unknown, env: (name: string) => strin
 
   try {
     if (input.action === "story_narration") {
-      const target = Math.round(input.seconds * 135 / 60);
+      const target = targetNarrationWords(input.seconds);
       const narration = await modelRequest(
         "Write one complete, natural spoken explanation in the language requested or used in the brief. Write the narration directly, in plain paragraphs. Start with a clear opening, develop the ideas with useful examples, and finish the thought. Use one consistent speaking voice. Omit headings, production notes, and scene directions.",
         `Brief: ${input.explainerBrief}
@@ -122,6 +133,12 @@ Handoff: ${JSON.stringify(continuity)}`;
     }
     return { status: 502, data: { error: "This chapter could not be written with complete sentence breaks. Earlier chapters are kept." } };
   } catch (error) {
+    if (error instanceof ManuscriptTimeout) {
+      const message = input.action === "story_chapter"
+        ? `Chapter ${input.chapterIndex + 1} timed out. Resume drafting to continue from this chapter.`
+        : "The manuscript request timed out. Try drafting again.";
+      return { status: 504, data: { error: message } };
+    }
     return { status: 502, data: { error: error instanceof Error ? error.message : "The prose model is unavailable." } };
   }
 }

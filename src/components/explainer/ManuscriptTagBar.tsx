@@ -31,8 +31,9 @@ export function ManuscriptTagBar({ textarea, onChange, disabled }: {
   </div>;
 }
 
-export function ManuscriptLine({ label, line, onChange, disabled, rows = 3, maxLength = 1000 }: {
+export function ManuscriptLine({ label, wordCount, line, onChange, disabled, rows = 3, maxLength = 1000 }: {
   label: string;
+  wordCount?: string;
   rows?: number;
   maxLength?: number;
   line: string;
@@ -42,7 +43,10 @@ export function ManuscriptLine({ label, line, onChange, disabled, rows = 3, maxL
   const id = useId();
   const textarea = useRef<HTMLTextAreaElement>(null);
   return <div className="space-y-2">
-    <label htmlFor={id} className="block text-sm font-medium">{label}</label>
+    <div className="flex flex-wrap items-baseline gap-x-2">
+      <label htmlFor={id} className="text-sm font-medium">{label}</label>
+      {wordCount && <span className="text-xs text-muted-foreground">{wordCount}</span>}
+    </div>
     <ManuscriptTagBar textarea={textarea} onChange={onChange} disabled={disabled} />
     <Textarea id={id} ref={textarea} value={line} onChange={event => onChange(event.target.value)}
       rows={rows} maxLength={maxLength} disabled={disabled} />

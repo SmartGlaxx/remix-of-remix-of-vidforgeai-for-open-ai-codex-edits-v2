@@ -1,5 +1,12 @@
+const performanceTags = /\[[^\]]*\]|<break\b[^>]*>/gi;
+
 export function stripPerformanceTags(text: string) {
-  return text.replace(/\[[^\]]*\]|<break\b[^>]*>/gi, " ").replace(/\s+/g, " ").trim();
+  return text.replace(performanceTags, " ").replace(/\s+/g, " ").trim();
+}
+
+// Mask cues without shifting source offsets used for verbatim sentence cuts.
+export function maskPerformanceTags(text: string) {
+  return text.replace(performanceTags, cue => " ".repeat(cue.length));
 }
 
 export function countSpokenWords(text: string) {

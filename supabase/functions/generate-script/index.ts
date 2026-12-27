@@ -1,3 +1,4 @@
+import { maxChapterCharacters } from "../_shared/explainerPlan.ts";
 import { whiteboardTransitionModes } from "../_shared/whiteboardTransitions.mjs";
 import { writeExplainer } from "./explainerWriter.ts";
 import { compileSpatial, spatialContextSchema, spatialMessages, spatialSlots, spatialWire, prepareSpatialRoster, spatialRosterMessages, spatialRosterWire, spatialRepairWire, applySpatialRepair } from "../_shared/spatialChaining.ts";
@@ -140,7 +141,7 @@ Deno.serve(async (req) => {
     const fixedLines = fixed?.success ? fixed.data : undefined;
     const visualContext = chapterContext === undefined ? undefined : z.object({
       title: z.string().max(100), beats: z.array(z.string().max(320)).max(9),
-      transition: z.string().max(320), text: z.string().max(10200),
+      transition: z.string().max(320), text: z.string().max(maxChapterCharacters),
     }).safeParse(chapterContext);
     if (visualContext && !visualContext.success) return json({ error: "Invalid visual chapter context." }, 400);
     if (shortFilm && (typeof explainerBrief !== "string" || !explainerBrief.trim())) {

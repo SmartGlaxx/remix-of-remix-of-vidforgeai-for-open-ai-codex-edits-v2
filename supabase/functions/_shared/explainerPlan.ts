@@ -1,7 +1,11 @@
-import { countSpokenWords, stripPerformanceTags } from "./narrationPerformance.ts";
+import { countSpokenWords, maskPerformanceTags, stripPerformanceTags } from "./narrationPerformance.ts";
 
 export const explainerPassageLimit = 3000;
 export const narrationMaxCharacters = 80_000;
+export const maxChapterWords = 1000;
+export const maxChapterCharacters = 15_000;
+
+export const targetNarrationWords = (seconds: number) => Math.round(seconds * 135 / 60);
 
 export type VoiceManifest = {
   persona: string; tone: string; rhythm: string; vocabulary: string[]; avoid: string[];
@@ -22,8 +26,8 @@ export function narrationFromScenes(scenes: { line: string; narrationLead?: stri
 }
 
 export function chapterBudget(sceneCount: number, seconds: number) {
-  const chapters = Math.max(1, Math.ceil(sceneCount / 17));
-  const totalWords = Math.round(seconds * 135 / 60);
+  const totalWords = targetNarrationWords(seconds);
+  const chapters = Math.max(1, Math.min(sceneCount, Math.ceil(totalWords / maxChapterWords)));
   return Array.from({ length: chapters }, (_, i) => ({
     scenes: Math.floor((i + 1) * sceneCount / chapters) - Math.floor(i * sceneCount / chapters),
     targetWords: Math.round((i + 1) * totalWords / chapters) - Math.round(i * totalWords / chapters),
@@ -34,9 +38,22 @@ function sentences(text: string) {
   const Segmenter = (Intl as typeof Intl & { Segmenter?: new (locale: undefined, options: { granularity: "sentence" }) => {
     segment: (value: string) => Iterable<{ segment: string }>;
   } }).Segmenter;
-  const spans = Segmenter
-    ? Array.from(new Segmenter(undefined, { granularity: "sentence" }).segment(text), span => span.segment)
-    : text.split(/(?<=[.!?。！？])(?=\s)/u);
+  const masked = maskPerformanceTags(text);
+  const segments = Segmenter
+    ? Array.from(new Segmenter(undefined, { granularity: "sentence" }).segment(masked), span => span.segment)
+    : masked.split(/(?<=[.!?。！？])(?=\s)/u);
+  let end = 0, start = 0;
+  const spans = segments.map((segment, i) => {
+    const spokenEnd = end + segment.trimEnd().length;
+    end += segment.length;
+    // A bracketed delivery cue immediately before the next sentence belongs to it.
+    // Leave a timed break with the preceding sentence.
+    const cue = i < segments.length - 1 ? text.slice(spokenEnd, end).indexOf("[") : -1;
+    const boundary = cue === -1 ? end : spokenEnd + cue;
+    const span = text.slice(start, boundary);
+    start = boundary;
+    return span;
+  });
   const result: string[] = [];
   let lead = "";
   for (const span of spans) {
@@ -46,7 +63,7 @@ function sentences(text: string) {
     }
     lead += span;
     // Segmenter can stop after initials and common honorifics.
-    if (/(?:\b(?:Mr|Mrs|Ms|Dr|Prof|St)|\b\p{Lu})\.\s*$/u.test(span)) continue;
+    if (/(?:\b(?:Mr|Mrs|Ms|Dr|Prof|St)|\b\p{Lu})\.\s*$/u.test(stripPerformanceTags(span))) continue;
     result.push(lead);
     lead = "";
   }

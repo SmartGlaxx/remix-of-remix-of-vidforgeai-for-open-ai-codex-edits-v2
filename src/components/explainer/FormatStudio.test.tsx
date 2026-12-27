@@ -331,3 +331,37 @@ it("waits for the project video, prevents duplicate renders and unlocks delivery
   expect(screen.getByRole("button", { name: "Download SRT" })).toBeEnabled();
   expect(db.insert).not.toHaveBeenCalled();
 }, 10000);
+
+
+it("submits a custom Explainer runtime and blocks invalid entries", async () => {
+  db.range.mockResolvedValue({ data: [], count: 0 });
+  db.invoke.mockResolvedValue({ data: { voices: [] } });
+  db.insert.mockResolvedValue({ error: null });
+  render(<MemoryRouter initialEntries={["/?format=whiteboard&stage=script"]}><TestWorkflow/><FormatStudio/></MemoryRouter>);
+  fireEvent.change(screen.getByLabelText("Title"), { target: { value: "Rail travel" } });
+  fireEvent.change(screen.getByLabelText("Prompt"), { target: { value: "Explain how railway schedules work." } });
+  const length = screen.getByRole("combobox", { name: "Length" });
+  fireEvent.change(length, { target: { value: "custom" } });
+  const input = screen.getByRole("textbox", { name: "Custom length" });
+  fireEvent.change(input, { target: { value: "2:70" } });
+  expect(input).toHaveAttribute("aria-invalid", "true");
+  expect(screen.getByRole("button", { name: /Draft Manuscript/i })).toBeDisabled();
+  visit("generate");
+  expect(screen.getByRole("button", { name: "Generate video" })).toBeDisabled();
+  expect(db.insert).not.toHaveBeenCalled();
+  visit("script");
+  fireEvent.change(input, { target: { value: "29" } });
+  expect(input).toHaveAttribute("aria-invalid", "true");
+  fireEvent.change(input, { target: { value: "1801" } });
+  expect(input).toHaveAttribute("aria-invalid", "true");
+  fireEvent.change(input, { target: { value: "125" } });
+  expect(input).toHaveAttribute("aria-invalid", "false");
+  fireEvent.change(length, { target: { value: "180" } });
+  expect(screen.queryByRole("textbox", { name: "Custom length" })).not.toBeInTheDocument();
+  fireEvent.change(length, { target: { value: "custom" } });
+  fireEvent.change(screen.getByRole("textbox", { name: "Custom length" }), { target: { value: "2:45" } });
+  visit("generate");
+  expect(screen.getByText("2 min 45 sec")).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "Generate video" }));
+  await waitFor(() => expect(db.insert).toHaveBeenCalledWith(expect.objectContaining({ seconds: 165 })));
+});
