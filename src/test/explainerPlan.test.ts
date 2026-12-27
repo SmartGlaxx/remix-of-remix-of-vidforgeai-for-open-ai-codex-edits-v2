@@ -102,20 +102,117 @@ it.each([false, true])("uses the configured chapter prose provider, ignores Clau
   expect(JSON.parse(included)).toEqual(outline);
 });
 
-it.each([undefined, "gpt-4.1"])("plans a JSON outline and ignores older model overrides %s", async override => {
-  const { hook, takeaway, voice, chapters: chaptersInOutline } = outline;
-  const { title, beats, transition } = chaptersInOutline[0];
-  const payload = { hook, takeaway, voice, chapters: [{ title, beats, transition }] };
-  const fetch = vi.fn().mockResolvedValue(new Response(JSON.stringify({ choices: [{ finish_reason: "stop", message: { content: JSON.stringify(payload) } }] })));
+const outlineRequest = { action: "story_outline", explainerBrief: "Explain telecom.", format: "whiteboard", seconds: 60, totalScenes: 6 };
+const modelOutline = {
+  hook: outline.hook, takeaway: outline.takeaway, voice: outline.voice,
+  chapters: outline.chapters.map(({title,beats,transition})=>({title,beats,transition})),
+};
+const outlineResponse = (value: unknown) => new Response(JSON.stringify({
+  choices: [{ finish_reason: "stop", message: { content: JSON.stringify(value) } }],
+}));
+const outlineEnv = (name: string) => name === "OPENAI_API_KEY" ? "test-only" : undefined;
+
+it.each([undefined, "gpt-4.1"])("plans a strict JSON outline and ignores older model overrides %s", async override => {
+  const fetch = vi.fn().mockResolvedValueOnce(outlineResponse(modelOutline));
   const timeout = vi.fn(() => new AbortController().signal);
   const writer = createWriter(fetch, timeout);
-  const env = (name: string) => name === "OPENAI_API_KEY" ? "test-only" : name === "EXPLAINER_PROSE_OPENAI_MODEL" ? override : undefined;
-  expect(await writer({ action: "story_outline", explainerBrief: "Explain telecom.", format: "whiteboard", seconds: 60, totalScenes: 6 }, env))
-    .toMatchObject({ status: 200, data: { outline: { hook, targetWords: 135 } } });
+  const env = (name: string) => name === "EXPLAINER_PROSE_OPENAI_MODEL" ? override : outlineEnv(name);
+  expect(await writer({...outlineRequest,seconds:445,totalScenes:45},env)).toMatchObject({
+    status: 200, data: { outline: { hook: outline.hook, targetWords: 1001, chapters: [
+      {title:modelOutline.chapters[0].title, scenes:22, targetWords:501},
+      {title:modelOutline.chapters[1].title, scenes:23, targetWords:500},
+    ] } },
+  });
   const request = JSON.parse(fetch.mock.calls[0][1].body);
-  expect(request).toMatchObject({ model: "gpt-6.3-astra", response_format: { type: "json_object" } });
-  expect(request.reasoning_effort).toBe("low");
+  expect(request).toMatchObject({ model: "gpt-6.3-astra", reasoning_effort: "low" });
+  const format = request.response_format;
+  expect(format).toMatchObject({type:"json_schema",json_schema:{strict:true}});
+  const schema = format.json_schema.schema;
+  expect(schema).toMatchObject({type:"object",additionalProperties:false,required:["hook","takeaway","voice","chapters"]});
+  expect(schema.properties.voice).toMatchObject({
+    type:"object",additionalProperties:false,required:["persona","tone","rhythm","vocabulary","avoid"],
+    properties:{vocabulary:{type:"array",items:{type:"string"}},avoid:{type:"array",items:{type:"string"}}},
+  });
+  expect(schema.properties.chapters).toMatchObject({
+    type:"array",minItems:2,maxItems:2,
+    items:{type:"object",additionalProperties:false,required:["title","beats","transition"]},
+  });
+  expect(request.messages[1].content).toContain("exactly 2 chapters");
+  for (const limit of ["600 characters","240 characters","14 entries","100 characters","1–9 beats","320 characters"]) {
+    expect(request.messages[1].content).toContain(limit);
+  }
   expect(timeout).toHaveBeenCalledExactlyOnceWith(135_000);
+});
+
+it("normalizes overlong text and extra list items without requesting another outline", async () => {
+  const overlong = (word: string, limit: number) => `  ${(word + " ").repeat(Math.ceil(limit/(word.length + 1))+1)}  `;
+  const raw = {
+    hook: overlong("grounded",600), takeaway: overlong("detail",600),
+    voice:{persona:overlong("reporter",240),tone:overlong("curious",240),rhythm:overlong("varied",240),
+      vocabulary:Array(16).fill(overlong("network",100)),avoid:Array(15).fill(overlong("filler",100))},
+    chapters:modelOutline.chapters.map(chapter=>({
+      ...chapter,title:overlong("rollout",100),transition:overlong("connect",320),
+      beats:Array(11).fill(overlong("telephone",320)),
+    })),
+  };
+  const fetch = vi.fn().mockResolvedValueOnce(outlineResponse(raw));
+  const {status,data} = await createWriter(fetch)({...outlineRequest,seconds:445,totalScenes:45},outlineEnv);
+  expect(status).toBe(200);
+  expect(fetch).toHaveBeenCalledOnce();
+  const result = data.outline as StoryOutline;
+  const capped = (word: string, limit: number) => Array(Math.floor((limit+1)/(word.length+1))).fill(word).join(" ");
+  expect(result.hook).toBe(capped("grounded",600));
+  expect(result.takeaway).toBe(capped("detail",600));
+  expect(result.voice).toEqual({
+    persona:capped("reporter",240),tone:capped("curious",240),rhythm:capped("varied",240),
+    vocabulary:Array(14).fill(capped("network",100)),avoid:Array(14).fill(capped("filler",100)),
+  });
+  expect(result.chapters).toHaveLength(2);
+  expect(result.chapters[0]).toEqual({
+    title:capped("rollout",100),transition:capped("connect",320),beats:Array(9).fill(capped("telephone",320)),scenes:22,targetWords:501,
+  });
+});
+
+it("logs issue paths and retries once with a targeted correction within the deadline", async () => {
+  let now = 0;
+  const clock = vi.spyOn(Date, "now").mockImplementation(() => now);
+  const warn = vi.spyOn(console,"warn").mockImplementation(()=>{});
+  try {
+    const invalid = {...modelOutline,voice:{...modelOutline.voice,tone:undefined}};
+    const valid = {...modelOutline,chapters:[modelOutline.chapters[0]]};
+    const fetch = vi.fn()
+      .mockImplementationOnce(async () => { now = 60_000; return outlineResponse(invalid); })
+      .mockResolvedValueOnce(outlineResponse(valid));
+    const timeout = vi.fn(() => new AbortController().signal);
+    expect(await createWriter(fetch,timeout)(outlineRequest,outlineEnv)).toMatchObject({status:200,data:{outline:{targetWords:135}}});
+    expect(warn).toHaveBeenCalledExactlyOnceWith("Invalid explainer master outline", {attempt:1,issues:[
+      {path:["voice","tone"],code:"invalid_type"},{path:["chapters"],code:"too_big"},
+    ]});
+    expect(fetch).toHaveBeenCalledTimes(2);
+    expect(timeout.mock.calls).toEqual([[135_000],[80_000]]);
+    const retry = JSON.parse(fetch.mock.calls[1][1].body);
+    expect(retry.messages[1].content).toContain("Fix the invalid fields from the previous attempt: voice.tone, chapters.");
+    expect(retry.messages[1].content).toContain("Return the full outline with exactly 1 chapters.");
+  } finally {
+    warn.mockRestore();
+    clock.mockRestore();
+  }
+});
+
+it("returns the existing 502 error after two structurally invalid outlines", async () => {
+  const warn = vi.spyOn(console,"warn").mockImplementation(()=>{});
+  try {
+    const fetch = vi.fn().mockResolvedValueOnce(outlineResponse({...modelOutline,chapters:[]}))
+      .mockResolvedValueOnce(outlineResponse({...modelOutline,chapters:[{...modelOutline.chapters[0],title:"  ",unexpected:true}]}));
+    expect(await createWriter(fetch)(outlineRequest,outlineEnv)).toEqual({
+      status:502,data:{error:"The writer returned an incomplete master outline."},
+    });
+    expect(fetch).toHaveBeenCalledTimes(2);
+    expect(warn).toHaveBeenNthCalledWith(1,"Invalid explainer master outline",{attempt:1,issues:[{path:["chapters"],code:"too_small"}]});
+    expect(warn).toHaveBeenNthCalledWith(2,"Invalid explainer master outline",{attempt:2,issues:[
+      {path:["chapters",0,"title"],code:"too_small"},{path:["chapters",0],code:"unrecognized_keys"},
+    ]});
+  } finally { warn.mockRestore(); }
 });
 
 const longNarration = Array.from({length:180}, (_,i) => `At point ${i+1}, the author gives listeners a specific example so they can connect each practical idea to an experience they remember.`).join(" ");
