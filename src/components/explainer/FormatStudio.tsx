@@ -1,3 +1,4 @@
+import VideoDurationPicker, { durationLabel, useVideoDuration } from "./VideoDurationPicker";
 import { draftExplainer, type ExplainerDraft } from "../../../supabase/functions/_shared/explainerDraft";
 import { narrationFromScenes, narrationMaxCharacters, savedNarrationSceneCount } from "../../../supabase/functions/_shared/explainerPlan";
 import { StoryOutlineEditor } from "./StoryOutlineEditor";
@@ -79,12 +80,12 @@ const pacingOptions = {adaptive:"Automatic",very_fast:"Very fast",fast:"Fast",ba
 const finishedVideoHint = "Finish generating a video to unlock this step.";
 
 function studioReadiness(input: {
-  hasBrief: boolean; hasManuscript: boolean; hasNarration: boolean; current: boolean; valid: boolean;
+  hasBrief: boolean; durationError?: string; hasManuscript: boolean; hasNarration: boolean; current: boolean; valid: boolean;
   visualsReady: boolean; sending: boolean; drafting: boolean; loadingProjectVideo: boolean;
   hasLinkedVideo: boolean; hasVideo: boolean; changed: boolean; hasOutput: boolean;
 }) {
   const busy = input.drafting ? "Wait for drafting to finish or stop it." : input.sending ? "Wait for the current request to finish." : undefined;
-  const brief = input.hasBrief ? undefined : "Enter a title or prompt first.";
+  const brief = input.durationError ?? (input.hasBrief ? undefined : "Enter a title or prompt first.");
   const stale = input.hasManuscript && !input.current ? "Review or redraft your manuscript after changing the brief or settings." : undefined;
   const script = brief ?? stale ?? (input.hasManuscript && !input.valid
     ? input.hasNarration ? "Approve the narration and finish scene planning in Script." : "Finish drafting your manuscript in Script."
@@ -247,7 +248,8 @@ function ExportForm({owner,format,project,projectTitle,stage,sending,setSending}
   const [ideas,setIdeas]=useState<string[]>([]);
   const [music,setMusic]=useState<boolean>(savedSettings.music!==false);
   const [pacing,setPacing]=useState<string>(project?.state?.form?.pacing ?? "adaptive");
-  const [seconds,setSeconds]=useState<number>(project?.state?.form?.seconds ?? 60);
+  const duration = useVideoDuration(project?.state?.form?.seconds ?? 60, 30);
+  const { seconds, setSeconds } = duration;
   const [host,setHost]=useState<string>(["auto","studio","finance","none"].includes(savedSettings.host)?savedSettings.host:"auto");
   const [jobs,setJobs]=useState<Job[]>([]);
   const [page,setPage]=useState(0);
@@ -376,7 +378,7 @@ function ExportForm({owner,format,project,projectTitle,stage,sending,setSending}
   const manuscriptValid = manuscript?.scenes.length === count && manuscript.scenes.every(scene =>
     isPlannedScene(scene) && scene.line.length <= 1000 && (scene.direction?.sound === "silence" || countSpokenWords(scene.line) > 0));
   const readiness = studioReadiness({
-    hasBrief: !!(topic.trim() || prompt.trim()), hasManuscript: !!manuscript,
+    hasBrief: !!(topic.trim() || prompt.trim()), durationError: duration.error, hasManuscript: !!manuscript,
     hasNarration: !!fullNarration && countSpokenWords(fullNarration) > 0, current: draftIsCurrent, valid: manuscriptValid,
     visualsReady: Object.prototype.hasOwnProperty.call(pacingOptions, pacing) && (mode === "voice_only" || (format !== "whiteboard" && mode === "illustrated_host")),
     sending, drafting, loadingProjectVideo: !!project && loading, hasLinkedVideo: !!project && !!link.ids.length,
@@ -692,7 +694,10 @@ function ExportForm({owner,format,project,projectTitle,stage,sending,setSending}
             <TitleField disabled={!!readiness.busy} label="Title" value={topic} maxLength={300} onChange={setTopic} placeholder="Give your video a title (optional)"/>
             <fieldset disabled={!!readiness.busy}><ViralTitleDrawer title={topic} topic={prompt}/></fieldset>
             <label className="ws-field">Prompt<textarea disabled={!!readiness.busy} className={field} rows={5} maxLength={4500} value={prompt} onChange={e=>setPrompt(e.target.value)} placeholder="Describe the story, audience, scenes, style and what viewers should learn…"/></label>
-            <div className="flex flex-wrap items-end gap-3"><label className="ws-field flex-1">Length<select disabled={!!readiness.busy} className={field} value={seconds} onChange={e=>setSeconds(Number(e.target.value))}>{[30,60,180,300,600,900,1800].map(s=><option key={s} value={s}>{s<60?"30 seconds":s/60+" min"}</option>)}</select></label><GuidedButton variant="outline" reason={readiness.draft} onClick={suggest}>Suggest ideas</GuidedButton></div>
+            <div className="flex flex-wrap items-start gap-3">
+              <div className="ws-field min-w-44 flex-1"><VideoDurationPicker label="Length" presets={[30,60,180,300,600,900,1800]} duration={duration} disabled={!!readiness.busy} selectClassName={field}/></div>
+              <GuidedButton variant="outline" reason={readiness.draft} onClick={suggest}>Suggest ideas</GuidedButton>
+            </div>
           {ideas.map((idea,i)=><button key={i} type="button" disabled={!!readiness.busy} className="explainer-idea disabled:opacity-50" onClick={()=>{setPrompt(idea);setIdeas([]);}}>{idea}</button>)}
           </div>
         </section>
@@ -787,7 +792,7 @@ function ExportForm({owner,format,project,projectTitle,stage,sending,setSending}
       <section className="workspace-card space-y-4">
         <CardHead step={3} title="Generation setup" action={<Pill tone="iris">{readiness.busy?"Working":readiness.generate?"Waiting":"Ready to generate"}</Pill>}>Check the summary, then generate. This project’s video and its progress appear below.</CardHead>
         <div className="space-y-4 rounded-xl border border-border p-4">
-      <div className="explainer-summary"><Kv label="Format">{formats[format][1]}</Kv><Kv label="Length">{seconds/60} min</Kv><Kv label="Manuscript">{manuscript?`${manuscript.scenes.length} scenes`:"Automatic planning"}</Kv></div>
+      <div className="explainer-summary"><Kv label="Format">{formats[format][1]}</Kv><Kv label="Target length">{durationLabel(seconds)}</Kv><Kv label="Manuscript">{manuscript?`${manuscript.scenes.length} scenes`:"Automatic planning"}</Kv></div>
       <label className="flex items-center gap-2 text-sm"><input type="checkbox" disabled={!!readiness.busy} checked={music} onChange={e=>setMusic(e.target.checked)}/>Generate background music</label>
       <GuidedButton reason={readiness.generate} onClick={()=>void create()}><Clapperboard size={15}/>{manuscript?"Generate Video with Manuscript":"Generate video"}</GuidedButton>
       <p className="text-xs text-muted-foreground">Generating uses credits. Review your script, visuals and delivery settings first.</p>

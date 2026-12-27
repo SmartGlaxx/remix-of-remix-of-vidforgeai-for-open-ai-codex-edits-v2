@@ -277,7 +277,7 @@ it("shows an adjusted non-preset runtime and enables rendering after polling com
    requested_seconds:30,auto_adjusted_seconds:70}}};
  invoke.mockImplementation(async (_name,{body})=>({data:body.action==="status" ? ready : preparing,error:null}));
  render(<CharacterFilm simple />);
- await waitFor(()=>expect(screen.getByRole("combobox",{name:"Target length"})).toHaveValue("70"),{timeout:7000});
+ await waitFor(()=>expect(screen.getByRole("textbox",{name:"Custom length"})).toHaveValue("1:10"),{timeout:7000});
  expect(screen.getByText(/extended from 30s to 70s/)).toBeInTheDocument();
  expect(screen.getByRole("button",{name:/Generate video/})).toBeEnabled();
 });
@@ -299,4 +299,21 @@ it("stops script writing and returns the form to an editable state", async () =>
   expect(screen.getByLabelText("Topic")).toBeEnabled();
   expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   expect(invoke.mock.calls.filter(([name]) => name === "generate-script")).toHaveLength(1);
+});
+
+
+it("passes a custom 2:45 Character Animation target to storyboard preparation", async () => {
+  render(<CharacterFilm simple />);
+  fireEvent.change(screen.getByPlaceholderText("What should the video explain?"), { target: { value: "How interest grows" } });
+  fireEvent.change(screen.getByRole("combobox", { name: "Target length" }), { target: { value: "custom" } });
+  const input = screen.getByRole("textbox", { name: "Custom length" });
+  const prepare = screen.getByRole("button", { name: "Prepare storyboard" });
+  fireEvent.change(input, { target: { value: "0:19" } });
+  expect(prepare).toBeDisabled();
+  fireEvent.change(input, { target: { value: "2:45" } });
+  expect(prepare).toBeEnabled();
+  fireEvent.click(prepare);
+  await waitFor(() => expect(invoke).toHaveBeenCalledWith("character-film", { body: expect.objectContaining({
+    action: "create", prepare_only: true, seconds: 165,
+  }) }));
 });
