@@ -372,23 +372,29 @@ function ExportForm({owner,format,project,projectTitle,stage,sending,setSending}
   const planSignature = (title: string) => signPlan({ title, prompt, format, seconds, pacing, emotion, look });
   const draftIsCurrent = samePlanSignature(manuscript?.signature,planSignature(topic.trim()));
   const count = savedNarrationSceneCount(draftIsCurrent ? story?.sceneCount : undefined, plannedCount) ?? plannedCount;
-  const canResumeDraft = draftIsCurrent && !!manuscript && (fullNarration === undefined
-    ? !!(story || manuscript.scenes.length) && manuscript.scenes.length < count
-    : !!countSpokenWords(fullNarration) && manuscript.scenes.length < count);
+  const chaptersReady = !!story?.outline && story.chapters.length === story.outline.chapters.length;
+  const narrationReady = fullNarration !== undefined ? countSpokenWords(fullNarration) > 0 : chaptersReady;
+  const canResumeDraft = draftIsCurrent && !!manuscript && manuscript.scenes.length < count &&
+    (fullNarration === undefined ? !!(story || manuscript.scenes.length) : narrationReady);
+  const resumeProse = canResumeDraft && fullNarration === undefined && !chaptersReady;
   const manuscriptValid = manuscript?.scenes.length === count && manuscript.scenes.every(scene =>
     isPlannedScene(scene) && scene.line.length <= 1000 && (scene.direction?.sound === "silence" || countSpokenWords(scene.line) > 0));
   const readiness = studioReadiness({
     hasBrief: !!(topic.trim() || prompt.trim()), durationError: duration.error, hasManuscript: !!manuscript,
-    hasNarration: !!fullNarration && countSpokenWords(fullNarration) > 0, current: draftIsCurrent, valid: manuscriptValid,
+    hasNarration: narrationReady, current: draftIsCurrent, valid: manuscriptValid,
     visualsReady: Object.prototype.hasOwnProperty.call(pacingOptions, pacing) && (mode === "voice_only" || (format !== "whiteboard" && mode === "illustrated_host")),
     sending, drafting, loadingProjectVideo: !!project && loading, hasLinkedVideo: !!project && !!link.ids.length,
     hasVideo: !!video, changed, hasOutput: project ? !!video?.output_path : jobs.some(job => !!job.output_path),
   });
   const managingReason = readiness.busy ?? (managing ? "Wait for the current video action to finish." : undefined);
-  const words = fullNarration !== undefined ? countSpokenWords(fullNarration) :
-    manuscript?.scenes.reduce((total, scene) => total + (scene.direction?.sound === "silence" ? 0 : countSpokenWords(scene.line)), 0) ?? 0;
-  const draftedWords = fullNarration !== undefined ? words : story?.chapters?.length && !manuscriptValid
-    ? story.chapters.reduce((total,chapter)=>total+countSpokenWords(chapter.text),0)
+  const chapterReads = story?.chapters?.map((chapter, i) => {
+    const cuts = manuscriptValid ? manuscript.scenes.filter(scene=>scene.chapterIndex === i) : [];
+    return cuts.length ? narrationFromScenes(cuts) : chapter.text;
+  });
+  const words = fullNarration !== undefined ? countSpokenWords(fullNarration)
+    : chapterReads?.length ? countSpokenWords(chapterReads.join("\n\n"))
+    : manuscript?.scenes.reduce((total, scene) => total + (scene.direction?.sound === "silence" ? 0 : countSpokenWords(scene.line)), 0) ?? 0;
+  const draftedWords = story ? words
     : draftedScenes.reduce((total, scene) => total + (scene.direction?.sound === "silence" ? 0 : countSpokenWords(scene.line)), 0);
   const draftPercent = story?.outline
     ? Math.round(50 * story.chapters.length / story.outline.chapters.length + 50 * draftedScenes.length / count)
@@ -419,7 +425,7 @@ function ExportForm({owner,format,project,projectTitle,stage,sending,setSending}
 
   async function draftManuscript(options: { fresh?: boolean; keep?: Manuscript; map?: boolean } = {}) {
     if (options.map ? readiness.plan : options.keep ? readiness.alternative : readiness.draft) return false;
-    const resume = !!options.map || (canResumeDraft && !options.fresh && fullNarration === undefined);
+    const resume = !!options.map || (resumeProse && !options.fresh);
     let kept = false;
     const controller = new AbortController();
     draftController.current = controller;
@@ -468,10 +474,11 @@ function ExportForm({owner,format,project,projectTitle,stage,sending,setSending}
       if (!resume || story) {
         const result = await draftExplainer({
           current: { scenes, musicBrief, story: resume ? story : undefined }, seconds, count: plannedCount, brief,
-          signal: controller.signal, narrationOnly: !resume, request: invokePlanner,
+          signal: controller.signal, narrationOnly: !options.map, request: invokePlanner,
           progress: setDraftProgress, checkpoint: keepAndSave, context: planContext, isScene: isPlannedScene,
         });
-        return !resume ? !!result.story?.narration : result.scenes.length === (result.story?.sceneCount ?? count);
+        return options.map ? result.scenes.length === (result.story?.sceneCount ?? count)
+          : !!result.story?.narration || (!!result.story?.outline && result.story.chapters.length === result.story.outline.chapters.length);
       }
       while (!controller.signal.aborted && scenes.length < count) {
         const sceneCount = Math.min(6, count - scenes.length);
@@ -706,7 +713,7 @@ function ExportForm({owner,format,project,projectTitle,stage,sending,setSending}
               {drafting && <Button size="sm" variant="outline" onClick={()=>draftController.current?.abort()}>{planningScenes ? "Stop scene planning" : "Stop drafting"}</Button>}
               <GuidedButton size="sm" variant="outline" reason={readiness.alternative} onClick={()=>manuscript && void draftManuscript({fresh:true,keep:manuscript})}>Draft an alternative</GuidedButton>
               <GuidedButton size="sm" reason={readiness.draft} onClick={()=>project && staleScript ? setDecision({}) : void draftManuscript()}>
-                {canResumeDraft && fullNarration === undefined ? "Resume drafting" : manuscript ? "Redraft manuscript" : "Draft Manuscript"}
+                {resumeProse ? "Resume drafting" : manuscript ? "Redraft manuscript" : "Draft Manuscript"}
               </GuidedButton>
             </span>}>Review the full narration before planning the visuals.</CardHead>
           {(drafting||draftProgress)&&<div className="space-y-3 rounded-xl border border-primary/30 bg-primary/5 p-4" data-testid="manuscript-draft-progress">
@@ -716,12 +723,12 @@ function ExportForm({owner,format,project,projectTitle,stage,sending,setSending}
                   <LoaderCircle aria-hidden className="mt-0.5 size-4 shrink-0 animate-spin text-primary"/>
                   <div>
                     <p role="status" aria-live="polite" className="text-sm font-medium">{draftProgress}</p>
-                    {(planningScenes || canResumeDraft && fullNarration === undefined) && <p className="text-xs text-muted-foreground">{draftedScenes.length} of {count} scenes · {draftedWords} words written</p>}
+                    {(planningScenes || resumeProse) && <p className="text-xs text-muted-foreground">{draftedScenes.length} of {count} scenes · {draftedWords.toLocaleString()} words written</p>}
                   </div>
                 </div>
                 <span className="ws-mono text-xs text-muted-foreground" aria-label={`Elapsed time ${clock(draftElapsed)}`}>{clock(draftElapsed)}</span>
               </div>
-              {(planningScenes || canResumeDraft && fullNarration === undefined) && <Progress value={draftPercent} className="h-2" aria-label="Manuscript drafting progress" aria-valuenow={draftPercent} aria-valuetext={`${draftedScenes.length} of ${count} scenes drafted`}/>}
+              {(planningScenes || resumeProse) && <Progress value={draftPercent} className="h-2" aria-label="Manuscript drafting progress" aria-valuenow={draftPercent} aria-valuetext={`${draftedScenes.length} of ${count} scenes drafted`}/>}
             </>:<p role="status" className="text-sm">{draftProgress}</p>}
           </div>}
           {story?.outline&&<StoryOutlineEditor story={{ outline: story.outline, chapters: story.chapters }}
@@ -731,23 +738,24 @@ function ExportForm({owner,format,project,projectTitle,stage,sending,setSending}
             {alternates.map((alternate,index)=><div key={index} className="flex flex-wrap items-center justify-between gap-2 text-sm"><span className="min-w-0 truncate">Alternative {index+1} · {alternate.story?.narration !== undefined ? `${countSpokenWords(alternate.story.narration)} words` : `${alternate.scenes.length} scenes`}</span><span className="flex gap-2"><Button size="sm" variant="outline" disabled={sending} onClick={()=>{setAlternates(current=>manuscript?current.map((item,i)=>i===index?manuscript:item):current.filter((_,i)=>i!==index));setManuscript(alternate);}}>Use this script</Button><Button size="sm" variant="ghost" disabled={sending} onClick={()=>setAlternates(current=>current.filter((_,i)=>i!==index))}>Remove</Button></span></div>)}
           </section>}
           {!!manuscript?.scenes.length && <nav aria-label="Scene outline" className="flex flex-wrap gap-2">{manuscript.scenes.map((scene,index)=><button key={index} type="button" className="stage-chip" onClick={()=>document.getElementById(`manuscript-scene-${index}`)?.scrollIntoView({block:"center"})}><span className="ws-mono text-primary">{pad2(index+1)}</span>{scene.label}</button>)}</nav>}
-          {manuscript ? <section aria-label="Manuscript review" className="space-y-3"><p className="text-xs text-muted-foreground">{words} spoken words · ~{Math.round(words*60/135)}s of speech at 135 words/min</p>
+          {manuscript ? <section aria-label="Manuscript review" className="space-y-3"><p className="text-xs text-muted-foreground">{words.toLocaleString()} spoken words · ~{Math.round(words*60/135)}s of speech at 135 words/min</p>
             {fullNarration !== undefined && <>
-              <ManuscriptLine label="Full narration" line={fullNarration} maxLength={narrationMaxCharacters} rows={14} disabled={sending}
+              <ManuscriptLine label="Full narration" wordCount={`${words.toLocaleString()} words`} line={fullNarration} maxLength={narrationMaxCharacters} rows={14} disabled={sending}
                 onChange={narration=>setManuscript(current=>current && {...current,story:{narration},scenes:[],musicBrief:undefined})}/>
               {manuscriptValid && <p className="text-xs text-muted-foreground">Editing the full narration requires planning its scenes again.</p>}
-              {!manuscriptValid && <GuidedButton size="sm" reason={readiness.plan} onClick={()=>void draftManuscript({map:true})}>
-                {canResumeDraft && manuscript.scenes.length ? "Resume scene planning" : "Approve narration and plan scenes"}
-              </GuidedButton>}
             </>}
-            {canResumeDraft&&fullNarration===undefined&&!drafting&&<p role="status" className="ws-note">{story?.outline ? `${story.chapters.length} of ${story.outline.chapters.length} chapters written · ` : ""}{manuscript.scenes.length} of {count} visual guides ready. Resume drafting before generating your video.</p>}
+            {story?.chapters?.length > 0 && <h4 className="text-sm font-medium">Full narration <span className="ml-2 text-xs font-normal text-muted-foreground">{words.toLocaleString()} words</span></h4>}
+            {(fullNarration !== undefined || chaptersReady) && !manuscriptValid && <GuidedButton size="sm" reason={readiness.plan} onClick={()=>void draftManuscript({map:true})}>
+              {canResumeDraft && manuscript.scenes.length ? "Resume scene planning" : "Approve narration and plan scenes"}
+            </GuidedButton>}
+            {resumeProse&&!drafting&&<p role="status" className="ws-note">{story?.outline ? `${story.chapters.length} of ${story.outline.chapters.length} chapters written · ` : ""}{manuscript.scenes.length} of {count} visual guides ready. Resume drafting before generating your video.</p>}
             {!draftIsCurrent&&<p role="status" className="ws-note">Your title, prompt, length, pacing or emotion changed since this manuscript was drafted. {project ? "Use Review changes to redraft or restore the earlier settings." : "Redraft the manuscript or restore the earlier settings."}</p>}
             {!!manuscript.story?.warnings?.length&&<ul className="space-y-1 text-xs text-muted-foreground">{manuscript.story.warnings.map(warning=><li key={warning}>{warning}</li>)}</ul>}
-            {manuscript.story?.chapters?.map((chapter,i)=><details key={i} className="rounded-lg border border-border p-3">
-              <summary className="cursor-pointer font-medium">{manuscript.story!.outline.chapters[i].title} · continuous read</summary>
-              <p className="mt-2 whitespace-pre-wrap text-sm">{manuscriptValid ? manuscript.scenes.filter(scene=>scene.chapterIndex===i).map((scene,j)=> (j ? scene.narrationLead || " " : "") + scene.line).join("") : chapter.text}</p>
+            {chapterReads?.map((text,i)=><details key={i} className="rounded-lg border border-border p-3">
+              <summary className="cursor-pointer font-medium">{manuscript.story!.outline.chapters[i].title} · {countSpokenWords(text).toLocaleString()} words</summary>
+              <p className="mt-2 whitespace-pre-wrap text-sm">{text}</p>
             </details>)}
-            {manuscript.scenes.map((scene,index)=><div id={`manuscript-scene-${index}`} key={index} className="explainer-manuscript-scene">{story?.outline&&scene.chapterIndex!==undefined&&scene.chapterIndex!==manuscript.scenes[index-1]?.chapterIndex&&<h3 className="mb-2 text-sm font-semibold">{manuscript.story?.outline?.chapters[scene.chapterIndex]?.title}</h3>}<h4><span className="ws-mono text-primary">{pad2(index+1)}</span> {scene.label}</h4>{scene.direction?.sound==="silence"?<p className="text-sm text-muted-foreground">Silent visual beat</p>:<ManuscriptLine label={`Scene ${index+1} narration`} line={scene.line} disabled={sending || (fullNarration !== undefined && manuscript.scenes.length !== count)} onChange={line=>editSceneLine(index,line)}/>}</div>)}
+            {manuscript.scenes.map((scene,index)=><div id={`manuscript-scene-${index}`} key={index} className="explainer-manuscript-scene">{story?.outline&&scene.chapterIndex!==undefined&&scene.chapterIndex!==manuscript.scenes[index-1]?.chapterIndex&&<h3 className="mb-2 text-sm font-semibold">{manuscript.story?.outline?.chapters[scene.chapterIndex]?.title}</h3>}<h4><span className="ws-mono text-primary">{pad2(index+1)}</span> {scene.label}</h4>{scene.direction?.sound==="silence"?<p className="text-sm text-muted-foreground">Silent visual beat</p>:<ManuscriptLine label={`Scene ${index+1} narration`} line={scene.line} disabled={sending || (!!story && manuscript.scenes.length !== count)} onChange={line=>editSceneLine(index,line)}/>}</div>)}
           </section>:<EmptyState icon={<BookOpen size={24}/>} title="Your words, before the pictures">Describe your video above, then draft and edit the complete narration.</EmptyState>}
         </section>
       </div>
@@ -801,8 +809,8 @@ function ExportForm({owner,format,project,projectTitle,stage,sending,setSending}
       </section>
       <section className="workspace-card space-y-4" aria-label="Draft summary"><div className="ws-panel-head"><h3>Draft summary</h3><span className="ws-mono text-xs text-muted-foreground">WHAT WILL BE MADE</span></div>
         <div className="space-y-2"><div className="flex items-center justify-between gap-2"><h4 className="font-semibold">Manuscript</h4><Button asChild size="sm" variant="ghost"><Link to={goTo("script")}><PencilLine size={14}/>Edit in Script</Link></Button></div>
-          {manuscript?.scenes.length?<details className="rounded-xl border border-border p-3"><summary className="cursor-pointer text-sm">{manuscript.scenes.length} of {count} scenes · {words} spoken words</summary><ol className="mt-3 max-h-72 space-y-2 overflow-y-auto pr-1">{manuscript.scenes.map((scene,index)=><li key={index} className="text-sm"><strong><span className="ws-mono text-primary">{pad2(index+1)}</span> {scene.label}</strong><p className="text-muted-foreground">{scene.direction?.sound==="silence"?"Silent visual beat":scene.line}</p></li>)}</ol></details>
-            :<div className="rounded-xl border border-dashed border-border p-4 text-sm"><p className="text-muted-foreground">{fullNarration ? "Narration is ready. Approve it in Script to plan the scenes." : "Draft a manuscript in Script to review it before generating."}</p><Button asChild className="mt-3" variant="outline"><Link to={goTo("script")}><BookOpen size={15}/>Go to Script</Link></Button></div>}</div>
+          {manuscript?.scenes.length?<details className="rounded-xl border border-border p-3"><summary className="cursor-pointer text-sm">{manuscript.scenes.length} of {count} scenes · {words.toLocaleString()} spoken words</summary><ol className="mt-3 max-h-72 space-y-2 overflow-y-auto pr-1">{manuscript.scenes.map((scene,index)=><li key={index} className="text-sm"><strong><span className="ws-mono text-primary">{pad2(index+1)}</span> {scene.label}</strong><p className="text-muted-foreground">{scene.direction?.sound==="silence"?"Silent visual beat":scene.line}</p></li>)}</ol></details>
+            :<div className="rounded-xl border border-dashed border-border p-4 text-sm"><p className="text-muted-foreground">{narrationReady ? "Narration is ready. Approve it in Script to plan the scenes." : "Draft a manuscript in Script to review it before generating."}</p><Button asChild className="mt-3" variant="outline"><Link to={goTo("script")}><BookOpen size={15}/>Go to Script</Link></Button></div>}</div>
         <div className="space-y-2"><div className="flex items-center justify-between gap-2"><h4 className="font-semibold">Visual direction</h4><Button asChild size="sm" variant="ghost"><Link to={goTo("visuals")}><PencilLine size={14}/>Edit in Visuals</Link></Button></div>
           <div className="explainer-summary"><Kv label="Visual pacing">{({adaptive:"Automatic",very_fast:"Very fast",fast:"Fast",balanced:"Balanced",relaxed:"Relaxed",cinematic:"Cinematic"} as Record<string,string>)[pacing]}</Kv><Kv label="Presenter">{mode==="illustrated_host"?"Illustrated host":"Voice only"}</Kv>{format==="whiteboard"&&<><Kv label="Drawing hand">{handTones.find(tone=>tone.id===hand)?.label??hand}</Kv><Kv label="Image type">{getWhiteboardStyle(whiteboardStyle).name}</Kv><Kv label="Scene transitions">{whiteboardTransition==="auto"?"Auto — varied mix":whiteboardTransitions[whiteboardTransition].name}</Kv></>}{format==="data"&&<Kv label="Animation look">{look}</Kv>}<Kv label="Narrator">{voiceName(voice)??"Selected voice"} · {emotion}</Kv><Kv label="Captions">{captions.enabled?"On":"Off"}</Kv></div></div>
         <div className="space-y-2"><div className="flex items-center justify-between gap-2"><h4 className="font-semibold">Scene visual guides</h4><Button asChild size="sm" variant="ghost"><Link to={goTo("visuals")}><PencilLine size={14}/>Edit in Visuals</Link></Button></div>

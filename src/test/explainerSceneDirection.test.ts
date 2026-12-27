@@ -1,3 +1,4 @@
+import { maxChapterCharacters } from "../../supabase/functions/_shared/explainerPlan";
 import { whiteboardTransitionModes } from "../../supabase/functions/_shared/whiteboardTransitions.mjs";
 import { defaultVoice, elevenVoicePattern } from "../../supabase/functions/_shared/narrationVoice";
 import { countSpokenWords, narrationTokens, performanceTagBrief } from "../../supabase/functions/_shared/narrationPerformance";
@@ -21,16 +22,16 @@ function fixture() {
       direction: { purpose: "Explain leverage", subject: "lever", location: "desk", before: "Lever resting", after: "Block lifted", treatment: "trace_across", focus: [0.2, 0.5], destination: [0.8, 0.5], seconds: 10, sound: "speech", emotion:"neutral" } }],
   };
 }
-async function runPlanner(plans: unknown[], sceneCount = 1, format = "illustrated", provider?: string, visualLines?: string[]) {
+async function runPlanner(plans: unknown[], sceneCount = 1, format = "illustrated", provider?: string, visualLines?: string[], chapterContext?: unknown) {
   let handler: ((request: Request) => Promise<Response>) | undefined;
   const fetchMock = vi.fn();
   for (const plan of plans) fetchMock.mockResolvedValueOnce(new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify(plan) } }] })));
-  new Function("countSpokenWords", "narrationTokens", "performanceTagBrief", "narrationEmotions", "normalizeNarrationEmotion", "emotionDirection", "defaultDeliveryBrief", "Deno", "z", "corsHeaders", "directingBrief", "performanceBrief", "paceBeats", "treatments", "resolveTreatment", "reconcileSceneDirection", "pacingBrief", "whiteboardTransitionModes", "fetch", plannerCode)(
+  new Function("countSpokenWords", "narrationTokens", "performanceTagBrief", "narrationEmotions", "normalizeNarrationEmotion", "emotionDirection", "defaultDeliveryBrief", "Deno", "z", "corsHeaders", "directingBrief", "performanceBrief", "paceBeats", "treatments", "resolveTreatment", "reconcileSceneDirection", "pacingBrief", "whiteboardTransitionModes", "maxChapterCharacters", "fetch", plannerCode)(
     countSpokenWords, narrationTokens, performanceTagBrief, narrationEmotions, normalizeNarrationEmotion, emotionDirection, defaultDeliveryBrief, { env: { get: (name: string) => name === "OPENAI_API_KEY" ? "test-only-not-a-key" : undefined }, serve: (fn: typeof handler) => { handler = fn; } },
-    z, {}, directingBrief, performanceBrief, paceBeats, treatments, resolveTreatment, reconcileSceneDirection, pacingBrief, whiteboardTransitionModes, fetchMock,
+    z, {}, directingBrief, performanceBrief, paceBeats, treatments, resolveTreatment, reconcileSceneDirection, pacingBrief, whiteboardTransitionModes, maxChapterCharacters, fetchMock,
   );
   if (!handler) throw new Error("Planner handler not installed");
-  const response = await handler(new Request("https://test.invalid", { method: "POST", body: JSON.stringify({ explainerBrief: "Explain a lever", sceneCount, format, provider, visualLines }) }));
+  const response = await handler(new Request("https://test.invalid", { method: "POST", body: JSON.stringify({ explainerBrief: "Explain a lever", sceneCount, format, provider, visualLines, chapterContext }) }));
   return { response, body: await response.json(), fetchMock };
 }
 
@@ -89,7 +90,7 @@ describe("Explainer direction reconciliation through the actual planner", () => 
     const { response, fetchMock } = await runPlanner([batch(count)], count, "silhouette");
     expect(response.status).toBe(200);
     const request = JSON.parse(String(fetchMock.mock.calls[0][1]?.body));
-    expect(request).toMatchObject({ model: "gpt-6.2-sol", reasoning_effort: "low", max_completion_tokens: 24_000 });
+    expect(request).toMatchObject({ model: "gpt-6.3-astra", reasoning_effort: "low", max_completion_tokens: 24_000 });
     expect(request.response_format.type).toBe("json_schema");
     expect(request.response_format.json_schema.strict).toBe(true);
     expect(request.response_format.json_schema.schema.properties.scenes).toMatchObject({ minItems: count, maxItems: count });
@@ -99,7 +100,10 @@ describe("Explainer direction reconciliation through the actual planner", () => 
     const plan = batch(2);
     Object.assign(plan.scenes[0].direction, { voice: "eleven_other", emotion: "happy" });
     const locked = ["[sigh] Exactly three people arrived.", "The rest of the story follows."];
-    const { response, body, fetchMock } = await runPlanner([plan], 2, "illustrated", undefined, locked);
+    const context = {title:"The chapter",beats:["Describe the first action."],transition:"Continue.",text:"a".repeat(15_000)};
+    const { response, body, fetchMock } = await runPlanner([plan], 2, "illustrated", undefined, locked, context);
+    const request = JSON.parse(String(fetchMock.mock.calls[0][1]?.body));
+    expect(request.messages.at(-1).content).toContain(JSON.stringify(context));
     expect(response.status).toBe(200);
     expect(body.scenes.map((scene: { line: string }) => scene.line)).toEqual(locked);
     expect(body.scenes[0].direction.voice).toBeUndefined();

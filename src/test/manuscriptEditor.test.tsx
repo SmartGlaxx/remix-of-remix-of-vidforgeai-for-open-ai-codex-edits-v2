@@ -53,6 +53,11 @@ it("writes one complete response, reviews it before mapping visuals, and exports
   fireEvent.click(screen.getByRole("button", { name: "Draft Manuscript" }));
   const full = await screen.findByLabelText("Full narration") as HTMLTextAreaElement;
   expect(full.value).toContain("Event 18 is still here.");
+  expect(screen.getByText("90 words",{exact:true})).toBeVisible();
+  const initial = full.value;
+  fireEvent.change(full, { target:{value:initial.replace("Start here","Start very slowly here")} });
+  expect(screen.getByText("92 words",{exact:true})).toBeVisible();
+  fireEvent.change(full, {target:{value:initial}});
   expect(db.insert).not.toHaveBeenCalled();
   expect(db.invoke.mock.calls.filter(([name]) => name === "generate-script").map(([, { body }]) => body.action)).toEqual(["story_narration"]);
   fireEvent.change(full, { target: { value: full.value.replace("Event 18 is still here.", "The ending is edited now.") } });
@@ -88,20 +93,56 @@ it("writes one complete response, reviews it before mapping visuals, and exports
   });
 }, 10_000);
 
-it("drafts a prompt-only 30-minute script with one writing request", async () => {
-  db.invoke.mockImplementation(async (name, { body }) => name === "generate-script"
-    ? { data: storyReply(body, i => `The network added ${i+1} towers.`) }
-    : { data: { voices: [] } });
+it("reviews live full and chapter word counts before planning any long-draft scenes", async () => {
+  const outline = {
+    hook:"Start with a local telephone.", takeaway:"The network serves more people.",
+    voice:{persona:"Reporter",tone:"Curious",rhythm:"Varied",vocabulary:[],avoid:[]}, targetWords:4050,
+    chapters:Array.from({length:5},(_,i)=>({title:`Network phase ${i+1}`,beats:["Expand service."],transition:"Continue the rollout.",scenes:36,targetWords:810})),
+  };
+  let releaseThird: () => void;
+  const pauseAtThird = new Promise<void>(resolve=>{ releaseThird=resolve; });
+  let firstThird = true;
+  db.invoke.mockImplementation(async (name, { body }) => {
+    if (name !== "generate-script") return {data:{voices:[]}};
+    if (body.action === "story_outline") return {data:{outline}};
+    if (body.action === "story_chapter") {
+      if (body.chapterIndex === 2 && firstThird) {
+        firstThird = false;
+        await pauseAtThird;
+        return {data:{error:"Chapter 3 timed out."}};
+      }
+      return {data:{chapter:{
+        text:Array.from({length:36},(_,i)=>`[sigh] Phase ${body.chapterIndex+1} site ${i+1} joined the network.`).join(" "),
+        summary:`Covered through phase ${body.chapterIndex+1}.`,openingStrategy:`Phase ${body.chapterIndex+1}`,
+      }}};
+    }
+    throw new Error("Visual planning must wait for approval.");
+  });
   render(<MemoryRouter initialEntries={["/?format=illustrated"]}><FormatStudio /></MemoryRouter>);
   fireEvent.change(screen.getByLabelText("Prompt"), { target: { value: "Explain how Nigeria's telecom network grew over time." } });
   fireEvent.change(screen.getByLabelText("Length"), { target: { value: "1800" } });
   fireEvent.click(screen.getByRole("button", { name: "Draft Manuscript" }));
-  const full = await screen.findByLabelText("Full narration") as HTMLTextAreaElement;
-  expect(full.value).toContain("The network added 180 towers.");
-  const draftingCalls = db.invoke.mock.calls.filter(([name]) => name === "generate-script" || name === "explainer-ideas");
-  expect(draftingCalls).toEqual([["generate-script", expect.objectContaining({
-    body: expect.objectContaining({ action: "story_narration", seconds: 1800, explainerBrief: "Explain how Nigeria's telecom network grew over time." }),
-  })]]);
+  expect(await screen.findByText("Network phase 2 · 252 words")).toBeVisible();
+  let review = within(screen.getByRole("region", {name:"Manuscript review"}));
+  expect(review.getByText("504 words",{exact:true})).toBeVisible();
+  expect(review.getByText(/504 spoken words/)).toBeVisible();
+  expect(review.queryByRole("button",{name:"Approve narration and plan scenes"})).not.toBeInTheDocument();
+  releaseThird!();
+  expect(await screen.findByRole("alert")).toHaveTextContent("Chapter 3 timed out.");
+  expect(review.getByText("504 words",{exact:true})).toBeVisible();
+  fireEvent.click(screen.getByRole("button",{name:"Resume drafting"}));
+  expect(await screen.findByText("Network phase 5 · 252 words")).toBeVisible();
+  review = within(screen.getByRole("region", {name:"Manuscript review"}));
+  expect(review.getByText("1,260 words",{exact:true})).toBeVisible();
+  expect(review.getByText(/1,260 spoken words/)).toBeVisible();
+  expect(review.getByRole("button",{name:"Approve narration and plan scenes"})).toBeEnabled();
+  expect(review.queryByLabelText("Scene 1 narration")).not.toBeInTheDocument();
+  const requests = db.invoke.mock.calls.filter(([name]) => name === "generate-script" || name === "explainer-ideas").map(([, {body}])=>body);
+  expect(requests.map(body=>body.chapterIndex ?? body.action)).toEqual(["story_outline",0,1,2,2,3,4]);
+  expect(requests[0]).toMatchObject({seconds:1800,totalScenes:180,explainerBrief:"Explain how Nigeria's telecom network grew over time."});
+  expect(requests[3]).toMatchObject({chapterIndex:2,outline,continuity:{covered:"Covered through phase 2.", openings:[
+    {strategy:"Phase 1",words:"phase 1 site 1 joined the"},{strategy:"Phase 2",words:"phase 2 site 1 joined the"},
+  ]}});
 });
 
 it("stops manuscript drafting without replacing the existing manuscript", async () => {
