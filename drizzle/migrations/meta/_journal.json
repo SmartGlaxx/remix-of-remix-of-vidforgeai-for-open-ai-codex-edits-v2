@@ -365,6 +365,13 @@
       "when": 1798319802939,
       "tag": "0051_custom_explainer_duration",
       "breakpoints": true
+    },
+    {
+      "idx": 52,
+      "version": "7",
+      "when": 1798334801204,
+      "tag": "0052_apply_custom_explainer_duration",
+      "breakpoints": true
     }
   ]
 }

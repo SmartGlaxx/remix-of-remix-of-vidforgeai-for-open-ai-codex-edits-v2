@@ -1,3 +1,10 @@
+# PR #140 custom lengths and chaptered Astra drafting
+
+- [x] PR #140 was already merged (584c01b); reviewed the full diff. Custom target lengths (30 s to 30 min) and ~1,000-word resumable chapters with outline and handoff continuity.
+- [x] Applied the custom-duration constraint (0051 plus 0052 safety re-apply); live check confirms seconds between 30 and 1800 and no saved row outside it.
+- [x] Deployed generate-script. No paid draft generated; verification was mocked tests only.
+- [ ] Muse must rebuild and redeploy the Explainer worker image from 584c01b or later so background drafting uses the chapter flow. No Docker or worker-host access exists here; until then background jobs over ~1,000 words still request the whole narration in one call and can time out.
+
 # Highest-quality manuscript drafting
 
 - [x] Switch all new prose drafting to GPT-6.3 Astra, preserving saved work and leaving visual-only planning unchanged. All 70 focused mocked tests pass; compilation and independent review are clean. Deployed generate-script and visual-director; no paid draft was generated.
