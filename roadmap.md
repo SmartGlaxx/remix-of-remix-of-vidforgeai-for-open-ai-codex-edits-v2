@@ -1,3 +1,9 @@
+# Voice audition controls
+
+- [x] Add visible voice samples, editable sentence trials and confirmed whole-script audio in the Script Audio section; long narration is played in bounded parts.
+- [x] Preserve successful parts on failure and reuse matching completed requests during the current visit. Explain credits and separate preview audio from video narration.
+- [x] Compilation and 20 focused mocked tests passed. Five browser checks covered samples, sentence trials, whole-script confirmation, mobile layout and light theme; no paid API calls made.
+
 # PR #141 structured master-outline release
 
 - [x] Confirmed PR #141 already merged at eeaa705; reviewed both changed files. Independent review found no critical or high-severity issues.
