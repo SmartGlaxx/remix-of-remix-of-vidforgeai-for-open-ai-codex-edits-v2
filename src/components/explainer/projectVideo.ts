@@ -1,3 +1,4 @@
+import { whiteboardMotion } from "./whiteboardMotion";
 import { getWhiteboardStyle } from "./whiteboardStyles.mjs";
 import { whiteboardTransitionMode } from "./whiteboardTransitions.mjs";
 import { narrationFromScenes, type StoryDraft } from "../../../supabase/functions/_shared/explainerPlan";
@@ -10,10 +11,10 @@ export type VideoRecord = {
   story_draft?: StoryDraft | null;
   operation?: string | null; created_at: string; output_path: string | null; scenes?: VideoScene[] | null;
   voice?: string | null; voice_emotion?: string | null; pacing?: string | null; presenter_mode?: string | null; host?: string | null;
-  drawing_hand?: string | null; whiteboard_style?: string | null; whiteboard_transition?: string | null; data_look?: string | null; music_config?: { enabled?: boolean } | null; music_brief?: string | null;
+  drawing_hand?: string | null; whiteboard_style?: string | null; whiteboard_transition?: string | null; whiteboard_motion?: unknown; data_look?: string | null; music_config?: { enabled?: boolean } | null; music_brief?: string | null;
   caption_config?: Record<string, any> | null; watermark_config?: Record<string, any> | null; export_resolution?: string | null;
 };
-export const VIDEO_COLUMNS = "id,format,topic,prompt,seconds,state,progress,output_path,thumbnail_path,error,operation,created_at,voice,voice_emotion,pacing,presenter_mode,host,drawing_hand,whiteboard_style,whiteboard_transition,data_look,music_config,music_brief,caption_config,watermark_config,export_resolution,scenes,edit_request,music_path,output_history,story_draft";
+export const VIDEO_COLUMNS = "id,format,topic,prompt,seconds,state,progress,output_path,thumbnail_path,error,operation,created_at,voice,voice_emotion,pacing,presenter_mode,host,drawing_hand,whiteboard_style,whiteboard_transition,whiteboard_motion,data_look,music_config,music_brief,caption_config,watermark_config,export_resolution,scenes,edit_request,music_path,output_history,story_draft";
 
 /** The planning signature a manuscript is drafted against; a manuscript is current only while this still matches. */
 export function planSignature(input: { title: string; prompt: string; format: string; seconds: number; pacing: string; emotion: string; look?: string | null }) {
@@ -63,6 +64,7 @@ export function formFromVideo(video: VideoRecord, format: string) {
         ...(video.drawing_hand ? { hand: video.drawing_hand } : {}),
         whiteboardStyle: getWhiteboardStyle(video.whiteboard_style).id,
         whiteboardTransition: whiteboardTransitionMode(video.whiteboard_transition),
+        whiteboardMotion: whiteboardMotion(video.whiteboard_motion),
       } : {}), ...(look ? { look } : {}),
       resolution: video.export_resolution === "4k" ? "4k" : "720p",
       manuscript: scenes.length || story ? { signature: planSignature({ title: video.topic, prompt, format, seconds: video.seconds, pacing, emotion, look }), scenes, ...(video.music_brief ? { musicBrief: video.music_brief } : {}), ...(story ? { story } : {}) } : null,

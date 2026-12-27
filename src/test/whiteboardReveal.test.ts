@@ -1,4 +1,5 @@
 import { afterEach, expect, it, vi } from "vitest";
+import { whiteboardFloatOffset, whiteboardMotion, withWhiteboardCamera, type WhiteboardCamera } from "../components/explainer/whiteboardMotion";
 import { createBoardRenderer } from "../components/explainer/boardRenderer";
 import { planBoard } from "../components/explainer/boardTimeline";
 import type { BoardStroke } from "../components/explainer/boardGeometry";
@@ -96,4 +97,60 @@ it("renders saved pixel-only classic art through completion without a style fiel
   const plan = planBoard([{ points: [100, 101, 102], color: "black" }], { duration: 4, speechDuration: 4 });
   createBoardRenderer(artwork, plan, 1280, 720).draw(output.ctx, 4);
   expect(output.pen.drawImage).toHaveBeenLastCalledWith(artwork, 0, 0, 1280, 720);
+});
+
+it("moves one traced object from offscreen through a bounce and leaves it in its original spot", () => {
+  const { output, layers } = canvasFixture();
+  const plan = planBoard(strokes, { duration: 4, speechDuration: 4 });
+  const board = createBoardRenderer(artwork, plan, 1280, 720, "classic-clipart", true);
+  const first = plan.marks[0];
+  const time = (progress: number) => first.start + Math.min(1.15, first.end - first.start) * progress;
+  board.draw(output.ctx, first.start);
+  expect(output.pen.drawImage.mock.lastCall?.[2]).toBe(-720);
+  board.draw(output.ctx, time(.8));
+  expect(output.pen.drawImage.mock.lastCall?.[2]).toBeGreaterThan(0);
+  board.draw(output.ctx, first.end);
+  expect(output.pen.drawImage.mock.lastCall?.[2]).toBe(0);
+  expect(layers.some(({ operations, pen }) => operations.includes("source-in") && pen.stroke.mock.calls.length > 0)).toBe(true);
+  board.draw(output.ctx, plan.duration);
+  expect(output.pen.drawImage).toHaveBeenLastCalledWith(artwork, 0, 0, 1280, 720);
+  board.draw(output.ctx, first.start);
+  expect(output.pen.drawImage.mock.lastCall?.[2]).toBe(-720);
+  expect(whiteboardFloatOffset(1, -720)).toBe(0);
+});
+
+it("keeps clean drawings and shared objects stationary when entrances do not apply", () => {
+  const { output } = canvasFixture();
+  const boardPlan = planBoard(strokes, { duration: 4, speechDuration: 4, range: { from: .5, to: 1 } });
+  const [next] = boardPlan.marks;
+  // The first object is already on the shared canvas from the preceding beat.
+  const board = createBoardRenderer(artwork, boardPlan, 1280, 720);
+  board.draw(output.ctx, next.start);
+  expect(output.pen.drawImage.mock.calls.every(([, x, y]) => x === 0 && y === 0)).toBe(true);
+});
+
+it.each([
+  { camera:"pan_left", start:[0, -36], end:[-128,-36], scales:[1.1, 1.1] },
+  { camera:"pan_right", start:[-128, -36], end:[0,-36], scales:[1.1, 1.1] },
+  { camera:"zoom_in", start:[0,0], end:[-102.4,-57.6], scales:[1,1.16] },
+  { camera:"zoom_out", start:[-102.4,-57.6], end:[0,0], scales:[1.16,1] },
+] as const)("frames the entire board during $camera", ({camera,start,end,scales}) => {
+  const {output} = canvasFixture();
+  for (const progress of [0,1]) withWhiteboardCamera(output.ctx,camera,progress,()=>output.ctx.drawImage(artwork,0,0));
+  for (const [i,expected] of [start,end].entries()) {
+    const [x,y] = output.pen.translate.mock.calls[i] as unknown as [number,number];
+    expect(x).toBeCloseTo(expected[0]);
+    expect(y).toBeCloseTo(expected[1]);
+    expect(output.pen.scale).toHaveBeenNthCalledWith(i+1,scales[i],scales[i]);
+  }
+  expect(output.pen.restore).toHaveBeenCalledTimes(2);
+});
+
+it("defaults legacy or invalid camera settings to a static board", () => {
+  const {output} = canvasFixture();
+  const motion = whiteboardMotion({camera:"unknown" as WhiteboardCamera,floatObjects:"true"});
+  expect(motion).toEqual({camera:"static",floatObjects:false});
+  withWhiteboardCamera(output.ctx,motion.camera,.5,()=>output.ctx.drawImage(artwork,0,0));
+  expect(output.pen.drawImage).toHaveBeenCalledOnce();
+  expect(output.pen.translate).not.toHaveBeenCalled();
 });

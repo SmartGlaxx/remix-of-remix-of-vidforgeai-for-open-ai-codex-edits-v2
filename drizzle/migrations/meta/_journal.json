@@ -372,6 +372,13 @@
       "when": 1798334801204,
       "tag": "0052_apply_custom_explainer_duration",
       "breakpoints": true
+    },
+    {
+      "idx": 53,
+      "version": "7",
+      "when": 1798334802204,
+      "tag": "0053_whiteboard_motion",
+      "breakpoints": true
     }
   ]
 }

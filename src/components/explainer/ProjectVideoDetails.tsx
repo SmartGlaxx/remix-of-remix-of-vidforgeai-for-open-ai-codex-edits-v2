@@ -7,6 +7,7 @@ import { Kv, Pill, pad2 } from "@/components/dashboard/WorkspaceUI";
 import { supabase } from "@/integrations/supabase/client";
 import { timeAgo } from "@/lib/relativeTime";
 import { countSpokenWords } from "../../../supabase/functions/_shared/narrationPerformance";
+import { whiteboardCameraOptions, whiteboardMotion } from "./whiteboardMotion";
 import { getWhiteboardStyle } from "./whiteboardStyles.mjs";
 import { whiteboardTransitions, whiteboardTransitionMode } from "./whiteboardTransitions.mjs";
 import { ProjectThumbnail } from "@/components/projects/ProjectThumbnail";
@@ -30,6 +31,7 @@ export default function ProjectVideoDetails({ video, format, formatName, expecte
   const [film, setFilm] = useState("");
   const fallback = projectArtwork({ category: "explainer", project_type: format });
   const transition = whiteboardTransitionMode(video.whiteboard_transition);
+  const motion = whiteboardMotion(video.whiteboard_motion);
   const finished = video.state === "done" && !!video.output_path;
   useEffect(() => {
     let live = true;
@@ -64,6 +66,8 @@ export default function ProjectVideoDetails({ video, format, formatName, expecte
               <Kv label="Drawing hand">{video.drawing_hand || "white"}</Kv>
               <Kv label="Image type">{getWhiteboardStyle(video.whiteboard_style).name}</Kv>
               <Kv label="Scene transitions">{video.whiteboard_transition == null ? "Classic transitions" : transition === "auto" ? "Auto — varied mix" : whiteboardTransitions[transition].name}</Kv>
+              <Kv label="Board camera">{whiteboardCameraOptions[motion.camera]}</Kv>
+              <Kv label="Object entrances">{motion.floatObjects ? "Float and bounce" : "Draw in place"}</Kv>
             </>}
             {format === "data" && <Kv label="Animation look">{video.data_look || "mixed"}</Kv>}
             <Kv label="Presenter mode">{video.presenter_mode === "illustrated_host" ? "Illustrated host" : "Voice only"}</Kv>

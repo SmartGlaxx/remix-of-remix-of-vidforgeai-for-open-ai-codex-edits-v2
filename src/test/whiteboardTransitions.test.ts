@@ -11,9 +11,9 @@ it("uses one catalog in the worker, studio and provider schema", () => {
   expect(readFileSync("supabase/functions/_shared/whiteboardTransitions.mjs"))
     .toEqual(readFileSync("src/components/explainer/whiteboardTransitions.mjs"));
   expect(whiteboardTransitionIds).toEqual([
-    "cut", "board_erase", "board_pan", "slide_left", "slide_right", "drop_down", "mount_up",
+    "cut", "board_erase", "board_pan", "slide_left", "slide_right", "slide_up", "slide_down", "drop_down", "mount_up",
     "push_left", "push_right", "push_up", "push_down", "diagonal_wipe_tl", "diagonal_wipe_tr",
-    "curtain_open", "iris_reveal", "paper_peel", "zoom_out_fade", "soft_dissolve",
+    "curtain_open", "iris_reveal", "paper_peel", "zoom_in_fade", "zoom_out_fade", "soft_dissolve",
   ]);
   for (const id of whiteboardTransitionIds.filter(id => id !== "cut")) {
     const frames = whiteboardTransitions[id].frames;
@@ -92,4 +92,35 @@ it("paints every transition on an opaque white plate and handles an unknown effe
     expect(calls.drawImage.mock.lastCall).toEqual([white, 0, 0]);
     expect(calls.drawImage.mock.calls.some(([source]) => source === plate)).toBe(true);
   }
+});
+
+it.each([
+  ["slide_left", -1, 0],
+  ["slide_right", 1, 0],
+  ["slide_up", 0, -1],
+  ["slide_down", 0, 1],
+] as const)("moves the entire outgoing board at full opacity for %s", (effect, x, y) => {
+  vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({
+    fillRect: vi.fn(),
+  } as unknown as CanvasRenderingContext2D);
+  const plate = document.createElement("canvas");
+  plate.width = 640; plate.height = 360;
+  const ctx = {
+    globalAlpha: 1,
+    drawImage: vi.fn(function (this: { globalAlpha: number }, ..._args: [CanvasImageSource, number, number]) {
+      expect(this.globalAlpha).toBe(1);
+    }),
+  };
+  const target = ctx as unknown as CanvasRenderingContext2D;
+  drawBoardTransition(target, plate, 0, effect);
+  drawBoardTransition(target, plate, .5, effect);
+  drawBoardTransition(target, plate, 1, effect);
+
+  const surface = ctx.drawImage.mock.calls[0][0];
+  expect(surface).not.toBe(plate);
+  expect(ctx.drawImage.mock.calls).toEqual([
+    [surface, 0, 0], [plate, 0, 0],
+    [surface, 0, 0], [plate, x * plate.width * .66, y * plate.height * .66],
+    [surface, 0, 0],
+  ]);
 });
