@@ -10,7 +10,7 @@ import {
 } from "../../../supabase/functions/_shared/socialIntelligence";
 
 const columns = {
-  title:"Video", channel:"Channel", channel_subscriber_count:"Subscribers", published_at:"Published", age_days:"Age",
+  title:"Video", channel:"Channel name", channel_subscriber_count:"Subscribers", published_at:"Published", age_days:"Age",
   view_count:"Views", views_per_day:"Views/Day", like_count:"Likes", comment_count:"Comments",
   like_ratio:"Like %", engagement_ratio:"Engagement %", views_to_subs_ratio:"Views / Subscribers",
   duration_seconds:"Duration", viral_outlier:"Viral outlier", small_channel_breakout:"Small-channel breakout",
@@ -22,6 +22,7 @@ const allColumns = sortColumns.filter(key => key !== "channel_subscriber_count")
 const textColumns: Column[] = ["title", "channel", "tags", "category_id"];
 const initialDescending = (key: Column) => !textColumns.includes(key);
 const defaultColumns: Column[] = ["title", "channel", "view_count", "views_per_day", "age_days", "duration_seconds", "engagement_ratio", "views_to_subs_ratio"];
+const sortText = new Intl.Collator(undefined,{sensitivity:"base",numeric:true});
 const metrics = new Intl.NumberFormat(undefined,{maximumFractionDigits:1});
 const subscribers = new Intl.NumberFormat("en-US");
 const compact = new Intl.NumberFormat(undefined,{notation:"compact",maximumFractionDigits:1});
@@ -55,14 +56,15 @@ function subscriberText(count?: number | null) {
 
 function sortValue(video: RankedVideo, key: Column) {
   const value = video[key];
-  if (value == null || value === "" || (Array.isArray(value) && !value.length)) return null;
+  if (value == null) return null;
   if (key === "published_at") {
     const timestamp = Date.parse(video.published_at);
     return Number.isFinite(timestamp) ? timestamp : null;
   }
   if (typeof value === "number") return Number.isFinite(value) ? value : null;
   if (typeof value === "boolean") return Number(value);
-  return Array.isArray(value) ? value.join(", ") : value;
+  const text = Array.isArray(value) ? value.map(tag=>tag.trim()).filter(Boolean).join(", ") : value.trim();
+  return text || null;
 }
 
 function CellValue({video,column,live,badgesInTitle = false}:{video:RankedVideo;column:Column;live:boolean;badgesInTitle?:boolean}) {
@@ -100,14 +102,17 @@ export function CompetitorTable({results, showSource = true}:{results: TableData
   const scroller = useRef<HTMLDivElement>(null);
   const tableId = useId();
   const term = query.trim().toLowerCase();
-  const rows = results.videos.filter(video=>
-    (filter === "all" || (filter === "outliers" ? outlier(video) : video.age_days != null && video.age_days <= 7)) &&
-    [video.title,video.channel,...(video.tags ?? [])].some(text=>text.toLowerCase().includes(term))).sort((left,right)=>{
-    const a=sortValue(left,sort.key), b=sortValue(right,sort.key);
-    if (a == null || b == null) return Number(a == null)-Number(b == null);
-    const compare=typeof a === "number" && typeof b === "number" ? a-b : String(a).localeCompare(String(b),undefined,{sensitivity:"base",numeric:true});
-    return sort.desc ? -compare : compare;
-  });
+  const rows = results.videos
+    .filter(video =>
+      (filter === "all" || (filter === "outliers" ? outlier(video) : video.age_days != null && video.age_days <= 7)) &&
+      (!term || [video.title,video.channel,...(video.tags ?? [])].some(text => text?.toLowerCase().includes(term))))
+    .map((video,index) => ({video,index,value:sortValue(video,sort.key)}))
+    .sort((left,right) => {
+      const {value:a} = left, {value:b} = right;
+      if (a == null || b == null) return Number(a == null)-Number(b == null) || left.index-right.index;
+      const compare = typeof a === "number" && typeof b === "number" ? a-b : sortText.compare(String(a),String(b));
+      return (sort.desc ? -compare : compare) || left.index-right.index;
+    });
   const pages = Math.max(1,Math.ceil(rows.length/pageSize));
   const currentPage = Math.min(page,pages);
   const start = (currentPage-1)*pageSize;
@@ -174,7 +179,7 @@ export function CompetitorTable({results, showSource = true}:{results: TableData
           <table id={tableId} className="w-full text-left text-sm">
             <caption className="sr-only">Video benchmarks. Viral outliers have at least three times the sample average views. Small-channel breakouts have fewer than 100,000 subscribers and at least twice as many views as subscribers.</caption>
             <thead><tr>{visibleColumns.map(key => {
-              const sortKey = key === "channel" && sort.key === "channel_subscriber_count" ? sort.key : key;
+              const sortKey = key === "channel" ? "channel_subscriber_count" : key;
               const active = sort.key === sortKey;
               return <th key={key} scope="col" className={`whitespace-nowrap bg-muted p-2 ${key === "title" ? "sticky left-0 z-20 min-w-56 border-r" : ""}`}
                 aria-sort={active ? sort.desc ? "descending" : "ascending" : "none"}>
@@ -184,7 +189,7 @@ export function CompetitorTable({results, showSource = true}:{results: TableData
                 </Button>
               </th>;
             })}</tr></thead>
-            <tbody>{pageRows.map(video=><tr key={video.id ?? video.title} className="border-t">
+            <tbody>{pageRows.map(({video})=><tr key={video.id ?? video.title} className="border-t">
               {visibleColumns.map(column=><td key={column} className={column==="title" ? "sticky left-0 z-10 min-w-56 max-w-72 border-r bg-background p-2 align-top" : column==="channel" ? "min-w-28 max-w-40 whitespace-normal break-words p-2 align-top" : column==="tags" ? "min-w-48 max-w-72 whitespace-normal break-words p-2 align-top" : "whitespace-nowrap p-2 align-top"}><CellValue video={video} column={column} live={results.source==="youtube"} badgesInTitle={!showAll} /></td>)}
             </tr>)}</tbody>
           </table>
