@@ -62,7 +62,7 @@ async function renderClip(browser,scene,job,local,dir,length,savedVoice){
   let renderScene = {...scene,
     chartFoley: scene.chartFoley ?? ["animated_presenter","illustrated_host"].includes(job.presenter_mode),
     drawingHand:job.drawing_hand,drawingVoice:voice,drawingGender:job.voice_gender_map?.[voice],
-    whiteboardStyle:job.whiteboard_style,
+    whiteboardStyle:job.whiteboard_style, whiteboardMotion:job.whiteboard_motion,
   };
   if (scene.passage_audio && scene.audio_start > 0 && (!whiteboard || job.whiteboard_transition == null)) {
     // Preserve the boundary timing of already-queued passage exports.

@@ -12,6 +12,7 @@ import { ViralTitleDrawer } from "@/components/social/SocialReadinessPage";
 import TitleField from "@/components/social/TitleField";
 import type { NarrationEmotion } from "../../../supabase/functions/_shared/narrationEmotion";
 import type { TablesInsert } from "@/integrations/supabase/types";
+import { hasWhiteboardMotion, whiteboardCameraOptions, whiteboardMotion, type WhiteboardCamera } from "./whiteboardMotion";
 import { HandSelect } from "./HandSelect";
 import { WhiteboardStylePicker } from "./WhiteboardStylePicker";
 import { defaultWhiteboardStyle, getWhiteboardStyle } from "./whiteboardStyles.mjs";
@@ -57,12 +58,16 @@ type Format = keyof typeof formats;
 type Job = EditableExport & VideoRecord;
 type CleanDraft = { form: Record<string, any>; captions: typeof defaultCaptions };
 type VideoLink = { ids:string[]; signature:string; baseline?: CleanDraft };
-const draftValues = ({form,captions}:CleanDraft) => ({
-  ...form, alternates:undefined,
-  whiteboardStyle: getWhiteboardStyle(form.whiteboardStyle).id === defaultWhiteboardStyle ? undefined : form.whiteboardStyle,
-  whiteboardTransition: whiteboardTransitionMode(form.whiteboardTransition) === "auto" ? undefined : form.whiteboardTransition,
-  manuscript:form.manuscript?{scenes:form.manuscript.scenes,musicBrief:form.manuscript.musicBrief,story:form.manuscript.story}:null,captions,
-});
+const draftValues = ({form,captions}:CleanDraft) => {
+  const motion = whiteboardMotion(form.whiteboardMotion);
+  return {
+    ...form, alternates:undefined,
+    whiteboardStyle: getWhiteboardStyle(form.whiteboardStyle).id === defaultWhiteboardStyle ? undefined : form.whiteboardStyle,
+    whiteboardTransition: whiteboardTransitionMode(form.whiteboardTransition) === "auto" ? undefined : form.whiteboardTransition,
+    whiteboardMotion: hasWhiteboardMotion(motion) ? motion : undefined,
+    manuscript:form.manuscript?{scenes:form.manuscript.scenes,musicBrief:form.manuscript.musicBrief,story:form.manuscript.story}:null,captions,
+  };
+};
 type Decision = { go?:string; generate?:boolean };
 type ManuscriptScene = {
   line: string;
@@ -242,6 +247,7 @@ function ExportForm({owner,format,project,projectTitle,stage,sending,setSending}
   const [hand,setHand]=useState<HandTone>(handTones.some(tone=>tone.id===savedSettings.hand)?savedSettings.hand:"white");
   const [whiteboardStyle,setWhiteboardStyle]=useState(getWhiteboardStyle(savedSettings.whiteboardStyle).id);
   const [whiteboardTransition,setWhiteboardTransition]=useState(whiteboardTransitionMode(savedSettings.whiteboardTransition));
+  const [boardMotion,setBoardMotion]=useState(whiteboardMotion(savedSettings.whiteboardMotion));
   const [voice,setVoice]=useState<string>(typeof savedSettings.voice==="string"&&savedSettings.voice?savedSettings.voice:defaultVoice);
   const [topic,setTopic]=useState<string>(project?.state?.form?.topic ?? (projectTitle && projectTitle !== "Untitled project" ? projectTitle : ""));
   const [prompt,setPrompt]=useState<string>(project?.state?.form?.prompt ?? "");
@@ -281,12 +287,13 @@ function ExportForm({owner,format,project,projectTitle,stage,sending,setSending}
   // A project holds one video: the newest it made. Its state names what the library shows for the project.
   const video=project?jobs[0]:undefined;
   const progressLabel=video?(video.state==="done"&&video.output_path?"Video finished":video.state==="attention"?"Video paused":"Video in production"):topic.trim()||prompt.trim()?"Draft in progress":"Not started";
-  const formValue={topic,prompt,manuscript,alternates,pacing,seconds,emotion,watermark,resolution,voice,mode,host,music,...(format==="whiteboard"?{hand,whiteboardStyle,whiteboardTransition}:{}),...(format==="data"?{look}:{})};
-  const formSnapshot=JSON.stringify([topic,prompt,captions,look,manuscript,pacing,seconds,emotion,watermark,resolution,voice,mode,host,hand,music,alternates,whiteboardStyle,whiteboardTransition]);
+  const formValue={topic,prompt,manuscript,alternates,pacing,seconds,emotion,watermark,resolution,voice,mode,host,music,...(format==="whiteboard"?{hand,whiteboardStyle,whiteboardTransition,whiteboardMotion:boardMotion}:{}),...(format==="data"?{look}:{})};
+  const formSnapshot=JSON.stringify([topic,prompt,captions,look,manuscript,pacing,seconds,emotion,watermark,resolution,voice,mode,host,hand,music,alternates,whiteboardStyle,whiteboardTransition,boardMotion]);
   // What the video is made from. A project asks before a changed draft replaces the video it already has.
   const fingerprint=draftFingerprint([topic.trim(),prompt.trim(),seconds,pacing,emotion,format==="data"?look:null,voice,mode,host,format==="whiteboard"?hand:null,music,captions,watermark,resolution,manuscript?.scenes.map(scene=>[scene.line,scene.prompt,scene.label])??null,
     ...(format==="whiteboard" && (whiteboardStyle!==defaultWhiteboardStyle || whiteboardTransition!=="auto")
-      ? [whiteboardStyle,whiteboardTransition] : [])]);
+      ? [whiteboardStyle,whiteboardTransition] : []),
+    ...(format==="whiteboard" && hasWhiteboardMotion(boardMotion) ? [boardMotion] : [])]);
   // Judged from the saved link, not the loaded row, so a change made in the first moments still asks.
   const cleanDraft:CleanDraft={form:formValue,captions};
   const changed=!!project&&link.ids.length>0&&!!link.signature&&(link.baseline?!sameDraft(draftValues(cleanDraft),draftValues(link.baseline)):fingerprint!==link.signature);
@@ -525,7 +532,7 @@ function ExportForm({owner,format,project,projectTitle,stage,sending,setSending}
     try{
       const title = topic.trim() || await suggestTitle();
       const chosen=host==="auto" ? format==="whiteboard"?"none":/money|financ|budget|interest|debt/i.test(topic)?"finance":"studio" :host;
-      const input={...(pacing!=="adaptive"?{pacing}:{}),...(format==="whiteboard"?{drawing_hand:hand,whiteboard_style:whiteboardStyle,whiteboard_transition:whiteboardTransition}:{}),voice,...(emotion !== "neutral" ? {voice_emotion:emotion} : {}),...(format==="data"?{data_look:look}:{}),format,topic:title,prompt:prompt.trim(),music_config:{enabled:music},seconds,host:mode==="illustrated_host"?chosen:"none",
+      const input={...(pacing!=="adaptive"?{pacing}:{}),...(format==="whiteboard"?{drawing_hand:hand,whiteboard_style:whiteboardStyle,whiteboard_transition:whiteboardTransition,...(hasWhiteboardMotion(boardMotion)?{whiteboard_motion:boardMotion}:{})}:{}),voice,...(emotion !== "neutral" ? {voice_emotion:emotion} : {}),...(format==="data"?{data_look:look}:{}),format,topic:title,prompt:prompt.trim(),music_config:{enabled:music},seconds,host:mode==="illustrated_host"?chosen:"none",
         presenter_mode:mode};
       const draftedInput = manuscript ? {
         scenes: manuscript.scenes.map(scene => ({ ...scene, line: scene.line.trim() })) as TablesInsert<"explainer_exports">["scenes"],
@@ -594,6 +601,7 @@ function ExportForm({owner,format,project,projectTitle,stage,sending,setSending}
     setHand(handTones.some(tone=>tone.id===draft.hand)?draft.hand:"white");setLook(dataLookId(draft.look)??"mixed");
     setWhiteboardStyle(getWhiteboardStyle(draft.whiteboardStyle).id);
     setWhiteboardTransition(whiteboardTransitionMode(draft.whiteboardTransition));
+    setBoardMotion(whiteboardMotion(draft.whiteboardMotion));
     setResolution(draft.resolution==="4k"?"4k":"720p");setWatermark(draft.watermark??defaultWatermark);
     setCaptions({...defaultCaptions,...saved.captions});setManuscript(draft.manuscript??null);
   }
@@ -654,6 +662,7 @@ function ExportForm({owner,format,project,projectTitle,stage,sending,setSending}
     if(draft.look)setLook(dataLookId(draft.look)??"mixed");
     setWhiteboardStyle(getWhiteboardStyle(draft.whiteboardStyle).id);
     setWhiteboardTransition(whiteboardTransitionMode(draft.whiteboardTransition));
+    setBoardMotion(whiteboardMotion(draft.whiteboardMotion));
     setResolution(draft.resolution==="4k"?"4k":"720p");
     if(saved.captions)setCaptions({...defaultCaptions,...saved.captions});
     if(draft.manuscript)setManuscript(draft.manuscript as Manuscript);
@@ -778,10 +787,17 @@ function ExportForm({owner,format,project,projectTitle,stage,sending,setSending}
           <label className="ws-field">Scene transitions
             <select className={field} value={whiteboardTransition} onChange={event=>setWhiteboardTransition(whiteboardTransitionMode(event.target.value))}>
               <option value="auto">Auto — varied mix</option>
-              {whiteboardTransitionIds.filter(id=>id!=="board_pan" || whiteboardTransition==="board_pan").map(id=>
+              {whiteboardTransitionIds.map(id=>
                 <option key={id} value={id}>{whiteboardTransitions[id].name}</option>)}
             </select>
           </label>
+          <label className="ws-field">Board camera
+            <select className={field} value={boardMotion.camera} onChange={event=>setBoardMotion({ ...boardMotion, camera:event.target.value as WhiteboardCamera })}>
+              {Object.entries(whiteboardCameraOptions).map(([id,name])=><option key={id} value={id}>{name}</option>)}
+            </select>
+          </label>
+          <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={boardMotion.floatObjects}
+            onChange={event=>setBoardMotion({ ...boardMotion, floatObjects:event.target.checked })}/>Float and bounce isolated objects into place</label>
           <WhiteboardStylePicker value={whiteboardStyle} onChange={setWhiteboardStyle}/>
         </>}
         </div>}
@@ -812,7 +828,7 @@ function ExportForm({owner,format,project,projectTitle,stage,sending,setSending}
           {manuscript?.scenes.length?<details className="rounded-xl border border-border p-3"><summary className="cursor-pointer text-sm">{manuscript.scenes.length} of {count} scenes · {words.toLocaleString()} spoken words</summary><ol className="mt-3 max-h-72 space-y-2 overflow-y-auto pr-1">{manuscript.scenes.map((scene,index)=><li key={index} className="text-sm"><strong><span className="ws-mono text-primary">{pad2(index+1)}</span> {scene.label}</strong><p className="text-muted-foreground">{scene.direction?.sound==="silence"?"Silent visual beat":scene.line}</p></li>)}</ol></details>
             :<div className="rounded-xl border border-dashed border-border p-4 text-sm"><p className="text-muted-foreground">{narrationReady ? "Narration is ready. Approve it in Script to plan the scenes." : "Draft a manuscript in Script to review it before generating."}</p><Button asChild className="mt-3" variant="outline"><Link to={goTo("script")}><BookOpen size={15}/>Go to Script</Link></Button></div>}</div>
         <div className="space-y-2"><div className="flex items-center justify-between gap-2"><h4 className="font-semibold">Visual direction</h4><Button asChild size="sm" variant="ghost"><Link to={goTo("visuals")}><PencilLine size={14}/>Edit in Visuals</Link></Button></div>
-          <div className="explainer-summary"><Kv label="Visual pacing">{({adaptive:"Automatic",very_fast:"Very fast",fast:"Fast",balanced:"Balanced",relaxed:"Relaxed",cinematic:"Cinematic"} as Record<string,string>)[pacing]}</Kv><Kv label="Presenter">{mode==="illustrated_host"?"Illustrated host":"Voice only"}</Kv>{format==="whiteboard"&&<><Kv label="Drawing hand">{handTones.find(tone=>tone.id===hand)?.label??hand}</Kv><Kv label="Image type">{getWhiteboardStyle(whiteboardStyle).name}</Kv><Kv label="Scene transitions">{whiteboardTransition==="auto"?"Auto — varied mix":whiteboardTransitions[whiteboardTransition].name}</Kv></>}{format==="data"&&<Kv label="Animation look">{look}</Kv>}<Kv label="Narrator">{voiceName(voice)??"Selected voice"} · {emotion}</Kv><Kv label="Captions">{captions.enabled?"On":"Off"}</Kv></div></div>
+          <div className="explainer-summary"><Kv label="Visual pacing">{({adaptive:"Automatic",very_fast:"Very fast",fast:"Fast",balanced:"Balanced",relaxed:"Relaxed",cinematic:"Cinematic"} as Record<string,string>)[pacing]}</Kv><Kv label="Presenter">{mode==="illustrated_host"?"Illustrated host":"Voice only"}</Kv>{format==="whiteboard"&&<><Kv label="Drawing hand">{handTones.find(tone=>tone.id===hand)?.label??hand}</Kv><Kv label="Image type">{getWhiteboardStyle(whiteboardStyle).name}</Kv><Kv label="Scene transitions">{whiteboardTransition==="auto"?"Auto — varied mix":whiteboardTransitions[whiteboardTransition].name}</Kv><Kv label="Board camera">{whiteboardCameraOptions[boardMotion.camera]}</Kv><Kv label="Object entrances">{boardMotion.floatObjects?"Float and bounce":"Draw in place"}</Kv></>}{format==="data"&&<Kv label="Animation look">{look}</Kv>}<Kv label="Narrator">{voiceName(voice)??"Selected voice"} · {emotion}</Kv><Kv label="Captions">{captions.enabled?"On":"Off"}</Kv></div></div>
         <div className="space-y-2"><div className="flex items-center justify-between gap-2"><h4 className="font-semibold">Scene visual guides</h4><Button asChild size="sm" variant="ghost"><Link to={goTo("visuals")}><PencilLine size={14}/>Edit in Visuals</Link></Button></div>
           {manuscript?.scenes.length?<details className="rounded-xl border border-border p-3"><summary className="cursor-pointer text-sm">{manuscript.scenes.length} picture descriptions</summary><ol className="mt-3 max-h-72 space-y-2 overflow-y-auto pr-1">{manuscript.scenes.map((scene,index)=><li key={index} className="text-sm"><strong><span className="ws-mono text-primary">{pad2(index+1)}</span> {scene.label}</strong><p className="text-muted-foreground">{scene.prompt}</p></li>)}</ol></details>
             :<p className="text-sm text-muted-foreground">Scene guides come from the manuscript.</p>}</div>

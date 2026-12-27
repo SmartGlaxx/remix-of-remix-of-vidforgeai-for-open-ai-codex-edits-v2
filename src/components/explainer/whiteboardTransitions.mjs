@@ -1,4 +1,4 @@
-/** @typedef {"cut" | "board_erase" | "board_pan" | "slide_left" | "slide_right" | "drop_down" | "mount_up" | "push_left" | "push_right" | "push_up" | "push_down" | "diagonal_wipe_tl" | "diagonal_wipe_tr" | "curtain_open" | "iris_reveal" | "paper_peel" | "zoom_out_fade" | "soft_dissolve"} WhiteboardTransition */
+/** @typedef {"cut" | "board_erase" | "board_pan" | "slide_left" | "slide_right" | "drop_down" | "mount_up" | "push_left" | "push_right" | "push_up" | "push_down" | "diagonal_wipe_tl" | "diagonal_wipe_tr" | "curtain_open" | "iris_reveal" | "paper_peel" | "zoom_in_fade" | "zoom_out_fade" | "soft_dissolve"} WhiteboardTransition */
 /** @typedef {WhiteboardTransition | "auto"} WhiteboardTransitionMode */
 
 export const whiteboardTransitions = {
@@ -18,6 +18,7 @@ export const whiteboardTransitions = {
   curtain_open: { name: "Curtain open", frames: 15 },
   iris_reveal: { name: "Iris reveal", frames: 16 },
   paper_peel: { name: "Paper peel", frames: 16 },
+  zoom_in_fade: { name: "Zoom in and fade", frames: 15 },
   zoom_out_fade: { name: "Zoom out and fade", frames: 15 },
   soft_dissolve: { name: "Soft dissolve", frames: 12 },
 };

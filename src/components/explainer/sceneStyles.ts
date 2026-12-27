@@ -35,7 +35,7 @@ const boardRenderers = new WeakMap<BoardTimeline, ReturnType<typeof createBoardR
 export function drawBoard(
   ctx: CanvasRenderingContext2D, image: HTMLImageElement, strokes: BoardStroke[],
   progress: number, hand?: { model: HandModel; art: HTMLCanvasElement },
-  frame?: { timeline: BoardTimeline; time: number; whiteboardStyle?: string },
+  frame?: { timeline: BoardTimeline; time: number; whiteboardStyle?: string; floatObjects?: boolean },
 ) {
   const { width, height } = ctx.canvas;
   // Preserve the still-frame cutoff for callers holding older sampled strokes.
@@ -50,7 +50,7 @@ export function drawBoard(
   const timeline = frame?.timeline ?? planBoard(strokes, { duration: 1, speechDuration: 1 });
   let renderer = boardRenderers.get(timeline);
   if (!renderer) {
-    renderer = createBoardRenderer(image, timeline, width, height, frame?.whiteboardStyle);
+    renderer = createBoardRenderer(image, timeline, width, height, frame?.whiteboardStyle, frame?.floatObjects);
     if (frame) boardRenderers.set(timeline, renderer);
   }
   renderer.draw(ctx, frame?.time ?? progress, hand);

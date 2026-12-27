@@ -179,3 +179,28 @@ it.each(whiteboardTransitionIds)("renders the exact frames for %s without overdr
       .toBeLessThan(vi.mocked(drawBoard).mock.invocationCallOrder[0]);
   }
 });
+
+it("passes the saved entrance settings to the fixed-frame renderer and keeps zoom continuous across shared beats", async () => {
+  vi.stubGlobal("OfflineAudioContext", class { decodeAudioData = async () => ({ duration: .271 }); });
+  vi.stubGlobal("Image", class { decode = async () => {}; });
+  vi.stubGlobal("fetch", vi.fn(async () => ({ ok: true, arrayBuffer: async () => new ArrayBuffer(1) })));
+  vi.stubGlobal("cancelAnimationFrame", vi.fn());
+  const scale = vi.fn();
+  vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockImplementation(function (this:HTMLCanvasElement) {
+    return { canvas:this, save:vi.fn(), restore:vi.fn(), translate:vi.fn(), scale };
+  } as unknown as typeof HTMLCanvasElement.prototype.getContext);
+  vi.spyOn(HTMLCanvasElement.prototype, "toDataURL").mockReturnValue("data:image/png;base64,frame");
+  const signal = new AbortController().signal;
+  Object.defineProperty(signal, "throwIfAborted", { value: () => {} });
+  const scene = {
+    line:"Narration",prompt:"Drawing",label:"Scene",image:"image",audio:"audio",
+    whiteboardMotion:{camera:"zoom_in",floatObjects:true},
+  };
+  await renderFilm([{ ...scene, boardRange:{source:0,from:0,to:.5} }],vi.fn(),signal,"whiteboard",60,undefined,undefined,undefined,async()=>{});
+  expect(scale).toHaveBeenLastCalledWith(1.08,1.08);
+  expect(vi.mocked(drawBoard).mock.calls.at(-1)?.[5]).toMatchObject({floatObjects:true});
+  scale.mockClear();
+  await renderFilm([{ ...scene, boardRange:{source:0,from:.5,to:1} }],vi.fn(),signal,"whiteboard",60,undefined,undefined,undefined,async()=>{});
+  expect(scale).toHaveBeenNthCalledWith(1,1.08,1.08);
+  expect(scale).toHaveBeenLastCalledWith(1.16,1.16);
+});
