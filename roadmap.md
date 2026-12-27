@@ -1,3 +1,9 @@
+# PR #141 structured master-outline release
+
+- [x] Confirmed PR #141 already merged at eeaa705; reviewed both changed files. Independent review found no critical or high-severity issues.
+- [x] All 63 focused mocked outline, chapter, scene-direction and manuscript-editor tests passed; `oj typecheck -b --noEmit` passed. No paid API calls or customer-draft changes.
+- [x] Redeployed generate-script successfully; submitted bundle SHA-256: db469833c2c9f1fc3e240eea09bb31bbbe1adebe73470a96f2c7bfadfe6f1ab0. Live model output remains deliberately untested.
+
 # PR #140 custom lengths and chaptered Astra drafting
 
 - [x] PR #140 was already merged (584c01b); reviewed the full diff. Custom target lengths (30 s to 30 min) and ~1,000-word resumable chapters with outline and handoff continuity.
