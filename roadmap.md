@@ -1,3 +1,10 @@
+# PR #142 whiteboard pans, zooms and floating entrances
+
+- [x] Reviewed the full diff (19 files) against the current head: 140 focused mocked tests and compilation pass on a scratch copy; worker image already copies the new renderer file; no saved-value constraint blocks the new transition. No blocking findings. Minor: the drawing hand is hidden while an object floats in.
+- [ ] Owner must merge PR #142 on GitHub (still open; no GitHub merge access here).
+- [ ] After the merge: apply the whiteboard_motion migration, deploy generate-script, publish the frontend.
+- [ ] Muse must rebuild and redeploy the Explainer worker from the merge commit (also covers the PR #140 chapter flow). No Docker or worker-host access here.
+
 # Voice audition controls
 
 - [x] Add visible voice samples, editable sentence trials and confirmed whole-script audio in the Script Audio section; long narration is played in bounded parts.
