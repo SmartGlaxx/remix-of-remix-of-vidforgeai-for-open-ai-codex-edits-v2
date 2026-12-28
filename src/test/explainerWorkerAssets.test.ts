@@ -1,8 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
-import { prepareSceneAssets, speechRequest } from "../../explainer-worker/sceneAssets.mjs";
+import { assetConcurrency, prepareSceneAssets, speechRequest } from "../../explainer-worker/sceneAssets.mjs";
 import { retrySave, reuseStoredClip } from "../../explainer-worker/durableSave.mjs";
 
-type Scene = { line: string; boardRange?: { source: number; from: number; to: number }; image?: string; endImage?: string; job_id?: string; audio?: string; saved?: boolean; technical?: object };
+type SharedRange = { source: number; from: number; to: number };
+type Scene = { line: string; boardRange?: SharedRange; cameraRange?: SharedRange; image?: string; endImage?: string; job_id?: string; audio?: string; saved?: boolean; technical?: object };
 function setup(scenes: Scene[]) {
   let stored = structuredClone(scenes), marker: string | null = null;
   const operations: string[] = [];
@@ -25,37 +26,174 @@ function setup(scenes: Scene[]) {
   };
 }
 
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  let reject!: (error: Error) => void;
+  const promise = new Promise<T>((ok, fail) => { resolve = ok; reject = fail; });
+  return { promise, resolve, reject };
+}
+const sceneList = (length: number) => Array.from({ length }, (_, i) => ({ line: String(i + 1) }));
+
 describe("explainer worker asset preparation", () => {
-  it("overlaps voice and image requests across scenes, up to four at once", async () => {
-    const job = setup(Array.from({ length: 6 }, (_, i) => ({ line: String(i) })));
-    let active = 0, peak = 0;
-    async function pending() {
-      expect(job.marker()).toBeTruthy();
-      peak = Math.max(peak, ++active);
-      await new Promise(resolve => setTimeout(resolve, 2));
-      active--;
-    }
-    job.image.mockImplementation(async () => { await pending(); return { image_url: "image" }; });
-    job.speech.mockImplementation(async () => { await pending(); return { audio_url: "audio" }; });
-    await prepareSceneAssets(job);
-    expect(peak).toBe(4);
-    expect(job.operations[0]).toBe("Image 1, Voice 1, Image 2, Voice 2");
+  it("defaults to four image and four voice slots with durable intent before every call", async () => {
+    const job = setup(sceneList(6));
+    const hold = deferred<void>();
+    job.image.mockImplementation(async scene => {
+      expect(job.marker()?.split(", ")).toContain("Image " + scene.line);
+      await hold.promise;
+      return { image_url: "image" };
+    });
+    job.speech.mockImplementation(async scene => {
+      expect(job.marker()?.split(", ")).toContain("Voice " + scene.line);
+      await hold.promise;
+      return { audio_url: "audio" };
+    });
+    const running = prepareSceneAssets(job);
+    await vi.waitFor(() => {
+      expect(job.image).toHaveBeenCalledTimes(4);
+      expect(job.speech).toHaveBeenCalledTimes(4);
+    });
+    expect(job.marker()?.split(", ")).toHaveLength(8);
+    hold.resolve();
+    await running;
     expect(job.save).toHaveBeenCalledTimes(12);
     expect(job.marker()).toBeNull();
-    expect(job.stored().every(s => s.image && s.audio)).toBe(true);
+    expect(job.stored().every(scene => scene.image && scene.audio)).toBe(true);
   });
 
-  it("drains successful siblings and leaves an ambiguous paid request guarded", async () => {
-    const job = setup([{ line: "one" }, { line: "two" }, { line: "later" }]);
-    job.image.mockRejectedValueOnce(new Error("lost provider response"));
-    await expect(prepareSceneAssets(job)).rejects.toThrow("lost provider response");
+  it.each([
+    [undefined, 4], ["", 4], ["invalid", 4], ["6", 6], [8, 8], [200, 8], [0, 1], [2.9, 2],
+  ])("normalizes asset concurrency %s to %s", (value, expected) => {
+    expect(assetConcurrency(value)).toBe(expected);
+  });
+
+  it.each(["image", "speech"] as const)("refills the %s queue after the fast slot checkpoints while slot one waits", async lane => {
+    const job = setup(sceneList(3));
+    const first = deferred<void>(), second = deferred<void>(), checkpoint = deferred<void>();
+    const isImage = lane === "image";
+    const make = async (scene: Scene) => {
+      if (scene.line === "1") await first.promise;
+      if (scene.line === "2") await second.promise;
+      if (scene.line === "3") {
+        expect(job.stored()[1][isImage ? "image" : "audio"]).toBeTruthy();
+        expect(job.stored()[0][isImage ? "image" : "audio"]).toBeUndefined();
+      }
+      return scene.line;
+    };
+    if (isImage) job.image.mockImplementation(async scene => ({ image_url: await make(scene) }));
+    else job.speech.mockImplementation(async scene => ({ audio_url: await make(scene) }));
+    const running = prepareSceneAssets({ ...job, imageConcurrency: 2, speechConcurrency: 2,
+      saveScene: async (index, patch, extra) => {
+        if (index === 1 && (isImage ? patch.image : patch.audio)) await checkpoint.promise;
+        await job.save(index, patch, extra);
+      },
+    });
+    await vi.waitFor(() => expect(job[lane]).toHaveBeenCalledTimes(2));
+    second.resolve();
+    await vi.waitFor(() => expect(job.marker()).toContain(isImage ? "Image 2" : "Voice 2"));
+    checkpoint.resolve();
+    await vi.waitFor(() => expect(job[lane]).toHaveBeenCalledTimes(3));
+    first.resolve();
+    await running;
+  });
+
+  it.each(["image", "speech"] as const)("finishes the other queue while a %s request is stalled", async slow => {
+    const job = setup(sceneList(3));
+    const gate = deferred<void>();
+    const fast = slow === "image" ? "speech" : "image";
+    if (slow === "image") job.image.mockImplementation(async scene => {
+      await gate.promise;
+      return { image_url: scene.line };
+    });
+    else job.speech.mockImplementation(async scene => {
+      await gate.promise;
+      return { audio_url: scene.line };
+    });
+    const running = prepareSceneAssets({ ...job, imageConcurrency: 1, speechConcurrency: 1 });
+    await vi.waitFor(() => expect(job[fast]).toHaveBeenCalledTimes(3));
+    expect(job[slow]).toHaveBeenCalledTimes(1);
+    gate.resolve();
+    await running;
+  });
+
+  it("drains successful requests across both queues after the first failure and leaves the uncertain label recorded", async () => {
+    const job = setup(sceneList(3));
+    const lost = deferred<{ image_url: string }>();
+    const valid = deferred<{ image_url: string }>();
+    const voice = deferred<{ audio_url: string }>();
+    job.image.mockReturnValueOnce(lost.promise).mockReturnValueOnce(valid.promise);
+    job.speech.mockReturnValueOnce(voice.promise);
+    const running = prepareSceneAssets({ ...job, imageConcurrency: 2, speechConcurrency: 1 });
+    const failure = expect(running).rejects.toThrow("lost provider response");
+    await vi.waitFor(() => {
+      expect(job.image).toHaveBeenCalledTimes(2);
+      expect(job.speech).toHaveBeenCalledTimes(1);
+    });
+    lost.reject(new Error("lost provider response"));
+    valid.resolve({ image_url: "kept" });
+    voice.resolve({ audio_url: "kept voice" });
+    await failure;
     expect(job.marker()).toBe("Image 1");
+    expect(job.image).toHaveBeenCalledTimes(2);
+    expect(job.speech).toHaveBeenCalledTimes(1);
     expect(job.stored()).toEqual([
-      { line: "one", audio: "one-voice" },
-      { line: "two", image: "two-start", audio: "two-voice" },
-      { line: "later" },
+      { line: "1", audio: "kept voice" },
+      { line: "2", image: "kept" },
+      { line: "3" },
     ]);
-    expect(job.operations).toHaveLength(1);
+  });
+
+  it("keeps the pending label on a failed checkpoint and saves another confirmed result", async () => {
+    const job = setup(sceneList(3).map(scene => ({ ...scene, audio: "saved" })));
+    const first = deferred<{ image_url: string }>();
+    const second = deferred<{ image_url: string }>();
+    job.image.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
+    const running = prepareSceneAssets({ ...job, imageConcurrency: 2, saveScene: async (index, patch, extra) => {
+      if (index === 0) throw Object.assign(new Error("Could not save progress"), { status: 503 });
+      await job.save(index, patch, extra);
+    } });
+    const failure = expect(running).rejects.toThrow("Could not save progress");
+    await vi.waitFor(() => expect(job.image).toHaveBeenCalledTimes(2));
+    first.resolve({ image_url: "uncheckpointed" });
+    second.resolve({ image_url: "checkpointed" });
+    await failure;
+    expect(job.stored().map(scene => scene.image)).toEqual([undefined, "checkpointed", undefined]);
+    expect(job.marker()).toBe("Image 1");
+    expect(job.image).toHaveBeenCalledTimes(2);
+  });
+
+  it("drains in-flight results after a lease handoff without clearing labels or starting another request", async () => {
+    const job = setup(sceneList(3).map(scene => ({ ...scene, audio: "saved" })));
+    const gate = deferred<{ image_url: string }>();
+    job.image.mockReturnValue(gate.promise);
+    const saveScene = vi.fn(async () => { throw Object.assign(new Error("Lost export lease"), { status: 409 }); });
+    const running = prepareSceneAssets({ ...job, imageConcurrency: 2, saveScene });
+    const failure = expect(running).rejects.toThrow("Lost export lease");
+    await vi.waitFor(() => expect(job.image).toHaveBeenCalledTimes(2));
+    gate.resolve({ image_url: "upstream result" });
+    await failure;
+    expect(job.image).toHaveBeenCalledTimes(2);
+    expect(saveScene).toHaveBeenCalledTimes(2);
+    expect(job.marker()).toBe("Image 1, Image 2");
+  });
+
+  it("drops a reserved label if another task fails while its intent is being saved", async () => {
+    const job = setup(sceneList(2).map(scene => ({ ...scene, audio: "saved" })));
+    const request = deferred<{ image_url: string }>(), intent = deferred<void>();
+    job.image.mockReturnValueOnce(request.promise);
+    const running = prepareSceneAssets({ ...job, operation: (label, fn) => job.operation(label, async () => {
+      if (label.includes("Image 2")) await intent.promise;
+      return fn();
+    }) });
+    const failure = expect(running).rejects.toThrow("provider disconnected");
+    await vi.waitFor(() => expect(job.marker()).toBe("Image 1, Image 2"));
+    request.reject(new Error("provider disconnected"));
+    // Let the provider rejection reach the pool before the pending write returns.
+    await new Promise(resolve => setTimeout(resolve, 0));
+    intent.resolve();
+    await failure;
+    expect(job.image).toHaveBeenCalledOnce();
+    expect(job.marker()).toBe("Image 1");
   });
 
   it("checkpoints a new narration ID before polling and resumes it after interruption", async () => {
@@ -116,6 +254,36 @@ it("reuses the saved prefix while polling the remaining phrase of a split narrat
     {audio:"first.wav"},{audio:"Interest earned one.-voice"}]});
 });
 
+it("starts narration during the anchor request and waits for the anchor checkpoint before later images", async () => {
+  const job = setup([{line:"First."}, {line:"Second."}]);
+  const anchor = deferred<{ image_url: string }>(), checkpoint = deferred<void>();
+  job.image.mockReturnValueOnce(anchor.promise);
+  const running = prepareSceneAssets({ ...job, lockArtwork:true, comic:true, saveScene:async (i, patch, extra) => {
+    if (i === 0 && patch.image) await checkpoint.promise;
+    await job.save(i, patch, extra);
+  } });
+  await vi.waitFor(() => expect(job.stored().map(scene => scene.audio)).toEqual(["First.-voice", "Second.-voice"]));
+  expect(job.image).toHaveBeenCalledOnce();
+  anchor.resolve({ image_url:"anchor" });
+  await vi.waitFor(() => expect(job.marker()).toBe("Image 1"));
+  expect(job.image).toHaveBeenCalledOnce();
+  checkpoint.resolve();
+  await running;
+  expect(job.image).toHaveBeenCalledTimes(4);
+});
+
+it("refills legacy narration polling slots without renewing billable intent", async () => {
+  const job = setup(sceneList(3).map(scene => ({ ...scene, image:"saved", job_id:`poll-${scene.line}` })));
+  const gate = deferred<{ audio_url: string }>();
+  job.speech.mockReturnValueOnce(gate.promise);
+  const running = prepareSceneAssets({ ...job, speechConcurrency:2 });
+  await vi.waitFor(() => expect(job.stored()[2].audio).toBe("3-voice"));
+  expect(job.stored()[0].audio).toBeUndefined();
+  expect(job.operations).toEqual([]);
+  gate.resolve({ audio_url:"1-voice" });
+  await running;
+});
+
 it("checkpoints the visual reference before sending panel two or a later scene",async()=>{
   const job=setup([{line:"one"},{line:"two"}]);
   job.image.mockImplementation(async (scene,second)=>{
@@ -143,13 +311,17 @@ describe("finished work is saved immediately and never lost", () => {
   });
 
   it("keeps every finished item after a crash and makes only the missing ones on restart", async () => {
-    const job = setup(Array.from({ length: 6 }, (_, i) => ({ line: String(i) })));
-    let made = 0;
-    job.image.mockImplementation(async (s: Scene) => {
-      if (++made > 3) throw new Error("worker stopped");
-      return { image_url: s.line + "-start" };
+    const job = setup(sceneList(6));
+    const interrupted = deferred<{ image_url: string }>();
+    job.image.mockImplementation(async scene => +scene.line > 3 ? interrupted.promise : { image_url: scene.line + "-start" });
+    const running = prepareSceneAssets(job);
+    const failure = expect(running).rejects.toThrow("worker stopped");
+    await vi.waitFor(() => {
+      expect(job.stored().filter(scene => scene.image)).toHaveLength(3);
+      expect(job.stored().filter(scene => scene.audio).length).toBeGreaterThanOrEqual(3);
     });
-    await expect(prepareSceneAssets(job)).rejects.toThrow("worker stopped");
+    interrupted.reject(new Error("worker stopped"));
+    await failure;
     const kept = job.stored();
     const pictures = kept.filter(s => s.image).length, tracks = kept.filter(s => s.audio).length;
     expect(pictures).toBe(3);
@@ -166,16 +338,17 @@ describe("finished work is saved immediately and never lost", () => {
     expect(restarted.stored().every(s => s.image && s.audio)).toBe(true);
   });
 
-  it("saves a shared picture to every scene drawn on it as soon as it is made", async () => {
+  it.each(["boardRange", "cameraRange"] as const)("saves a shared picture to every %s dependent while narration is still running", async key => {
     const range = (from: number) => ({ source: 0, from, to: from + .5 });
-    const job = setup([{ line: "a", boardRange: range(0) }, { line: "b", boardRange: range(.5) }] as Scene[]);
-    job.speech.mockImplementation(async (s: Scene) => {
-      if (s.line === "b") throw new Error("worker stopped");
-      return { audio_url: "voice" };
-    });
-    await expect(prepareSceneAssets(job)).rejects.toThrow("worker stopped");
+    const job = setup([{ line: "a", [key]: range(0) }, { line: "b", [key]: range(.5) }]);
+    const voice = deferred<{ audio_url: string }>();
+    job.speech.mockReturnValue(voice.promise);
+    const running = prepareSceneAssets(job);
+    await vi.waitFor(() => expect(job.stored().map(scene => scene.image)).toEqual(["a-start", "a-start"]));
     expect(job.image).toHaveBeenCalledOnce();
-    expect(job.stored().map(s => s.image)).toEqual(["a-start", "a-start"]);
+    expect(job.stored().every(scene => !scene.audio)).toBe(true);
+    voice.resolve({ audio_url: "voice" });
+    await running;
   });
 
   it("repeats a save through a blip but never after the lease is lost", async () => {
@@ -239,4 +412,20 @@ it("continues a saved passage after interruption without a paid resubmission", a
   expect(speech).toHaveBeenCalledOnce();
   expect(resumed.speech).not.toHaveBeenCalled();
   expect(resumed.stored().map(scene => scene.audio)).toEqual(["paid","paid"]);
+});
+
+it("runs passage recordings in the bounded narration lane while images finish independently", async () => {
+  const job = setup([{line:"First.",chapterIndex:0}, {line:"Second.",chapterIndex:1}, {line:"Third.",chapterIndex:2}]);
+  const gate = deferred<{ audio_url: string; wordTimings: { word: string; start: number; end: number }[] }>();
+  const speech = vi.fn(async (part: Scene) => ({audio_url:part.line,wordTimings:[{word:part.line,start:0,end:1}]}))
+    .mockReturnValueOnce(gate.promise);
+  const running = prepareSceneAssets({ ...job, speech, continuousNarration:true, voiceKey:()=>"v", speechConcurrency: 1 });
+  await vi.waitFor(() => expect(job.stored().every(scene => scene.image)).toBe(true));
+  expect(speech).toHaveBeenCalledOnce();
+  expect(job.marker()).toBe("Passage 1");
+  gate.resolve({audio_url:"First.",wordTimings:[{ word:"First.",start:0,end:1 }]});
+  await running;
+  expect(speech).toHaveBeenCalledTimes(3);
+  expect(job.stored().every(scene => scene.audio)).toBe(true);
+  expect(job.marker()).toBeNull();
 });

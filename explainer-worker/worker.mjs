@@ -499,6 +499,8 @@ async function work(job,token){
     if (!assemblyOnly) await prepareMusic(job,{save,invoke,wait,operation});
     if (!assemblyOnly) await prepareSceneAssets({
       scenes, lockArtwork: usesArtReference(job.format), data: job.format === "data", comic: job.format === "comic", saveScene, operation, wait,
+      imageConcurrency: process.env.EXPLAINER_IMAGE_CONCURRENCY,
+      speechConcurrency: process.env.EXPLAINER_SPEECH_CONCURRENCY,
       image: (scene, secondPanel) => invoke("generate-visual", {
         ...referenceOptions(job.format,scenes), ...(job.format==="whiteboard"?{format:"whiteboard"}:{}), image_quality: "low", use_prompt_as_is: true,
         prompt: artPrompt(secondPanel ? scene.endPrompt || scene.prompt : job.format==="whiteboard" ? boardDescription(scenes,scenes.indexOf(scene),whiteboard) : scene.prompt),
