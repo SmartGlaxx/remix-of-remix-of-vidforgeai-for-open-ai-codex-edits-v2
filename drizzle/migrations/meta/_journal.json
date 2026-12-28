@@ -428,6 +428,13 @@
       "when": 1798495200000,
       "tag": "0060_production_hook_checks",
       "breakpoints": true
+    },
+    {
+      "idx": 61,
+      "version": "7",
+      "when": 1798496539387,
+      "tag": "0061_apply_production_hook_checks_and_refresh_schema",
+      "breakpoints": true
     }
   ]
 }

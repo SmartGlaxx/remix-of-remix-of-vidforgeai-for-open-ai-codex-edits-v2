@@ -413,9 +413,11 @@ function Builder({ owner,simple }: { owner: string; simple:boolean }) {
   useEffect(()=>{
     if (!view?.film.final_video_url || !view.film.hook_plan || view.hook_check?.report) return;
     const id = view.film.id;
-    const interval = window.setInterval(()=>void load(id).catch(()=>{}),5000);
+    // Read only the check: a full reload re-signs the film's address and restarts playback.
+    const interval = window.setInterval(()=>void call({action:"status",id})
+      .then(next=>setView(current=>current?.film.id === id ? {...current,hook_check:next.hook_check} : current)).catch(()=>{}),5000);
     return ()=>window.clearInterval(interval);
-  },[view?.film.id,!!view?.film.final_video_url,!!view?.film.hook_plan,!!view?.hook_check?.report,load]);
+  },[view?.film.id,!!view?.film.final_video_url,!!view?.film.hook_plan,!!view?.hook_check?.report]);
   const running = view ? ["preparing", "running", "assembling"].includes(view.film.state) : false;
   const draft = view?.film.state === "draft";
   const estimate = plan_ ? plan_.shotCount * ESTIMATED_COST : 0;

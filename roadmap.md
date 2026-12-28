@@ -1,3 +1,12 @@
+# Hook Check rollout — PR #147 (Director and Classic Character Animation)
+
+- [x] Confirmed PR #147 is merged; applied pending 0060 unchanged through the migration tool (0061 refreshes the schema) and verified the new columns and service-only access.
+- [x] Deployed explainer-bridge first.
+- [x] Review found two high issues, both fixed with tests: a finished Classic film restarted every 5 seconds while its check was pending; reviewing a user-written opening was always rejected (empty payoff anchor).
+- [x] 1,136 mocked tests pass; signed-in browser checks with mocked providers pass for Explainer/joined films, Director (Script report, exactly two style-change requests, final cut playing before its report) and Classic Character Animation (plays through background checks, then report).
+- [ ] Muse: rebuild and redeploy explainer-worker from the latest commit; confirm startup and both queues. No Docker or host access here; no paid jobs.
+- [ ] After the worker (owner's stated order, question open): deploy generate-script, plan-storyboard, studio-stitch, character-film and character-film-worker, then publish the frontend. The two fixes above ship with these.
+
 # Hook Check rollout — PRs #145 and #146
 
 - [x] Confirm both PRs are merged; review joined-film code and apply pending 0057/0058 unchanged through the migration tool.

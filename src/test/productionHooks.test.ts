@@ -4,6 +4,7 @@ import type { Film, Shot } from "../../supabase/functions/_shared/filmEngine";
 import { authoredOpening,lockOpening,plannedOpening,productionChapterAnchors } from "../../supabase/functions/_shared/productionHooks";
 import { gateHook } from "../../supabase/functions/_shared/hookIntelligence";
 import { hookCandidates,hookRatings } from "./hookFixtures";
+import { candidateSchema } from "../../supabase/functions/_shared/hookWriter";
 
 it("locks only the opening sentence and preserves the rest of a multi-section draft verbatim",()=>{
   const draft = [{section:"Start",text:"Old opener. Keep this fact."},{section:"Next",text:"The train slows."}];
@@ -30,4 +31,11 @@ it("queues a new Classic film from its owner-scoped saved media, using measured 
   expect(upsert).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
     owner_id:"owner",stitch_id:`character:${path}`,media_path:path,clip_chapters:[0,1],clip_seconds:[2,4],
   }),{onConflict:"stitch_id",ignoreDuplicates:true});
+});
+
+it("gives a user-written opening a payoff anchor the hook critic accepts, with or without a picture",()=>{
+  const authored = authoredOpening("Old opener. Keep this fact. The train finally slows down at the red signal tonight.");
+  expect(authored.payoffAnchor).toBe("the train finally slows down at the");
+  expect(candidateSchema.safeParse(authored).success).toBe(true);
+  expect(candidateSchema.safeParse(authoredOpening("","A real reference.")).success).toBe(true);
 });

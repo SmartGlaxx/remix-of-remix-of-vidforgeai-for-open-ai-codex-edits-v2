@@ -22,12 +22,15 @@ export function plannedOpening(hook: HookCandidate, format: string) {
 
 export function authoredOpening(text:string, firstPicture?:string): HookCandidate {
   const picture = firstPicture?.trim().slice(0,380) || "The author has not specified the opening picture yet.";
+  // The critic rejects an empty anchor, so point it at the author's own closing words.
+  const closing = sentences(text.trim()).map(sentence=>hookTokens(sentence)).filter(tokens=>tokens.length).at(-1);
+  const payoffAnchor = closing?.slice(0,7).join(" ").slice(0,140).trim() || "ending";
   return {
     strategy:"Story tension", openingNarration:spokenOpening(text).slice(0,220), firstFrame:picture,
     timedVisualBeats:Array.from({length:5},(_,second)=>({second,visual:"No timed action was supplied by the author."})),
     curiosityGap:"Assess the question planted by the authored opening.",
     audienceRelevance:"Judge the opening against the supplied brief.", emotionalTarget:"Judge the emotion present in the original.",
-    promisedPayoff:"Does the ending resolve what the opening sets up?", payoffLocation:"Ending", payoffAnchor:"",
+    promisedPayoff:"Does the ending resolve what the opening sets up?", payoffLocation:"Ending", payoffAnchor,
     transition:"Assess whether the opening leads into the following action.", productionConstraints:"Preserve the authored words and any supplied visuals.",
   };
 }
