@@ -74,3 +74,45 @@ export async function stitchWhiteboardClips(dir, durations, output) {
     "-map", "0:v:0", "-map", "1:a:0", "-c:v", "copy", "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", output,
   ]);
 }
+
+export const maxWhiteboardMotionBytes = 30 * 1024 * 1024;
+
+export async function storeWhiteboardMotion(response, destination) {
+  if (Number(response.headers.get("content-length")) > maxWhiteboardMotionBytes) {
+    throw new Error("The whiteboard motion clip exceeds 30 MB.");
+  }
+  const file = await open(destination, "w");
+  let total = 0;
+  try {
+    if (!response.body) throw new Error("The whiteboard motion clip is empty.");
+    for await (const chunk of response.body) {
+      total += chunk.byteLength;
+      if (total > maxWhiteboardMotionBytes) throw new Error("The whiteboard motion clip exceeds 30 MB.");
+      await file.writeFile(chunk);
+    }
+  } finally {
+    await file.close();
+  }
+  // Read only an MP4 video stream. A file uploaded with an MP4 name alone
+  // does not qualify, and external media references must not be followed.
+  const video = execFileSync("ffprobe", [
+    "-v", "error", "-protocol_whitelist", "file", "-f", "mov", "-select_streams", "v:0",
+    "-show_entries", "stream=width,height", "-of", "json", destination,
+  ], { timeout: 10_000 }).toString();
+  const { width, height } = JSON.parse(video).streams?.[0] ?? {};
+  if (!(width > 0 && width <= 4096 && height > 0 && height <= 4096)) {
+    throw new Error("The motion file needs a playable MP4 video stream at up to 4096 × 4096.");
+  }
+}
+
+export function compositeWhiteboardMotion(board, motion, output, { audioOffset, duration }, monochrome = false) {
+  const filter = "[1:v]setpts=PTS-STARTPTS,format=yuv420p,scale=420:480:force_original_aspect_ratio=decrease:force_divisible_by=2," +
+    "pad=420:480:(ow-iw)/2:(oh-ih)/2:color=white,setsar=1" + (monochrome ? ",hue=s=0" : "") +
+    `,setpts=PTS+${audioOffset}/TB[cutaway];[0:v][cutaway]overlay=844:120:eof_action=pass:repeatlast=0:` +
+    `enable='gte(t,${audioOffset})'[picture]`;
+  execFileSync("ffmpeg", [
+    "-nostdin", "-loglevel", "error", "-y", "-i", board, "-protocol_whitelist", "file", "-f", "mov", "-i", motion,
+    "-filter_complex_threads", "2", "-filter_complex", filter, "-map", "[picture]", "-map", "0:a:0", "-c:a", "copy",
+    "-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p", "-t", String(duration), "-movflags", "+faststart", output,
+  ], { timeout: 90_000 });
+}

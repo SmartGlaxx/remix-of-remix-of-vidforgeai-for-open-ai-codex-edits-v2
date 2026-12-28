@@ -1,6 +1,7 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { renderFilm } from "./renderFilm";
 import { boardStrokes, drawBoard } from "./sceneStyles";
+import { loadDrawingHand } from "./drawingHand";
 import { drawBoardTransition } from "./boardRenderer";
 import { whiteboardTransitionIds, whiteboardTransitions } from "./whiteboardTransitions.mjs";
 
@@ -10,7 +11,7 @@ vi.mock("./boardRenderer", async importOriginal => ({
   drawBoardTransition: vi.fn(),
   finishedBoard: vi.fn(() => document.createElement("canvas")),
 }));
-vi.mock("./drawingHand", () => ({ handForVoice: () => "female", loadDrawingHand: async () => ({width:1448,height:1086}) }));
+vi.mock("./drawingHand", () => ({ handForVoice: () => "female", loadDrawingHand: vi.fn(async () => ({width:1448,height:1086})) }));
 vi.mock("./whiteboardAudio", () => ({ whiteboardAudio: async () => new Blob(["voice"]) }));
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); vi.clearAllMocks(); vi.mocked(boardStrokes).mockReturnValue([]); });
 
@@ -178,4 +179,18 @@ it.each(whiteboardTransitionIds)("renders the exact frames for %s without overdr
     expect(vi.mocked(drawBoardTransition).mock.invocationCallOrder.at(-1)!)
       .toBeLessThan(vi.mocked(drawBoard).mock.invocationCallOrder[0]);
   }
+});
+
+it("skips loading and drawing the hand for a strict handless export", async () => {
+  vi.stubGlobal("OfflineAudioContext", class { decodeAudioData = async () => ({ duration: 1 }); });
+  vi.stubGlobal("Image", class { decode = async () => {}; });
+  vi.stubGlobal("fetch", vi.fn(async () => ({ ok: true, arrayBuffer: async () => new ArrayBuffer(1) })));
+  vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({} as CanvasRenderingContext2D);
+  vi.spyOn(HTMLCanvasElement.prototype, "toDataURL").mockReturnValue("data:image/png;base64,frame");
+  const scene = { line: "Narration", prompt: "Drawing", label: "Scene", image: "image", audio: "audio", whiteboardOptions: {showHand:false} };
+  const signal = new AbortController().signal;
+  Object.defineProperty(signal, "throwIfAborted", { value: () => {} });
+  await renderFilm([scene], vi.fn(), signal, "whiteboard", 60, undefined, undefined, undefined, vi.fn(async () => {}));
+  expect(loadDrawingHand).not.toHaveBeenCalled();
+  expect(drawBoard).toHaveBeenCalledWith(expect.anything(),expect.anything(),[],expect.any(Number),undefined,expect.objectContaining({traceOnly:true}));
 });

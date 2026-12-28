@@ -13,16 +13,17 @@ const jobId = "55555555-5555-4555-8555-555555555555";
 const serverKey = "mock-server-only-key";
 const workerKey = "mock-worker-token-at-least-32-characters";
 
-function setup(result = { data: { job: { id: jobId } }, error: null } as { data: any; error: any }, lease = token) {
+function setup(result = { data: { job: { id: jobId } }, error: null } as { data: any; error: any }, lease = token, jobPatch = {}) {
+  const signed = vi.fn().mockResolvedValue({data:{signedUrl:"https://example.test/locked.mp4"}});
   const invoke = vi.fn().mockResolvedValue(result);
-  const job = { id: exportId, owner_id: owner, lease, lease_until: new Date(Date.now() + 60000).toISOString(), presenter_mode: "animated_presenter", presenter_reference: `${owner}/host.png`, scenes: [{ line: "Hello", presenter_request: requestId }] };
+  const job = { id: exportId, owner_id: owner, lease, lease_until: new Date(Date.now() + 60000).toISOString(), presenter_mode: "animated_presenter", presenter_reference: `${owner}/host.png`, scenes: [{ line: "Hello", presenter_request: requestId }], ...jobPatch };
   const query: any = { select: () => query, eq: () => query, maybeSingle: async () => ({ data: job }) };
   let handler: ((req: Request) => Promise<Response>) | undefined;
   new Function("createClient", "z", "Deno", code)(
-    () => ({ functions: { invoke }, from: () => query }), z,
+    () => ({ functions: { invoke }, from: () => query, storage: {from: () => ({ createSignedUrl:signed })} }), z,
     { env: { get: (name: string) => ({ SUPABASE_URL: "https://example.test", SUPABASE_SERVICE_ROLE_KEY: serverKey, EXPLAINER_WORKER_TOKEN: workerKey })[name] }, serve: (fn: typeof handler) => { handler = fn; } },
   );
-  return { invoke, call: async (extra: Record<string, unknown> = {}, auth = workerKey) => {
+  return { invoke, signed, call: async (extra: Record<string, unknown> = {}, auth = workerKey) => {
     if (!handler) throw new Error("Bridge handler not installed");
     return handler(new Request("https://example.test", { method: "POST", headers: { Authorization: `Bearer ${auth}`, "Content-Type": "application/json" }, body: JSON.stringify({ action: "presenter", id: exportId, token, index: 0, request_id: requestId, ...extra }) }));
   } };
@@ -102,4 +103,17 @@ describe("saving progress through the bridge", () => {
     bridge.rpc.mockResolvedValue({ data: false, error: null });
     expect((await bridge.call({ action: "save_scene", index: 0, patch: { image: "late.png" } })).status).toBe(409);
   });
+});
+
+it("signs only the attached whiteboard motion file owned by the leased export owner", async () => {
+  const path = `${owner}/whiteboard-motion/${requestId}.mp4`;
+  const bridge = setup(undefined,token,{format:"whiteboard",whiteboard_options:{motionClip:{path}}});
+  expect((await bridge.call({action:"download_url",path})).status).toBe(200);
+  expect(bridge.signed).toHaveBeenCalledExactlyOnceWith(path,600);
+  expect((await bridge.call({action:"download_url",path:`${owner}/whiteboard-motion/${jobId}.mp4`})).status).toBe(403);
+  expect((await bridge.call({action:"upload_url",path})).status).toBe(400);
+  const foreign = `${jobId}/whiteboard-motion/${requestId}.mp4`;
+  const forged = setup(undefined,token,{format:"whiteboard",whiteboard_options:{motionClip:{path:foreign}}});
+  expect((await forged.call({action:"download_url", path:foreign})).status).toBe(403);
+  expect(forged.signed).not.toHaveBeenCalled();
 });

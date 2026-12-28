@@ -97,3 +97,31 @@ it("renders saved pixel-only classic art through completion without a style fiel
   createBoardRenderer(artwork, plan, 1280, 720).draw(output.ctx, 4);
   expect(output.pen.drawImage).toHaveBeenLastCalledWith(artwork, 0, 0, 1280, 720);
 });
+
+it("finishes strict photo and color strokes through the mask with no untraced final paint", () => {
+  const { layers, output } = canvasFixture();
+  const fill: BoardStroke = {
+    points: [100], component: 1, color: "#ca3b32", phase: "fill", brushWidth: 5.4,
+    path: [{ x: 35, y: 25 }, { x: 50, y: 45 }],
+  };
+  const plan = planBoard([strokes[0], fill, strokes[1]], { duration: 2, speechDuration: 1.5, speechStart: 0, traceOnly: true });
+  const board = createBoardRenderer(artwork, plan, 1280, 720, "editorial-photo", false, true);
+  board.draw(output.ctx, (plan.marks[1].start + plan.marks[1].end) / 2);
+  const active = layers.find(({ operations }) => operations.includes("source-in"))!;
+  expect(active.pen.stroke).toHaveBeenCalledOnce();
+  expect(active.pen.clip).toHaveBeenCalledOnce();
+  expect(active.pen.fill).not.toHaveBeenCalled();
+  board.draw(output.ctx, 2);
+  expect(layers.every(({ pen }) => !pen.fill.mock.calls.length)).toBe(true);
+  expect(output.pen.drawImage).not.toHaveBeenCalledWith(artwork, 0, 0, 1280, 720);
+});
+
+it("moves only a compact traced island off-board and keeps the earlier concept in place", () => {
+  const { output } = canvasFixture();
+  const plan = planBoard(strokes, { duration: 6, speechDuration: 5, speechStart: 0, traceOnly: true, range: { from: .5, to: 1 } });
+  createBoardRenderer(artwork, plan, 1280, 720, "classic-clipart", true, true).draw(output.ctx, plan.marks[0].start + .1);
+  expect(output.pen.drawImage.mock.calls).toHaveLength(3);
+  const [, fixed, flying] = output.pen.drawImage.mock.calls;
+  expect(fixed.slice(1)).toEqual([0, 0]);
+  expect(flying[2]).toBeLessThan(0);
+});

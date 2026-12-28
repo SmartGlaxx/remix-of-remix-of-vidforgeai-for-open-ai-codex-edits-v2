@@ -8,7 +8,9 @@ import { drawCaption, defaultCaptions, type CaptionConfig } from "./captions";
 import { drawChart, drawOperations, type DataOperation, type DataBeat, type Chart } from "./drawChart";
 import { boardStrokes, drawBoard, drawComic, type StoryFormat } from "./sceneStyles";
 import { handForVoice, loadDrawingHand } from "./drawingHand";
-import { boardCueWindows } from "./boardTimeline";
+import { boardCueWindows, minimumBoardDrawingSeconds } from "./boardTimeline";
+import { whiteboardOptions, withWhiteboardCamera } from "./whiteboardMotion";
+import { prepareBoardArtwork, type BoardHeading } from "./whiteboardArtwork";
 import { paintsWhiteboardTransition, type WhiteboardTransitionMode } from "./whiteboardTransitions.mjs";
 import { whiteboardFps, whiteboardSceneTiming } from "./whiteboardTiming.mjs";
 import { whiteboardAudio } from "./whiteboardAudio";
@@ -20,6 +22,9 @@ export interface FilmScene {
   boardCues?: BoardCue[];
   boardTransition?: WhiteboardTransitionMode;
   whiteboardStyle?: string;
+  whiteboardOptions?: unknown;
+  boardHeadings?: BoardHeading[];
+  motionInset?: boolean;
   boardFoley?: boolean;
   wordTimings?: NarrationWord[];
   wordTimingScale?: number;
@@ -27,7 +32,7 @@ export interface FilmScene {
   cameraRange?: {source:number;from:number;to:number;direction:BeatDirection};
   boardRange?: {source:number;from:number;to:number};
   edit?: {effect:string;seconds:number};
-  previousPlate?: {image:string;direction?:BeatDirection;boardRange?: FilmScene["boardRange"]};
+  previousPlate?: {image:string;direction?:BeatDirection;boardRange?: FilmScene["boardRange"]; boardHeadings?: BoardHeading[]; motionInset?: boolean};
   drawingHand?: import("./drawingHand").HandTone;
   drawingGender?: import("./drawingHand").HandModel;
   drawingVoice?: string;
@@ -158,15 +163,21 @@ export async function renderFilm(scenes: FilmScene[], progress: (seconds: number
       const prior = scene.previousPlate?.image ? await loadImage(scene.previousPlate.image) : null;
       const priorPlate = format==="silhouette" && prior ? silhouettePlate(prior) : prior;
       const handModel = handForVoice(scene.drawingVoice ?? scene.direction?.voice,scene.drawingGender);
-      const hand = format === "whiteboard" ? {model:handModel,art:await loadDrawingHand(handModel,scene.drawingHand ?? "white")} : undefined;
-      return {prior,priorPlate,image, shadow, shadowEnd, audio, last, speech, timing, hand, strokes: format === "whiteboard" && image ? boardStrokes(image, scene.whiteboardStyle) : []};
+      const boardOptions = whiteboardOptions(scene.whiteboardOptions);
+      const hand = format === "whiteboard" && boardOptions.showHand ? {model:handModel,art:await loadDrawingHand(handModel,scene.drawingHand ?? "white")} : undefined;
+      const traceOnly = format === "whiteboard" && scene.whiteboardOptions != null;
+      const artwork = image && traceOnly ? prepareBoardArtwork(image, scene.whiteboardStyle, boardOptions,
+        scene.boardHeadings ?? [{text: scene.typography?.text ?? scene.label, from: 0, to: 1}]) : undefined;
+      return {prior,priorPlate,image, shadow, shadowEnd, audio, last, speech, timing, hand, boardOptions, traceOnly, artwork,
+        strokes: artwork?.strokes ?? (format === "whiteboard" && image ? boardStrokes(image, scene.whiteboardStyle) : [])};
     }));
     signal.throwIfAborted();
     const boardTiming = format === "whiteboard" ? assets.map((asset, i) => {
       const scene = scenes[i];
       // Saved browser timelines and resumed legacy drawings keep their authored length.
       const natural = !scene.legacyDrawingHold && (writeBoardFrame || scene.timelineSeconds === undefined);
-      if (natural) return whiteboardSceneTiming(asset.audio.duration, scene, !!asset.prior, scene.direction?.sound === "silence");
+      if (natural) return whiteboardSceneTiming(asset.audio.duration, scene, !!asset.prior, scene.direction?.sound === "silence",
+        asset.traceOnly ? minimumBoardDrawingSeconds(asset.strokes, scene.boardRange) : undefined);
       const duration = scene.timelineSeconds ?? asset.audio.duration * (scene.legacyDrawingHold && asset.strokes.length ? 2 : 1);
       return { audioOffset: 0, narrationSeconds: scene.direction?.sound === "silence" ? 0 : asset.audio.duration,
         duration: writeBoardFrame ? Math.ceil(duration * whiteboardFps) / whiteboardFps : duration };
@@ -185,14 +196,20 @@ export async function renderFilm(scenes: FilmScene[], progress: (seconds: number
         ? Math.min(scene.edit?.seconds ?? 0, timing.duration / 3, firstCue ?? timing.duration) : 0;
       // A frame at exactly duration is outside the fixed-rate scene export.
       const lastFrame = (Math.round(timing.duration * whiteboardFps) - 1) / whiteboardFps;
-      const timeline = planBoard(asset.strokes, { duration: timing.duration, speechDuration: asset.audio.duration, transition,
+      const timeline = planBoard(asset.strokes, { traceOnly: asset.traceOnly, duration: timing.duration, speechDuration: asset.audio.duration, transition,
         drawingEnd: writeBoardFrame ? lastFrame : undefined,
         range: scene.boardRange, cues: scene.boardCues, words: scene.wordTimings, srt: scene.srt,
         ...(natural ? { speechStart: timing.audioOffset } : { timingScale: scene.wordTimingScale }) });
-      const previous = transition && asset.prior ? finishedBoard(asset.prior, planBoard(boardStrokes(asset.prior, scene.whiteboardStyle), {
-        duration: 1, speechDuration: 1, range: scene.previousPlate?.boardRange,
-      }), canvas.width, canvas.height, scene.whiteboardStyle) : undefined;
-      return { timeline, transition, previous, effect, lastFrame };
+      let previous;
+      if (transition && asset.prior) {
+        const prior = scene.previousPlate;
+        const priorArtwork = asset.traceOnly ? prepareBoardArtwork(asset.prior, scene.whiteboardStyle, asset.boardOptions, prior?.boardHeadings) : undefined;
+        const priorStrokes = priorArtwork?.strokes ?? boardStrokes(asset.prior, scene.whiteboardStyle);
+        previous = finishedBoard(priorArtwork?.art ?? asset.prior, planBoard(priorStrokes, {
+          duration: 1, speechDuration: 1, range: prior?.boardRange, traceOnly: asset.traceOnly,
+        }), canvas.width, canvas.height, scene.whiteboardStyle, asset.boardOptions.camera, prior?.boardRange?.to ?? 1, asset.traceOnly, prior?.motionInset);
+      }
+      return { timeline, transition, previous, effect, lastFrame, options: asset.boardOptions };
     });
     const duration = sceneDurations.reduce((sum, seconds) => sum + seconds, 0);
     // Give the recorder time to deliver the final held frame. Worker exports
@@ -261,7 +278,14 @@ export async function renderFilm(scenes: FilmScene[], progress: (seconds: number
         } else {
           const hand = writeBoardFrame && board.timeline.exit && time >= board.lastFrame - 1e-9
             ? undefined : assets[i].hand;
-          drawBoard(pen, image, assets[i].strokes, p, hand, { timeline: board.timeline, time, whiteboardStyle: scenes[i].whiteboardStyle });
+          const range = scenes[i].boardRange;
+          const end = writeBoardFrame ? board.lastFrame : board.timeline.duration;
+          const elapsed = Math.max(0, Math.min(1, (time - board.transition) / Math.max(1 / whiteboardFps, end - board.transition)));
+          const position = range ? range.from + elapsed * (range.to - range.from) : elapsed;
+          withWhiteboardCamera(pen, board.options.camera, position, () => drawBoard(pen, assets[i].artwork?.art ?? image, assets[i].strokes, p, hand, {
+            timeline: board.timeline, time, whiteboardStyle: scenes[i].whiteboardStyle, floatObjects: board.options.floatObjects,
+            traceOnly: assets[i].traceOnly, motionInset: scenes[i].motionInset,
+          }), scenes[i].motionInset);
         }
         return;
       }

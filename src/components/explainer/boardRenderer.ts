@@ -1,7 +1,8 @@
 import { boardHeight, boardWidth, type BoardPoint } from "./boardGeometry";
-import { boardPointAt, penArc, type BoardMotion, type BoardTimeline } from "./boardTimeline";
+import { boardPointAt, penArc, type BoardMark, type BoardMotion, type BoardTimeline } from "./boardTimeline";
 import { drawHand, drawEraser, type HandModel } from "./drawingHand";
 import { getWhiteboardStyle } from "./whiteboardStyles.mjs";
+import { whiteboardFloatOffset, withWhiteboardCamera, type WhiteboardCamera } from "./whiteboardMotion";
 import { isWhiteboardTransition } from "./whiteboardTransitions.mjs";
 
 type BoardHand = { model: HandModel; art: HTMLCanvasElement };
@@ -50,10 +51,13 @@ function trace(ctx: CanvasRenderingContext2D, motion: BoardMotion, progress: num
   ctx.stroke();
 }
 
-export function createBoardRenderer(image: HTMLImageElement, timeline: BoardTimeline, width: number, height: number, style?: string) {
-  const fit = Math.min(width / image.naturalWidth, height / image.naturalHeight);
-  const w = image.naturalWidth * fit, h = image.naturalHeight * fit;
-  const left = (width - w) / 2, top = (height - h) / 2, sx = w / boardWidth, sy = h / boardHeight;
+export function createBoardRenderer(image: HTMLImageElement | HTMLCanvasElement, timeline: BoardTimeline, width: number, height: number, style?: string, floatObjects = false, traceOnly = false, motionInset = false) {
+  const iw = "naturalWidth" in image ? image.naturalWidth : image.width;
+  const ih = "naturalHeight" in image ? image.naturalHeight : image.height;
+  const drawWidth = motionInset ? Math.floor(width * .63) : width;
+  const fit = Math.min(drawWidth / iw, height / ih);
+  const w = iw * fit, h = ih * fit;
+  const left = (drawWidth - w) / 2, top = (height - h) / 2, sx = w / boardWidth, sy = h / boardHeight;
   const surface = boardSurface(width, height), revealed = layer(width, height), composite = layer(width, height);
   const regions = new Map<number, Path2D>();
   const lastMotion = new Map<number, BoardMotion>();
@@ -68,8 +72,30 @@ export function createBoardRenderer(image: HTMLImageElement, timeline: BoardTime
     region.closePath();
     regions.set(stroke.component, region);
   }
+  // Move one compact, isolated component per beat. Full-board outlines,
+  // backgrounds and portions already drawn on a shared board stay in place.
+  const marks = timeline.marks;
+  const existingComponents = new Set(timeline.initial.map(motion => motion.stroke.component));
+  const lastMarkByComponent = new Map<number, number>();
+  if (floatObjects) marks.forEach(({ stroke }, i) => {
+    if (stroke.component !== undefined) lastMarkByComponent.set(stroke.component, i);
+  });
+  const entrance = floatObjects ? marks.findIndex((mark, i) => {
+    const id = mark.stroke.component;
+    if (id === undefined || existingComponents.has(id) || !regions.has(id) || marks[i - 1]?.stroke.component === id) return false;
+    const last = lastMarkByComponent.get(id) ?? -1;
+    if (last < i || marks[last].end - mark.start < .48 || marks.slice(i, last + 1).some(item => item.stroke.component !== id)) return false;
+    const path = mark.path;
+    const xs = path.map(p => p.x), ys = path.map(p => p.y);
+    const spanX = Math.max(...xs) - Math.min(...xs), spanY = Math.max(...ys) - Math.min(...ys);
+    return spanX >= boardWidth * .075 && spanY >= boardHeight * .09 && spanX <= boardWidth * .42 && spanY <= boardHeight * .5;
+  }) : -1;
+  const floatingId = marks[entrance]?.stroke.component;
+  const floatEnd = floatingId === undefined ? -1 : lastMarkByComponent.get(floatingId) ?? -1;
+  const floatStartTime = marks[entrance]?.start ?? Infinity, floatEndTime = marks[floatEnd]?.end ?? -Infinity;
+  const floatMask = entrance >= 0 ? layer(width, height) : undefined;
   const toScreen = (p: BoardPoint) => ({ x: left + p.x * sx, y: top + p.y * sy });
-  let completed = 0;
+  let completed = 0, floated = entrance;
 
   // The sample paths only control visibility. All visible color and texture
   // come from the original artwork at the output resolution.
@@ -80,44 +106,63 @@ export function createBoardRenderer(image: HTMLImageElement, timeline: BoardTime
     ctx.save();
     ctx.translate(left, top);
     ctx.scale(sx, sy);
-    if (id !== undefined && region && progress === 1 && lastMotion.get(id) === motion) {
+    if (!traceOnly && id !== undefined && region && progress === 1 && lastMotion.get(id) === motion) {
       ctx.fill(region, "evenodd");
     } else {
       if (region) ctx.clip(region, "evenodd");
       ctx.lineCap = "round";
       ctx.lineJoin = "round";
-      ctx.lineWidth = motion.stroke.phase === "fill" ? 5.5 : region ? 3 : 1.8;
+      ctx.lineWidth = motion.stroke.brushWidth ?? (motion.stroke.phase === "fill" ? 5.5 : motion.stroke.frame ? 2 : region ? traceOnly ? 1.8 : 3 : 1.8);
       trace(ctx, motion, progress);
     }
     ctx.restore();
   }
+  const staticMask = floatMask ? layer(width, height) : undefined;
+  if (staticMask) {
+    timeline.initial.forEach(motion => reveal(staticMask, motion, 1));
+    for (let i = 0; i < entrance; i++) reveal(staticMask, marks[i], 1);
+  }
   function reset() {
     revealed.clearRect(0, 0, width, height);
     completed = 0;
+    floated = entrance;
+    floatMask?.clearRect(0, 0, width, height);
     timeline.initial.forEach(motion => reveal(revealed, motion, 1));
   }
   reset();
 
+  function paintMask(ctx: CanvasRenderingContext2D, mask: HTMLCanvasElement, active?: BoardMark, fraction = 0, dy = 0) {
+    composite.globalCompositeOperation = "copy";
+    composite.drawImage(mask, 0, 0);
+    composite.globalCompositeOperation = "source-over";
+    if (active) reveal(composite, active, fraction);
+    composite.globalCompositeOperation = "source-in";
+    composite.drawImage(image, left, top, w, h);
+    ctx.drawImage(composite.canvas, 0, dy);
+  }
+
   function draw(ctx: CanvasRenderingContext2D, time: number, hand?: BoardHand) {
-    const { marks } = timeline;
     if (completed && time < marks[completed - 1].end) reset();
     while (completed < marks.length && time >= marks[completed].end) reveal(revealed, marks[completed++], 1);
     const active = marks[completed];
     const fraction = active && time >= active.start ? (time - active.start) / (active.end - active.start) : 0;
     ctx.drawImage(surface, 0, 0);
-    if (!active && timeline.exit) {
+    let shift = 0;
+    if (!traceOnly && !active && timeline.exit) {
       // The final board also shows fine edges and light details that fell
       // below the stroke sampler's threshold. Shared boards finish only
       // after the last segment, when no future objects remain to be shown.
       ctx.drawImage(image, left, top, w, h);
+    } else if (floatMask && staticMask && time >= floatStartTime && time < floatEndTime) {
+      // Compose each layer from source pixels so the moving object stays
+      // transparent around its traced edges and lands on its original spot.
+      if (entrance || timeline.initial.length) paintMask(ctx, staticMask.canvas);
+      while (floated < completed) reveal(floatMask, marks[floated++], 1);
+      const flight = Math.min(1.15, floatEndTime - floatStartTime);
+      shift = whiteboardFloatOffset((time - floatStartTime) / flight, -height);
+      paintMask(ctx, floatMask.canvas, active, fraction, shift);
     } else if (completed || timeline.initial.length || fraction > 0) {
-      composite.globalCompositeOperation = "copy";
-      composite.drawImage(revealed.canvas, 0, 0);
-      composite.globalCompositeOperation = "source-over";
-      if (active) reveal(composite, active, fraction);
-      composite.globalCompositeOperation = "source-in";
-      composite.drawImage(image, left, top, w, h);
-      ctx.drawImage(composite.canvas, 0, 0);
+      paintMask(ctx, revealed.canvas, active, fraction);
     }
     if (!hand || !marks.length) return;
     const last = marks[completed - 1];
@@ -155,21 +200,23 @@ export function createBoardRenderer(image: HTMLImageElement, timeline: BoardTime
     }
     if (pose) {
       const { x, y } = toScreen(pose);
-      drawHand(ctx, x, y, hand.model, hand.art, { tangent, lift });
+      drawHand(ctx, x, y + shift, hand.model, hand.art, { tangent, lift });
     }
   }
   return { draw: (ctx: CanvasRenderingContext2D, time: number, hand?: BoardHand) =>
     withBoardPalette(ctx, style, () => draw(ctx, time, hand)) };
 }
 
-export function finishedBoard(image: HTMLImageElement, timeline: BoardTimeline, width: number, height: number, style?: string) {
+export function finishedBoard(image: HTMLImageElement | HTMLCanvasElement, timeline: BoardTimeline, width: number, height: number, style?: string, camera: WhiteboardCamera = "static", progress = 1, traceOnly = false, motionInset = false) {
   const plate = layer(width, height);
-  createBoardRenderer(image, timeline, width, height, style).draw(plate, timeline.duration);
+  withWhiteboardCamera(plate, camera, progress, () =>
+    createBoardRenderer(image, timeline, width, height, style, false, traceOnly, motionInset).draw(plate, timeline.duration), motionInset);
   return plate.canvas;
 }
 
 const slides = {
-  board_pan: [-1, 0], slide_left: [-1, 0], slide_right: [1, 0],
+  board_pan: [-1, 0],
+  slide_left: [-1, 0], slide_right: [1, 0], slide_up: [0, -1], slide_down: [0, 1],
   push_left: [-1, 0], push_right: [1, 0], push_up: [0, -1], push_down: [0, 1],
 } as const;
 
@@ -270,8 +317,9 @@ export function drawBoardTransition(ctx: CanvasRenderingContext2D, previous: HTM
       ctx.fillRect(fold - curl, 0, Math.min(4, curl), height);
       break;
     }
+    case "zoom_in_fade":
     case "zoom_out_fade": {
-      const scale = 1 - .2 * eased;
+      const scale = effect === "zoom_in_fade" ? 1 + .2 * eased : 1 - .2 * eased;
       ctx.globalAlpha *= 1 - eased;
       ctx.drawImage(previous, width * (1 - scale) / 2, height * (1 - scale) / 2, width * scale, height * scale);
       break;

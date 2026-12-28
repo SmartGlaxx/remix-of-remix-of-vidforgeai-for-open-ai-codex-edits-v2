@@ -1,5 +1,6 @@
 import { cueTokens, findCue, type BoardCue, type NarrationWord } from "../../../supabase/functions/_shared/whiteboardCues";
 import { boardWidth, boardHeight, pixelPoint, type BoardPoint, type BoardStroke } from "./boardGeometry";
+import { whiteboardFps } from "./whiteboardTiming.mjs";
 
 export interface BoardMotion {
   stroke: BoardStroke;
@@ -95,6 +96,7 @@ export function boardCueWindows(cues: BoardCue[], words: NarrationWord[] = [], s
 
 interface TimelineOptions {
   duration: number;
+  traceOnly?: boolean;
   speechDuration: number;
   speechStart?: number;
   transition?: number;
@@ -112,7 +114,7 @@ function boardIslands(strokes: BoardStroke[]) {
   const groups = new Map<number, BoardMotion[]>();
   for (const stroke of strokes) {
     if (!stroke.points.length && !stroke.path?.length) continue;
-    const id = stroke.component ?? stroke.points[0];
+    const id = stroke.frame ? -1 : stroke.component ?? stroke.points[0];
     const list = groups.get(id) ?? [];
     list.push(measureBoardStroke(stroke));
     groups.set(id, list);
@@ -130,19 +132,40 @@ function boardIslands(strokes: BoardStroke[]) {
 
 const readingOrder = (a: Island, b: Island) => (a.x + a.y * .65) - (b.x + b.y * .65);
 
-export function planBoard(strokes: BoardStroke[], options: TimelineOptions): BoardTimeline {
-  const { duration, speechDuration, speechStart, range, cues = [], words, srt, timingScale } = options;
-  const transition = options.transition ?? 0;
-  const drawingEnd = clamp(options.drawingEnd ?? duration, transition, duration);
-  const islands = boardIslands(strokes);
+const strictMarkSeconds = 2 / whiteboardFps;
+
+function boardPartition(islands: Island[], range?: TimelineOptions["range"], traceOnly = false) {
+  const strictRange = range && traceOnly;
   // Shared illustrations span multiple worker clips. Cut only between whole
   // objects and derive the same partition even when each clip renders alone.
   if (range) islands.sort((a, b) => a.x - b.x || a.y - b.y);
   const from = Math.ceil((range?.from ?? 0) * islands.length);
   const to = Math.ceil((range?.to ?? 1) * islands.length);
-  const initial = islands.slice(0, from).sort(readingOrder).flatMap(island => island.motions);
-  const drawing = islands.slice(from, to).sort(readingOrder);
-  const speechEnd = Math.min(drawingEnd, (speechStart ?? 0) + speechDuration);
+  // A concept owns a horizontal part of the art, even if it has many more
+  // connected islands than the next concept. Lettering has explicit ownership.
+  const position = (island: Island) => island.motions[0].stroke.boardBeat ?? island.x / boardWidth;
+  const initial = (strictRange ? islands.filter(island => position(island) < range.from) : islands.slice(0, from))
+    .sort(readingOrder).flatMap(island => island.motions);
+  const drawing = (strictRange ? islands.filter(island => position(island) >= range.from && position(island) < range.to) : islands.slice(from, to))
+    .sort((a, b) => Number(!!a.motions[0].stroke.frame) - Number(!!b.motions[0].stroke.frame) || readingOrder(a, b));
+  return { initial, drawing };
+}
+
+export function minimumBoardDrawingSeconds(strokes: BoardStroke[], range?: TimelineOptions["range"]) {
+  const { drawing } = boardPartition(boardIslands(strokes), range, true);
+  const marks = drawing.reduce((total, island) => total + island.motions.length, 0);
+  return marks > 0 ? marks * strictMarkSeconds + 1 / whiteboardFps : 0;
+}
+
+export function planBoard(strokes: BoardStroke[], options: TimelineOptions): BoardTimeline {
+  const { duration, speechDuration, speechStart, range, cues = [], words, srt, timingScale } = options;
+  const transition = options.transition ?? 0;
+  const drawingEnd = clamp(options.drawingEnd ?? duration, transition, duration);
+  const islands = boardIslands(strokes);
+  const { initial, drawing } = boardPartition(islands, range, options.traceOnly);
+  const spokenEnd = (speechStart ?? 0) + speechDuration;
+  const markCount = drawing.reduce((total, island) => total + island.motions.length, 0);
+  const speechEnd = Math.min(drawingEnd, Math.max(spokenEnd, options.traceOnly ? (speechStart ?? 0) + markCount * strictMarkSeconds : 0));
   const windows = boardCueWindows(cues, words, srt, timingScale).map(window => {
     if (!window) return;
     const start = window.start + (speechStart ?? 0), end = window.end + (speechStart ?? 0);
@@ -153,6 +176,7 @@ export function planBoard(strokes: BoardStroke[], options: TimelineOptions): Boa
     ? Math.min(drawingEnd, Math.max(transition, Math.min(duration * .85, speechDuration)))
     : speechEnd;
   const nearest = (island: Island) => {
+    if (island.motions[0].stroke.boardBeat !== undefined) return Math.max(0, cues.length - 1);
     let best = 0, minimum = Infinity;
     cues.forEach(({ focus: [x, y] }, i) => {
       const fx = range ? range.from + x * (range.to - range.from) : x;
@@ -204,6 +228,19 @@ export function planBoard(strokes: BoardStroke[], options: TimelineOptions): Boa
     }
   }
 
+  const minimumMark = options.traceOnly ? strictMarkSeconds : 0;
+  if (minimumMark && batches.some(batch => batch.end - batch.start < batch.motions.length * minimumMark)) {
+    // A tight cue must not make two disconnected paths appear on one frame.
+    // Spread these consecutive beats across the available drawing window.
+    const extra = Math.max(0, speechEnd - Math.max(transition, speechStart ?? 0) - markCount * minimumMark);
+    let cursor = Math.max(transition, speechStart ?? 0);
+    for (const batch of batches) {
+      batch.start = cursor;
+      cursor += batch.motions.length * (minimumMark + extra / markCount);
+      batch.end = cursor;
+    }
+  }
+
   const marks: BoardMark[] = [];
   const firstPoint = batches[0]?.motions[0]?.path[0];
   const entry = speechStart !== undefined && firstPoint
@@ -212,7 +249,8 @@ export function planBoard(strokes: BoardStroke[], options: TimelineOptions): Boa
   let pen = initial[initial.length - 1]?.path.at(-1) ?? entry;
   for (const batch of batches) {
     const span = batch.end - batch.start;
-    const approach = speechStart !== undefined && !marks.length ? Math.min(.12, span * .12) : 0;
+    const spare = Math.max(0, span - batch.motions.length * minimumMark);
+    const approach = speechStart !== undefined && !marks.length ? Math.min(.12, spare * .12) : 0;
     const measures = batch.motions.map((motion, i) => {
       const from = pen;
       const gap = distance(pen, motion.path[0]);
@@ -222,11 +260,11 @@ export function planBoard(strokes: BoardStroke[], options: TimelineOptions): Boa
     });
     const ink = measures.reduce((sum, measure) => sum + measure.ink, 0);
     const travel = measures.reduce((sum, measure) => sum + measure.lift, 0);
-    const travelTime = travel ? Math.min((span - approach) * .23, travel * .018) : 0;
+    const travelTime = travel ? Math.min((spare - approach) * .23, travel * .018) : 0;
     let start = batch.start;
     measures.forEach(({ motion, from, lift, ink: weight }, i) => {
       const touch = start + (i ? 0 : approach) + (travel ? travelTime * lift / travel : 0);
-      const end = i === measures.length - 1 ? batch.end : touch + (span - approach - travelTime) * weight / ink;
+      const end = i === measures.length - 1 ? batch.end : touch + minimumMark + (spare - approach - travelTime) * weight / ink;
       marks.push({ ...motion, from, liftStart: start, start: touch, end });
       start = end;
     });

@@ -3,12 +3,12 @@ import { brandExport } from "./watermark.mjs";
 import { stripPerformanceTags } from "../supabase/functions/_shared/narrationPerformance.ts";
 import { savedNarrationSceneCount } from "../supabase/functions/_shared/explainerPlan.ts";
 import { draftExplainer } from "../supabase/functions/_shared/explainerDraft.ts";
-import { arrangeScenes, boardDescription, previousPlate } from "../src/components/explainer/sceneEditing.mjs";
+import { arrangeScenes, boardDescription, previousPlate, whiteboardPageHeadings } from "../src/components/explainer/sceneEditing.mjs";
 import { prepareMusic } from "./music.mjs";
 import { renderValidatedClip } from "./renderRetry.mjs";
 import { retrySave, reuseStoredClip } from "./durableSave.mjs";
 import { inspectExport, narrationAlignmentArgs, sceneTimingArgs, fitRetakeNarration, subtitleSrt } from "./exportQuality.mjs";
-import { renderFilmClipFrames, stitchWhiteboardClips } from "./whiteboardExport.mjs";
+import { compositeWhiteboardMotion, renderFilmClipFrames, stitchWhiteboardClips, storeWhiteboardMotion } from "./whiteboardExport.mjs";
 import { isPlannedScene, planContext, plannedSceneCount } from "./planContext.mjs";
 import { choosePresentation } from "../src/components/explainer/dataPresentation.mjs";
 import { prepareSceneAssets, speechRequest, sceneVoice, retakeNarrationScene } from "./sceneAssets.mjs";
@@ -59,10 +59,12 @@ async function renderClip(browser,scene,job,local,dir,length,savedVoice){
   const whiteboard = job.format === "whiteboard";
   const frames = whiteboard || !!scene.passage_audio;
   const voice = sceneVoice(job,scene);
-  let renderScene = {...scene,
+  const { motionClipFile, ...renderInput } = scene;
+  let renderScene = {...renderInput,
     chartFoley: scene.chartFoley ?? ["animated_presenter","illustrated_host"].includes(job.presenter_mode),
     drawingHand:job.drawing_hand,drawingVoice:voice,drawingGender:job.voice_gender_map?.[voice],
     whiteboardStyle:job.whiteboard_style,
+    whiteboardOptions:whiteboard ? job.whiteboard_options : undefined,
   };
   if (scene.passage_audio && scene.audio_start > 0 && (!whiteboard || job.whiteboard_transition == null)) {
     // Preserve the boundary timing of already-queued passage exports.
@@ -85,7 +87,8 @@ async function renderClip(browser,scene,job,local,dir,length,savedVoice){
     if (frames) {
       timing = await renderFilmClipFrames(page, renderScene, job.caption_config, recording, job.format);
       if (!scene.presenter_url) {
-        await rename(recording, local);
+        if (whiteboard && motionClipFile) compositeWhiteboardMotion(recording, motionClipFile, local, timing, getWhiteboardStyle(job.whiteboard_style).monochrome);
+        else await rename(recording, local);
         return timing;
       }
     } else {
@@ -206,6 +209,37 @@ async function work(job,token){
   const scenes=job.scenes;
   const boardStyle = getWhiteboardStyle(job.whiteboard_style);
   const whiteboardStyle = boardStyle.id;
+  const whiteboard = job.format === "whiteboard" && job.whiteboard_options != null;
+  const motionClip = whiteboard ? job.whiteboard_options.motionClip : undefined;
+  const motionIndex = motionClip?.beat - 1;
+  let localMotion;
+  const motionOnPage = index => index >= 0 && (index === motionIndex ||
+    (scenes[index]?.boardRange != null && scenes[index].boardRange.source === scenes[motionIndex]?.boardRange?.source));
+
+  async function loadMotionClip() {
+    if (!motionClip || localMotion) return;
+    if (!Number.isInteger(motionIndex) || motionIndex < 0 || motionIndex >= scenes.length) {
+      throw new Error("Select an existing scene for the whiteboard motion clip.");
+    }
+    const { url } = await bridge({ action:"download_url", id:job.id, token, path:motionClip.path });
+    const response = await fetch(url, { signal:AbortSignal.timeout(45_000) });
+    if (!response.ok) throw new Error("Could not download the saved whiteboard motion clip.");
+    const destination = join(dir, "whiteboard-motion.mp4");
+    await storeWhiteboardMotion(response, destination);
+    localMotion = destination;
+  }
+  async function withBoardPage(scene, index) {
+    const prior = previousPlate(scenes,index);
+    if (!whiteboard) return { ...scene, previousPlate:prior };
+    if (index === motionIndex) await loadMotionClip();
+    return {
+      ...scene,
+      boardHeadings: whiteboardPageHeadings(scenes,index),
+      previousPlate: prior && { ...prior, boardHeadings:whiteboardPageHeadings(scenes,index-1), motionInset:motionOnPage(index-1) },
+      motionInset: motionOnPage(index),
+      motionClipFile: index === motionIndex ? localMotion : undefined,
+    };
+  }
   const artPrompt = (shot, style = formatArt[job.format]) =>
     sceneArtPrompt(job.format, style, hosts[job.host], scenes.find(scene => scene.production)?.production, shot, whiteboardStyle);
   async function deliver(output) {
@@ -347,11 +381,11 @@ async function work(job,token){
           const browser = await chromium.launch({ args:["--autoplay-policy=no-user-gesture-required","--disable-dev-shm-usage","--no-sandbox"] });
           try {
             await renderValidatedClip(async () => {
-              const timing = await renderClip(browser, {
+              const timing = await renderClip(browser, await withBoardPage({
                 ...narration, audio:edit.audio, wordTimings:edit.wordTimings, srt:edit.srt, voiceParts:undefined,
-                timelineSeconds:duration, previousPlate:previousPlate(scenes,i),
+                timelineSeconds:duration,
                 ...(original.dataBeat ? {priorOperations:priorDataOperations(scenes,i)} : {}),
-              }, job, local, dir, duration, voice);
+              }, i), job, local, dir, duration, voice);
               if (dataChart) edit.data_timing = timing;
               if (whiteboard) edit.board_timing = timing;
               edit.narration_seconds = timing?.narrationSeconds ?? duration;
@@ -372,7 +406,7 @@ async function work(job,token){
       }
       const pictures = pictureRetakeRequest(job, edit);
       const artworkReferences = pictures.picture_retake ? pictures : referenceOptions(job.format, scenes);
-      const candidate={...original,previousPlate:previousPlate(scenes,i),
+      const candidate={...original,
         prompt:`Replacement direction: ${normalizePictureMentions(edit.prompt)}. Original scene: ${original.prompt ?? ""}`.slice(0,2200)};
 
       if(original.technical){candidate.direction={...original.direction,treatment:["assemble","cutaway","flow"].find(t=>t!==original.direction?.treatment)};}
@@ -399,7 +433,7 @@ async function work(job,token){
       if(original.dataBeat)candidate.priorOperations=priorDataOperations(scenes,i);
       const browser=await chromium.launch({args:["--autoplay-policy=no-user-gesture-required","--disable-dev-shm-usage","--no-sandbox"]});
       try {
-        const timing=await renderClip(browser,candidate,job,join(dir,"candidate.mp4"),dir,job.seconds/scenes.length);
+        const timing=await renderClip(browser,await withBoardPage(candidate,i),job,join(dir,"candidate.mp4"),dir,job.seconds/scenes.length);
         if (usesDataChart(job,candidate)) edit.data_timing=timing;
         if (job.format === "whiteboard") edit.board_timing = timing;
       } finally { await browser.close(); }
@@ -460,13 +494,14 @@ async function work(job,token){
     }
     const assemblyOnly = scenes.length > 0 && scenes.every(scene => scene.saved);
     // Later saves touch one scene each, so the arranged edit and shared-picture ranges are stored here.
-    if (!assemblyOnly) { arrangeScenes(scenes, job.format, job.whiteboard_transition == null ? null : whiteboardTransitionMode(job.whiteboard_transition)); await save({scenes}); }
+    if (!assemblyOnly) { arrangeScenes(scenes, job.format, job.whiteboard_transition == null ? null : whiteboardTransitionMode(job.whiteboard_transition), whiteboard); await save({scenes}); }
+    if (!assemblyOnly && motionClip && !scenes[motionIndex]?.saved) await loadMotionClip();
     if (!assemblyOnly) await prepareMusic(job,{save,invoke,wait,operation});
     if (!assemblyOnly) await prepareSceneAssets({
       scenes, lockArtwork: usesArtReference(job.format), data: job.format === "data", comic: job.format === "comic", saveScene, operation, wait,
       image: (scene, secondPanel) => invoke("generate-visual", {
         ...referenceOptions(job.format,scenes), ...(job.format==="whiteboard"?{format:"whiteboard"}:{}), image_quality: "low", use_prompt_as_is: true,
-        prompt: artPrompt(secondPanel ? scene.endPrompt || scene.prompt : job.format==="whiteboard" ? boardDescription(scenes,scenes.indexOf(scene)) : scene.prompt),
+        prompt: artPrompt(secondPanel ? scene.endPrompt || scene.prompt : job.format==="whiteboard" ? boardDescription(scenes,scenes.indexOf(scene),whiteboard) : scene.prompt),
       }),
       speech: sceneSpeech,
       continuousNarration: job.continuous_narration || !!job.story_draft,
@@ -537,7 +572,7 @@ async function work(job,token){
       let timing;
       await renderValidatedClip(
         async () => {
-          timing=await renderClip(browser,{...directed,previousPlate:previousPlate(scenes,i)},job,local,dir,job.seconds/count);
+          timing=await renderClip(browser,await withBoardPage(directed,i),job,local,dir,job.seconds/count);
         },
         () => decodeClip(local),
       );
