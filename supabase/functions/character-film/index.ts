@@ -1,3 +1,5 @@
+import { classicHookKey, queueClassicHook } from "../_shared/classicHookCheck.ts";
+import { productionHookPlanSchema } from "../_shared/productionHookSchema.ts";
 import { narrationEmotions } from "../_shared/narrationEmotion.ts";
 import { CHARACTER_CLIP_SECONDS } from "../_shared/characterVideo.ts";
 import { NARRATION_FPS } from "../_shared/narratedCuts.ts";
@@ -34,8 +36,8 @@ const schema = z.discriminatedUnion("action", [
   z.object({ action: z.literal("list") }),
   z.object({ action: z.literal("add_image"), id:z.string().uuid(), path:z.string().max(250) }),
   z.object({ action: z.literal("status"), id: z.string().uuid() }),
-  z.object({ action: z.literal("plan"), request_id: z.string().uuid(), script: z.string().trim().min(1).max(20000), seconds: z.number().int().min(MIN_FILM_SECONDS).max(MAX_FILM_SECONDS), image_path: z.string().max(250), audio_mode: z.enum(["native", "uploaded"]) }),
-  z.object({ action: z.literal("create"), continuity_transition:z.enum(continuityTransitions).optional(), schedule:z.enum(["speed","quality"]).optional(), maxParallelShots:z.number().int().positive().optional(), cap_cents:z.number().int().min(4).max(1000000).optional(), request_id: z.string().uuid(), script: z.string().trim().max(20000), topic: z.string().trim().max(300), prompt: z.string().trim().max(4500).optional(), seconds: z.number().int().min(MIN_FILM_SECONDS).max(MAX_FILM_SECONDS), image_path: z.string().max(250), asset_paths:z.array(z.string().max(250)).max(24).optional(), image_prompt:z.string().trim().max(4500).optional(), image_style:imageStyleSchema, style:z.enum(["animated","mixed","talking"]).optional(), animation_density:z.number().refine(value => animationDensities.some(v => v === value)).optional(), audio_mode: z.enum(["native", "uploaded"]), prepare_only: z.boolean().optional(), voice_emotion:z.enum(narrationEmotions).optional(), narrator_voice:z.string().regex(/^(?:eleven_[A-Za-z0-9_-]{1,100}|stock_[a-z0-9_]{1,80})$/).optional(), camera_mode: z.enum(["automatic", "static", "moving"]).optional() }),
+  z.object({ action: z.literal("plan"), hook_plan:z.unknown().optional(), request_id: z.string().uuid(), script: z.string().trim().min(1).max(20000), seconds: z.number().int().min(MIN_FILM_SECONDS).max(MAX_FILM_SECONDS), image_path: z.string().max(250), audio_mode: z.enum(["native", "uploaded"]) }),
+  z.object({ action: z.literal("create"), hook_plan:z.unknown().optional(), continuity_transition:z.enum(continuityTransitions).optional(), schedule:z.enum(["speed","quality"]).optional(), maxParallelShots:z.number().int().positive().optional(), cap_cents:z.number().int().min(4).max(1000000).optional(), request_id: z.string().uuid(), script: z.string().trim().max(20000), topic: z.string().trim().max(300), prompt: z.string().trim().max(4500).optional(), seconds: z.number().int().min(MIN_FILM_SECONDS).max(MAX_FILM_SECONDS), image_path: z.string().max(250), asset_paths:z.array(z.string().max(250)).max(24).optional(), image_prompt:z.string().trim().max(4500).optional(), image_style:imageStyleSchema, style:z.enum(["animated","mixed","talking"]).optional(), animation_density:z.number().refine(value => animationDensities.some(v => v === value)).optional(), audio_mode: z.enum(["native", "uploaded"]), prepare_only: z.boolean().optional(), voice_emotion:z.enum(narrationEmotions).optional(), narrator_voice:z.string().regex(/^(?:eleven_[A-Za-z0-9_-]{1,100}|stock_[a-z0-9_]{1,80})$/).optional(), camera_mode: z.enum(["automatic", "static", "moving"]).optional() }),
   z.object({ action:z.literal("board_frame"), id:z.string().uuid(), side:z.enum(["start","end"]) }),
   z.object({ action: z.literal("update_shot"), id: z.string().uuid(), line: z.string().trim().max(600).optional(), purpose: z.string().trim().max(300).optional(), visual: z.string().trim().max(2200).optional(), direction: z.string().trim().max(600).optional(), transition: z.enum(["cut", "continue"]).optional() }),
   z.object({ action: z.literal("generate"), id: z.string().uuid() }),
@@ -67,11 +69,12 @@ async function latestImage(owner: string) {
   return typeof name === "string" && ownsImage(owner, `${owner}/${name}`) ? `${owner}/${name}` : "";
 }
 
-async function insertFilm(owner: string, values: { script: string; seconds: number; image_path: string; audio_mode: string; request_id: string }, chained = false) {
+async function insertFilm(owner: string, values: { script: string; seconds: number; image_path: string; audio_mode: string; request_id: string; hook_plan?: unknown }, chained = false) {
   const plan = planCharacterFilm(values.seconds, chained);
   const { data: film, error } = await admin.from("character_films").insert({
     owner_id: owner, request_id: values.request_id, title: titleOf(values.script), script: values.script,
     seconds: values.seconds, image_path: values.image_path, audio_mode: values.audio_mode,
+    ...(values.hook_plan ? {hook_plan:values.hook_plan} : {}),
     chapters: assemblies(values.seconds, chained), state: "draft", estimated_usd: plan.estimatedUsd,
   }).select().single();
   if (error) throw error;
@@ -102,6 +105,19 @@ async function present(id: string) {
     return admin.storage.from("videos").getPublicUrl(path).data.publicUrl;
   };
   const final_video_url = film.final_video_path ? await signed("film-media", film.final_video_path).catch(() => null) : null;
+  let hook_check: unknown;
+  if (film.final_video_path && film.hook_plan) {
+    const path = film.final_video_path;
+    try {
+      const {data} = await admin.from("joined_film_hook_checks").select("state,report").eq("owner_id",film.owner_id)
+        .eq("stitch_id",classicHookKey(path)).maybeSingle();
+      if (data) hook_check = data;
+      else if (film.state === "ready") {
+        EdgeRuntime.waitUntil(queueClassicHook(admin,film,path,shots).catch(()=>{}));
+        hook_check = {state:"pending"};
+      }
+    } catch { /* Delivery uses the film's own saved storage path. */ }
+  }
   const assets = [...new Set([film.image_path, ...(film.preparation?.asset_paths ?? [])])].filter((path): path is string =>
     !!path && ownsImage(film.owner_id,path) && !path.includes("awaiting-illustration"));
   const asset_paths = assets.map(path => ({path}));
@@ -116,6 +132,7 @@ async function present(id: string) {
       ? Math.round(shots.reduce((total, shot) => total + shot.direction!.narration_frames!, 0) / NARRATION_FPS) : film.preparation?.narrated && film.narration.length && film.preparation.phase==="ready" ? Math.round(film.narration.reduce((total, track) => total + track.seconds, 0)) : shots.reduce((total, shot) => total + shot.duration, 0), estimated_usd: Number(film.estimated_usd), final_video_url, mismatch: narrationMismatch(film.script ?? "", film.seconds), spoken_seconds: Math.round(narrationSeconds(film.script ?? "")) },
     shots: await Promise.all(shots.map(async shot=>({...shot,video_url:await playback(shot.video_path),image_url:shot.board_start_path ? await signed("character-inputs", shot.board_start_path).catch(() => null) : null,fallback:shot.animation_id ? reasons.get(shot.animation_id) : undefined}))),
     takes,
+    ...(hook_check ? {hook_check} : {}),
     progress: { ...clipProgress(shots), ceiling:currentLimits().clips, saved, total: talking ? real.length : shots.length, chapter: current && current.key !== "final" ? real.findIndex(a => a.key === current.key) + 1 : real.length, chapters: real.length, phase },
   };
 }
@@ -186,7 +203,8 @@ Deno.serve(async request => {
       const schedule = body.action==="create" && body.style!=="talking"
         ? "speed" : undefined;
       const shortChapters = !!schedule;
-      const id = await insertFilm(owner, { script: body.script || (body.action==="create"?(body.topic || body.prompt || ""):""), seconds: body.seconds, image_path: imagePath, audio_mode: body.audio_mode, request_id: body.request_id }, shortChapters);
+      const hookPlan = body.hook_plan ? productionHookPlanSchema.safeParse(body.hook_plan) : undefined;
+      const id = await insertFilm(owner, { ...(hookPlan?.success ? {hook_plan:hookPlan.data} : {}), script: body.script || (body.action==="create"?(body.topic || body.prompt || ""):""), seconds: body.seconds, image_path: imagePath, audio_mode: body.audio_mode, request_id: body.request_id }, shortChapters);
       if(body.action==="create"){
         const style = body.style ?? "animated";
         const imageStyle = style === "talking" ? undefined : body.image_style;

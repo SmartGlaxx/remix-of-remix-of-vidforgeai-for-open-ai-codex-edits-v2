@@ -21,7 +21,7 @@ const sampleText = "Hello, this is a sample of my voice.";
 const languages = [{code:"en-us",label:"English"}];
 
 const VoiceoverStep = () => {
-  const { scriptSections, voice: ctxVoice, setVoice: setCtxVoice, voiceEmotion, setVoiceEmotion, setAudioDuration, voiceoverTracks, setVoiceoverTracks } = useProject();
+  const { scriptSections, scriptDraft, voice: ctxVoice, setVoice: setCtxVoice, voiceEmotion, setVoiceEmotion, setAudioDuration, voiceoverTracks, setVoiceoverTracks } = useProject();
   const scriptText = scriptSections.map((s) => s.text).join("\n\n").trim();
   const [selectedVoice, setSelectedVoice] = useState(narrationVoice(ctxVoice));
   const [text, setText] = useState(scriptText);
@@ -179,11 +179,12 @@ const VoiceoverStep = () => {
         voice: selectedVoice,
         emotion:voiceEmotion,
         response_format: "mp3",
+        ...(scriptDraft?.productionHook?.plan ? {word_timing:true} : {}),
         language: voice?.lang || "en-us",
       }, (part,total) => setGenerationProgress(`Generating part ${part} of ${total}…`));
       if (!data.audio_url) throw new Error("No voiceover audio returned");
       setAudioUrl(data.audio_url);
-      setVoiceoverTracks(previous => [...previous, { id: crypto.randomUUID(), segment: text.trim().slice(0, 80), status: "done", url: data.audio_url, prompt: text.trim(), format: data.format ?? "mp3", created_at: Date.now() }]);
+      setVoiceoverTracks(previous => [...previous, { id: crypto.randomUUID(), segment: text.trim().slice(0, 80), status: "done", url: data.audio_url, prompt: text.trim(), format: data.format ?? "mp3", ...(Array.isArray(data.wordTimings) ? {wordTimings:data.wordTimings} : {}), created_at: Date.now() }]);
       toast.success(`Generated ${data.characters} characters of speech`);
     } catch (err: any) {
       console.error("TTS error:", err);

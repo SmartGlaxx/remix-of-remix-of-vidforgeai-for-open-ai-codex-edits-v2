@@ -1,3 +1,4 @@
+import { queueClassicHook } from "./classicHookCheck.ts";
 /// <reference types="jsr:@supabase/functions-js/edge-runtime.d.ts" />
 import { createClient } from "npm:@supabase/supabase-js@2";
 import { filmLimits, filmRates, workerLimit, type FilmOperation } from "./filmLimits.ts";
@@ -60,6 +61,13 @@ export function filmServices(id:string,owner:string,token?:string):FilmServices 
       if(token) query.eq("lease_token",token).in("state",["preparing","running","assembling"]);
       const {error}=await query.select("id").single();
       if(error)throw error;
+      if (values.state === "ready" && values.final_video_path) {
+        try {
+          const {film,shots} = await loadFilm(id);
+          await queueClassicHook(admin,film,values.final_video_path,shots);
+        } catch { console.warn("Could not queue Classic Character hook check"); }
+      }
+
     },
     async shot(shotId,values){const cleared=Object.fromEntries(Object.entries(values).map(([key,value])=>[key,value===undefined?null:value]));const {error}=await admin.from("character_film_shots").update(cleared).eq("id",shotId).eq("film_id",id).eq("owner_id",owner);if(error)throw error;},
     async animate(shot){

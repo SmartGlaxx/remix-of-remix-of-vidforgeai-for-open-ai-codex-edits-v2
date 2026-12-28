@@ -49,3 +49,20 @@ it("stops script generation and keeps the saved draft", async () => {
   expect(screen.getByLabelText("Script section 1")).toHaveValue("Keep this draft.");
   expect(invoke).toHaveBeenCalledTimes(1);
 });
+
+it("scores five paired openings before writing, locks the winner, and switches to a scored runner-up without a request", async () => {
+  const {hookCandidates,hookRatings} = await import("../../../test/hookFixtures");
+  const candidates = hookCandidates.map((candidate,i)=>({...candidate,openingNarration:`Signal ${i+1} just turned red.`}));
+  invoke.mockImplementation(async (_name,{body})=>({data:body.action === "story_hooks" ? {candidates}
+    : body.action === "story_hook_review" ? {reviews:body.candidates.map((_:unknown,i:number)=>hookRatings(96-i))}
+    : {sections:[{section:"Opening",text:"This is the temporary opening. The brakes respond to the signal."}]}}));
+  render(<ProjectProvider><ScriptStep /></ProjectProvider>);
+  fireEvent.change(screen.getByLabelText("Title / topic"),{target:{value:"How train signals work"}});
+  fireEvent.click(screen.getByRole("button",{name:"Generate Script"}));
+  await waitFor(()=>expect(screen.getByLabelText("Script section 1")).toHaveValue("Signal 1 just turned red. The brakes respond to the signal."));
+  expect(invoke.mock.calls.map(([, {body}])=>body.action ?? "write")).toEqual(["story_hooks","story_hook_review","write"]);
+  expect(invoke.mock.calls[2][1].body.openingHook).toEqual(candidates[0]);
+  fireEvent.change(screen.getByLabelText("Change hook style"),{target:{value:candidates[1].strategy}});
+  expect(screen.getByLabelText("Script section 1")).toHaveValue("Signal 2 just turned red. The brakes respond to the signal.");
+  expect(invoke).toHaveBeenCalledTimes(3);
+});

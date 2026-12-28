@@ -248,6 +248,7 @@ export type Database = {
           estimated_usd: number
           final_video_path: string | null
           id: string
+          hook_plan: Json | null
           image_path: string
           lease_token: string | null
           lease_until: string | null
@@ -277,6 +278,7 @@ export type Database = {
           estimated_usd: number
           final_video_path?: string | null
           id?: string
+          hook_plan?: Json | null
           image_path: string
           lease_token?: string | null
           lease_until?: string | null
@@ -305,6 +307,7 @@ export type Database = {
           estimated_usd?: number
           final_video_path?: string | null
           id?: string
+          hook_plan?: Json | null
           image_path?: string
           lease_token?: string | null
           lease_until?: string | null
@@ -486,6 +489,8 @@ export type Database = {
       }
       joined_film_hook_checks: {
         Row: {
+          clip_chapters: Json | null
+          clip_seconds: Json | null
           clip_words: NonNullable<Json>
           created_at: string
           film_url: string | null
@@ -493,16 +498,21 @@ export type Database = {
           id: string
           lease: string | null
           lease_until: string | null
+          media_path: string | null
           next_poll_at: string
           owner_id: string
           report: Json | null
+          review_batch: number
           review_started: boolean
           state: string
           stitch_id: string
+          transcript_started: boolean
           words: NonNullable<Json>
         }
         ComputedFields: never
         Insert: {
+          clip_chapters?: Json | null
+          clip_seconds?: Json | null
           clip_words: NonNullable<Json>
           created_at?: string
           film_url?: string | null
@@ -510,15 +520,20 @@ export type Database = {
           id?: string
           lease?: string | null
           lease_until?: string | null
+          media_path?: string | null
           next_poll_at?: string
           owner_id: string
           report?: Json | null
+          review_batch?: number
           review_started?: boolean
           state?: string
           stitch_id: string
+          transcript_started?: boolean
           words: NonNullable<Json>
         }
         Update: {
+          clip_chapters?: Json | null
+          clip_seconds?: Json | null
           clip_words?: NonNullable<Json>
           created_at?: string
           film_url?: string | null
@@ -526,12 +541,15 @@ export type Database = {
           id?: string
           lease?: string | null
           lease_until?: string | null
+          media_path?: string | null
           next_poll_at?: string
           owner_id?: string
           report?: Json | null
+          review_batch?: number
           review_started?: boolean
           state?: string
           stitch_id?: string
+          transcript_started?: boolean
           words?: NonNullable<Json>
         }
         Relationships: []

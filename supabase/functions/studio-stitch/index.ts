@@ -1,3 +1,4 @@
+import { retentionSchema } from "../_shared/hookWriter.ts";
 import { corsHeaders } from "npm:@supabase/supabase-js@2/cors";
 import { createClient } from "npm:@supabase/supabase-js@2";
 import { renderWatermark } from "../_shared/exportBranding.ts";
@@ -22,6 +23,9 @@ const HookCheckRequest = z.object({
     promisedPayoff: z.string().max(280),
     payoffAnchor: z.string().max(140),
   }),
+  retention:retentionSchema.optional(),
+  chapter_anchors:z.array(z.string().max(140)).max(15).optional(),
+  clip_seconds:z.array(z.number().finite().positive()).max(MAX_PLANNED_CLIPS).optional(),
   words: z.array(z.object({
     word: z.string().max(100), start: z.number().finite().nonnegative(), end: z.number().finite().nonnegative(),
   })).max(50000),
@@ -87,7 +91,7 @@ Deno.serve(async (req) => {
     const data = await response.json();
     if (!response.ok || status) return json(data, response.status);
     let hookCheckId: string | undefined;
-    if (input.action === "submit" && input.hook_check && input.narrated_cuts && typeof data.id === "string" && data.id) {
+    if (input.action === "submit" && input.hook_check && typeof data.id === "string" && data.id) {
       const hookCheck = HookCheckRequest.safeParse(input.hook_check);
       if (!hookCheck.success) return json({ job_id: data.id, status: data.status ?? "IN_QUEUE" });
       const id = crypto.randomUUID();
@@ -95,7 +99,9 @@ Deno.serve(async (req) => {
       // Never forward hook metadata to RunPod or resubmit a stitch on a queue failure.
       try {
         const {error} = await admin.from("joined_film_hook_checks").insert({
-          id,owner_id:user.id,stitch_id:data.id,hook:{selected:hookCheck.data.selected},
+          id,owner_id:user.id,stitch_id:data.id,hook:{selected:hookCheck.data.selected,...(hookCheck.data.retention ? {retention:hookCheck.data.retention} : {}),
+            ...(hookCheck.data.chapter_anchors?.length ? {chapterAnchors:hookCheck.data.chapter_anchors} : {})},
+          ...(hookCheck.data.clip_seconds ? {clip_seconds:hookCheck.data.clip_seconds} : {}),
           words:hookCheck.data.words,clip_words:input.video_clips.map(clip=>clip.words ?? 1),
         });
         if (!error) hookCheckId = id;

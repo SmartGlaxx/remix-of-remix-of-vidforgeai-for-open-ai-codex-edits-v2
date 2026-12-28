@@ -1,3 +1,4 @@
+import type { RetentionPlan } from "./hookIntelligence.ts";
 import { checkedScript } from "./spokenScript.ts";
 import { assemblies, draftDirections } from "./filmWorkflow.ts";
 import { automaticBudget } from "./automaticDirection.ts";
@@ -5,12 +6,12 @@ import { mixedBudget } from "./characterCreative.ts";
 import { frameChainBudget } from "./characterFrameChain.ts";
 import type { Film, Shot } from "./filmEngine.ts";
 
-export function runtimeScriptUpdate(film: Film, shots: Shot[], written: {script:string;adjustedSeconds:number}) {
+export function runtimeScriptUpdate(film: Film, shots: Shot[], written: {script:string;adjustedSeconds:number;retention?:RetentionPlan;chapterAnchors?:string[]}) {
   const script = checkedScript(written.script);
   const seconds = written.adjustedSeconds;
   if (script.length > 20000 || !Number.isInteger(seconds) || seconds < film.seconds || seconds > 1800)
     throw new Error("The writer returned an invalid runtime or oversized script.");
-  const p = film.preparation!;
+  const p = {...film.preparation!,...(written.retention ? {hook_retention:written.retention,hook_chapter_anchors:written.chapterAnchors} : {})};
   const values: Partial<Film> = {script,preparation:{...p,phase:"scene",task:null}};
   if (seconds === film.seconds) return {values};
   if (film.narration.length || shots.some(s => s.state !== "pending" || s.animation_id || s.video_path ||

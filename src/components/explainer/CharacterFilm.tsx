@@ -1,3 +1,9 @@
+import HookQualityReport from "./HookQualityReport";
+import HookCheck from "./HookCheck";
+import { useProductionHooks, type ProductionHookDraft } from "./useProductionHooks";
+import { candidateFromSpec } from "../../../supabase/functions/_shared/hookPlanning";
+import { checkWrittenPayoff, type HookPlan, type HookReport } from "../../../supabase/functions/_shared/hookIntelligence";
+import { lockOpening, productionChapterAnchors } from "../../../supabase/functions/_shared/productionHooks";
 import VideoDurationPicker, { CustomVideoDuration, useVideoDuration } from "./VideoDurationPicker";
 import AdaptiveVideo from "@/components/common/VideoViewport";
 import { countSpokenWords } from "../../../supabase/functions/_shared/narrationPerformance";
@@ -32,8 +38,8 @@ import { clipProductionProgress } from "./productionProgress";
 
 type Shot = { fallback?:string; direction?:EventDirection;frame_check?:FrameCheck;board_start_path?:string;board_end_path?:string; id: string; index: number; chapter: number; duration: number; line: string; purpose: string; visual: string; action: string; transition: "cut" | "continue"; state: string; error: string | null; video_path: string | null; video_url?: string | null };
 type Chapter = { key: string; indices: number[]; state: string; error?: string };
-type Film = { cap_cents?:number; reserved_cents?:number; asset_paths?:FilmImage[]; planned_seconds?:number; preparation?:Preparation;scenes?:SceneRecord[]; id: string; state: string; seconds: number; script: string; audio_mode: string; image_path: string; estimated_usd: number; final_video_url: string | null; music_path?: string | null; error: string | null; mismatch: boolean; spoken_seconds: number; narration: { chapter: number; path: string; seconds: number }[]; chapters: Chapter[] };
-type View = { film: Film; shots: Shot[]; takes?: EditableTake[]; progress: { running?:number; queued?:number; completed?:number; clips?:number; eta?:number|null; ceiling?:number; saved: number; total: number; chapter: number; chapters: number; phase: string } };
+type Film = { hook_plan?:HookPlan; cap_cents?:number; reserved_cents?:number; asset_paths?:FilmImage[]; planned_seconds?:number; preparation?:Preparation;scenes?:SceneRecord[]; id: string; state: string; seconds: number; script: string; audio_mode: string; image_path: string; estimated_usd: number; final_video_url: string | null; music_path?: string | null; error: string | null; mismatch: boolean; spoken_seconds: number; narration: { chapter: number; path: string; seconds: number }[]; chapters: Chapter[] };
+type View = { hook_check?:{state:string;report?:HookReport}; film: Film; shots: Shot[]; takes?: EditableTake[]; progress: { running?:number; queued?:number; completed?:number; clips?:number; eta?:number|null; ceiling?:number; saved: number; total: number; chapter: number; chapters: number; phase: string } };
 
 const hosts = [
   { id: "studio", name: "Studio presenter", image: "/explainer/studio-host.webp" },
@@ -73,6 +79,7 @@ function Builder({ owner,simple }: { owner: string; simple:boolean }) {
   const [path, setPath] = useState("");
   const [script, setScript] = useState("");
   const [topic, setTopic] = useState("");
+  const [hookDraft,setHookDraft] = useState<ProductionHookDraft>();
   const [prompt, setPrompt] = useState("");
   const [parallel,setParallel] = useState("");
   const [cap,setCap] = useState("");
@@ -88,10 +95,23 @@ function Builder({ owner,simple }: { owner: string; simple:boolean }) {
   const [selected, setSelected] = useState(0);
   const [downloading, setDownloading] = useState(false);
   const [editing, setEditing] = useState(false);
+  const [hookEditShot,setHookEditShot] = useState<string>();
   const fileInput = useRef<HTMLInputElement>(null);
   const narrationInput = useRef<HTMLInputElement>(null);
   const polling = useRef<number>();
 
+  const brief = [topic.trim(),prompt.trim()].filter(Boolean).join("\nCreative direction: ");
+  const matchesSavedScript = view && (script.trim() ? script.trim() === view.film.script.trim() :
+    (view.film.preparation?.topic ?? "") === topic.trim() && (view.film.preparation?.prompt ?? "") === prompt.trim());
+  const activeText = script || (matchesSavedScript ? view.film.script : "");
+  const savedPlan = matchesSavedScript && view.film.hook_plan && activeText
+    ? checkWrittenPayoff(view.film.hook_plan,activeText) : undefined;
+  const hooks = useProductionHooks({
+    draft:hookDraft ?? (savedPlan ? {plan:savedPlan} : undefined),save:setHookDraft,
+    brief,format:"character",seconds,text:activeText,
+    hasAssets:!!view?.shots.some(shot=>shot.board_start_path || shot.video_url),
+    replace:(plan,prior)=>setScript(lockOpening([{text:activeText}],plan.selected.openingNarration,prior?.selected.openingNarration)[0].text),
+  });
   const adjustedFilm = useRef<string>();
   const deletedFilm = useRef<string>();
   const load = useCallback(async (id: string) => {
@@ -237,12 +257,15 @@ function Builder({ owner,simple }: { owner: string; simple:boolean }) {
     scriptController.current = controller;
     setBusy("Writing"); setError("");
     try {
-      const { data, error: failed } = await supabase.functions.invoke("generate-script", { body: { characterScript:true, title: [topic.trim(),prompt.trim()].filter(Boolean).join("\nCreative direction: "), duration: `${seconds} seconds`, tone: "Warm and clear", hook: "Plain opening", language: "English" }, signal: controller.signal });
+      const opening = await hooks.prepare(controller.signal);
+      const { data, error: failed } = await supabase.functions.invoke("generate-script", { body: { ...(opening ? {openingHook:candidateFromSpec(opening.selected)} : {}), characterScript:true, title: [topic.trim(),prompt.trim()].filter(Boolean).join("\nCreative direction: "), duration: `${seconds} seconds`, tone: "Warm and clear", hook: "Plain opening", language: "English" }, signal: controller.signal });
       if (failed || data?.error) throw new Error(data?.error ?? failed?.message ?? "The writer is unavailable.");
       if (controller.signal.aborted) return;
       const text = assembleScript(data.sections);
       if (!text.trim()) throw new Error("The writer returned no script.");
-      setScript(text.trim());
+      const finished = opening ? lockOpening([{text}],opening.selected.openingNarration)[0].text : text;
+      setScript(finished.trim());
+      if (opening) hooks.save({key:hooks.key,plan:checkWrittenPayoff({...opening,retention:data.retention ?? opening.retention,chapterAnchors:data.retention ? productionChapterAnchors(data.sections) : opening.chapterAnchors},finished)});
       if (Number.isInteger(data.adjustedSeconds) && data.adjustedSeconds >= seconds && data.adjustedSeconds <= 1800)
         setSeconds(data.adjustedSeconds);
     } catch (e) { if (!controller.signal.aborted) setError(e instanceof Error ? e.message : "Could not write a script."); }
@@ -253,13 +276,14 @@ function Builder({ owner,simple }: { owner: string; simple:boolean }) {
     if (duration.error) return;
     setBusy("Planning"); setError("");
     try {
-      const next = await call({ action: "plan", request_id: crypto.randomUUID(), script: script.trim(), seconds, image_path: await referencePath(), audio_mode: audioMode });
+      const opening = await hooks.prepare(undefined,true);
+      const next = await call({ action: "plan", ...(opening ? {hook_plan:opening} : {}), request_id: crypto.randomUUID(), script: script.trim(), seconds, image_path: await referencePath(), audio_mode: audioMode });
       setView(next); setSelected(0);
       let previousBeat="";
       for(const chapter of Array.from(new Set(next.shots.map(item=>item.chapter)))){
         const group=next.shots.filter(item=>item.chapter===chapter);
         setBusy("Directing chapter "+(chapter+1));
-        const result=await supabase.functions.invoke("generate-script",{body:{shotLines:group.map(item=>item.line),previousBeat}});
+        const result=await supabase.functions.invoke("generate-script",{body:{shotLines:group.map(item=>item.line),previousBeat,...(chapter === 0 && opening ? {openingHook:{...candidateFromSpec(opening.selected),openingNarration:opening.selected.openingNarration.slice(0,220)}} : {})}});
         if(result.error || result.data?.shots?.length!==group.length)throw new Error("Your draft is saved. Chapter "+(chapter+1)+" could not be directed.");
         for(const [index,item] of group.entries()){
           const direction=result.data.shots[index];
@@ -311,7 +335,9 @@ function Builder({ owner,simple }: { owner: string; simple:boolean }) {
 
   async function createVideo(prepareOnly = false) {
     if (duration.error) return;
-    const sameContent = matchesBrief;
+    const selected = hookDraft?.plan?.selected;
+    const savedHook = view?.film.hook_plan?.selected;
+    const sameContent = matchesBrief && (!selected || !view || selected.firstFrame === savedHook?.firstFrame && selected.openingNarration === savedHook?.openingNarration);
     if (prepareOnly && view?.film.state === "stopped" && view.film.preparation?.authorized === false && view.film.preparation.phase !== "ready" && !view.film.preparation.task && sameContent && matchesStyle && matchesDelivery && matchesImage && view.film.seconds === seconds && view.film.audio_mode === audioMode) {
       await act({ action: "resume", id: view.film.id });
       return;
@@ -320,7 +346,8 @@ function Builder({ owner,simple }: { owner: string; simple:boolean }) {
     setBusy(prepareOnly?"Preparing draft":"Creating video");setError("");
     const key=`film-create-${owner}`;
     try {
-      const input={action:"create",script:script.trim(),topic:topic.trim(),prompt:prompt.trim(),seconds,image_path:simple ? path : await referencePath(),audio_mode:audioMode,prepare_only:prepareOnly,...(simple ? {
+      const opening = await hooks.prepare(undefined,!!script.trim());
+      const input={action:"create",...(opening ? {hook_plan:opening} : {}),script:script.trim(),topic:topic.trim(),prompt:prompt.trim(),seconds,image_path:simple ? path : await referencePath(),audio_mode:audioMode,prepare_only:prepareOnly,...(simple ? {
         style, ...(style !== "talking" && {
           maxParallelShots:parallel ? Number(parallel) : undefined, cap_cents:capCents,
         }), ...(emotion !== "neutral" && {voice_emotion:emotion}), ...(narrator !== defaultVoice && {narrator_voice:narrator}), image_prompt:imagePrompt.trim(), image_style:selectedImageStyle, animation_density:style==="mixed" ? density : undefined, asset_paths:assets.map(a=>a.path),
@@ -383,6 +410,12 @@ function Builder({ owner,simple }: { owner: string; simple:boolean }) {
 
   const plan_ = duration.error ? null : (() => { try { return planCharacterFilm(seconds, simple && style !== "talking"); } catch { return null; } })();
   const shot = view?.shots[selected];
+  useEffect(()=>{
+    if (!view?.film.final_video_url || !view.film.hook_plan || view.hook_check?.report) return;
+    const id = view.film.id;
+    const interval = window.setInterval(()=>void load(id).catch(()=>{}),5000);
+    return ()=>window.clearInterval(interval);
+  },[view?.film.id,!!view?.film.final_video_url,!!view?.film.hook_plan,!!view?.hook_check?.report,load]);
   const running = view ? ["preparing", "running", "assembling"].includes(view.film.state) : false;
   const draft = view?.film.state === "draft";
   const estimate = plan_ ? plan_.shotCount * ESTIMATED_COST : 0;
@@ -397,6 +430,16 @@ function Builder({ owner,simple }: { owner: string; simple:boolean }) {
   const animatedShots=view?.shots.filter(item=>!item.direction?.still_motion) ?? [];
   const timelineSeconds=(item:Shot)=>(item.direction?.narration_frames ?? item.duration*NARRATION_FPS)/NARRATION_FPS;
   const captionCues=captions&&view?timedCues([...view.shots].sort((a,b)=>a.index-b.index).map(item=>({text:item.line,seconds:timelineSeconds(item)}))):[];
+  const hookQuality = hooks.state.plan ? <HookQualityReport plan={hooks.state.plan} busy={!!busy || hooks.busy || running}
+    needsReview={hooks.stale} hasAssets={!!savedPlan} onStyle={style=>void hooks.change(style)}
+    onRewrite={()=>void hooks.change(hooks.state.plan!.selected.strategy,true)}
+    onEdit={()=>{const input=document.querySelector<HTMLTextAreaElement>(simple ? "#simple-film-script" : "#film-script");
+      const details=input?.closest("details"); if (details) details.open=true; input?.focus();}}
+    onReview={()=>void hooks.review()} /> : script.trim() ? <Button variant="outline" size="sm" disabled={!!busy || hooks.busy || running} onClick={()=>void hooks.review()}>Review my opening</Button> : null;
+  const finishedHook = view?.film.final_video_url && <HookCheck report={view.hook_check?.report}
+    planned={!!view.film.hook_plan} onScene={view.film.preparation?.style === "talking" ? undefined : index=>{
+      const shot = view.shots[index]; if (shot) {setHookEditShot(shot.id);setEditing(true);}
+    }}/>;
   const captionControls=view?.film.final_video_url?<div className="space-y-2"><ClosedCaptionToggle checked={captions} onChange={setCaptions} note="Show this film's spoken lines as captions viewers can switch on or off, and download them as an SRT file."/>{captions&&captionCues.length>0&&<CaptionDownload cues={captionCues}/>}</div>:null;
   const plannedAnimation=animatedShots.reduce((total,shot)=>total+timelineSeconds(shot),0);
   const plannedIllustrated=(view?.shots ?? []).filter(item=>item.direction?.still_motion).reduce((total,shot)=>total+timelineSeconds(shot),0);
@@ -405,8 +448,8 @@ function Builder({ owner,simple }: { owner: string; simple:boolean }) {
   const sameContent=matchesBrief;
   const prepared=view?.film.state==="draft" && view.film.preparation?.phase==="ready" && sameContent && matchesStyle && matchesDelivery && matchesImage && view.film.seconds===seconds && view.film.audio_mode===audioMode;
   const createEstimate=prepared&&view?animatedShots.length*ESTIMATED_COST:allowance.max_video_clips*ESTIMATED_COST;
-  const editor = view && editing && (view.film.final_video_url || view.film.state === "ready") ? <CharacterFilmEditor key={view.film.id} owner={owner} film={view.film} shots={view.shots} takes={view.takes ?? []} onChanged={() => { void load(view.film.id).catch(cause => setError(cause instanceof Error ? cause.message : "Could not refresh the edited film.")); }} /> : null;
-  const editToggle = view && (view.film.final_video_url || view.film.state === "ready") ? <Button variant="outline" disabled={!!busy} onClick={() => setEditing(value => !value)}>{editing ? "Close scene editor" : "Edit scenes & music"}</Button> : null;
+  const editor = view && editing && (view.film.final_video_url || view.film.state === "ready") ? <CharacterFilmEditor key={`${view.film.id}:${hookEditShot ?? ""}`} initialShotId={hookEditShot} owner={owner} film={view.film} shots={view.shots} takes={view.takes ?? []} onChanged={() => { void load(view.film.id).catch(cause => setError(cause instanceof Error ? cause.message : "Could not refresh the edited film.")); }} /> : null;
+  const editToggle = view && (view.film.final_video_url || view.film.state === "ready") ? <Button variant="outline" disabled={!!busy} onClick={() => {setHookEditShot(undefined);setEditing(value => !value);}}>{editing ? "Close scene editor" : "Edit scenes & music"}</Button> : null;
 
   if(simple) return <section className="grid items-start gap-5 lg:grid-cols-2"><div className="explainer-panel space-y-4">
     <label className="block">Topic<Input value={topic} maxLength={300} disabled={running} onChange={e=>{setTopic(e.target.value);setScript("");}} placeholder="What should the video explain?"/></label>
@@ -432,6 +475,7 @@ function Builder({ owner,simple }: { owner: string; simple:boolean }) {
     </fieldset>}
     <VoiceSettings value={narrator} onChange={setNarrator} emotion={emotion} onEmotionChange={setEmotion} disabled={running||!!busy} />
     <details><summary>Use your own script</summary><Label htmlFor="simple-film-script">Script</Label><Textarea id="simple-film-script" value={script} disabled={running||!!busy} maxLength={20000} onChange={e=>{setScript(e.target.value);setTopic("");setPrompt("");}} /></details>
+    {hookQuality}
     {style !== "talking" && <CharacterImageStylePicker value={selectedImageStyle} disabled={running || !!busy} onChange={setImageStyle} />}
     <div className="space-y-2"><Label htmlFor="film-image-prompt">Image prompt</Label>
       {style==="talking" && <div className="flex flex-wrap gap-2">
@@ -470,7 +514,7 @@ function Builder({ owner,simple }: { owner: string; simple:boolean }) {
       detail={`${view.progress.completed ?? view.progress.saved} of ${view.progress.clips ?? view.progress.total} clips saved · Chapter ${view.progress.chapter} of ${view.progress.chapters}`}
       status={view.film.error ? "Paused — saved clips are kept." : busy || view.progress.phase} />}
     <p role="status">{busy||view?.film.error||view?.progress.phase}</p>{view?.film.preparation?.phase==="ready" && <p className="text-sm text-muted-foreground">Planned runtime · {view.film.planned_seconds ?? view.shots.reduce((total, shot) => total + shot.duration, 0)} seconds</p>}{error&&<p role="alert">{error}</p>}
-    {view?.film.final_video_url&&<><AdaptiveVideo controls src={view.film.final_video_url} className="w-full">{captionCues.length>0&&<CaptionTrack cues={captionCues}/>}</AdaptiveVideo><div className="flex flex-wrap gap-2"><Button onClick={download}>Download MP4</Button>{editToggle}</div>{captionControls}</>}
+    {view?.film.final_video_url&&<><AdaptiveVideo controls src={view.film.final_video_url} className="w-full">{captionCues.length>0&&<CaptionTrack cues={captionCues}/>}</AdaptiveVideo><div className="flex flex-wrap gap-2"><Button onClick={download}>Download MP4</Button>{editToggle}</div>{captionControls}{finishedHook}</>}
     {!view?.film.final_video_url && editToggle}{editor}
     {view?.film.preparation?.style === "mixed" && view.film.preparation.phase === "ready" && <p className="text-sm text-muted-foreground">Planned mix · {displaySeconds(plannedAnimation)}s animated · {displaySeconds(plannedIllustrated)}s illustrated</p>}
     {view?.film.preparation?.master_components && <details className="rounded-xl border p-3 text-sm">
@@ -532,6 +576,7 @@ function Builder({ owner,simple }: { owner: string; simple:boolean }) {
           <Textarea id="film-script" rows={6} maxLength={20000} value={script} disabled={!!busy || running} onChange={e => {setScript(e.target.value);if(e.target.value.trim())setTopic("");}} placeholder="Paste a finished script, or write one from a topic." />
         </div>
 
+        {hookQuality}
         <div className="space-y-2">
           <Label>Length</Label>
           <div className="flex flex-wrap gap-2">{presets.map(([label, value]) => <Button key={value} size="sm" variant={seconds === value ? "default" : "outline"} disabled={!!busy || running} onClick={() => setSeconds(value)}>{label}</Button>)}</div>
@@ -583,7 +628,7 @@ function Builder({ owner,simple }: { owner: string; simple:boolean }) {
           ? <div className="space-y-2">
             <AdaptiveVideo key={view.film.final_video_url} controls playsInline preload="metadata" src={view.film.final_video_url} className="max-h-96 w-full rounded-lg bg-muted object-contain" aria-label="Finished film" onError={() => setError("The finished film could not play. Try downloading it.")}>{captionCues.length>0&&<CaptionTrack cues={captionCues}/>}</AdaptiveVideo>
             <div className="flex flex-wrap items-center gap-3"><Button variant="outline" disabled={downloading} onClick={download}><Download className="mr-2 h-4 w-4" />{downloading ? "Downloading…" : "Download film"}</Button>{editToggle}<span className="text-xs text-muted-foreground">{view.film.planned_seconds ?? view.film.seconds}s planned · US${Number(view.film.estimated_usd).toFixed(2)} video generation</span></div>
-            {captionControls}
+            {captionControls}{finishedHook}
           </div>
           : <div className="grid aspect-video place-items-center overflow-hidden rounded-xl border bg-muted text-muted-foreground">{image?<img src={image} alt="Film reference preview" className="h-full w-full object-contain"/>:<span className="flex items-center gap-2 text-sm"><Film className="h-5 w-5"/>Film preview</span>}</div>}
 

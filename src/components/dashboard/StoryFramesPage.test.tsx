@@ -448,3 +448,16 @@ it.each([false, true])("resumes the worker's joined hook check after leaving the
   expect(db.invoke.mock.calls.filter(([, {body}])=>body.action === "submit")).toHaveLength(1);
   expect(db.invoke.mock.calls.every(([name])=>name === "studio-stitch")).toBe(true);
 });
+
+it("grades standalone Story Frames narration and keeps authored opening words during picture planning", async () => {
+  const {hookRatings} = await import("../../test/hookFixtures");
+  const text = "Watch the red signal. The train slows.";
+  db.invoke.mockImplementation(async (_name,{body})=>({data:body.action === "story_hook_review" ? {reviews:[hookRatings()]} : {plan:picturePlan}}));
+  render(<StoryFramesPage standaloneHooks project={{id:"standalone",state:{story:{narration:text}},caption_config:null,save:vi.fn()}} />);
+  fireEvent.click(screen.getByRole("button",{name:"Plan the pictures"}));
+  await screen.findByRole("button",{name:"Draw the pictures"});
+  expect(db.invoke.mock.calls[0]).toMatchObject(["generate-script",{body:{action:"story_hook_review",
+    candidates:[{openingNarration:"Watch the red signal."}]}}]);
+  expect(db.invoke.mock.calls[1]).toMatchObject(["visual-director",{body:{action:"plan",narration:text}}]);
+  expect(screen.getByRole("region",{name:"Hook Quality Report"})).toBeInTheDocument();
+});

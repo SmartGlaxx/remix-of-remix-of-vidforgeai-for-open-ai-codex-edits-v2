@@ -1,3 +1,4 @@
+import type { RetentionPlan } from "./hookIntelligence.ts";
 import type { MasterComponentSheet, SpatialDirection } from "./spatialChaining.ts";
 import { assertSpatialBoundary, sharesSpatialKeyframe } from "./spatialBoundary.ts";
 import type { NarrationEmotion } from "./narrationEmotion.ts";
@@ -41,6 +42,7 @@ export type FrameCheck = {
 };
 export type FrameEditReceipt = { source: string; target: string; model: string; quality: string; prompt: string; edit_region: FrameCheck["edit_region"]; source_sha256: string; provider_request_id: string | null; status: number };
 export type Preparation = {
+  hook_retention?: RetentionPlan; hook_chapter_anchors?: string[];
   clip_seconds?: 10;
   image_style?: import("./characterImageStyles.ts").CharacterImageStyleId;
   requested_seconds?: number;

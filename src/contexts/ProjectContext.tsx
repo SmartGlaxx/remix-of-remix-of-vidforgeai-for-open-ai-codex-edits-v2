@@ -1,3 +1,4 @@
+import type { HookReport } from "../../supabase/functions/_shared/hookIntelligence";
 import { defaultWatermark, type WatermarkConfig } from "@/types/watermark";
 import { defaultVoice, narrationVoice } from "../../supabase/functions/_shared/narrationVoice";
 import { normalizeNarrationEmotion, type NarrationEmotion } from "../../supabase/functions/_shared/narrationEmotion";
@@ -21,6 +22,7 @@ export type VisualScene = {
   cameraAngle?: string;
   // New: full director-ready image prompt + metadata
   imagePrompt?: string;
+  openingMotion?: string;
   negativePrompt?: string;
   summary?: string;
   emotionalTone?: string;
@@ -78,6 +80,7 @@ export type SoundtrackTrack = {
   prompt?: string;
   duration?: number;
   format?: string;
+  wordTimings?: {word:string;start:number;end:number}[];
 };
 
 export type StudioFailover = { primaryJobId?: string; primaryError: string; backupJobId: string; at: number };
@@ -100,7 +103,13 @@ export type StudioSequence = {
   durationSeconds?: number;
   soundtrack?: SoundtrackTrack;
   voiceover?: SoundtrackTrack;
+  hookCheckId?:string;
+  hookReport?:HookReport;
+  shotIds?:string[];
 };
+export type PendingStudioSequence = {jobId:string; hookCheckId:string; durationSeconds:number; shotIds:string[];
+  soundtrack?:SoundtrackTrack; voiceover?:SoundtrackTrack};
+
 
 export type ProjectState = {
   studioDraft: typeof DEFAULT_STUDIO_DRAFT;
@@ -123,7 +132,9 @@ export type ProjectState = {
   setStoryFrames: React.Dispatch<React.SetStateAction<Record<string, any>>>;
   setExportResolution: (value: "720p" | "4k") => void;
   studioSequence: StudioSequence | null;
-  setStudioSequence: (sequence: StudioSequence | null) => void;
+  pendingStudioSequence?: PendingStudioSequence;
+  setPendingStudioSequence: (sequence:PendingStudioSequence | undefined)=>void;
+  setStudioSequence: Dispatch<SetStateAction<StudioSequence | null>>;
   // Title step
   topic: string;
   setTopic: (t: string) => void;
@@ -238,6 +249,7 @@ export const ProjectProvider = ({ children, onPersist }: { children: ReactNode; 
     (saved.studioClips ?? []).filter((s: Partial<StudioShot>) => Array.isArray(s?.takes)));
   const [watermark, setWatermark] = useState<WatermarkConfig>(saved.watermark ?? defaultWatermark);
   const [exportResolution, setExportResolution] = useState<"720p" | "4k">(saved.exportResolution === "4k" ? "4k" : "720p");
+  const [pendingStudioSequence,setPendingStudioSequence] = useState(saved.pendingStudioSequence);
   const [studioSequence, setStudioSequence] = useState<StudioSequence | null>(saved.studioSequence ?? null);
   const [storyFrames, setStoryFrames] = useState<Record<string, any>>(saved.storyFrames ?? {});
   const [soundtrackTracks, setSoundtrackTracks] = useState<SoundtrackTrack[]>(() =>
@@ -277,6 +289,7 @@ export const ProjectProvider = ({ children, onPersist }: { children: ReactNode; 
     setVideoUrl(null);
     setStudioClips([]);
     setStudioSequence(null);
+    setPendingStudioSequence(undefined);
     setWatermark(defaultWatermark);
     setExportResolution("720p");
     setStoryFrames({});
@@ -293,18 +306,18 @@ export const ProjectProvider = ({ children, onPersist }: { children: ReactNode; 
       visualScenes, visualBible, visualCount, visualStyle, visualAspectRatio, visualQuality, visualMotion,
       visualAmbiance, visualCamera, visualEngine, visualPalette,
       imagePrompt, musicPrompt, voice, voiceEmotion, videoUrl, soundtrackTracks,
-      audioDuration, studioClips, studioSequence, watermark, exportResolution, storyFrames,
+      audioDuration, studioClips, studioSequence, pendingStudioSequence, watermark, exportResolution, storyFrames,
     };
     window.localStorage.setItem(STORAGE_KEY, JSON.stringify(snapshot));
     // What was just loaded is already saved; only later changes go to the open project.
     if (loaded.current) onPersist?.(snapshot); else loaded.current = true;
-  }, [studioDraft, scriptDraft, musicDraft, poolRate, sequenceSoundtrack, sequenceVoiceover, voiceoverTracks, topic, customTitle, titles, seo, selectedTitle, scriptSections, scriptMeta, visualScenes, visualBible, visualCount, visualStyle, visualAspectRatio, visualQuality, visualMotion, visualAmbiance, visualCamera, visualEngine, visualPalette, imagePrompt, musicPrompt, voice, voiceEmotion, videoUrl, soundtrackTracks, audioDuration, studioClips, studioSequence, watermark, exportResolution, storyFrames]);
+  }, [studioDraft, scriptDraft, musicDraft, poolRate, sequenceSoundtrack, sequenceVoiceover, voiceoverTracks, topic, customTitle, titles, seo, selectedTitle, scriptSections, scriptMeta, visualScenes, visualBible, visualCount, visualStyle, visualAspectRatio, visualQuality, visualMotion, visualAmbiance, visualCamera, visualEngine, visualPalette, imagePrompt, musicPrompt, voice, voiceEmotion, videoUrl, soundtrackTracks, audioDuration, studioClips, studioSequence, pendingStudioSequence, watermark, exportResolution, storyFrames]);
 
   return (
     <Ctx.Provider value={{
       studioDraft, setStudioDraft, scriptDraft, setScriptDraft, musicDraft, setMusicDraft, poolRate, setPoolRate,
       sequenceSoundtrack, setSequenceSoundtrack, studioBusy, setStudioBusy, sequenceBusy, setSequenceBusy,
-      studioClips, setStudioClips, studioSequence, setStudioSequence, watermark, setWatermark, exportResolution, setExportResolution, storyFrames, setStoryFrames,
+      studioClips, setStudioClips, studioSequence, setStudioSequence, pendingStudioSequence, setPendingStudioSequence, watermark, setWatermark, exportResolution, setExportResolution, storyFrames, setStoryFrames,
       topic, setTopic, customTitle, setCustomTitle, titles, setTitles, seo, setSeo,
       selectedTitle, setSelectedTitle,
       scriptSections, setScriptSections, scriptMeta, setScriptMeta,

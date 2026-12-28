@@ -1,3 +1,5 @@
+import { candidateSchema } from "../_shared/hookWriter.ts";
+import { plannedOpening } from "../_shared/productionHooks.ts";
 import { corsHeaders } from "npm:@supabase/supabase-js@2/cors";
 
 const LOVABLE_API_KEY = Deno.env.get("OPENAI_API_KEY");
@@ -46,6 +48,9 @@ Deno.serve(async (req) => {
     const globalEngine = String(body.engine ?? "IMAX Hollywood Quality").slice(0, 60);
 
     const scriptText = stripScriptNoise(rawScript);
+    const opening = candidateSchema.safeParse(body.openingHook);
+    const openingGuide = opening.success && !opening.data.firstFrame.startsWith("The author has not specified")
+      ? plannedOpening(opening.data,"director") : "";
 
     const sys = `You are an award-winning visual director planning a fully consistent image sequence for an AI video. Pipeline: Title -> structured script -> idea-based segments -> Visual Bible -> conceptual metaphors -> consistent image prompts.
 
@@ -125,6 +130,7 @@ CLEANED SCRIPT (no timestamps, no section labels):
 ${scriptText}
 """
 
+${openingGuide}
 Plan the Visual Bible and segment the script by IDEA SHIFTS. Return STRICT JSON matching the schema. Segment.text must be verbatim contiguous slices of the cleaned script.`;
 
     const r = await fetch("https://api.openai.com/v1/chat/completions", {
@@ -169,7 +175,7 @@ Plan the Visual Bible and segment the script by IDEA SHIFTS. Return STRICT JSON 
       avoid: Array.isArray(bible.avoid) ? bible.avoid.map(String).slice(0, 10) : [],
     };
 
-    const frames = rawSegs.map((s, i) => {
+    const frames = rawSegs.filter(segment=>String(segment.text ?? "").trim()).map((s, i) => {
       const cam = CAMERA_KEYS.includes(s.camera_angle) ? s.camera_angle : CAMERA_KEYS[i % CAMERA_KEYS.length];
       return {
         segment_id: String(s.segment_id ?? `seg-${i + 1}`),
@@ -178,12 +184,12 @@ Plan the Visual Bible and segment the script by IDEA SHIFTS. Return STRICT JSON 
         emotional_tone: String(s.emotional_tone ?? "").trim(),
         visual_purpose: String(s.visual_purpose ?? "").trim(),
         conceptualPrompt: String(s.conceptual_metaphor ?? "").trim(),
-        imagePrompt: String(s.image_prompt ?? "").trim(),
+        imagePrompt: (!i && openingGuide && opening.success ? opening.data.firstFrame + " " : "") + String(s.image_prompt ?? "").trim(),
         negativePrompt: String(s.negative_prompt ?? "").trim(),
         cameraAngle: cam,
         previous_image_dependency: s.previous_image_dependency !== false,
       };
-    }).filter((f) => f.sourceText.length > 0);
+    });
 
     return json({ visual_bible, frames });
   } catch (e) {

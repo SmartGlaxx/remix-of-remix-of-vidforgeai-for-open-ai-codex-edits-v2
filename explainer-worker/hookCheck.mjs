@@ -89,7 +89,7 @@ export async function reviewFinishedHooks({ plan, scenes, durations, filmSeconds
         point.stillPaths.push(path);
       }
     }
-    const rated = await review(batch);
+    const rated = await review(batch,from / hookReviewBatchSize);
     if (!Array.isArray(rated) || rated.length !== batch.length) throw new Error("Incomplete hook video review.");
     for (const [i,point] of batch.entries()) grades.push(reviewHookPoint(point,rated[i].ratings,rated[i].checks));
   }
