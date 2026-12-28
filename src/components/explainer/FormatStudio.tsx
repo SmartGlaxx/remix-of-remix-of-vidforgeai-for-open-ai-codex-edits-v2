@@ -1,6 +1,11 @@
+import { toast } from "sonner";
+import HookQualityReport from "./HookQualityReport";
+import HookCheck from "./HookCheck";
+import { candidateFromSpec, chooseHookStyle, reviewAuthoredHook } from "../../../supabase/functions/_shared/hookPlanning";
+import { checkWrittenPayoff, openingDirection, type HookSpec, type HookStrategy } from "../../../supabase/functions/_shared/hookIntelligence";
 import VideoDurationPicker, { durationLabel, useVideoDuration } from "./VideoDurationPicker";
 import { draftExplainer, type ExplainerDraft } from "../../../supabase/functions/_shared/explainerDraft";
-import { narrationFromScenes, narrationMaxCharacters, savedNarrationSceneCount } from "../../../supabase/functions/_shared/explainerPlan";
+import { narrationFromScenes, narrationMaxCharacters, savedNarrationSceneCount, sentences, type StoryDraft } from "../../../supabase/functions/_shared/explainerPlan";
 import { StoryOutlineEditor } from "./StoryOutlineEditor";
 import AdaptiveVideo from "@/components/common/VideoViewport";
 import { stages } from "@/components/dashboard/workflow";
@@ -70,6 +75,8 @@ type ManuscriptScene = {
   line: string;
   label: string;
   prompt: string;
+  endPrompt?: string;
+  transitionText?: string;
   direction?: { sound?: string };
   typography?: { text: string };
   boardContinue?: boolean;
@@ -266,6 +273,7 @@ function ExportForm({owner,format,project,projectTitle,stage,sending,setSending}
   const [managing,setManaging]=useState(false);
   const [voiceCatalog,setVoiceCatalog]=useState<{id:string;name?:string;gender?:"male"|"female"}[]>([]);
   const [editorId,setEditorId]=useState<string|null>(null);
+  const [hookScene,setHookScene]=useState<number>();
   const [refreshKey,setRefreshKey]=useState(0);
   const [error,setError]=useState("");
   const [loading,setLoading]=useState(true);
@@ -286,11 +294,12 @@ function ExportForm({owner,format,project,projectTitle,stage,sending,setSending}
   const [resolution,setResolution]=useState<"720p" | "4k">(project?.state?.form?.resolution === "4k" ? "4k" : "720p");
   // A project holds one video: the newest it made. Its state names what the library shows for the project.
   const video=project?jobs[0]:undefined;
+  const hookCheckFor = (item:Job) => !item.hook_report?.outputPath || item.hook_report.outputPath === item.output_path ? item.hook_report : null;
   const progressLabel=video?(video.state==="done"&&video.output_path?"Video finished":video.state==="attention"?"Video paused":"Video in production"):topic.trim()||prompt.trim()?"Draft in progress":"Not started";
   const formValue={topic,prompt,manuscript,alternates,pacing,seconds,emotion,watermark,resolution,voice,mode,host,music,...(format==="whiteboard"?{hand,whiteboardStyle,whiteboardTransition,whiteboardOptions:board}:{}),...(format==="data"?{look}:{})};
   const formSnapshot=JSON.stringify([topic,prompt,captions,look,manuscript,pacing,seconds,emotion,watermark,resolution,voice,mode,host,hand,music,alternates,whiteboardStyle,whiteboardTransition,board]);
   // What the video is made from. A project asks before a changed draft replaces the video it already has.
-  const fingerprint=draftFingerprint([topic.trim(),prompt.trim(),seconds,pacing,emotion,format==="data"?look:null,voice,mode,host,format==="whiteboard"?hand:null,music,captions,watermark,resolution,manuscript?.scenes.map(scene=>[scene.line,scene.prompt,scene.label,...(format==="whiteboard" && (scene.typography || scene.boardContinue !== undefined) ? [scene.typography,scene.boardContinue] : [])])??null,
+  const fingerprint=draftFingerprint([...(manuscript?.story?.hookPlan ? [manuscript.story.hookPlan.selected] : []),topic.trim(),prompt.trim(),seconds,pacing,emotion,format==="data"?look:null,voice,mode,host,format==="whiteboard"?hand:null,music,captions,watermark,resolution,manuscript?.scenes.map(scene=>[scene.line,scene.prompt,scene.label,...(format==="whiteboard" && (scene.typography || scene.boardContinue !== undefined) ? [scene.typography,scene.boardContinue] : [])])??null,
     ...(format==="whiteboard" && (whiteboardStyle!==defaultWhiteboardStyle || whiteboardTransition!=="auto")
       ? [whiteboardStyle,whiteboardTransition] : []),
     ...(format==="whiteboard" && !sameDraft(board,whiteboardOptions(null)) ? [board] : [])]);
@@ -376,6 +385,21 @@ function ExportForm({owner,format,project,projectTitle,stage,sending,setSending}
   const plannedCount = plannedSceneCount(format, seconds);
   const story = manuscript?.story;
   const fullNarration = story?.narration;
+  const hookPlan = story?.hookPlan;
+  const hook = hookPlan?.selected;
+  const warningShown = useRef(new Set<string>());
+  const openingText = manuscript?.scenes[0]?.line ?? fullNarration ?? story?.chapters?.[0]?.text ?? "";
+  const openingLine = sentences(openingText)[0]?.trim() ?? "";
+  const firstGuide = manuscript?.scenes[0]?.prompt;
+  const hookNeedsReview = !!hook && (hookPlan.needsAuthoredReview || (hook.openingNarration && !!openingText && !openingText.trimStart().startsWith(hook.openingNarration))
+    || (!!firstGuide && !!hookPlan.reviewedGuide && firstGuide !== hookPlan.reviewedGuide));
+  useEffect(()=>{
+    if (hook?.status !== "weak" || hook.strategySource !== "auto" || hook.attempts < 6) return;
+    const key = JSON.stringify([hook.openingNarration,hook.firstFrame]);
+    if (warningShown.current.has(key)) return;
+    warningShown.current.add(key);
+    toast.warning("This opening failed the hook check after 5 tries and is likely weak.");
+  },[hook]);
   const planSignature = (title: string) => signPlan({ title, prompt, format, seconds, pacing, emotion, look });
   const draftIsCurrent = samePlanSignature(manuscript?.signature,planSignature(topic.trim()));
   const count = savedNarrationSceneCount(draftIsCurrent ? story?.sceneCount : undefined, plannedCount) ?? plannedCount;
@@ -411,9 +435,12 @@ function ExportForm({owner,format,project,projectTitle,stage,sending,setSending}
     setManuscript(current => {
       if (!current) return current;
       const scenes = current.scenes.map((item, i) => i === index ? { ...item, line } : item);
-      const editedStory = current.story?.narration !== undefined
-        ? { sceneCount: current.story.sceneCount, narration: narrationFromScenes(scenes) }
-        : current.story;
+      const existingHook = current.story?.hookPlan;
+      const editOpening = index === 0 && sentences(line)[0]?.trim() !== sentences(current.scenes[0].line)[0]?.trim();
+      const hookPlan = existingHook && editOpening ? {...existingHook,needsAuthoredReview:true} : existingHook;
+      const editedStory: StoryDraft | undefined = current.story?.narration !== undefined
+        ? { sceneCount:current.story.sceneCount, narration:narrationFromScenes(scenes), hookPlan }
+        : current.story && { ...current.story, hookPlan };
       return { ...current, scenes, story: editedStory };
     });
   }
@@ -481,7 +508,8 @@ function ExportForm({owner,format,project,projectTitle,stage,sending,setSending}
       if (!resume || story) {
         const result = await draftExplainer({
           current: { scenes, musicBrief, story: resume ? story : undefined }, seconds, count: plannedCount, brief,
-          signal: controller.signal, narrationOnly: !options.map, request: invokePlanner,
+          signal: controller.signal, narrationOnly: !options.map, request: invokePlanner, enableHooks:true,
+          recentStrategies:[manuscript,...alternates].flatMap(item=>item?.story?.hookPlan ? [item.story.hookPlan.selected.strategy] : []).slice(-12),
           progress: setDraftProgress, checkpoint: keepAndSave, context: planContext, isScene: isPlannedScene,
         });
         return options.map ? result.scenes.length === (result.story?.sceneCount ?? count)
@@ -523,6 +551,68 @@ function ExportForm({owner,format,project,projectTitle,stage,sending,setSending}
     }
   }
 
+  function applyHook(next: HookSpec, authored = false) {
+    setManuscript(current=>{
+      if (!current?.story?.hookPlan) return current;
+      const prior = current.story.hookPlan.selected;
+      const replace = (value: string) => {
+        const text = value.trimStart();
+        const preserved = !prior.openingNarration ? text : text.startsWith(prior.openingNarration)
+          ? text.slice(prior.openingNarration.length) : text.slice((sentences(text)[0] ?? "").length);
+        return [next.openingNarration,preserved.trimStart()].filter(Boolean).join(" ");
+      };
+      const guide = authored ? current.scenes[0]?.prompt : openingDirection(next,format).slice(0,2200);
+      const scenes = authored ? current.scenes : current.scenes.map((scene,i)=>{
+        if (i) return scene;
+        const line = replace(scene.line);
+        const sound = countSpokenWords(line) ? "speech" : "silence";
+        return {...scene,line,prompt:guide ?? scene.prompt,
+          direction:!line || scene.direction?.sound === "silence" ? {...scene.direction,sound} : scene.direction,
+          endPrompt:next.timedVisualBeats.at(-1)?.visual || scene.endPrompt,
+          transitionText:next.timedVisualBeats.map(beat=>beat.visual).join("; ").slice(0,500)};
+      });
+      const original = current.story;
+      const changedStory: StoryDraft = authored ? original : original.outline ? {
+        warnings:original.warnings, outline:{ ...original.outline, openingHook:candidateFromSpec(next) },
+        chapters:original.chapters.map((chapter,i)=>i ? chapter : { ...chapter,text:replace(chapter.text) }),
+      } : original.narration !== undefined ? { narration:replace(original.narration),sceneCount:scenes.length ? original.sceneCount : undefined } : original;
+      const selectedPlan = { ...original.hookPlan, selected:next, reviewedGuide:guide, needsAuthoredReview:false,
+        sceneNeedsRegeneration:!!video?.scenes?.[0]?.image || !!video?.scenes?.[0]?.audio || original.hookPlan.sceneNeedsRegeneration };
+      const written = changedStory.narration ?? changedStory.chapters?.at(-1)?.text;
+      const hookPlan = written ? checkWrittenPayoff(selectedPlan,written.slice(-4000)) : selectedPlan;
+      return {...current,scenes,story:{ ...changedStory,hookPlan }};
+    });
+  }
+
+  async function hookRequest(body: Record<string,unknown>) {
+    const {data,error} = await supabase.functions.invoke("generate-script",{body:{
+      explainerBrief:[topic.trim(),prompt.trim()].filter(Boolean).join("\n"),format,seconds,...body,
+    }});
+    if (error || data?.error) throw new Error(data?.error || error?.message || "The hook request could not finish.");
+    return data;
+  }
+
+  async function changeHook(style: HookStrategy, rewrite = false) {
+    if (!hookPlan || sending) return;
+    const existing = !rewrite && hookPlan.candidates.find(candidate=>candidate.strategy===style);
+    if (existing) { applyHook({ ...existing,strategySource:"user" }); return; }
+    setSending(true);setError("");
+    try { applyHook(await chooseHookStyle(style,hookRequest,hook,rewrite)); }
+    catch(error) { setError((error as Error).message); }
+    finally { setSending(false); }
+  }
+
+  async function gradeEditedOpening() {
+    if (!hook || sending || !hookNeedsReview) return;
+    setSending(true);setError("");
+    try {
+      const candidate = {...candidateFromSpec(hook),openingNarration:openingLine,
+        firstFrame:(firstGuide || hook.firstFrame).slice(0,380)};
+      applyHook(await reviewAuthoredHook(candidate,hookRequest,fullNarration ?? chapterReads?.join("\n") ?? narrationFromScenes(manuscript?.scenes ?? [])),true);
+    } catch (error) { setError((error as Error).message); }
+    finally { setSending(false); }
+  }
+
   async function create(decided=false){
     if (readiness.generate) return;
     // A project keeps one video: a changed draft first asks what happens to the video it already has.
@@ -534,9 +624,24 @@ function ExportForm({owner,format,project,projectTitle,stage,sending,setSending}
       const chosen=host==="auto" ? format==="whiteboard"?"none":/money|financ|budget|interest|debt/i.test(topic)?"finance":"studio" :host;
       const input={...(pacing!=="adaptive"?{pacing}:{}),...(format==="whiteboard"?{drawing_hand:hand,whiteboard_style:whiteboardStyle,whiteboard_transition:whiteboardTransition,whiteboard_options:board}:{}),voice,...(emotion !== "neutral" ? {voice_emotion:emotion} : {}),...(format==="data"?{data_look:look}:{}),format,topic:title,prompt:prompt.trim(),music_config:{enabled:music},seconds,host:mode==="illustrated_host"?chosen:"none",
         presenter_mode:mode};
+      let submittedStory = manuscript?.story;
+      if (submittedStory?.hookPlan && hookNeedsReview) {
+        const prior = submittedStory.hookPlan;
+        const opening = {...candidateFromSpec(prior.selected), openingNarration:openingLine, firstFrame:(firstGuide || prior.selected.firstFrame).slice(0,380)};
+        let selected: HookSpec;
+        try {
+          selected = await reviewAuthoredHook(opening,hookRequest,fullNarration ?? chapterReads?.join("\n") ?? narrationFromScenes(manuscript?.scenes ?? []));
+        } catch {
+          selected = {...prior.selected,...opening,status:"weak",strategySource:"user",userAuthored:true,failedChecks:["The edited opening could not be reviewed."]};
+          toast.warning("The edited opening could not be reviewed. Your video will continue.");
+        }
+        submittedStory={...submittedStory,hookPlan:{...prior,selected,reviewedGuide:firstGuide,needsAuthoredReview:false,sceneNeedsRegeneration:true}};
+        const reviewedStory = submittedStory;
+        setManuscript(current=>current && {...current,story:reviewedStory});
+      }
       const draftedInput = manuscript ? {
         scenes: manuscript.scenes.map(scene => ({ ...scene, line: scene.line.trim() })) as TablesInsert<"explainer_exports">["scenes"],
-        ...(manuscript.story ? { story_draft: manuscript.story as unknown as TablesInsert<"explainer_exports">["scenes"] } : {}),
+        ...(submittedStory ? { story_draft: submittedStory as unknown as TablesInsert<"explainer_exports">["scenes"] } : {}),
         ...(manuscript.musicBrief ? { music_brief: manuscript.musicBrief } : {}),
       } : {};
       const captionOptions=captions.enabled?{caption_config:{...captions}}:{};
@@ -762,17 +867,33 @@ function ExportForm({owner,format,project,projectTitle,stage,sending,setSending}
           </div>}
           {story?.outline&&<StoryOutlineEditor story={{ outline: story.outline, chapters: story.chapters }}
             disabled={sending || (!manuscriptValid && story.chapters.length > 0)}
-            onChange={outline=>setManuscript(current=>current?.story?.outline ? {...current,story:{outline,chapters:current.story.chapters,warnings:current.story.warnings}} : current)}/>}
+            onChange={outline=>setManuscript(current=>current?.story?.outline ? {...current,story:{outline,chapters:current.story.chapters,warnings:current.story.warnings,hookPlan:current.story.hookPlan}} : current)}/>}
+          {manuscript && <HookQualityReport plan={hookPlan} busy={sending} onStyle={style=>void changeHook(style)}
+            onRewrite={()=>hook && void changeHook(hook.strategy,true)} onEdit={()=> (document.getElementById("manuscript-scene-0")?.querySelector("textarea")
+              ?? document.querySelector<HTMLTextAreaElement>("#hook-narration-editor textarea"))?.focus()}
+            needsReview={hookNeedsReview} onReview={()=>void gradeEditedOpening()} hasAssets={!!video?.scenes?.[0]?.image || !!video?.scenes?.[0]?.audio}/>}
           {!!alternates.length&&<section aria-label="Alternative scripts" className="space-y-2 rounded-xl border border-border p-3"><h4 className="text-sm font-semibold">Alternative scripts you kept</h4><p className="text-xs text-muted-foreground">Switching keeps the script you are leaving as an alternative.</p>
             {alternates.map((alternate,index)=><div key={index} className="flex flex-wrap items-center justify-between gap-2 text-sm"><span className="min-w-0 truncate">Alternative {index+1} · {alternate.story?.narration !== undefined ? `${countSpokenWords(alternate.story.narration)} words` : `${alternate.scenes.length} scenes`}</span><span className="flex gap-2"><Button size="sm" variant="outline" disabled={sending} onClick={()=>{setAlternates(current=>manuscript?current.map((item,i)=>i===index?manuscript:item):current.filter((_,i)=>i!==index));setManuscript(alternate);}}>Use this script</Button><Button size="sm" variant="ghost" disabled={sending} onClick={()=>setAlternates(current=>current.filter((_,i)=>i!==index))}>Remove</Button></span></div>)}
           </section>}
           {!!manuscript?.scenes.length && <nav aria-label="Scene outline" className="flex flex-wrap gap-2">{manuscript.scenes.map((scene,index)=><button key={index} type="button" className="stage-chip" onClick={()=>document.getElementById(`manuscript-scene-${index}`)?.scrollIntoView({block:"center"})}><span className="ws-mono text-primary">{pad2(index+1)}</span>{scene.label}</button>)}</nav>}
           {manuscript ? <section aria-label="Manuscript review" className="space-y-3"><p className="text-xs text-muted-foreground">{words.toLocaleString()} spoken words · ~{Math.round(words*60/135)}s of speech at 135 words/min</p>
             {fullNarration !== undefined && <>
-              <ManuscriptLine label="Full narration" wordCount={`${words.toLocaleString()} words`} line={fullNarration} maxLength={narrationMaxCharacters} rows={14} disabled={sending}
-                onChange={narration=>setManuscript(current=>current && {...current,story:{narration},scenes:[],musicBrief:undefined})}/>
+              <div id="hook-narration-editor"><ManuscriptLine label="Full narration" wordCount={`${words.toLocaleString()} words`} line={fullNarration} maxLength={narrationMaxCharacters} rows={14} disabled={sending}
+                onChange={narration=>setManuscript(current=>current && {...current,story:{narration,hookPlan:current.story?.hookPlan && {
+                  ...current.story.hookPlan,needsAuthoredReview:current.story.hookPlan.needsAuthoredReview ||
+                    sentences(narration)[0]?.trim()!==sentences(current.story.narration ?? "")[0]?.trim(),
+                }},scenes:[],musicBrief:undefined})}/></div>
               {manuscriptValid && <p className="text-xs text-muted-foreground">Editing the full narration requires planning its scenes again.</p>}
             </>}
+            {hookPlan && !manuscript.scenes.length && !!story?.chapters?.[0] && <div id="hook-narration-editor">
+              <ManuscriptLine label="Opening narration" line={openingLine} disabled={sending} onChange={line=>setManuscript(current=>{
+                if (!current?.story?.outline || !current.story.chapters.length || !current.story.hookPlan) return current;
+                const {outline,chapters,warnings,hookPlan}=current.story;
+                const first=chapters[0].text.trimStart();
+                const text=[line,first.slice((sentences(first)[0] ?? "").length).trimStart()].filter(Boolean).join(" ");
+                return {...current,story:{outline,warnings,chapters:[{...chapters[0],text},...chapters.slice(1)],hookPlan:{...hookPlan,needsAuthoredReview:true}}};
+              })}/>
+            </div>}
             {story?.chapters?.length > 0 && <h4 className="text-sm font-medium">Full narration <span className="ml-2 text-xs font-normal text-muted-foreground">{words.toLocaleString()} words</span></h4>}
             {(fullNarration !== undefined || chaptersReady) && !manuscriptValid && <GuidedButton size="sm" reason={readiness.plan} onClick={()=>void draftManuscript({map:true})}>
               {canResumeDraft && manuscript.scenes.length ? "Resume scene planning" : "Approve narration and plan scenes"}
@@ -784,7 +905,12 @@ function ExportForm({owner,format,project,projectTitle,stage,sending,setSending}
               <summary className="cursor-pointer font-medium">{manuscript.story!.outline.chapters[i].title} · {countSpokenWords(text).toLocaleString()} words</summary>
               <p className="mt-2 whitespace-pre-wrap text-sm">{text}</p>
             </details>)}
-            {manuscript.scenes.map((scene,index)=><div id={`manuscript-scene-${index}`} key={index} className="explainer-manuscript-scene">{story?.outline&&scene.chapterIndex!==undefined&&scene.chapterIndex!==manuscript.scenes[index-1]?.chapterIndex&&<h3 className="mb-2 text-sm font-semibold">{manuscript.story?.outline?.chapters[scene.chapterIndex]?.title}</h3>}<h4><span className="ws-mono text-primary">{pad2(index+1)}</span> {scene.label}</h4>{scene.direction?.sound==="silence"?<p className="text-sm text-muted-foreground">Silent visual beat</p>:<ManuscriptLine label={`Scene ${index+1} narration`} line={scene.line} disabled={sending || (!!story && manuscript.scenes.length !== count)} onChange={line=>editSceneLine(index,line)}/>}</div>)}
+            {manuscript.scenes.map((scene,index)=><div id={`manuscript-scene-${index}`} key={index} className="explainer-manuscript-scene">{story?.outline&&scene.chapterIndex!==undefined&&scene.chapterIndex!==manuscript.scenes[index-1]?.chapterIndex&&<h3 className="mb-2 text-sm font-semibold">{manuscript.story?.outline?.chapters[scene.chapterIndex]?.title}</h3>}<h4><span className="ws-mono text-primary">{pad2(index+1)}</span> {scene.label}</h4>{scene.direction?.sound==="silence"?<p className="text-sm text-muted-foreground">Silent visual beat</p>:<ManuscriptLine label={`Scene ${index+1} narration`} line={scene.line} disabled={sending || (!!story && manuscript.scenes.length !== count)} onChange={line=>editSceneLine(index,line)}/>}
+              {index===0 && hookPlan && <label className="grid gap-1 text-sm">First scene guide
+                <textarea className="rounded-md border border-input bg-background p-2" value={scene.prompt} rows={3} maxLength={2200} disabled={sending}
+                  onChange={event=>{const guide=event.target.value;setManuscript(current=>current && ({...current,scenes:current.scenes.map((item,i)=>i?item:{...item,prompt:guide}),
+                    story:current.story?.hookPlan ? {...current.story,hookPlan:{...current.story.hookPlan,reviewedGuide:current.story.hookPlan.reviewedGuide ?? scene.prompt,needsAuthoredReview:true}} : current.story}));}}/>
+              </label>}</div>)}
           </section>:<EmptyState icon={<BookOpen size={24}/>} title="Your words, before the pictures">Describe your video above, then draft and edit the complete narration.</EmptyState>}
         </section>
       </div>
@@ -888,7 +1014,8 @@ function ExportForm({owner,format,project,projectTitle,stage,sending,setSending}
     </div>}
     {project&&<div hidden={stage!=="edit"} className="stage-grid">
       <section className="workspace-card min-w-0 space-y-4">
-        {video?.output_path?<fieldset disabled={!!readiness.busy} className="min-w-0"><ExplainerEditPanel owner={owner} job={video} onChanged={()=>setRefreshKey(v=>v+1)}/></fieldset>
+        {stage==="edit" && video?.output_path && <HookCheck report={hookCheckFor(video)} planned={!!video.story_draft?.hookPlan} onScene={index=>setHookScene(index)}/>}
+        {video?.output_path?<fieldset disabled={!!readiness.busy} className="min-w-0"><ExplainerEditPanel owner={owner} job={video} initialScene={hookScene} onChanged={()=>setRefreshKey(v=>v+1)}/></fieldset>
           :video?<><div className="ws-panel-head"><h3>Edit scenes &amp; music</h3></div><p className="text-sm text-muted-foreground">Scene and music editing opens here as soon as this project’s video is finished. {video.state==="attention"?"It is paused right now — retry it to continue from the saved scenes.":"It is still being made."}</p>{statusCard(video)}</>
           :<><div className="ws-panel-head"><h3>Edit scenes &amp; music</h3></div>{noVideo("Once this project’s video is generated, you can replace scenes, retake narration and add music here.")}</>}
       </section>
@@ -897,6 +1024,8 @@ function ExportForm({owner,format,project,projectTitle,stage,sending,setSending}
       <section className="workspace-card min-w-0 space-y-4"><div className="ws-panel-head"><h3>Delivery</h3><span className="ws-mono text-xs text-muted-foreground">{video?videoStateLabel(video).toUpperCase():"NOT STARTED"}</span></div>
         {video?.output_path?<>
           {film?<AdaptiveVideo src={film} poster={thumbnails[video.id]?.find(item=>item.kind==="image")?.url ?? previewFallback} controls aria-label="Finished video" className="aspect-video w-full rounded-lg bg-black"/>:<div className="explainer-monitor"><Film size={26}/><h4>Loading your video…</h4></div>}
+          {stage==="export" && <HookCheck report={hookCheckFor(video)} planned={!!video.story_draft?.hookPlan}
+            onScene={index=>{setHookScene(index);visit("edit");}}/>}
           <div className="flex flex-wrap gap-2"><Button onClick={()=>open(video.output_path!,true)}>Download MP4</Button>{video.caption_config?.enabled&&<Button variant="outline" onClick={()=>void subtitles(video)}>Download SRT</Button>}<Button variant="outline" onClick={()=>setDetailsId(video.id)}>View details</Button></div>
         </>:video?<><div className="explainer-monitor"><Film size={26}/><h4>{video.state==="attention"?"This video is paused":"This video is still being made"}</h4><p>The finished film appears here, ready to download.</p></div>{statusCard(video)}</>
           :noVideo("The finished film appears here, ready to download.")}
@@ -912,7 +1041,7 @@ function ExportForm({owner,format,project,projectTitle,stage,sending,setSending}
     {!file && stage!=="generate" && <div className="explainer-monitor"><Film size={26}/><h4>{jobs.some(job=>job.output_path)?"Choose a video to preview":"Your video preview"}</h4><p>{jobs.some(job=>job.output_path)?"Use Play on a completed video below. Scene changes keep your current film available.":"Completed videos will appear here. Start in Script, choose your visuals, then generate."}</p></div>}
     {file && <AdaptiveVideo src={file} controls aria-label="Video preview" className="aspect-video w-full rounded-lg bg-black"/>}
     {!jobs.length && <div role="status" className="grid min-h-44 place-content-center justify-items-center gap-3 rounded-xl bg-muted/40 text-sm text-muted-foreground"><Film/>{loading?"Loading videos…":"Your generated videos will appear here."}</div>}
-    <div className="max-h-[72vh] space-y-3 overflow-y-auto pr-1">{jobs.map(job=><article key={job.id} className="explainer-job space-y-2"><span className={`rounded-full px-2 py-1 text-xs ${job.error?"bg-destructive/15 text-destructive":job.state==="done"?"bg-primary/15 text-primary":"bg-muted"}`}>{job.state}</span> <time className="text-xs text-muted-foreground">{timeAgo(job.created_at)}</time><div className="flex min-w-0 items-center gap-3">{videoThumbnail(job)}<strong className="block truncate">{job.topic}</strong></div><p>{job.error||job.progress}</p><ProductionProgress {...exportProductionProgress({...job,format},plannedSceneCount(format,job.seconds))} status={job.state==="attention"?"Paused — saved work is kept.":job.state==="queued"?"Waiting for a production worker":job.progress}/><div className="flex flex-wrap gap-2">{job.state==="attention" && <GuidedButton variant="outline" reason={managingReason} onClick={()=>job.operation?setRetryCandidate(job):manage("retry",job)}>Retry</GuidedButton>}{job.output_path && <><Button variant="outline" onClick={()=>open(job.output_path!,false)}>Play</Button> <Button onClick={()=>open(job.output_path!,true)}>Download MP4</Button>{job.caption_config?.enabled && <Button onClick={async()=>{const path=job.output_path!.replace(/final(?:-[0-9a-f-]{36})?\.mp4$/,"subtitles.srt");const {data,error}=await supabase.storage.from("film-media").createSignedUrl(path,3600,{download:"subtitles.srt"});if(error)setError(error.message);else location.assign(data.signedUrl);}}>Download SRT</Button>} <Button variant="outline" aria-expanded={editorId===job.id} onClick={()=>setEditorId(editorId===job.id?null:job.id)}>{editorId===job.id?"Close editor":"Edit scenes & music"}</Button></>}<GuidedButton variant="outline" reason={managingReason} onClick={()=>setDeleteCandidate(job)}>Delete</GuidedButton></div>{editorId===job.id&&job.output_path&&<fieldset disabled={!!readiness.busy} className="min-w-0"><ExplainerEditPanel owner={owner} job={job} onChanged={()=>setRefreshKey(v=>v+1)}/></fieldset>}</article>)}</div>
+    <div className="max-h-[72vh] space-y-3 overflow-y-auto pr-1">{jobs.map(job=><article key={job.id} className="explainer-job space-y-2"><span className={`rounded-full px-2 py-1 text-xs ${job.error?"bg-destructive/15 text-destructive":job.state==="done"?"bg-primary/15 text-primary":"bg-muted"}`}>{job.state}</span> <time className="text-xs text-muted-foreground">{timeAgo(job.created_at)}</time><div className="flex min-w-0 items-center gap-3">{videoThumbnail(job)}<strong className="block truncate">{job.topic}</strong></div><p>{job.error||job.progress}</p><ProductionProgress {...exportProductionProgress({...job,format},plannedSceneCount(format,job.seconds))} status={job.state==="attention"?"Paused — saved work is kept.":job.state==="queued"?"Waiting for a production worker":job.progress}/><div className="flex flex-wrap gap-2">{job.state==="attention" && <GuidedButton variant="outline" reason={managingReason} onClick={()=>job.operation?setRetryCandidate(job):manage("retry",job)}>Retry</GuidedButton>}{job.output_path && <><Button variant="outline" onClick={()=>open(job.output_path!,false)}>Play</Button> <Button onClick={()=>open(job.output_path!,true)}>Download MP4</Button>{job.caption_config?.enabled && <Button onClick={async()=>{const path=job.output_path!.replace(/final(?:-[0-9a-f-]{36})?\.mp4$/,"subtitles.srt");const {data,error}=await supabase.storage.from("film-media").createSignedUrl(path,3600,{download:"subtitles.srt"});if(error)setError(error.message);else location.assign(data.signedUrl);}}>Download SRT</Button>} <Button variant="outline" aria-expanded={editorId===job.id} onClick={()=>setEditorId(editorId===job.id?null:job.id)}>{editorId===job.id?"Close editor":"Edit scenes & music"}</Button></>}<GuidedButton variant="outline" reason={managingReason} onClick={()=>setDeleteCandidate(job)}>Delete</GuidedButton></div>{job.output_path && <HookCheck report={hookCheckFor(job)} planned={!!job.story_draft?.hookPlan} onScene={index=>{setHookScene(index);setEditorId(job.id);}}/>}{editorId===job.id&&job.output_path&&<fieldset disabled={!!readiness.busy} className="min-w-0"><ExplainerEditPanel owner={owner} job={job} initialScene={hookScene} onChanged={()=>setRefreshKey(v=>v+1)}/></fieldset>}</article>)}</div>
     <div className="flex items-center justify-between gap-3 text-sm text-muted-foreground"><span>{total} videos · Page {page+1} of {Math.max(1,Math.ceil(total/pageSize))}</span><div className="flex gap-2"><GuidedButton variant="outline" size="sm" reason={page===0?"You’re on the first page.":undefined} onClick={()=>setPage(page-1)}>Previous</GuidedButton><GuidedButton variant="outline" size="sm" reason={(page+1)*pageSize>=total?"You’re on the last page.":undefined} onClick={()=>setPage(page+1)}>Next</GuidedButton></div></div>
       </section>
       <aside className="stage-column">

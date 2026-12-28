@@ -97,6 +97,7 @@ export function boardCueWindows(cues: BoardCue[], words: NarrationWord[] = [], s
 interface TimelineOptions {
   duration: number;
   traceOnly?: boolean;
+  openingHero?: boolean;
   speechDuration: number;
   speechStart?: number;
   transition?: number;
@@ -163,6 +164,14 @@ export function planBoard(strokes: BoardStroke[], options: TimelineOptions): Boa
   const drawingEnd = clamp(options.drawingEnd ?? duration, transition, duration);
   const islands = boardIslands(strokes);
   const { initial, drawing } = boardPartition(islands, range, options.traceOnly);
+  // A planned whiteboard hook can already show its hero illustration at
+  // frame one. All other objects keep their authored reveal.
+  if (options.openingHero && drawing.length) {
+    const subject = drawing.reduce((largest, item) =>
+      item.motions.reduce((sum, motion)=>sum+motion.length,0) > largest.motions.reduce((sum,motion)=>sum+motion.length,0) ? item : largest);
+    drawing.splice(drawing.indexOf(subject),1);
+    initial.push(...subject.motions);
+  }
   const spokenEnd = (speechStart ?? 0) + speechDuration;
   const markCount = drawing.reduce((total, island) => total + island.motions.length, 0);
   const speechEnd = Math.min(drawingEnd, Math.max(spokenEnd, options.traceOnly ? (speechStart ?? 0) + markCount * strictMarkSeconds : 0));

@@ -1,3 +1,4 @@
+import { gradeHookStills, hookPointSchema } from "./hookVision.ts";
 // Authenticated bridge for the external explainer worker. The worker holds only
 // EXPLAINER_WORKER_TOKEN; the service-role key never leaves Lovable Cloud.
 import { createClient } from "npm:@supabase/supabase-js@2";
@@ -10,10 +11,16 @@ const serviceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "";
 const db = createClient(Deno.env.get("SUPABASE_URL") ?? "", serviceKey, { auth: { persistSession: false } });
 const json = (b: unknown, status = 200) => new Response(JSON.stringify(b), { status, headers: { "Content-Type": "application/json" } });
 const id = z.string().uuid();
-const path = z.string().regex(/^[0-9a-f-]{36}\/[0-9a-f-]{36}\/((scene-\d{1,4}(-(take-[0-9a-f-]{36}|recovered))?|final(-[0-9a-f-]{36})?)\.mp4|subtitles\.srt|music-[0-9a-f-]{36}\.(mp3|wav|m4a))$/);
+const path = z.string().regex(/^[0-9a-f-]{36}\/[0-9a-f-]{36}\/((scene-\d{1,4}(-(take-[0-9a-f-]{36}|recovered))?|final(-[0-9a-f-]{36})?)\.mp4|subtitles\.srt|music-[0-9a-f-]{36}\.(mp3|wav|m4a)|hook-\d{1,2}-[0-5]\.jpg)$/);
 const whiteboardClipPath = z.string().regex(/^[0-9a-f-]{36}\/whiteboard-motion\/[0-9a-f-]{36}\.mp4$/);
 const Body = z.discriminatedUnion("action", [
   z.object({ action:z.literal("presenter"),id,token:id,index:z.number().int().min(0).max(179),request_id:id,job_id:id.optional() }),
+  z.object({ action:z.literal("hook_review"),id,token:id,output_path:path,points:z.array(hookPointSchema).min(1).max(4) }),
+  z.object({ action:z.literal("hook_report"),id,token:id,output_path:path,report:z.object({
+    status:z.enum(["passed","weak","unavailable"]),openingScore:z.number().min(0).max(100),summary:z.string().max(400),
+    points:z.array(hookPointSchema.extend({status:z.enum(["passed","weak"]),score:z.number().min(0).max(100),
+      reasons:z.array(z.string().max(260)).max(20),ratings:z.record(z.any()).optional()})).max(30),
+  }) }),
   z.object({ action:z.literal("branding"),id,token:id }),
   z.object({action:z.literal("cleanup"),id,token:id}),
   z.object({ action: z.literal("claim"), token: id }),
@@ -94,6 +101,31 @@ Deno.serve(async (req) => {
   // step must not throw away the item it just finished. A takeover changes the token.
   if (!job || job.lease !== b.token) return json({ error: "Lost export lease" }, 409);
 
+  if (b.action === "hook_review" || b.action === "hook_report") {
+    if (job.state !== "done" || job.output_path !== b.output_path) return json({error:"The finished export has changed."},409);
+    const prefix = `${job.owner_id}/${job.id}/`;
+    const points = b.action === "hook_review" ? b.points : b.report.points;
+    if (points.some(point=>point.stillPaths.some(still=>!still.startsWith(prefix) || !/^hook-\d{1,2}-[0-5]\.jpg$/.test(still.slice(prefix.length))))) {
+      return json({error:"Hook still outside this export."},403);
+    }
+    if (b.action === "hook_report") {
+      const {data,error} = await db.from("explainer_exports").update({hook_report:{ ...b.report,outputPath:b.output_path }})
+        .eq("id",b.id).eq("lease",b.token).eq("state","done").eq("output_path",b.output_path).select("id").maybeSingle();
+      return error ? json({error:"Could not save the hook check."},503) : data ? json({ok:true}) : json({error:"The export changed."},409);
+    }
+    try {
+      const key = Deno.env.get("OPENAI_API_KEY");
+      if (!key) return json({error:"The hook video critic is unavailable."},503);
+      const reviews = await gradeHookStills(b.points,async still=>{
+        const {data,error} = await db.storage.from("film-media").createSignedUrl(still,120);
+        if (error || !data?.signedUrl) throw new Error("Missing hook still.");
+        return data.signedUrl;
+      },key);
+      return json({reviews});
+    } catch {
+      return json({error:"The hook video critic did not finish."},502);
+    }
+  }
   if (b.action === "branding") {
     const [account, settings] = await Promise.all([
       db.auth.admin.getUserById(job.owner_id),

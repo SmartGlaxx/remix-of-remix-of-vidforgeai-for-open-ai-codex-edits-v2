@@ -1,3 +1,4 @@
+import { mockHookReply } from "../../test/hookFixtures";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter, Link, useSearchParams } from "react-router-dom";
@@ -242,6 +243,8 @@ it("gates actions and stage links from the brief through narration and scene pla
   let finishNarration!: (result: { data: { narration: string } }) => void;
   db.invoke.mockImplementation(async (name, { body }) => {
     if (name === "generate-script") {
+      const hook=mockHookReply(body);
+      if(hook) return {data:hook};
       if (body.action === "story_narration") return new Promise(resolve => { finishNarration = resolve; });
       return { data: { scenes: body.visualLines.map((line: string) => ({ line, prompt: "A telephone", label: "Telephone" })) } };
     }
@@ -270,13 +273,13 @@ it("gates actions and stage links from the brief through narration and scene pla
   expect(action("Draft an alternative")).toBeDisabled();
   fireEvent.click(action("Draft Manuscript"));
   expect(await screen.findByRole("button", { name: "Stop drafting" })).toBeEnabled();
-  expect(action("Draft Manuscript")).toBeDisabled();
+  expect(screen.getByRole("button",{name:/Draft Manuscript|Resume drafting/i})).toBeDisabled();
   expect(action("Draft an alternative")).toBeDisabled();
   expect(action("Suggest ideas")).toBeDisabled();
   expect(screen.getByLabelText("Prompt")).toBeDisabled();
   expectBlocked("Continue to Visuals", "Wait for drafting to finish or stop it.");
   visit("generate");
-  expect(action("Generate video")).toBeDisabled();
+  expect(screen.getByRole("button",{name:/Generate video(?: with Manuscript)?/i})).toBeDisabled();
   visit("script");
 
   const narration = "The first telephone connected two rooms. Calls soon travelled across cities. Long-distance lines linked whole countries.";

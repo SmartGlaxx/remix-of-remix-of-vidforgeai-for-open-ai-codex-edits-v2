@@ -3,7 +3,7 @@ import { assetConcurrency, prepareSceneAssets, speechRequest } from "../../expla
 import { retrySave, reuseStoredClip } from "../../explainer-worker/durableSave.mjs";
 
 type SharedRange = { source: number; from: number; to: number };
-type Scene = { line: string; boardRange?: SharedRange; cameraRange?: SharedRange; image?: string; endImage?: string; job_id?: string; audio?: string; saved?: boolean; technical?: object };
+type Scene = { line: string; chapterIndex?: number; boardRange?: SharedRange; cameraRange?: SharedRange; image?: string; endImage?: string; job_id?: string; audio?: string; saved?: boolean; technical?: object };
 function setup(scenes: Scene[]) {
   let stored = structuredClone(scenes), marker: string | null = null;
   const operations: string[] = [];

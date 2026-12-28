@@ -33,8 +33,9 @@ function PictureDownload({ available, replacement, onClick }: { available: boole
   </div>;
 }
 
-export default function ExplainerEditPanel({job,onChanged,owner}:{job:EditableExport;onChanged:()=>void;owner?:string}){
-  const [selected,setSelected]=useState(0);
+export default function ExplainerEditPanel({job,onChanged,owner,initialScene}:{job:EditableExport;onChanged:()=>void;owner?:string;initialScene?:number}){
+  const [selected,setSelected]=useState(initialScene ?? 0);
+  useEffect(()=>{if(initialScene!==undefined)setSelected(initialScene);},[initialScene]);
   const [delivery,setDelivery]=useState<{index:number;emotion:NarrationEmotion}>();
   const [script,setScript]=useState<{index:number;original:string;line:string}>();
   const [music,setMusic]=useState<File|null>(null);

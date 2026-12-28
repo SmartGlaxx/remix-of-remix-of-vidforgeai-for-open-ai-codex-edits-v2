@@ -22,6 +22,7 @@ export interface FilmScene {
   boardCues?: BoardCue[];
   boardTransition?: WhiteboardTransitionMode;
   whiteboardStyle?: string;
+  openingHook?: boolean;
   whiteboardOptions?: unknown;
   boardHeadings?: BoardHeading[];
   motionInset?: boolean;
@@ -196,7 +197,7 @@ export async function renderFilm(scenes: FilmScene[], progress: (seconds: number
         ? Math.min(scene.edit?.seconds ?? 0, timing.duration / 3, firstCue ?? timing.duration) : 0;
       // A frame at exactly duration is outside the fixed-rate scene export.
       const lastFrame = (Math.round(timing.duration * whiteboardFps) - 1) / whiteboardFps;
-      const timeline = planBoard(asset.strokes, { traceOnly: asset.traceOnly, duration: timing.duration, speechDuration: asset.audio.duration, transition,
+      const timeline = planBoard(asset.strokes, { traceOnly: asset.traceOnly, openingHero:scene.openingHook, duration: timing.duration, speechDuration: asset.audio.duration, transition,
         drawingEnd: writeBoardFrame ? lastFrame : undefined,
         range: scene.boardRange, cues: scene.boardCues, words: scene.wordTimings, srt: scene.srt,
         ...(natural ? { speechStart: timing.audioOffset } : { timingScale: scene.wordTimingScale }) });

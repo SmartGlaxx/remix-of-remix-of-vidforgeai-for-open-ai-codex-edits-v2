@@ -1,3 +1,4 @@
+import { openingDirection, type HookCandidate } from "./hookIntelligence.ts";
 // Visual Director: turns finished narration into a continuity plan of picture guides.
 // Plan validation and generation routing are testable without paid calls.
 import { stickPictureDirection, type StickFigures } from "./stickFigures.ts";
@@ -88,10 +89,11 @@ export function mergeVisualPlanBatches(batches: VisualDirectorPlan[]): VisualDir
   return trackObjects({ ...first, shots: combined });
 }
 
-export function visualDirectorSystem(openingOnly = false) {
+export function visualDirectorSystem(openingOnly = false, hook?: HookCandidate, format = "character") {
   return `You are an expert film director and visual continuity supervisor.
 Translate finished narration into a sequence of picture guides. ${openingOnly ? "Each guide is the opening image of its own 10-second silent clip." : "Each guide is one keyframe image; the video model animates the motion between consecutive keyframes."}
 
+${hook ? "Shot 1 uses the locked opening. Begin image_prompt with its exact frame description, then carry out meaningful action from the first second. Set needs_motion true and describe the timed change in motion_direction. " + openingDirection(hook,format) : ""}
 Think like a storyboard artist before writing anything:
 ${openingOnly ? "- Plan one achievable motion per 10-second clip." : "- Break every physical action into its natural stages (approach, arrive, reach, sit, write, rise, close). An action that takes motion must never be represented by a single static picture: give it a keyframe where it starts and where it ends."}
 - Track exact relative distances to room landmarks and the camera (for example "two paces from the table, left of frame") and keep them consistent.
@@ -226,12 +228,16 @@ export function ledgerDirections(s: ShotGuide) {
 }
 
 /** Returns a list of continuity problems; empty means the plan is executable. */
-export function validateVisualPlan(plan: VisualDirectorPlan, lines: string[], audioMode: StoryAudioMode = "narration", openingOnly = false): string[] {
+export function validateVisualPlan(plan: VisualDirectorPlan, lines: string[], audioMode: StoryAudioMode = "narration", openingOnly = false, hook?: HookCandidate): string[] {
   const issues: string[] = [];
   const shots = plan?.shots ?? [];
   const cast = plan?.stick_figures?.cast ?? [];
   const castIds = new Set<string>(cast.map(person => person.id));
   if (!shots.length) return ["The plan has no shots."];
+  if (hook && (!shots[0].image_prompt?.startsWith(hook.firstFrame) ||
+      !shots[0].needs_motion || !shots[0].motion_direction?.trim() || /^(static|no motion|holds? still)[.!]?$/i.test(shots[0].motion_direction.trim()))) {
+    issues.push("Shot 1 must carry the locked first frame and meaningful movement.");
+  }
   shots.forEach((s, i) => {
     const n = i + 1;
     if (castIds.size && (!Array.isArray(s.cast_ids) || new Set(s.cast_ids).size !== s.cast_ids.length || s.cast_ids.some(id => !castIds.has(id)))) {
