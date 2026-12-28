@@ -1,3 +1,12 @@
+# PR #143 continuous whiteboard pages, lettering and motion inserts
+
+- [x] Reviewed the full diff (28 files) on a scratch copy of the current head: 141 focused mocked tests and compilation pass; upload rule matches the existing owner-scoped film-media rules; bridge signs only the attached clip. No blocking findings.
+- [x] Rendered one three-beat page plus a following slide through the worker's renderer and FFmpeg path (synthetic artwork, tones and a stand-in MP4; no paid calls): earlier marks unchanged pixel for pixel, colour fills and per-beat lettering present, no hand pixels, slide finished at 0.433 s with narration starting at 0.433 s, narration audio byte-identical after the clip insert.
+- [ ] Owner must merge PR #143 on GitHub (still open; no merge access here). PR #142 overlaps it (same migration number, same files) and its features are inside #143: close #142 rather than merging both.
+- [ ] After the merge: apply the whiteboard options migration, deploy generate-script and explainer-bridge, publish the frontend.
+- [ ] Muse must rebuild and redeploy the Explainer worker from the merge commit (also covers PR #140). No worker-host access here.
+- Noted for the owner: a page with a motion clip draws the board at about 63% width, and the clip shows only during its own beat and disappears when it ends.
+
 # PR #142 whiteboard pans, zooms and floating entrances
 
 - [x] Reviewed the full diff (19 files) against the current head: 140 focused mocked tests and compilation pass on a scratch copy; worker image already copies the new renderer file; no saved-value constraint blocks the new transition. No blocking findings. Minor: the drawing hand is hidden while an object floats in.
