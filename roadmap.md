@@ -4,8 +4,8 @@
 - [x] Deployed explainer-bridge first.
 - [x] Review found two high issues, both fixed with tests: a finished Classic film restarted every 5 seconds while its check was pending; reviewing a user-written opening was always rejected (empty payoff anchor).
 - [x] 1,136 mocked tests pass; signed-in browser checks with mocked providers pass for Explainer/joined films, Director (Script report, exactly two style-change requests, final cut playing before its report) and Classic Character Animation (plays through background checks, then report).
-- [ ] Muse: rebuild and redeploy explainer-worker from the latest commit; confirm startup and both queues. No Docker or host access here; no paid jobs.
-- [ ] After the worker (owner's stated order, question open): deploy generate-script, plan-storyboard, studio-stitch, character-film and character-film-worker, then publish the frontend. The two fixes above ship with these.
+- [x] Muse: rebuilt and redeployed explainer-worker on Railway (deployment c2b5df2e from commit aa7187a); worker booted cleanly with hookIntelligence.ts loaded (first live Hook Check job remains unproven until a paid run is approved).
+- [x] Deployed generate-script, plan-storyboard, studio-stitch, character-film and character-film-worker after Muse's worker rollout, and requested frontend publishing.
 
 # Hook Check rollout — PRs #145 and #146
 
@@ -14,7 +14,7 @@
 - [x] Deploy generate-script, visual-director, explainer-bridge and studio-stitch; fix the shared hook-writer import so visual-director bundles.
 - [x] Pass 97 mocked tests and a signed-in browser check: close during joining, reopen with film while check runs, reopen with report, no duplicate submission; Script report and exactly two style-change calls.
 - [x] Request frontend publication; completion not independently verified.
-- [ ] Rebuild and redeploy explainer-worker from the latest commit, then confirm startup and both queues with Muse. Blocked here: no Docker, host connection or worker deployment tools. No paid jobs authorized.
+- [x] Rebuilt and redeployed explainer-worker from aa7187a (Railway deployment c2b5df2e, covers PRs #145, #146 and #147).
 
 # Batched picture planning and lifted caps
 
