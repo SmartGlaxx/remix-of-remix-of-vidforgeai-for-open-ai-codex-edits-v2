@@ -12,6 +12,11 @@ describe("saved-video manuscript check", () => {
   it("accepts the chapter narration fields the story writer adds to scenes", () => {
     for (const field of ["chapterIndex", "passageIndex", "narrationLead"]) expect(sql).toContain(`'${field}'`);
   });
+  it("accepts only boolean whiteboard board continuation choices", () => {
+    expect(sql).toContain("'boardContinue'");
+    expect(sql).toContain("scene ? 'boardContinue'");
+    expect(sql).toContain("jsonb_typeof(scene->'boardContinue') is distinct from 'boolean'");
+  });
   it("accepts a story draft with fewer scenes than the runtime budget", () => {
     expect(sql).toContain("story_draft->'sceneCount'");
     expect(sql).toContain("between 1 and budget");
