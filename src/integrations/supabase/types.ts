@@ -387,7 +387,6 @@ export type Database = {
           voice_emotion: string | null
           watermark_config: Json | null
           whiteboard_style: string
-          whiteboard_options: Json | null
           whiteboard_transition: string | null
         }
         ComputedFields: never
@@ -432,7 +431,6 @@ export type Database = {
           voice_emotion?: string | null
           watermark_config?: Json | null
           whiteboard_style?: string
-          whiteboard_options?: Json | null
           whiteboard_transition?: string | null
         }
         Update: {
@@ -476,7 +474,6 @@ export type Database = {
           voice_emotion?: string | null
           watermark_config?: Json | null
           whiteboard_style?: string
-          whiteboard_options?: Json | null
           whiteboard_transition?: string | null
         }
         Relationships: []
@@ -661,7 +658,6 @@ export type Database = {
           voice_emotion: string | null
           watermark_config: Json | null
           whiteboard_style: string
-          whiteboard_options: Json | null
           whiteboard_transition: string | null
         }[]
         SetofOptions: {
