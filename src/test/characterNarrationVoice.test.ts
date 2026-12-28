@@ -1,3 +1,5 @@
+import { wavFromPcm } from "../../supabase/functions/generate-speech/elevenlabs";
+import { splitSpeech, joinSpeechWavs } from "../../supabase/functions/_shared/speechBatch";
 import { readFileSync } from "node:fs";
 import ts from "typescript";
 import { expect, it, vi } from "vitest";
@@ -14,8 +16,8 @@ it("uses exactly the same explicit PyAI voice across chapters and never regenera
     download: async () => ({ data: { arrayBuffer: async () => new ArrayBuffer(8) } }),
     upload: async (path: string) => { saved.add(path); return {}; } };
   const fetchMock = vi.fn(async () => new Response(new Uint8Array(8), { headers: { "Content-Type": "audio/wav" } }));
-  const makeServices = new Function("admin", "backend", "serviceKey", "filmServices", "loadFilm", "recordedSeconds", "locateMovement", "drawFrame", "storyboardDigest", "fetch", code + "\nreturn preparationServices;")(
-    { storage: { from: () => bucket } }, "https://backend.test", "test-only", () => ({}), () => ({}), () => 4, vi.fn(), vi.fn(), vi.fn(), fetchMock,
+  const makeServices = new Function("admin", "backend", "serviceKey", "filmServices", "loadFilm", "recordedSeconds", "locateMovement", "drawFrame", "storyboardDigest", "fetch", "splitSpeech", "joinSpeechWavs", code + "\nreturn preparationServices;")(
+    { storage: { from: () => bucket } }, "https://backend.test", "test-only", () => ({}), () => ({}), () => 4, vi.fn(), vi.fn(), vi.fn(), fetchMock, splitSpeech, joinSpeechWavs,
   );
   const services = makeServices("film", "owner");
   await services.narrate("First chapter", "owner/narration-film-0.wav", false);
@@ -111,4 +113,28 @@ it("accepts Filebase and R2 outputs and matches custom storage hosts exactly", (
   expect(custom("media.example.test")).toBe(true);
   expect(custom("media.example.test.other.test")).toBe(false);
   expect(custom("pub-example.r2.dev.other.test")).toBe(false);
+});
+
+it("splits long background chapter narration and reuses completed part recordings", async () => {
+  const source = readFileSync("supabase/functions/_shared/filmPreparationRuntime.ts", "utf8")
+    .replace(/^import .*;\n/gm, "").replace(/export /g, "");
+  const code = ts.transpile(source, {target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.None});
+  const files = new Map<string, Uint8Array>();
+  const bucket = {info:async(path:string)=>({data:files.has(path)?{}:null}),
+    download:async(path:string)=>({data:{arrayBuffer:async()=>files.get(path)!.buffer}}),
+    upload:async(path:string,bytes:Uint8Array|ArrayBuffer)=>{files.set(path,new Uint8Array(bytes));return {};}};
+  const fetchMock = vi.fn(async()=>new Response(wavFromPcm(new Uint8Array(48000)),{headers:{"Content-Type":"audio/wav"}}));
+  const make = new Function("admin","backend","serviceKey","filmServices","loadFilm","recordedSeconds","locateMovement","drawFrame","storyboardDigest","fetch","splitSpeech","joinSpeechWavs",code+"\nreturn preparationServices;")(
+    {storage:{from:()=>bucket}},"https://backend.test","test-only",()=>({}),()=>({}),()=>4,vi.fn(),vi.fn(),vi.fn(),fetchMock,splitSpeech,joinSpeechWavs);
+  const services=make("film","owner");
+  const text="A complete sentence. ".repeat(1100);
+  await services.narrate(text,"owner/narration-film-0.wav",false,undefined,undefined,"eleven_Voice");
+  const count=splitSpeech(text).length;
+  expect(fetchMock).toHaveBeenCalledTimes(count);
+  const bodies=fetchMock.mock.calls.map(call=>JSON.parse((call as unknown as [string,RequestInit])[1].body as string));
+  expect(bodies.map(body=>body.text).join("")).toBe(text);
+  expect(bodies.every(body=>body.text.length<=10000 && body.voice==="eleven_Voice")).toBe(true);
+  files.delete("owner/narration-film-0.wav");
+  await services.narrate(text,"owner/narration-film-0.wav",false);
+  expect(fetchMock).toHaveBeenCalledTimes(count);
 });

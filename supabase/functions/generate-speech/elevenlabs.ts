@@ -23,7 +23,7 @@ export function requestElevenLabsSpeech(
     body: JSON.stringify({
       text: elevenLabsText(performance, model),
       model_id: model,
-      voice_settings: model === "eleven_v3"
+      voice_settings: taggedModel.test(model)
         ? { stability: 0.5 }
         : { stability: 0.35, similarity_boost: 0.75, style: 0.45, use_speaker_boost: true },
     }),

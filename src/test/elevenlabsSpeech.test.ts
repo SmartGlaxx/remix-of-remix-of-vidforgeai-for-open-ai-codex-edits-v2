@@ -35,6 +35,15 @@ describe("ElevenLabs performance narration", () => {
     expect(payload.voice_settings.stability).toBe(0.5);
   });
 
+  it("sends v4 audio tags and v4-compatible stability settings", async () => {
+    const send = vi.fn<typeof fetch>().mockResolvedValue(new Response("audio"));
+    await requestElevenLabsSpeech("mock", text, "Voice123", "eleven_v4", true, send);
+    const payload = JSON.parse(String(send.mock.calls[0][1]?.body));
+    expect(payload.model_id).toBe("eleven_v4");
+    expect(payload.voice_settings).toEqual({stability:.5});
+    expect(payload.text).toContain("[sighs]");
+  });
+
   it("passes manuscript cues through for v3 and turns legacy pauses into SSML", () => {
     const text = "Hello [sigh] [cough] [pause: 1s] again.";
     expect(elevenLabsText(text, "eleven_v3")).toBe(text);

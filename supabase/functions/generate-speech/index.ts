@@ -1,3 +1,5 @@
+import { speechBatchAction } from "./batches.ts";
+import { defaultSpeechModel } from "../_shared/speechBatch.ts";
 import { elevenLabsError, requestElevenLabsSpeech, wavFromPcm } from "./elevenlabs.ts";
 import { ElevenLabsConcurrencyError, guardedElevenLabsSpeech } from "./elevenlabsConcurrency.ts";
 import { stripPerformanceTags } from "../_shared/narrationPerformance.ts";
@@ -20,6 +22,20 @@ Deno.serve(async (req) => {
     const serviceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
     const privateChapter = body?.private_chapter === true && !!serviceKey &&
       req.headers.get("Authorization") === `Bearer ${serviceKey}`;
+    if (body.action === "batch_part" || body.action === "assemble") {
+      const admin = createClient(Deno.env.get("SUPABASE_URL")!, serviceKey!);
+      const bearer = req.headers.get("Authorization")?.replace(/^Bearer /, "") ?? "";
+      const { data, error } = await admin.auth.getUser(bearer);
+      if (error || !data.user) return json({ error: "Sign in to generate narration." }, 401);
+      return await speechBatchAction(body, data.user.id, admin,
+        (part, capture) => elevenLabsSpeech(part, true, capture), json);
+    }
+    if (!serviceKey || req.headers.get("Authorization") !== `Bearer ${serviceKey}`) {
+      const admin = createClient(Deno.env.get("SUPABASE_URL")!, serviceKey!);
+      const bearer = req.headers.get("Authorization")?.replace(/^Bearer /, "") ?? "";
+      const { data, error } = await admin.auth.getUser(bearer);
+      if (error || !data.user) return json({ error: "Sign in to generate narration." }, 401);
+    }
     return await elevenLabsSpeech(body, privateChapter);
   } catch (err) {
     console.error("generate-speech error:", err);
@@ -27,22 +43,22 @@ Deno.serve(async (req) => {
   }
 });
 
-async function elevenLabsSpeech(body: Record<string, unknown>, privateChapter: boolean) {
+async function elevenLabsSpeech(body: Record<string, unknown>, privateChapter: boolean, capture?: (bytes: Uint8Array, timings: NarrationWord[]) => Promise<Response>) {
   const key = Deno.env.get("ELEVENLABS_API_KEY");
-  if (!key) return errJson("ElevenLabs is not configured. Add ELEVENLABS_API_KEY in Project Settings → Secrets.");
+  if (!key) return errJson("ElevenLabs is not configured. Add ELEVENLABS_API_KEY in Project Settings → Secrets.", true);
   const requested = typeof body.voice === "string" ? body.voice : defaultVoice;
   const explicitVoice = elevenVoicePattern.test(requested) && requested !== defaultVoice
     ? requested.slice("eleven_".length)
     : body.provider === "elevenlabs" && !/^(eleven_|stock_|[ab][fm]_)/.test(requested) ? requested : "";
   const voiceId = explicitVoice || Deno.env.get("ELEVENLABS_VOICE_ID") || "";
-  if (!/^[a-zA-Z0-9_-]{1,100}$/.test(voiceId)) return errJson("Set ELEVENLABS_VOICE_ID to an available ElevenLabs voice ID, or select a voice.");
-  const model = body.model_id ?? body.model ?? Deno.env.get("ELEVENLABS_MODEL_ID") ?? "eleven_v3";
-  if (typeof model !== "string" || !/^eleven_[a-z0-9_]{1,60}$/.test(model)) return errJson("Invalid ElevenLabs model ID.");
+  if (!/^[a-zA-Z0-9_-]{1,100}$/.test(voiceId)) return errJson("Set ELEVENLABS_VOICE_ID to an available ElevenLabs voice ID, or select a voice.", true);
+  const model = body.model_id ?? body.model ?? Deno.env.get("ELEVENLABS_MODEL_ID") ?? defaultSpeechModel;
+  if (typeof model !== "string" || !/^eleven_[a-z0-9_]{1,60}$/.test(model)) return errJson("Invalid ElevenLabs model ID.", true);
   const text = body.text;
-  if (typeof text !== "string" || !stripPerformanceTags(text)) return errJson("Please enter spoken text.");
-  if (text.length > 10000) return errJson("Keep the script under 10,000 characters including performance cues.");
+  if (typeof text !== "string" || !stripPerformanceTags(text)) return errJson("Please enter spoken text.", true);
+  if (text.length > 10000) return errJson("Keep the script under 10,000 characters including performance cues.", true);
   if (body.output_format && !["mp3_44100_128", "wav_44100_16"].includes(String(body.output_format))) {
-    return errJson("Choose mp3_44100_128 or wav_44100_16.");
+    return errJson("Choose mp3_44100_128 or wav_44100_16.", true);
   }
   const wav = body.output_format ? body.output_format === "wav_44100_16" : body.response_format === "wav";
   const format = wav ? "wav" : "mp3";
@@ -55,10 +71,10 @@ async function elevenLabsSpeech(body: Record<string, unknown>, privateChapter: b
     if (!speech.data?.public) {
       bucketName = "tts-audio";
       const existing = await admin.storage.getBucket(bucketName);
-      if (!existing.data?.public) return errJson("Public narration storage is unavailable. Configure the speech bucket before generating audio.");
+      if (!existing.data?.public) return errJson("Public narration storage is unavailable. Configure the speech bucket before generating audio.", true);
     }
   }
-  const withTimestamps = body.word_timing === true && !wav && !privateChapter;
+  const withTimestamps = body.word_timing === true && (!privateChapter || !!capture);
   let wordTimings: NarrationWord[] = [];
   let bytes: Uint8Array;
   try {
@@ -76,7 +92,7 @@ async function elevenLabsSpeech(body: Record<string, unknown>, privateChapter: b
         },
       },
     );
-    if (!response.ok) return errJson(elevenLabsError(response.status));
+    if (!response.ok) return errJson(elevenLabsError(response.status), true);
     let audio: Uint8Array;
     if (withTimestamps) {
       const data = await response.json();
@@ -87,9 +103,10 @@ async function elevenLabsSpeech(body: Record<string, unknown>, privateChapter: b
     if (!audio.length) return errJson("ElevenLabs returned empty audio.");
     bytes = wav ? wavFromPcm(audio, privateChapter ? 24000 : 44100) : audio;
   } catch (error) {
-    if (error instanceof ElevenLabsConcurrencyError) return errJson(error.message);
+    if (error instanceof ElevenLabsConcurrencyError) return errJson(error.message, true);
     return errJson("Could not read audio from ElevenLabs. Please try again.");
   }
+  if (capture) return capture(bytes, wordTimings);
   if (privateChapter) return new Response(Uint8Array.from(bytes).buffer, { headers: { "Content-Type": contentType } });
   const bucket = admin.storage.from(bucketName);
   const path = `${crypto.randomUUID()}.${format}`;
@@ -156,6 +173,6 @@ function json(data: unknown, status = 200) {
 
 // Always return HTTP 200 with { error } so supabase.functions.invoke
 // surfaces our friendly message instead of "non-2xx status code".
-function errJson(message: string) {
-  return json({ error: message }, 200);
+function errJson(message: string, retrySafe = false) {
+  return json({ error: message, ...(retrySafe ? { retry_safe: true } : {}) }, 200);
 }

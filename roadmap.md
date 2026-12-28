@@ -1,3 +1,10 @@
+# Eleven v4 narration batching
+
+- [x] Default new speech to Eleven v4 and split long narration at paragraph, sentence or word boundaries below 10,000 characters.
+- [x] Save owner-scoped parts and paid-request markers, assemble PCM WAV plus shifted word timings, and connect main narration controls.
+- [x] All 52 focused mocked tests and compilation pass; desktop/mobile browser checks confirm bounded part requests and one assembled recording. Independent review finding fixed: release only definitively uncharged requests for retry. No paid audio tests.
+- [x] Deployed generate-speech, character-film and character-film-worker. The preview has the frontend update; publishing the frontend remains the owner’s action.
+
 # PR #143 continuous whiteboard pages, lettering and motion inserts
 
 - [x] Reviewed the full diff (28 files) on a scratch copy of the current head: 141 focused mocked tests and compilation pass; upload rule matches the existing owner-scoped film-media rules; bridge signs only the attached clip. No blocking findings.

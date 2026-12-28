@@ -1,3 +1,4 @@
+import { splitSpeech, joinSpeechWavs } from "./speechBatch.ts";
 import { masterComponentSheet, spatialResultSchema } from "./spatialChaining.ts";
 import { sharesSpatialKeyframe } from "./spatialBoundary.ts";
 import { spatialReviewInstructions } from "./spatialReview.ts";
@@ -146,16 +147,33 @@ export function preparationServices(id: string, owner: string, signal?: AbortSig
       if (!text.trim() && silentSeconds !== undefined) {
         bytes = silentWav(silentSeconds);
       } else {
-        await reserve("voice");
-        const response = await fetch(backend + "/functions/v1/generate-speech", {
-          method: "POST", headers: { Authorization: "Bearer " + serviceKey, "Content-Type": "application/json" },
-          body: JSON.stringify({ text, voice, emotion, response_format: "wav", private_chapter:true }), signal,
-        });
-        if (!response.ok || !response.headers.get("Content-Type")?.includes("audio/wav")) {
-          const result = await response.json().catch(() => ({}));
-          throw new Error(result.error || "Narration could not be recorded.");
+        const parts = splitSpeech(text);
+        const recordings: Uint8Array[] = [];
+        for (const [index, part] of parts.entries()) {
+          const partPath = `${path}.part-${index}.wav`;
+          if (parts.length > 1 && await stored("film-media", partPath)) {
+            const cached = await bucket.download(partPath);
+            if (cached.error) throw cached.error;
+            recordings.push(new Uint8Array(await cached.data.arrayBuffer()));
+            continue;
+          }
+          await reserve("voice");
+          const response = await fetch(backend + "/functions/v1/generate-speech", {
+            method: "POST", headers: { Authorization: "Bearer " + serviceKey, "Content-Type": "application/json" },
+            body: JSON.stringify({ text: part, voice, emotion, response_format: "wav", private_chapter:true }), signal,
+          });
+          if (!response.ok || !response.headers.get("Content-Type")?.includes("audio/wav")) {
+            const result = await response.json().catch(() => ({}));
+            throw new Error(result.error || "Narration could not be recorded.");
+          }
+          const recording = new Uint8Array(await response.arrayBuffer());
+          if (parts.length > 1) {
+            const saved = await bucket.upload(partPath, recording, { contentType: "audio/wav" });
+            if (saved.error) throw saved.error;
+          }
+          recordings.push(recording);
         }
-        bytes = await response.arrayBuffer();
+        bytes = (recordings.length === 1 ? recordings[0] : joinSpeechWavs(recordings).bytes).buffer as ArrayBuffer;
       }
       const seconds = recordedSeconds(bytes);
       const { error } = await bucket.upload(path, bytes, { contentType: "audio/wav" });

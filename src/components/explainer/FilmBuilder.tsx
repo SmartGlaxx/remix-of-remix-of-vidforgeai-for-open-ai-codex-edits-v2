@@ -1,3 +1,4 @@
+import { generateNarration } from "@/lib/generateNarration";
 import AdaptiveVideo from "@/components/common/VideoViewport";
 import { narrationEmotions, type NarrationEmotion } from "../../../supabase/functions/_shared/narrationEmotion";
 import { whiteboardTransitionModes } from "./whiteboardTransitions.mjs";
@@ -55,7 +56,9 @@ function load(key: string): Draft {
 
 async function invoke(name: string, body: Record<string, unknown>, signal: AbortSignal) {
   signal.throwIfAborted();
-  const {data, error} = await supabase.functions.invoke(name, {body, signal});
+  const {data, error} = name === "generate-speech"
+    ? {data: await generateNarration(body as Record<string, unknown> & {text:string}, undefined, signal), error: null}
+    : await supabase.functions.invoke(name, {body, signal});
   signal.throwIfAborted();
   if (error || data?.error) {
     const payload = await error?.context?.json?.().catch(() => null);

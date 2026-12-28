@@ -1,3 +1,4 @@
+import { generateNarration } from "@/lib/generateNarration";
 import { useState, useRef, useEffect, useCallback, useMemo } from "react";
 import {
   Volume2, Mic, Play, Pause, Download, Loader2, Globe, Search,
@@ -10,8 +11,7 @@ import { EmotionSelect, narrationVoice, narratorVoices, useNarratorCatalog } fro
 import { useProject } from "@/contexts/ProjectContext";
 
 async function invokeSpeech(body:Record<string, unknown>) {
-  const {data,error}=await supabase.functions.invoke("generate-speech",{body});
-  if (error) throw error;
+  const data = await generateNarration(body as Record<string, unknown> & {text:string});
   if (data?.error || !data?.audio_url) throw new Error(data?.error ?? "ElevenLabs returned no audio.");
   return data;
 }
@@ -26,6 +26,7 @@ const VoiceoverStep = () => {
   const [selectedVoice, setSelectedVoice] = useState(narrationVoice(ctxVoice));
   const [text, setText] = useState(scriptText);
   const [isGenerating, setIsGenerating] = useState(false);
+  const [generationProgress, setGenerationProgress] = useState("");
   const [audioUrl, setAudioUrl] = useState<string | null>(voiceoverTracks.filter(track => track.status === "done" && track.url).at(-1)?.url ?? null);
   const [isPlaying, setIsPlaying] = useState(false);
   const [currentTime, setCurrentTime] = useState(0);
@@ -173,22 +174,23 @@ const VoiceoverStep = () => {
     setIsGenerating(true);
     try {
       const voice = allVoices.find((v) => v.id === selectedVoice);
-      const data = await invokeSpeech({
+      const data = await generateNarration({
         text: text.trim(),
         voice: selectedVoice,
         emotion:voiceEmotion,
         response_format: "mp3",
         language: voice?.lang || "en-us",
-      });
+      }, (part,total) => setGenerationProgress(`Generating part ${part} of ${total}…`));
       if (!data.audio_url) throw new Error("No voiceover audio returned");
       setAudioUrl(data.audio_url);
-      setVoiceoverTracks(previous => [...previous, { id: crypto.randomUUID(), segment: text.trim().slice(0, 80), status: "done", url: data.audio_url, prompt: text.trim(), format: "mp3", created_at: Date.now() }]);
+      setVoiceoverTracks(previous => [...previous, { id: crypto.randomUUID(), segment: text.trim().slice(0, 80), status: "done", url: data.audio_url, prompt: text.trim(), format: data.format ?? "mp3", created_at: Date.now() }]);
       toast.success(`Generated ${data.characters} characters of speech`);
     } catch (err: any) {
       console.error("TTS error:", err);
       toast.error(err.message || "Failed to generate speech");
     } finally {
       setIsGenerating(false);
+      setGenerationProgress("");
     }
   };
 
@@ -233,7 +235,7 @@ const VoiceoverStep = () => {
         />
         <div className="flex justify-between text-[10px] text-muted-foreground mb-5">
           <span>{text.length.toLocaleString()} characters</span>
-          <span>Max 10,000</span>
+          <span>Long scripts are split into 10,000-character parts</span>
         </div>
 
         {/* Language filter */}
@@ -359,7 +361,7 @@ const VoiceoverStep = () => {
         >
           {isGenerating ? (
             <>
-              <Loader2 className="w-4 h-4 mr-2 animate-spin" /> Generating...
+              <Loader2 className="w-4 h-4 mr-2 animate-spin" /> {generationProgress || "Generating..."}
             </>
           ) : (
             <>
@@ -423,7 +425,7 @@ const VoiceoverStep = () => {
               <span>•</span>
               <span>Delivery · {voiceEmotion}</span>
               <span>•</span>
-              <span>Format: MP3</span>
+              <span>Format: {voiceoverTracks.at(-1)?.format?.toUpperCase() ?? "MP3"}</span>
             </div>
           </div>
         </div>

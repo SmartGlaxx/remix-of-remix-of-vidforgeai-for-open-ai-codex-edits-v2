@@ -1,3 +1,4 @@
+import { generateNarration as generateSpeechNarration } from "@/lib/generateNarration";
 import AdaptiveVideo from "@/components/common/VideoViewport";
 import { useEffect, useRef, useState } from "react";
 import type { NarrationEmotion } from "../../../supabase/functions/_shared/narrationEmotion";
@@ -145,7 +146,7 @@ export default function StoryFramesPage({ project, stickMode = false, videoTitle
     setPlan(data.plan); setFrames({}); setClips([]); setFilm("");
   });
   const generateNarration = () => run("Generating narration audio…", async () => {
-    const data = await call("generate-speech", { text: narration.trim(), voice, emotion: voiceEmotion, response_format: "mp3" });
+    const data = await generateSpeechNarration({ text: narration.trim(), voice, emotion: voiceEmotion, response_format: "mp3" }, (part,total) => setBusy(`Generating narration part ${part} of ${total}…`));
     if (!data.audio_url) throw new Error("No narration audio was returned.");
     setVoiceoverUrl(data.audio_url);
   });
