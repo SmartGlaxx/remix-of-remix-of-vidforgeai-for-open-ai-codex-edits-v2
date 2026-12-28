@@ -3,17 +3,19 @@ import { CHARACTER_CLIP_SECONDS } from "../_shared/characterVideo.ts";
 import { corsHeaders } from "npm:@supabase/supabase-js@2/cors";
 import { createClient } from "npm:@supabase/supabase-js@2";
 import { z } from "npm:zod@3";
-import { VISUAL_DIRECTOR_SYSTEM, audioDirection, endKeyframesSchema, insertEndKeyframes, loneSceneShots, terminalSceneShots, keyframeClips, visualDirectorSchema, validateVisualPlan, visualDirectorSystem, executionSteps, pictureStyle, narrationLines, trackObjects, type PlanBatchContext, type StoryAudioMode, type VisualDirectorPlan } from "../_shared/visualDirector.ts";
+import { VISUAL_DIRECTOR_SYSTEM, audioDirection, endKeyframesSchema, loneSceneShots, terminalSceneShots, keyframeClips, visualDirectorSchema, validateVisualPlan, visualDirectorSystem, executionSteps, pictureStyle, narrationLines, trackObjects, type PlanBatchContext, type StoryAudioMode, type VisualDirectorPlan } from "../_shared/visualDirector.ts";
 import { stickAges, stickCastIds, stickPictureDirection, stickPresetIds, stickPresets, stickWorlds, type StickFigures, type StickPresetId } from "../_shared/stickFigures.ts";
 import { storyStyleReference, videoStyleReference } from "../_shared/videoStyleReference.ts";
 import { generateAndStore } from "../_shared/openai-image.ts";
 import { ownsImage } from "../_shared/prunaContract.ts";
 import { imageRevisionPrompt } from "./imageRevision.ts";
+import { completeEndKeyframes } from "./endKeyframes.ts";
 import { countSpokenWords } from "../_shared/narrationPerformance.ts";
 import { estimatedNarrationSeconds, MAX_NARRATION_SECONDS, MAX_NARRATION_WORDS, MIN_NARRATION_SECONDS, MIN_NARRATION_WORDS, narrationWordBounds, targetWordCount, withinNarrationTolerance, type NarrationTarget } from "../_shared/narrationDraft.ts";
 
 const json = (b: unknown, status = 200) => new Response(JSON.stringify(b), { status, headers: { ...corsHeaders, "Content-Type": "application/json" } });
 const PLANNER_TIMEOUT_MS = 120_000;
+const END_KEYFRAME_TIMEOUT_MS = 60_000;
 function formatZodError(error: z.ZodError) {
   const flat = error.flatten();
   const parts = [
@@ -22,9 +24,9 @@ function formatZodError(error: z.ZodError) {
   ];
   return parts.length ? parts.join("; ") : "Invalid request parameters.";
 }
-async function fetchOpenAI(key: string, payload: unknown) {
+async function fetchOpenAI(key: string, payload: unknown, timeoutMs = PLANNER_TIMEOUT_MS) {
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), PLANNER_TIMEOUT_MS);
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
     return await fetch("https://api.openai.com/v1/chat/completions", {
       method: "POST",
@@ -78,18 +80,44 @@ const Body = z.discriminatedUnion("action", [
 
 /** Small follow-up request: writes only the missing end keyframes, so a long plan is not rewritten (and re-broken) in full. */
 async function addEndKeyframes(key: string, p: VisualDirectorPlan, audioMode: StoryAudioMode, targets = loneSceneShots(p)) {
-  if (!targets.length) return p;
-  const openers = p.shots.filter((s) => targets.includes(s.shot_index));
   const castIds = p.stick_figures?.cast.map(person => person.id) ?? [];
-  let r: Response;
-  try {
-    r = await fetchOpenAI(key, { model: "gpt-4.1", messages: [
-      { role: "system", content: VISUAL_DIRECTOR_SYSTEM },
-      { role: "user", content: `Visual style: ${pictureStyle(p)}\n${castDirection(p.stick_figures)}\n${audioDirection(audioMode)}\nEach picture guide below starts a clip that needs a dedicated end keyframe before the next cut. For each one, write exactly one END keyframe guide: an edit_previous of that exact image a few seconds later in the same location and camera, showing where the action on its narration line naturally ends (a step taken, a hand reaching, a head turning, an object moved). Set after_shot_index to the opener's shot_index. Follow the DELTA-FIRST rule, give a physical motion_direction and fill object_ledger against the ledger of the opener.\n${JSON.stringify(openers)}` },
-    ], response_format: { type: "json_schema", json_schema: { name: "end_keyframes", strict: true, schema: endKeyframesSchema(castIds) } } });
-  } catch { return p; }
-  if (!r.ok) return p;
-  try { return insertEndKeyframes(p, JSON.parse((await r.json())?.choices?.[0]?.message?.content ?? "{}").keyframes ?? [], targets); } catch { return p; }
+  return completeEndKeyframes(p, targets, async (openers, remaining, attempt) => {
+    let r: Response;
+    try {
+      r = await fetchOpenAI(key, { model: "gpt-4.1", messages: [
+        { role: "system", content: VISUAL_DIRECTOR_SYSTEM },
+        { role: "user", content: `Visual style: ${pictureStyle(p)}\n${castDirection(p.stick_figures)}\n${audioDirection(audioMode)}\nEach picture guide below starts a clip that needs a dedicated end keyframe before the next cut. Return EXACTLY ${remaining.length} item${remaining.length === 1 ? "" : "s"} in "keyframes", one for each of these exact after_shot_index values: ${remaining.join(", ")}. For each one, write one END keyframe guide: an edit_previous of that exact image a few seconds later in the same location and camera, showing where the action on its narration line naturally ends (a step taken, a hand reaching, a head turning, an object moved). Set after_shot_index to the opener's shot_index. Follow the DELTA-FIRST rule, give a physical motion_direction and fill object_ledger against the ledger of the opener.\n${JSON.stringify(openers)}` },
+      ], response_format: { type: "json_schema", json_schema: { name: "end_keyframes", strict: true, schema: endKeyframesSchema(castIds) } } }, END_KEYFRAME_TIMEOUT_MS);
+    } catch (e) {
+      const isTimeout = e instanceof DOMException && e.name === "AbortError";
+      console.error("visual-director addEndKeyframes network error", { attempt, remaining, isTimeout, message: e instanceof Error ? e.message : String(e) });
+      if (isTimeout) {
+        return { ok: false, error: "The closing-picture step timed out on this batch. Completed batches are kept — click Continue planning to resume.", status: 504, retryable: false };
+      }
+      return { ok: false, error: "Could not reach the picture planner for closing pictures.", status: 502, retryable: true };
+    }
+    if (!r.ok) {
+      const detail = (await r.text().catch(() => "")).slice(0, 300);
+      console.error("visual-director addEndKeyframes HTTP error", { attempt, remaining, status: r.status, detail });
+      if (r.status === 429) {
+        return { ok: false, error: "The closing-picture step hit a rate limit (429). Completed batches are kept — try again shortly.", status: 429, retryable: false };
+      }
+      return { ok: false, error: `Closing-picture request failed (${r.status})`, status: 502, retryable: r.status >= 500 };
+    }
+    try {
+      const body = await r.json();
+      const raw = body?.choices?.[0]?.message?.content ?? "{}";
+      const parsed = JSON.parse(raw);
+      const keyframes = Array.isArray(parsed?.keyframes) ? parsed.keyframes : [];
+      if (keyframes.length < remaining.length) {
+        console.warn("visual-director addEndKeyframes partial response", { attempt, remaining, returned: keyframes.map((k: { after_shot_index?: number }) => k?.after_shot_index) });
+      }
+      return { ok: true, keyframes };
+    } catch (e) {
+      console.error("visual-director addEndKeyframes parse error", { attempt, remaining, message: e instanceof Error ? e.message : String(e) });
+      return { ok: false, error: "Closing-picture response could not be parsed.", status: 502, retryable: true };
+    }
+  });
 }
 
 function castDirection(settings?: StickFigures) {
@@ -144,9 +172,17 @@ async function planLines(key: string, lines: string[], audioMode: StoryAudioMode
     } else if (style) p.visual_style = style;
     if (paired) {
       last = validateVisualPlan(p, lines, audioMode, true);
-      if (!last.length) p = { ...await addEndKeyframes(key, p, audioMode, terminalSceneShots(p)), paired_10s: true };
+      if (!last.length) {
+        const ends = await addEndKeyframes(key, p, audioMode, terminalSceneShots(p));
+        if (!ends.ok) return { error: ends.error, status: ends.status };
+        p = { ...ends.plan, paired_10s: true };
+      }
+    } else if (openingOnly) {
+      p = { ...p, opening_only: true };
     } else {
-      p = openingOnly ? { ...p, opening_only:true } : await addEndKeyframes(key, p, audioMode);
+      const ends = await addEndKeyframes(key, p, audioMode);
+      if (!ends.ok) return { error: ends.error, status: ends.status };
+      p = ends.plan;
     }
     p = trackObjects(p);
     // The selected audio method decides whether clips carry sound, so it is recorded by the server, not the planner.

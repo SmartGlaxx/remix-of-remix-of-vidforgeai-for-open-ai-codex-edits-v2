@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
 import { audioDirection, insertEndKeyframes, loneSceneShots, MAX_PLANNED_CLIPS, mergeVisualPlanBatches, PLAN_BATCH_BEATS, planBatchContext, splitPlanBeats, terminalSceneShots, validateVisualPlan, executionSteps, narrationLines, keyframeClips, trackObjects, type ShotGuide, type VisualDirectorPlan } from "../../supabase/functions/_shared/visualDirector";
+import { completeEndKeyframes } from "../../supabase/functions/visual-director/endKeyframes";
 
 const shot = (n: number, mode: "new_canvas" | "edit_previous", line: string, loc = "study"): ShotGuide => ({
   shot_index: n, narration_line: line, location_id: loc, generation_mode: mode,
@@ -191,5 +192,67 @@ describe("batched visual planning", () => {
     expect(MAX_PLANNED_CLIPS).toBe(2000);
     const stitchSource = readFileSync("supabase/functions/studio-stitch/index.ts", "utf8");
     expect(stitchSource).toContain(".max(MAX_PLANNED_CLIPS)");
+  });
+});
+
+describe("closing keyframe completion", () => {
+  it("retries only the skipped closing pictures and merges all endings cleanly without re-inserting earlier ones", async () => {
+    const p = { ...plan([
+      shot(1, "new_canvas", lines[0], "study"),
+      shot(2, "edit_previous", lines[1], "study"),
+      shot(3, "new_canvas", lines[2], "street"),
+    ]), paired_10s: true as const };
+    const targets = terminalSceneShots(p);
+    expect(targets).toEqual([2, 3]);
+    const asked: number[][] = [];
+    const result = await completeEndKeyframes(p, targets, async (_openers, remaining) => {
+      asked.push(remaining);
+      if (asked.length === 1) {
+        return { ok: true, keyframes: [{ after_shot_index: 2, guide: shot(9, "edit_previous", "") }] };
+      }
+      return { ok: true, keyframes: [{ after_shot_index: 3, guide: shot(10, "edit_previous", "") }] };
+    });
+    expect(asked).toEqual([[2, 3], [3]]);
+    expect(result.ok).toBe(true);
+    if (result.ok) {
+      expect(validateVisualPlan(result.plan, lines)).toEqual([]);
+      expect(keyframeClips(result.plan).map(({ start, end }) => [start, end])).toEqual([[1, 2], [2, 3], [4, 5]]);
+    }
+  });
+
+  it("does not silently swallow timeouts or rate limits", async () => {
+    const p = plan([shot(1, "new_canvas", lines[0], "study")]);
+    let calls = 0;
+    const result = await completeEndKeyframes(p, [1], async () => {
+      calls++;
+      return { ok: false, error: "The closing-picture step timed out on this batch.", status: 504, retryable: false };
+    });
+    expect(calls).toBe(1);
+    expect(result).toEqual({
+      ok: false,
+      error: "The closing-picture step timed out on this batch.",
+      status: 504,
+      missing: [1],
+    });
+  });
+
+  it("reports the exact skipped shot numbers if the planner still omits them after retries", async () => {
+    const p = plan([
+      shot(1, "new_canvas", lines[0], "study"),
+      shot(2, "new_canvas", lines[1], "street"),
+    ]);
+    let calls = 0;
+    const result = await completeEndKeyframes(p, [1, 2], async () => {
+      calls++;
+      return { ok: true, keyframes: [{ after_shot_index: 1, guide: shot(9, "edit_previous", "") }] };
+    });
+    expect(calls).toBe(3);
+    expect(result.ok).toBe(false);
+    if ("error" in result) {
+      expect(result.status).toBe(422);
+      expect(result.missing).toEqual([2]);
+      expect(result.error).toContain("shot 2");
+      expect(result.error).toContain("planner omitted shot 2");
+    }
   });
 });
