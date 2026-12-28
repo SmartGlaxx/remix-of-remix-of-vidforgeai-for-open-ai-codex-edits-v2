@@ -1,3 +1,4 @@
+import { firstBeatRules, hookCriteria, hookLabels, hookStrategies } from "../../supabase/functions/_shared/hookIntelligence";
 import { readFileSync } from "node:fs";
 import ts from "typescript";
 import { z } from "zod";
@@ -20,13 +21,16 @@ const chapters = [
   { text: "In the early 2000s prepaid service arrived. For the first time, people could call from home.", summary: "Queues gave way to calls from home.", openingStrategy: "Specific turning point" },
 ];
 
+const hookWriterSource = readFileSync("supabase/functions/generate-script/hookWriter.ts", "utf8")
+  .replace(/^import .*;\n/gm, "").replace(/^export (const|async function)/gm,"$1").replace(/export type /g,"type ");
+const hookWriterCode = ts.transpile(hookWriterSource,{target:ts.ScriptTarget.ES2022});
 const writerSource = readFileSync("supabase/functions/generate-script/explainerWriter.ts", "utf8")
   .replace(/^import .*;\n/gm, "").replace("export async function", "async function");
 const writerCode = ts.transpile(writerSource, { target: ts.ScriptTarget.ES2022 });
 const createWriter = (fetch: typeof globalThis.fetch, timeout = (_ms: number) => new AbortController().signal) =>
   new Function("z", "chapterBudget", "lockedVoicePrefix", "sceneSlices", "narrationMaxCharacters", "maxChapterCharacters",
-    "targetNarrationWords", "fetch", "AbortSignal", writerCode+"\nreturn writeExplainer;")(
-    z, chapterBudget, lockedVoicePrefix, sceneSlices, narrationMaxCharacters, maxChapterCharacters, targetNarrationWords, fetch, {timeout},
+    "targetNarrationWords", "fetch", "AbortSignal", "firstBeatRules", "hookCriteria", "hookLabels", "hookStrategies", "const {candidateSchema,hookGeneration,hookReview,retentionLimits,retentionSchema,retentionWire,writeHooks}=(()=>{"+hookWriterCode+";return {candidateSchema,hookGeneration,hookReview,retentionLimits,retentionSchema,retentionWire,writeHooks};})();\n"+writerCode+"\nreturn writeExplainer;")(
+    z, chapterBudget, lockedVoicePrefix, sceneSlices, narrationMaxCharacters, maxChapterCharacters, targetNarrationWords, fetch, {timeout}, firstBeatRules, hookCriteria, hookLabels, hookStrategies,
   );
 
 it("balances chapter budgets around the tunable word limit", () => {
@@ -373,4 +377,32 @@ it("drafts Director narration with GPT-6.3 Astra", async () => {
   );
   expect(await writer("test-only", "Explain a practical idea.", {mode:"words",value:5})).toMatchObject({narration:"A clear story begins here."});
   expect(JSON.parse(fetch.mock.calls[0][1].body)).toMatchObject({model:"gpt-6.3-astra",reasoning_effort:"low",max_completion_tokens:24_000});
+});
+
+it("writes strict candidate JSON and uses a separate critique prompt", async()=>{
+  const {hookCandidates,hookRatings} = await import("./hookFixtures");
+  const fetch = vi.fn()
+    .mockResolvedValueOnce(new Response(JSON.stringify({choices:[{message:{content:JSON.stringify({candidates:hookCandidates})}}]})))
+    .mockResolvedValueOnce(new Response(JSON.stringify({choices:[{message:{content:JSON.stringify({reviews:hookCandidates.map(()=>hookRatings())})}}]})));
+  const writer = createWriter(fetch);
+  const brief = {explainerBrief:"Explain how the train braking signal works.",format:"illustrated",seconds:60};
+  const candidates=await writer({...brief,action:"story_hooks"},()=>"mock-key");
+  const reviews=await writer({...brief,action:"story_hook_review",candidates:hookCandidates},()=>"mock-key");
+  expect(candidates.status).toBe(200);
+  expect(reviews.status).toBe(200);
+  const [generate,critic]=fetch.mock.calls.map(([,request])=>JSON.parse(request.body));
+  expect(generate.response_format.json_schema).toMatchObject({strict:true,name:"explainer_hook_candidates"});
+  expect(critic.response_format.json_schema).toMatchObject({strict:true,name:"explainer_hook_critique"});
+  expect(critic.messages[0].content).toContain("independent editorial critic");
+});
+
+it("validates a locked opening against the actual short narration and corrects it once", async()=>{
+  const {hookCandidates} = await import("./hookFixtures");
+  const hook={...hookCandidates[0],openingNarration:"The train stops abruptly."};
+  const fetch=vi.fn()
+    .mockResolvedValueOnce(new Response(JSON.stringify({choices:[{finish_reason:"stop",message:{content:"Welcome back. Trains have signals."}}]})))
+    .mockResolvedValueOnce(new Response(JSON.stringify({choices:[{finish_reason:"stop",message:{content:"The train stops abruptly. The brakes respond to the signal."}}]})));
+  const result=await createWriter(fetch)({ action:"story_narration",explainerBrief:"Train signals",format:"illustrated",seconds:60,openingHook:hook },()=>"mock-key");
+  expect(fetch).toHaveBeenCalledTimes(2);
+  expect(result).toMatchObject({status:200,data:{narration:"The train stops abruptly. The brakes respond to the signal."}});
 });

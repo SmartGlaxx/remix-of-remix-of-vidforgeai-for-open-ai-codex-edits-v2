@@ -1,3 +1,4 @@
+import type { HookCandidate, HookPlan, HookProgress, RetentionPlan } from "./hookIntelligence.ts";
 import { countSpokenWords, maskPerformanceTags, stripPerformanceTags } from "./narrationPerformance.ts";
 
 export const explainerPassageLimit = 3000;
@@ -14,12 +15,14 @@ export type ChapterOutline = {
   title: string; beats: string[]; transition: string; scenes: number; targetWords: number;
 };
 export type StoryOutline = {
+  openingHook?: HookCandidate; retention?: RetentionPlan;
   hook: string; takeaway: string; targetWords: number; voice: VoiceManifest; chapters: ChapterOutline[];
 };
 export type SpokenChapter = { text: string; summary: string; openingStrategy: string };
 export type ChapterDraft = { outline: StoryOutline; chapters: SpokenChapter[]; warnings?: string[]; narration?: never; sceneCount?: never };
 export type NarrationDraft = { narration: string; sceneCount?: number; outline?: never; chapters?: never; warnings?: never };
-export type StoryDraft = ChapterDraft | NarrationDraft;
+type PendingStory = { narration?: never; sceneCount?: never; outline?: never; chapters?: never; warnings?: never };
+export type StoryDraft = (ChapterDraft | NarrationDraft | PendingStory) & { hookPlan?: HookPlan; hookProgress?: HookProgress };
 
 export function narrationFromScenes(scenes: { line: string; narrationLead?: string }[]) {
   return scenes.map((scene, i) => (i ? scene.narrationLead ?? " " : "") + scene.line).join("");
@@ -34,7 +37,7 @@ export function chapterBudget(sceneCount: number, seconds: number) {
   }));
 }
 
-function sentences(text: string) {
+export function sentences(text: string) {
   const Segmenter = (Intl as typeof Intl & { Segmenter?: new (locale: undefined, options: { granularity: "sentence" }) => {
     segment: (value: string) => Iterable<{ segment: string }>;
   } }).Segmenter;

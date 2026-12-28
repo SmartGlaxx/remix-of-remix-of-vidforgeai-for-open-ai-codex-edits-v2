@@ -1,3 +1,6 @@
+import { candidateSchema } from "../generate-script/hookWriter.ts";
+import { gradeHookStills, hookPointSchema } from "../explainer-bridge/hookVision.ts";
+import { type HookCandidate } from "../_shared/hookIntelligence.ts";
 import { spokenBeats } from "../_shared/narratedCuts.ts";
 import { CHARACTER_CLIP_SECONDS } from "../_shared/characterVideo.ts";
 import { corsHeaders } from "npm:@supabase/supabase-js@2/cors";
@@ -71,9 +74,12 @@ const StickFiguresInput = z.object({
   })).max(stickCastIds.length).refine(cast => new Set(cast.map(person => person.id)).size === cast.length, "Character IDs must be distinct."),
 });
 const Body = z.discriminatedUnion("action", [
-  z.object({ action: z.literal("plan"), narration: z.string().trim().min(1).max(250_000), opening_only: z.literal(true).optional(), paired_10s: z.literal(true).optional(), style: z.string().max(400).optional(), stick_figures: StickFiguresInput.optional(), audio_mode: z.enum(["narration", "in_video", "mixed"]).default("narration") }),
-  z.object({ action: z.literal("plan_batch"), beats: z.array(z.string().trim().min(1).max(2000)).min(1).max(24), batch_index: z.number().int().min(0).max(500), batch_count: z.number().int().min(1).max(500), previous_context: PlanBatchContextInput.optional(), opening_only: z.literal(true).optional(), paired_10s: z.literal(true).optional(), style: z.string().max(400).optional(), stick_figures: StickFiguresInput.optional(), audio_mode: z.enum(["narration", "in_video", "mixed"]).default("narration") }),
-  z.object({ action: z.literal("write_narration"), prompt: z.string().trim().min(1).max(4000), target: NarrationTargetWire }),
+  z.object({ action: z.literal("plan"), hook:candidateSchema.optional(), narration: z.string().trim().min(1).max(250_000), opening_only: z.literal(true).optional(), paired_10s: z.literal(true).optional(), style: z.string().max(400).optional(), stick_figures: StickFiguresInput.optional(), audio_mode: z.enum(["narration", "in_video", "mixed"]).default("narration") }),
+  z.object({ action: z.literal("plan_batch"), hook:candidateSchema.optional(), beats: z.array(z.string().trim().min(1).max(2000)).min(1).max(24), batch_index: z.number().int().min(0).max(500), batch_count: z.number().int().min(1).max(500), previous_context: PlanBatchContextInput.optional(), opening_only: z.literal(true).optional(), paired_10s: z.literal(true).optional(), style: z.string().max(400).optional(), stick_figures: StickFiguresInput.optional(), audio_mode: z.enum(["narration", "in_video", "mixed"]).default("narration") }),
+  z.object({ action: z.literal("write_narration"), prompt: z.string().trim().min(1).max(4000), target: NarrationTargetWire, hook:candidateSchema.optional() }),
+  z.object({ action:z.literal("review_joined_hooks"),points:z.array(hookPointSchema.extend({
+    stillPaths:z.array(z.string().max(90_000).regex(/^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/)).min(1).max(6),
+  })).min(1).max(3).refine(points=>points.reduce((n,point)=>n+point.stillPaths.length,0)<=10) }),
   z.object({ action: z.literal("render_step"), plan: z.any(), shot: z.number().int().min(1).max(5000), source_path: z.string().max(250).optional(), aspectRatio: z.enum(["16:9", "9:16", "1:1"]).default("16:9") }),
   z.object({ action: z.literal("revise_image"), plan: z.any(), shot: z.number().int().min(1).max(5000), source_path: z.string().min(1).max(250), changes: z.string().trim().min(1).max(2000), region: Region.optional(), aspectRatio: z.enum(["16:9", "9:16", "1:1"]).default("16:9") }),
 ]);
@@ -128,7 +134,7 @@ function castDirection(settings?: StickFigures) {
   return `Treat the Stick Figures style and saved identities as locked invariants. ${presence} Name characters and describe their permanent identity markers and beat-specific expression explicitly in each new and edited keyframe. Put fixed identities in locked_invariants and changing expressions in the image prompt and delta action.`;
 }
 
-function batchContinuityPrompt(batch?: { index: number; count: number; previous?: PlanBatchContext }) {
+function batchContinuityPrompt(batch?: { index: number; count: number; previous?: PlanBatchContext }, hook?: HookCandidate) {
   if (!batch) return "";
   const head = `This is batch ${batch.index + 1} of ${batch.count} of one continuous film.`;
   if (!batch.previous) return `${head} Establish the visual look, characters, and locations cleanly so later batches can match them.`;
@@ -142,13 +148,13 @@ Closing visual state: ${prev.last_image_prompt}${ledger}
 Start shot 1 of this batch with generation_mode "new_canvas" as a deliberate cut (new location, reverse angle, or time cut). Keep the same character appearances, clothing, and visual style as the previous batch.`;
 }
 
-async function planLines(key: string, lines: string[], audioMode: StoryAudioMode, style?: string, stickFigures?: StickFigures, openingOnly = false, paired = false, batch?: { index: number; count: number; previous?: PlanBatchContext }) {
+async function planLines(key: string, lines: string[], audioMode: StoryAudioMode, style?: string, stickFigures?: StickFigures, openingOnly = false, paired = false, batch?: { index: number; count: number; previous?: PlanBatchContext }, hook?: HookCandidate) {
   const timed = openingOnly || paired;
   if (timed) audioMode = "narration";
   const castIds = stickFigures?.cast.map(person => person.id) ?? [];
   const continuity = batchContinuityPrompt(batch);
   const messages: { role: string; content: string }[] = [
-    { role: "system", content: [visualDirectorSystem(timed), paired && "For an uninterrupted take, the next opening is also the current clip's ending: show the exact pose and state reached after the current beat's action. Use new_canvas for a deliberate cut. Each guide's motion_direction describes what will happen after that guide.", castDirection(stickFigures)].filter(Boolean).join("\n") },
+    { role: "system", content: [visualDirectorSystem(timed, hook, stickFigures ? "stick-figure" : "character"), paired && "For an uninterrupted take, the next opening is also the current clip's ending: show the exact pose and state reached after the current beat's action. Use new_canvas for a deliberate cut. Each guide's motion_direction describes what will happen after that guide.", castDirection(stickFigures)].filter(Boolean).join("\n") },
     { role: "user", content: [`Visual style: ${stickFigures ? stickPictureDirection(stickFigures) : style ?? "Flat 2D cartoon illustration, clean line art, warm light"}`, audioDirection(audioMode), continuity, `Narration lines:\n${lines.map((l, i) => `${i + 1}. ${l}`).join("\n")}`].filter(Boolean).join("\n") },
   ];
   let last: string[] = [];
@@ -165,13 +171,23 @@ async function planLines(key: string, lines: string[], audioMode: StoryAudioMode
     if (!r.ok) return { error: `Planner request failed (${r.status})`, status: r.status === 429 ? 429 : 502 };
     const content = (await r.json())?.choices?.[0]?.message?.content ?? "{}";
     let p = JSON.parse(content) as VisualDirectorPlan;
+    // The editorial warning is advisory. Keep the selected framing in the
+    // visual plan even if the model paraphrases it.
+    if (hook && p.shots?.[0]?.image_prompt) {
+      const first = p.shots[0];
+      if (!first.image_prompt.startsWith(hook.firstFrame)) first.image_prompt = hook.firstFrame + "\n" + first.image_prompt;
+      if (!first.needs_motion || !first.motion_direction?.trim() || /^(static|no motion|holds? still)[.!]?$/i.test(first.motion_direction.trim())) {
+        first.motion_direction = hook.timedVisualBeats.map(beat=>beat.visual).join("; ");
+      }
+      first.needs_motion = true;
+    }
     // Settings come from the validated request, never from planner output.
     if (stickFigures) {
       p.stick_figures = stickFigures;
       p.visual_style = stickPresets[stickFigures.preset].name;
     } else if (style) p.visual_style = style;
     if (paired) {
-      last = validateVisualPlan(p, lines, audioMode, true);
+      last = validateVisualPlan(p, lines, audioMode, true, hook);
       if (!last.length) {
         const ends = await addEndKeyframes(key, p, audioMode, terminalSceneShots(p));
         if (!ends.ok) return { error: ends.error, status: ends.status };
@@ -188,7 +204,7 @@ async function planLines(key: string, lines: string[], audioMode: StoryAudioMode
     // The selected audio method decides whether clips carry sound, so it is recorded by the server, not the planner.
     p.audio_mode = audioMode;
     if (audioMode === "narration") p.shots?.forEach((s) => { s.sound_cue = ""; });
-    if (!paired || p.paired_10s) last = validateVisualPlan(p, lines, audioMode, openingOnly && !paired);
+    if (!paired || p.paired_10s) last = validateVisualPlan(p, lines, audioMode, openingOnly && !paired, hook);
     if (paired && p.paired_10s && keyframeClips(p).length !== lines.length) {
       last.push("Supply exactly one playable start/end keyframe pair per 10-second beat.");
     }
@@ -198,16 +214,16 @@ async function planLines(key: string, lines: string[], audioMode: StoryAudioMode
   return { error: "The director plan failed continuity checks.", issues: last, status: 422 };
 }
 
-async function plan(key: string, narration: string, audioMode: StoryAudioMode, style?: string, stickFigures?: StickFigures, openingOnly = false, paired = false) {
+async function plan(key: string, narration: string, audioMode: StoryAudioMode, style?: string, stickFigures?: StickFigures, openingOnly = false, paired = false, hook?: HookCandidate) {
   const timed = openingOnly || paired;
   const lines = timed
     ? spokenBeats(narration, Math.max(1, Math.ceil(countSpokenWords(narration) / (CHARACTER_CLIP_SECONDS * 2.5))))
     : narrationLines(narration);
   if (timed && lines.length > 96) return { error: "This script is too long for a single-request plan. Refresh the page to use batched picture planning.", status: 400 };
-  return planLines(key, lines, audioMode, style, stickFigures, openingOnly, paired);
+  return planLines(key, lines, audioMode, style, stickFigures, openingOnly, paired, undefined, hook);
 }
 
-async function writeNarration(key: string, prompt: string, target: NarrationTarget) {
+async function writeNarration(key: string, prompt: string, target: NarrationTarget, hook?: HookCandidate) {
   const words = targetWordCount(target);
   const { min, max } = narrationWordBounds(words);
   const lengthRequest = target.mode === "words"
@@ -215,7 +231,7 @@ async function writeNarration(key: string, prompt: string, target: NarrationTarg
     : `Write about ${words} spoken words, which is approximately ${target.value} seconds at 140 words per minute; anywhere from ${min} to ${max} is acceptable.`;
   const messages: { role: string; content: string }[] = [
     { role: "system", content: `You write engaging, natural narration for an animated explainer. Turn the user's idea into a complete spoken script with a clear beginning, development and ending. Use concrete visual events and plain spoken sentences. Return only JSON with one narration string. Do not include a title, headings, speaker labels, production notes, performance tags or image directions. ${lengthRequest} Count every word carefully.` },
-    { role: "user", content: prompt },
+    { role:"user", content:prompt + (hook ? `\nStart with exactly ${JSON.stringify(hook.openingNarration)} if nonempty. Bridge into the explanation: ${hook.transition}. Deliver ${hook.promisedPayoff} and say ${JSON.stringify(hook.payoffAnchor)} near the ending.` : "") },
   ];
   for (let attempt = 0; attempt < 2; attempt++) {
     const r = await fetch("https://api.openai.com/v1/chat/completions", {
@@ -228,7 +244,7 @@ async function writeNarration(key: string, prompt: string, target: NarrationTarg
     try { draft = JSON.parse(content); } catch { draft = {}; }
     const narration = draft.narration?.trim() ?? "";
     const actualWords = countSpokenWords(narration);
-    if (narration && withinNarrationTolerance(actualWords, words)) return { narration, word_count: actualWords, estimated_seconds: estimatedNarrationSeconds(actualWords) };
+    if (narration && (!hook?.openingNarration || narration.startsWith(hook.openingNarration)) && withinNarrationTolerance(actualWords, words)) return { narration, word_count: actualWords, estimated_seconds: estimatedNarrationSeconds(actualWords) };
     messages.push({ role: "assistant", content }, { role: "user", content: `The draft has ${actualWords} spoken words, but the target is ${words} — anywhere from ${min} to ${max} is acceptable. Rewrite the complete narration to land inside that range without adding labels or notes.` });
   }
   return { error: `The narration did not land in the ${min}-${max} word range for the requested ${words}. Please try again.`, status: 422 };
@@ -248,7 +264,7 @@ Deno.serve(async (req) => {
     const body = parsed.data;
 
     if (body.action === "plan") {
-      const { status, ...result } = await plan(key, body.narration, body.audio_mode, body.style, body.stick_figures, body.opening_only, body.paired_10s) as any;
+      const { status, ...result } = await plan(key, body.narration, body.audio_mode, body.style, body.stick_figures, body.opening_only, body.paired_10s, body.hook) as any;
       return json(result, status ?? 200);
     }
     if (body.action === "plan_batch") {
@@ -261,14 +277,19 @@ Deno.serve(async (req) => {
         body.opening_only,
         body.paired_10s,
         { index: body.batch_index, count: body.batch_count, previous: body.previous_context },
+        body.batch_index === 0 ? body.hook : undefined,
       ) as any;
       return json(result, status ?? 200);
     }
     if (body.action === "write_narration") {
-      const { status, ...result } = await writeNarration(key, body.prompt, body.target) as any;
+      const { status, ...result } = await writeNarration(key, body.prompt, body.target, body.hook) as any;
       return json(result, status ?? 200);
     }
 
+    if (body.action === "review_joined_hooks") {
+      const reviews = await gradeHookStills(body.points, async still=>still, key);
+      return json({reviews});
+    }
     const p = body.plan as VisualDirectorPlan;
     if (p?.stick_figures !== undefined) {
       const stick = StickFiguresInput.safeParse(p.stick_figures);

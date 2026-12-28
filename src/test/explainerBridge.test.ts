@@ -4,7 +4,9 @@ import ts from "typescript";
 import { z } from "zod";
 
 const source = readFileSync("supabase/functions/explainer-bridge/index.ts", "utf8").replace(/^import .*;\n/gm, "");
-const code = ts.transpile(source, { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.None });
+const hookSchemas=readFileSync("supabase/functions/explainer-bridge/hookVision.ts","utf8")
+  .replace(/^import .*;\n/gm,"").replace(/^export /gm,"");
+const code = ts.transpile(hookSchemas+"\n"+source, { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.None });
 const owner = "11111111-1111-4111-8111-111111111111";
 const exportId = "22222222-2222-4222-8222-222222222222";
 const token = "33333333-3333-4333-8333-333333333333";

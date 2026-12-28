@@ -1,3 +1,5 @@
+import { candidateSchema } from "./hookWriter.ts";
+import { openingDirection } from "../_shared/hookIntelligence.ts";
 import { maxChapterCharacters } from "../_shared/explainerPlan.ts";
 import { whiteboardTransitionModes } from "../_shared/whiteboardTransitions.mjs";
 import { writeExplainer } from "./explainerWriter.ts";
@@ -100,7 +102,7 @@ Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
   try {
     const body = await req.json().catch(() => ({}));
-    if (body?.action === "story_narration" || body?.action === "story_outline" || body?.action === "story_chapter") {
+    if (body?.action === "story_narration" || body?.action === "story_outline" || body?.action === "story_chapter" || body?.action === "story_hooks" || body?.action === "story_hook_review") {
       const result = await writeExplainer(body, name => Deno.env.get(name));
       return json(result.data, result.status);
     }
@@ -234,6 +236,10 @@ Use exactly ${shotAllowance} beats of 10 seconds each, one per supplied narratio
     });
     const wireText = { type: "string" };
     const wireArray = (items: unknown) => ({ type: "array", items });
+    const selectedHook = body.openingHook ? candidateSchema.safeParse(body.openingHook) : undefined;
+    if (shortFilm && selectedHook?.success) messages.push({ role:"user", content:
+      "Apply the locked opening to scene 1 only. Its precise opening composition and meaningful motion must appear first. Omit title cards and visual delays. Keep the supplied narration verbatim, add meaning rather than illustrating it literally. \n" +
+      openingDirection(selectedHook.data, workerFormat) });
     if (fixedLines) messages.push({ role: "user", content: `Visual direction pass only. The chapter has already been written. There are exactly ${count} locked, spoken lines below.
 Return the existing scene schema with one scene per line in this order. Copy each line exactly. Do not add dialogue, change a number, or create silent beats. Use one consistent narrator voice and keep performance tags unchanged. Quote cue phrases and typography from the corresponding spoken line.
 Locked lines: ${JSON.stringify(fixedLines)}
@@ -576,7 +582,17 @@ Chapter context: ${JSON.stringify(visualContext?.success ? visualContext.data : 
         }
         return value;
       }
-      const normalized = applyLockedLines(normalizeOptional(parsed));
+      const bindOpening = (value: unknown) => {
+        if (!selectedHook?.success || !value || typeof value !== "object") return value;
+        const scenes = (value as { scenes?: { prompt?:string; transitionText?:string }[] }).scenes;
+        if (!scenes?.[0] || typeof scenes[0].prompt !== "string" || typeof scenes[0].transitionText !== "string") return value;
+        const first = scenes[0];
+        const frame = selectedHook.data.firstFrame;
+        if (!first.prompt.startsWith(frame)) first.prompt = (frame + "\n" + first.prompt).slice(0,2200);
+        first.transitionText = (selectedHook.data.timedVisualBeats.map(beat=>beat.visual).join("; ") + ". " + first.transitionText).slice(0,500);
+        return value;
+      };
+      const normalized = bindOpening(applyLockedLines(normalizeOptional(parsed)));
       reconcileSceneDirection(normalized);
       if(format==="maps")reconcileMaps(normalized);
         if(workerFormat==="whiteboard")reconcileWhiteboardCues(normalized);
@@ -587,7 +603,7 @@ Chapter context: ${JSON.stringify(visualContext?.success ? visualContext.data : 
           {role:"user",content:`Return the entire corrected plan with exactly ${count} scenes, indexed 1 through ${count}. Preserve the story, facts and narration; re-plan the beats rather than dropping content or duplicating scenes. Repair these fields: `+JSON.stringify(result.error.issues.slice(0,12))});
         response=await completion();
         if(response instanceof Response)return response;
-        const repaired = applyLockedLines(normalizeOptional(response.parsed));
+        const repaired = bindOpening(applyLockedLines(normalizeOptional(response.parsed)));
         reconcileSceneDirection(repaired);
         if(format==="maps")reconcileMaps(repaired);
         if(workerFormat==="whiteboard")reconcileWhiteboardCues(repaired);

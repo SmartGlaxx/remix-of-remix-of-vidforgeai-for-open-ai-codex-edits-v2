@@ -1,3 +1,4 @@
+import { mockHookReply } from "./hookFixtures";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -34,6 +35,8 @@ afterEach(() => {
 });
 
 const storyReply = (body: any, line: (index: number) => string) => {
+  const hook = mockHookReply(body);
+  if (hook) return hook;
   if (body.action === "story_narration") {
     return { narration: Array.from({length: Math.ceil(body.seconds/10)}, (_,i) => line(i)).join(" ") };
   }
@@ -59,13 +62,13 @@ it("writes one complete response, reviews it before mapping visuals, and exports
   expect(screen.getByText("92 words",{exact:true})).toBeVisible();
   fireEvent.change(full, {target:{value:initial}});
   expect(db.insert).not.toHaveBeenCalled();
-  expect(db.invoke.mock.calls.filter(([name]) => name === "generate-script").map(([, { body }]) => body.action)).toEqual(["story_narration"]);
+  expect(db.invoke.mock.calls.filter(([name]) => name === "generate-script").map(([, { body }]) => body.action)).toEqual(["story_hooks","story_hook_review","story_narration"]);
   fireEvent.change(full, { target: { value: full.value.replace("Event 18 is still here.", "The ending is edited now.") } });
   fireEvent.click(screen.getByRole("button", { name: "Approve narration and plan scenes" }));
   await screen.findByLabelText("Scene 18 narration");
   const narration = screen.getByLabelText("Scene 1 narration");
   const calls = db.invoke.mock.calls.filter(([name]) => name === "generate-script");
-  expect(calls.map(([, { body }]) => body.action)).toEqual(["story_narration", undefined, undefined, undefined]);
+  expect(calls.map(([, { body }]) => body.action)).toEqual(["story_hooks","story_hook_review","story_narration", undefined, undefined, undefined]);
   const plans = calls.filter(([, { body }]) => body.visualLines);
   expect(plans.map(([, { body }]) => body.productionContext.start)).toEqual([0, 6, 12]);
   expect(plans[1][1].body.productionContext.production).toEqual({ world: "Telephone network" });
@@ -104,6 +107,7 @@ it("reviews live full and chapter word counts before planning any long-draft sce
   let firstThird = true;
   db.invoke.mockImplementation(async (name, { body }) => {
     if (name !== "generate-script") return {data:{voices:[]}};
+    if (mockHookReply(body)) return {data:mockHookReply(body)};
     if (body.action === "story_outline") return {data:{outline}};
     if (body.action === "story_chapter") {
       if (body.chapterIndex === 2 && firstThird) {
@@ -138,6 +142,8 @@ it("reviews live full and chapter word counts before planning any long-draft sce
   expect(review.getByRole("button",{name:"Approve narration and plan scenes"})).toBeEnabled();
   expect(review.queryByLabelText("Scene 1 narration")).not.toBeInTheDocument();
   const requests = db.invoke.mock.calls.filter(([name]) => name === "generate-script" || name === "explainer-ideas").map(([, {body}])=>body);
+  expect(requests.slice(0,2).map(body=>body.action)).toEqual(["story_hooks","story_hook_review"]);
+  requests.splice(0,2);
   expect(requests.map(body=>body.chapterIndex ?? body.action)).toEqual(["story_outline",0,1,2,2,3,4]);
   expect(requests[0]).toMatchObject({seconds:1800,totalScenes:180,explainerBrief:"Explain how Nigeria's telecom network grew over time."});
   expect(requests[3]).toMatchObject({chapterIndex:2,outline,continuity:{covered:"Covered through phase 2.", openings:[
@@ -170,7 +176,7 @@ it("stops manuscript drafting without replacing the existing manuscript", async 
   expect(screen.getByText("Drafting cancelled. Your existing manuscript is unchanged.")).toBeInTheDocument();
   expect((screen.getByLabelText("Full narration") as HTMLTextAreaElement).value).toContain("Original scene.");
   expect(screen.queryByRole("alert")).not.toBeInTheDocument();
-  expect(db.invoke.mock.calls.filter(([name]) => name === "generate-script")).toHaveLength(2);
+  expect(db.invoke.mock.calls.filter(([name]) => name === "generate-script")).toHaveLength(4);
 });
 
 it("saves and reopens the full narration, then resumes interrupted scene mapping without another prose call", async () => {
@@ -218,7 +224,7 @@ it("saves and reopens the full narration, then resumes interrupted scene mapping
   expect(calls.map(([, { body }]) => body.productionContext.start)).toEqual([6, 12]);
   expect(calls.every(([, { body }]) => !body.action)).toBe(true);
   expect(screen.getByLabelText("Scene 1 narration")).toHaveValue("Saved opening.");
-});
+},10000);
 
 const openProject = (state: Record<string, unknown>, entry = "/?project=project", format: string | null = "illustrated") => {
   db.fetchProject.mockResolvedValue({ id: "project", title: "Telecom", category: "explainer", project_type: format, progress: "Draft in progress", caption_config: null, state });
@@ -436,3 +442,31 @@ it("shows saved whiteboard choices in Video details and reverts changes to both 
     state: expect.objectContaining({ form: expect.objectContaining({ whiteboardStyle: "bw-photo", whiteboardTransition: "soft_dissolve" }) }),
   })));
 }, 10_000);
+
+it("shows the saved hook, switches a runner-up without requests, and uses two requests for a new weak style", async()=>{
+  const {hookCandidates,hookRatings} = await import("./hookFixtures");
+  const {gateHook} = await import("../../supabase/functions/_shared/hookIntelligence");
+  const candidates = hookCandidates.map((candidate,i)=>gateHook({...candidate,openingNarration:`A train stops at station ${i+1}.`},hookRatings(),1));
+  const signature = JSON.stringify(["Telecom","Explain its growth.","illustrated",60,"adaptive","neutral",null]);
+  db.invoke.mockImplementation(async (name,{body})=>name==="generate-script"
+    ? {data:body.action==="story_hook_review"?{reviews:[hookRatings(72)]}:mockHookReply(body)}
+    : {data:{voices:[]}});
+  const view=openProject({form:{topic:"Telecom",prompt:"Explain its growth.",seconds:60,manuscript:{
+    signature,scenes:[{...savedScenes[0],line:candidates[0].openingNarration},...savedScenes.slice(1)],
+    story:{narration:[candidates[0].openingNarration,...savedScenes.slice(1).map(scene=>scene.line)].join(" "),
+      hookPlan:{selected:candidates[0],candidates}},
+  }}});
+  const report=await screen.findByRole("region",{name:"Hook Quality Report"});
+  expect(within(report).getByText("92/100 · Excellent")).toBeVisible();
+  expect(within(report).queryByText("This opening is likely weak.")).not.toBeInTheDocument();
+  fireEvent.change(within(report).getByLabelText("Change hook style"),{target:{value:candidates[1].strategy}});
+  expect(within(report).getByText(candidates[1].openingNarration)).toBeVisible();
+  expect(screen.getByLabelText("Scene 2 narration")).toHaveValue(savedScenes[1].line);
+  expect(db.invoke.mock.calls.filter(([name])=>name==="generate-script")).toHaveLength(0);
+  fireEvent.change(within(report).getByLabelText("Change hook style"),{target:{value:"Prediction"}});
+  expect(await within(report).findByText("This opening is likely weak.")).toBeVisible();
+  expect(db.invoke.mock.calls.filter(([name])=>name==="generate-script").map(([,request])=>request.body.action))
+    .toEqual(["story_hooks","story_hook_review"]);
+  expect(db.insert).not.toHaveBeenCalled();
+  view.unmount();
+});

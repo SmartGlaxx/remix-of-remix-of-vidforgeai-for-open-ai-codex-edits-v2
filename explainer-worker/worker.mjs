@@ -1,3 +1,4 @@
+import { finishHookCheck, reviewFinishedHooks } from "./hookCheck.mjs";
 import { normalizePictureMentions, pictureRetakeRequest } from "../supabase/functions/_shared/explainerPictures.mjs";
 import { brandExport } from "./watermark.mjs";
 import { stripPerformanceTags } from "../supabase/functions/_shared/narrationPerformance.ts";
@@ -25,8 +26,8 @@ import { setTimeout as wait } from "node:timers/promises";
 // Talks only to the explainer-bridge function; no service-role key on this host.
 const BRIDGE=process.env.EXPLAINER_BRIDGE_URL, TOKEN=process.env.EXPLAINER_WORKER_TOKEN;
 if(!BRIDGE||!TOKEN)throw new Error("Set EXPLAINER_BRIDGE_URL and EXPLAINER_WORKER_TOKEN");
-async function bridge(body){
-  const r=await fetch(BRIDGE,{method:"POST",headers:{"Content-Type":"application/json",Authorization:"Bearer "+TOKEN},body:JSON.stringify(body)});
+async function bridge(body, signal){
+  const r=await fetch(BRIDGE,{signal,method:"POST",headers:{"Content-Type":"application/json",Authorization:"Bearer "+TOKEN},body:JSON.stringify(body)});
   const data=await r.json().catch(()=>({}));
   if(!r.ok||data.error)throw Object.assign(new Error(typeof data.error==="string"?data.error:"Bridge HTTP "+r.status),{status:r.status});
   return data;
@@ -230,10 +231,11 @@ async function work(job,token){
   }
   async function withBoardPage(scene, index) {
     const prior = previousPlate(scenes,index);
-    if (!whiteboard) return { ...scene, previousPlate:prior };
+    const openingHook = index === 0 && !!job.story_draft?.hookPlan;
+    if (!whiteboard) return { ...scene, previousPlate:prior, openingHook };
     if (index === motionIndex) await loadMotionClip();
     return {
-      ...scene,
+      ...scene, openingHook,
       boardHeadings: whiteboardPageHeadings(scenes,index),
       previousPlate: prior && { ...prior, boardHeadings:whiteboardPageHeadings(scenes,index-1), motionInset:motionOnPage(index-1) },
       motionInset: motionOnPage(index),
@@ -461,10 +463,10 @@ async function work(job,token){
     const sceneBudget = plannedSceneCount(job.format, job.seconds);
     let count = savedNarrationSceneCount(job.story_draft?.sceneCount, sceneBudget) ?? sceneBudget;
     if (scenes.some(scene => !scene?.saved && !isPlannedScene(scene))) throw new Error("The saved manuscript contains an incomplete scene.");
-    if (scenes.length < count && (job.story_draft || (job.continuous_narration && !scenes.length))) {
+    if (scenes.length < count && (job.story_draft || !scenes.length)) {
       await draftExplainer({
         current: { story: job.story_draft ?? undefined, scenes: [...scenes], musicBrief: job.music_brief ?? undefined },
-        count: sceneBudget, seconds: job.seconds, context: planContext, isScene: isPlannedScene,
+        count: sceneBudget, seconds: job.seconds, enableHooks:true, context: planContext, isScene: isPlannedScene,
         brief: { explainerBrief: [job.topic,job.prompt].filter(Boolean).join("\n"), format: job.format,
           pacing: job.pacing, defaultEmotion: job.voice_emotion ?? undefined, ...(job.data_look ? {dataLook:job.data_look} : {}) },
         progress: () => {},
@@ -601,6 +603,21 @@ async function work(job,token){
     const path=job.owner_id+"/"+job.id+"/final.mp4";
     const {error}=await bucket.upload(path,await readFile(out),{contentType:"video/mp4",upsert:true});if(error)throw error;
     await save({state:"done",progress:"Ready",output_path:path,thumbnail_path:await savePoster(out,path)});
+    const hookPlan = job.story_draft?.hookPlan;
+    await finishHookCheck({
+      plan:hookPlan,
+      record:report=>bridge({action:"hook_report",id:job.id,token,output_path:path,report},AbortSignal.timeout(10_000)),
+      onError:error=>console.warn("Optional hook check unavailable",job.id,error instanceof Error ? error.name : "Error"),
+      run:()=>reviewFinishedHooks({
+        plan:hookPlan, scenes, durations:clipDurations(scenes,dir), filmSeconds:mediaSeconds(out), source:out, dir,
+        prefix:`${job.owner_id}/${job.id}`,
+        upload:async (still,bytes)=>{
+          const {error} = await bucket.upload(still,bytes,{contentType:"image/jpeg"});
+          if (error) throw error;
+        },
+        review:async points=>(await bridge({action:"hook_review",id:job.id,token,output_path:path,points},AbortSignal.timeout(32_000))).reviews,
+      }),
+    });
   }catch(e){
     const detail=String(e.message).slice(0,450);
     // Only replay assembly from fully saved clips; never replay a paid operation.
