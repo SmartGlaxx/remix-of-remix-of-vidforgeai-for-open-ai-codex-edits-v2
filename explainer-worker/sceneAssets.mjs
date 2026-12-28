@@ -1,4 +1,4 @@
-import { prepareNarrationPassages } from "./narrationPassages.mjs";
+import { assignNarrationPassage, narrationPassages, restoreNarrationPassages } from "./narrationPassages.mjs";
 
 export function sceneVoice(job,scene) {
   return [scene.direction?.voice,job.voice].find(v=>typeof v==="string" && /^eleven_[A-Za-z0-9_-]{1,100}$/.test(v)) ?? "eleven_default";
@@ -18,46 +18,104 @@ export function retakeNarrationScene(scene, edit) {
   };
 }
 
-const sharedSource = scene => (scene.boardRange ?? scene.cameraRange)?.source;
+const sharedRange = scene => scene.boardRange ?? scene.cameraRange;
 
-// One durable operation field protects a bounded batch of billable submissions.
-// Each result is saved into its own scene the moment it arrives, together with the
-// requests that are still ambiguous. The rest of the scene list is never rewritten.
-async function runBatch(tasks, scenes, saveScene, operation) {
-  const pending = new Set(tasks.filter(task => task.billable).map(task => task.label));
-  const marker = () => pending.size ? [...pending].join(", ") : null;
-  let checkpoint = Promise.resolve();
-
-  async function dispatch() {
-    const results = await Promise.allSettled(tasks.map(async task => {
-      const patch = await task.request();
-      checkpoint = checkpoint.then(async () => {
-        Object.assign(task.scene, patch);
-        pending.delete(task.label);
-        // A narration part lives inside its scene, so that scene's parts are saved.
-        await saveScene(task.index, task.part ? { voiceParts: scenes[task.index].voiceParts } : patch, { operation: marker() });
-        if (task.part || !patch.image) return;
-        // Scenes drawn on the same picture receive it at once, not after the batch.
-        for (const [i, scene] of scenes.entries()) {
-          if (i > task.index && sharedSource(scene) === task.index && !scene.saved && !scene.image) {
-            scene.image = patch.image;
-            await saveScene(i, { image: patch.image });
-          }
-        }
-      });
-      await checkpoint;
-    }));
-    const failed = results.find(result => result.status === "rejected");
-    if (failed) throw failed.reason;
-  }
-
-  if (pending.size) await operation(marker(), dispatch);
-  else await dispatch();
+export function assetConcurrency(value) {
+  const count = String(value ?? "").trim() ? Number(value) : NaN;
+  return Number.isFinite(count) ? Math.max(1, Math.min(8, Math.trunc(count))) : 4;
 }
 
-export async function prepareSceneAssets({ scenes, lockArtwork = false, data = false, comic, image, speech, saveScene, operation, wait, continuousNarration = false, voiceKey }) {
-  if (continuousNarration) await prepareNarrationPassages({ scenes, voiceKey, speech, saveScene, operation });
-  const tasks = [];
+export async function prepareSceneAssets({
+  scenes, lockArtwork = false, data = false, comic, image, speech, saveScene, operation, wait,
+  continuousNarration = false, voiceKey, imageConcurrency, speechConcurrency,
+}) {
+  // Both queues share one operation marker. Serialize intent and result writes
+  // so neither lane can clear work still outstanding in the other.
+  const pending = new Set();
+  const marker = exclude => [...pending].filter(label => label !== exclude).join(", ") || null;
+  let stopped = false, firstError, checkpoint = Promise.resolve();
+
+  function stop(error) {
+    if (!stopped) firstError = error;
+    stopped = true;
+  }
+
+  function serialize(fn) {
+    const current = checkpoint.then(fn);
+    // An unsuccessful checkpoint stops new dispatch. Already-started
+    // requests can still save their results if this worker holds the lease.
+    checkpoint = current.catch(stop);
+    return current;
+  }
+
+  const saveCheckpoint = (index, patch) => serialize(() => saveScene(index, patch));
+
+  async function runTask(task) {
+    let request;
+    function dispatch() {
+      request = task.request();
+      // Record the first rejection even if this slot is still releasing the
+      // intent lock, and attach the handler before another slot can dispatch.
+      void request.catch(stop);
+    }
+
+    if (task.billable) {
+      await serialize(async () => {
+        if (stopped) return;
+        pending.add(task.label);
+        try {
+          await operation(marker(), async () => {
+            if (!stopped) dispatch();
+          });
+        } finally {
+          if (!request) pending.delete(task.label);
+        }
+        if (!request) {
+          // A sibling failed during the intent write. This request never left
+          // the worker, so clear just its reserved label from durable state.
+          await saveScene(task.index, {}, { operation: marker() });
+        }
+      });
+    } else if (!stopped) {
+      dispatch();
+    }
+    if (!request) return;
+
+    const patch = await request;
+    await serialize(async () => {
+      // Persist the proposed parts first so a failed save cannot leak an
+      // uncheckpointed update through a sibling's whole voiceParts patch.
+      const saved = task.part ? { voiceParts: scenes[task.index].voiceParts.map(part =>
+        part === task.scene ? { ...part, ...patch } : part) } : patch;
+      await saveScene(task.index, saved, { operation: marker(task.label) });
+      Object.assign(task.scene, patch);
+      pending.delete(task.label);
+      if (patch.image) {
+        for (const [i, scene] of scenes.entries()) {
+          if (i > task.index && sharedRange(scene)?.source === task.index && !scene.saved && !scene.image) {
+            await saveScene(i, { image: patch.image });
+            scene.image = patch.image;
+          }
+        }
+      }
+    });
+    if (patch.passageRecording) await assignNarrationPassage(patch.passageRecording, scenes, saveCheckpoint);
+  }
+
+  async function runPool(tasks, concurrency) {
+    let next = 0;
+    async function runSlot() {
+      while (!stopped && next < tasks.length) {
+        try {
+          await runTask(tasks[next++]);
+        } catch (error) {
+          stop(error);
+        }
+      }
+    }
+    await Promise.all(Array.from({ length: Math.min(concurrency, tasks.length) }, runSlot));
+  }
+
   function imageTask(scene, number, secondPanel) {
     return {
       scene, index: number - 1, billable: true, label: (secondPanel ? "Panel " : "Image ") + number,
@@ -91,47 +149,83 @@ export async function prepareSceneAssets({ scenes, lockArtwork = false, data = f
     return scene.voiceParts.flatMap((part,i) =>
       part.audio ? [] : [speechTask(part, number + "." + (i+1), scene)]);
   }
-  const first = scenes[0];
-  if (lockArtwork && first && !first.saved && !first.image && !first.image_url) {
-    await runBatch([imageTask(first, 1, false)], scenes, saveScene, operation);
+  function passageTask(group) {
+    const index = group.indices[0], scene = scenes[index];
+    return {
+      scene, index, billable: true, label: "Passage " + (index + 1),
+      async request() {
+        const { audio_url, wordTimings } = await speech({ line: group.text }, scene, true);
+        if (!audio_url) throw new Error("No audio was returned for the narration passage.");
+        return { passageRecording: {
+          indices: group.indices, lines: group.lines, audio: audio_url,
+          wordTimings: Array.isArray(wordTimings) ? wordTimings : [],
+        } };
+      },
+    };
   }
-  for (const [index, scene] of scenes.entries()) {
-    if (scene.saved) continue;
-    const number = index + 1;
-    scene.image ??= scene.image_url;
-    const shared = scene.boardRange ?? scene.cameraRange;
-    if ((!shared || shared.source===index) && !scene.image && !scene.technical && !(data && scene.chart?.series?.length)) tasks.push(imageTask(scene, number, false));
-    tasks.push(...voices(scene, number));
-    if (comic && !scene.endImage) tasks.push(imageTask(scene, number, true));
-  }
-  async function run(tasks) {
-    const concurrency = 4;
-    for (let i = 0; i < tasks.length; i += concurrency) {
-      await runBatch(tasks.slice(i, i + concurrency), scenes, saveScene, operation);
+
+  async function runImages() {
+    const first = scenes[0];
+    if (lockArtwork && first && !first.saved && !first.image) {
+      await runPool([imageTask(first, 1, false)], 1);
     }
-  }
-  await run(tasks);
-  for (const [i,scene] of scenes.entries()) {
-    const shared = scene.boardRange ?? scene.cameraRange;
-    if (!scene.saved && !scene.image && shared && shared.source<i) {
-      scene.image = scenes[shared.source].image;
-      if(!scene.image)throw new Error("Missing shared scene illustration");
-      await saveScene(i, { image: scene.image });
-    }
-  }
-  for (;;) {
-    const polls = scenes.flatMap((scene, i) => voices(scene, i + 1));
-    if (!polls.length) {
-      // The renderer consumes each part. audio remains the first URL for
-      // compatibility with asset checks on resumed jobs.
-      for (const [i, scene] of scenes.entries()) {
-        if (scene.audio || !scene.voiceParts?.length || !scene.voiceParts.every(part=>part.audio)) continue;
-        scene.audio = scene.voiceParts[0].audio;
-        await saveScene(i, { audio: scene.audio });
+    if (stopped) return;
+    const imageTasks = [];
+    for (const [index, scene] of scenes.entries()) {
+      if (scene.saved) continue;
+      const range = sharedRange(scene);
+      if ((!range || range.source === index) && !scene.image && !scene.technical && !(data && scene.chart?.series?.length)) {
+        imageTasks.push(imageTask(scene, index + 1, false));
       }
-      return;
+      if (comic && !scene.endImage) imageTasks.push(imageTask(scene, index + 1, true));
     }
-    await wait(3000);
-    await run(polls);
+    await runPool(imageTasks, assetConcurrency(imageConcurrency));
+    if (stopped) return;
+    // Propagate an image from an earlier attempt that already saved its source.
+    for (const [i, scene] of scenes.entries()) {
+      const source = sharedRange(scene)?.source;
+      if (stopped) return;
+      if (!scene.saved && !scene.image && source < i) {
+        const image = scenes[source].image;
+        if (!image) throw new Error("Missing shared scene illustration");
+        await saveCheckpoint(i, { image });
+        scene.image = image;
+      }
+    }
   }
+
+  async function runSpeech() {
+    if (continuousNarration) await restoreNarrationPassages(scenes, saveCheckpoint);
+    if (stopped) return;
+    const groups = continuousNarration ? narrationPassages(scenes, voiceKey) : [];
+    const covered = new Set(groups.flatMap(group => group.indices));
+    const speechTasks = [
+      ...groups.map(passageTask),
+      ...scenes.flatMap((scene, i) => covered.has(i) ? [] : voices(scene, i + 1)),
+    ];
+    const concurrency = assetConcurrency(speechConcurrency);
+    await runPool(speechTasks, concurrency);
+    while (!stopped) {
+      const polls = scenes.flatMap((scene, i) => voices(scene, i + 1));
+      if (!polls.length) {
+        // The renderer consumes each part. audio remains the first URL for
+        // compatibility with asset checks on resumed jobs.
+        for (const [i, scene] of scenes.entries()) {
+          if (stopped) return;
+          if (scene.audio || !scene.voiceParts?.length || !scene.voiceParts.every(part => part.audio)) continue;
+          await saveCheckpoint(i, { audio: scene.voiceParts[0].audio });
+          scene.audio = scene.voiceParts[0].audio;
+        }
+        return;
+      }
+      await wait(3000);
+      await runPool(polls, concurrency);
+    }
+  }
+
+  for (const scene of scenes) {
+    if (!scene.saved) scene.image ??= scene.image_url;
+  }
+  await Promise.allSettled([runImages().catch(stop), runSpeech().catch(stop)]);
+  if (stopped) throw firstError;
 }

@@ -57,35 +57,24 @@ export function passageSegments(lines, alignment) {
   });
 }
 
-export async function prepareNarrationPassages({ scenes, voiceKey, speech, saveScene, operation }) {
-  async function assign(receipt) {
-    const segments = passageSegments(receipt.lines, receipt.wordTimings);
-    for (const [offset, index] of receipt.indices.entries()) {
-      const scene = scenes[index];
-      if (!needsPassage(scene)) continue;
-      if (scene.line.trim() !== receipt.lines[offset]) throw new Error("A saved narration passage no longer matches its scene.");
-      const patch = { ...segments[offset], audio: receipt.audio, passage_audio: receipt.audio };
-      await saveScene(index, patch);
-      Object.assign(scene, patch);
-    }
+export async function assignNarrationPassage(receipt, scenes, saveScene) {
+  const segments = passageSegments(receipt.lines, receipt.wordTimings);
+  for (const [offset, index] of receipt.indices.entries()) {
+    const scene = scenes[index];
+    if (!needsPassage(scene)) continue;
+    if (scene.line.trim() !== receipt.lines[offset]) throw new Error("A saved narration passage no longer matches its scene.");
+    const patch = { ...segments[offset], audio: receipt.audio, passage_audio: receipt.audio };
+    await saveScene(index, patch);
+    Object.assign(scene, patch);
   }
+}
 
-  // Receipts survive a crash between writing a paid asset and saving each slice.
+export async function restoreNarrationPassages(scenes, saveScene) {
+  // A paid recording receipt survives an interruption while saving its slices.
   for (const scene of scenes) {
     const receipt = scene.passageRecording;
-    if (receipt?.indices?.some(index => needsPassage(scenes[index]))) await assign(receipt);
-  }
-  for (const group of narrationPassages(scenes, voiceKey)) {
-    const index = group.indices[0];
-    const label = `Narration passage for scenes ${index + 1}–${group.indices.at(-1) + 1}`;
-    const result = await operation(label, () => speech({ line: group.text }, scenes[index], true));
-    if (!result.audio_url) throw new Error("No audio was returned for the narration passage.");
-    const receipt = {
-      indices: group.indices, lines: group.lines, audio: result.audio_url,
-      wordTimings: Array.isArray(result.wordTimings) ? result.wordTimings : [],
-    };
-    await saveScene(index, { passageRecording: receipt }, { operation: null });
-    scenes[index].passageRecording = receipt;
-    await assign(receipt);
+    if (receipt?.indices?.some(index => needsPassage(scenes[index]))) {
+      await assignNarrationPassage(receipt, scenes, saveScene);
+    }
   }
 }
