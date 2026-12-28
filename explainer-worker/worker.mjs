@@ -1,3 +1,4 @@
+import { workJoinedHook } from "./joinedHookCheck.mjs";
 import { finishHookCheck, reviewFinishedHooks } from "./hookCheck.mjs";
 import { normalizePictureMentions, pictureRetakeRequest } from "../supabase/functions/_shared/explainerPictures.mjs";
 import { brandExport } from "./watermark.mjs";
@@ -630,6 +631,18 @@ async function work(job,token){
   }
   finally{clearInterval(holding);await browser?.close();await rm(dir,{recursive:true,force:true});}
 }
+void (async function joinedHookQueue() {
+  for (;;) {
+    try {
+      const token=crypto.randomUUID();
+      const {job}=await bridge({action:"claim_joined_hook",token},AbortSignal.timeout(10000));
+      if (job) {await workJoinedHook(job,token,bridge);continue;}
+    } catch (error) {
+      console.warn("Joined hook queue:",error.message);
+    }
+    await wait(5000);
+  }
+})();
 while(true){
   try{
     const token=crypto.randomUUID();

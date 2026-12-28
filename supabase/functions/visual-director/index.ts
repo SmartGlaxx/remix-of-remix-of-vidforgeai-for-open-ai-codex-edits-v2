@@ -1,5 +1,4 @@
 import { candidateSchema } from "../generate-script/hookWriter.ts";
-import { gradeHookStills, hookPointSchema } from "../explainer-bridge/hookVision.ts";
 import { type HookCandidate } from "../_shared/hookIntelligence.ts";
 import { spokenBeats } from "../_shared/narratedCuts.ts";
 import { CHARACTER_CLIP_SECONDS } from "../_shared/characterVideo.ts";
@@ -77,9 +76,6 @@ const Body = z.discriminatedUnion("action", [
   z.object({ action: z.literal("plan"), hook:candidateSchema.optional(), narration: z.string().trim().min(1).max(250_000), opening_only: z.literal(true).optional(), paired_10s: z.literal(true).optional(), style: z.string().max(400).optional(), stick_figures: StickFiguresInput.optional(), audio_mode: z.enum(["narration", "in_video", "mixed"]).default("narration") }),
   z.object({ action: z.literal("plan_batch"), hook:candidateSchema.optional(), beats: z.array(z.string().trim().min(1).max(2000)).min(1).max(24), batch_index: z.number().int().min(0).max(500), batch_count: z.number().int().min(1).max(500), previous_context: PlanBatchContextInput.optional(), opening_only: z.literal(true).optional(), paired_10s: z.literal(true).optional(), style: z.string().max(400).optional(), stick_figures: StickFiguresInput.optional(), audio_mode: z.enum(["narration", "in_video", "mixed"]).default("narration") }),
   z.object({ action: z.literal("write_narration"), prompt: z.string().trim().min(1).max(4000), target: NarrationTargetWire, hook:candidateSchema.optional() }),
-  z.object({ action:z.literal("review_joined_hooks"),points:z.array(hookPointSchema.extend({
-    stillPaths:z.array(z.string().max(90_000).regex(/^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/)).min(1).max(6),
-  })).min(1).max(3).refine(points=>points.reduce((n,point)=>n+point.stillPaths.length,0)<=10) }),
   z.object({ action: z.literal("render_step"), plan: z.any(), shot: z.number().int().min(1).max(5000), source_path: z.string().max(250).optional(), aspectRatio: z.enum(["16:9", "9:16", "1:1"]).default("16:9") }),
   z.object({ action: z.literal("revise_image"), plan: z.any(), shot: z.number().int().min(1).max(5000), source_path: z.string().min(1).max(250), changes: z.string().trim().min(1).max(2000), region: Region.optional(), aspectRatio: z.enum(["16:9", "9:16", "1:1"]).default("16:9") }),
 ]);
@@ -286,10 +282,6 @@ Deno.serve(async (req) => {
       return json(result, status ?? 200);
     }
 
-    if (body.action === "review_joined_hooks") {
-      const reviews = await gradeHookStills(body.points, async still=>still, key);
-      return json({reviews});
-    }
     const p = body.plan as VisualDirectorPlan;
     if (p?.stick_figures !== undefined) {
       const stick = StickFiguresInput.safeParse(p.stick_figures);

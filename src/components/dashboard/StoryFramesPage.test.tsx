@@ -3,6 +3,7 @@ import { MemoryRouter } from "react-router-dom";
 import type { ReactElement } from "react";
 import { afterEach, expect, it, vi } from "vitest";
 import StoryFramesPage from "./StoryFramesPage";
+import { hookCriteria } from "../../../supabase/functions/_shared/hookIntelligence";
 
 const render = (ui: ReactElement) => renderUI(<MemoryRouter>{ui}</MemoryRouter>);
 
@@ -407,4 +408,43 @@ it("plans long scripts in sequential 12-beat batches, surfaces real errors, and 
   expect(batchCalls[0][1].body.previous_context).toBeUndefined();
   expect(batchCalls[2][1].body.batch_index).toBe(1);
   expect(batchCalls[2][1].body.previous_context).toMatchObject({ title: "Long Film", batch_index: 0, batch_count: 2 });
+});
+
+it.each([false, true])("resumes the worker's joined hook check after leaving the project (stick figures=%s)", async stickMode => {
+  const selected = {score: 92, openingNarration: "He writes.", strategy: "Demonstration", failedChecks: [],
+    ratings: Object.fromEntries(hookCriteria.map(key=>[key,{score:92,reason:"Mock assessment."}]))};
+  const hookPlan = {selected, candidates: [selected]};
+  const saved = {
+    hookPlan, narration:"He writes.", voiceoverUrl:"https://audio.test/narration.mp3",
+    narrationWords:[{word:"He",start:0,end:0.2},{word:"writes.",start:0.2,end:0.7}],
+    plan:{...picturePlan, opening_only:true, shots:picturePlan.shots.slice(0,1)},
+    frames:{1:{path:"owner/one.png",url:"https://images.test/one.png"}},
+    clips:[{start:1,end:1,state:"ready",video:"https://video.test/silent.mp4"}],
+  };
+  const filmUrl = "https://video.test/final.mp4";
+  let finished = false;
+  db.invoke.mockImplementation(async (_name, {body}) => {
+    if (body.action === "submit") return {data:{job_id:"stitch", hook_check_id:"hook-check"}};
+    if (body.action === "status") return {data:{status:"COMPLETED",output:{final_video_url:filmUrl}}};
+    if (body.action === "hook_status") return {data:finished ? {
+      state:"done", film_url:filmUrl, report:{status:"passed",openingScore:92,points:[],summary:"All three hook points passed."},
+    } : {state:"pending"}};
+    throw new Error("Unexpected request");
+  });
+  const checkpoint = vi.fn(async (_slice: string, _value: unknown) => {});
+  const slot = stickMode ? "stickStory" : "story";
+  const props = { id:"story", caption_config:null, save:vi.fn(), checkpoint, state:{[slot]:saved} };
+  const first = render(<StoryFramesPage stickMode={stickMode} project={props} workspaceStage="edit" />);
+  fireEvent.click(screen.getByRole("button",{name:"Join 1 clip into a film"}));
+  await waitFor(() => expect(checkpoint).toHaveBeenCalledWith(slot,expect.objectContaining({
+    joinedHookJob:{id:"hook-check",stitchId:"stitch",phase:"stitching"},
+  }),expect.any(Object)));
+  await screen.findByText("Checking the finished video…");
+  expect(first.container.querySelector(`video[src="${filmUrl}"]`)).toBeInTheDocument();
+  first.unmount();
+  finished = true;
+  render(<StoryFramesPage stickMode={stickMode} project={{...props,state:{[slot]:checkpoint.mock.calls[0][1]}}} workspaceStage="edit" />);
+  await screen.findByText("All three hook points passed.");
+  expect(db.invoke.mock.calls.filter(([, {body}])=>body.action === "submit")).toHaveLength(1);
+  expect(db.invoke.mock.calls.every(([name])=>name === "studio-stitch")).toBe(true);
 });

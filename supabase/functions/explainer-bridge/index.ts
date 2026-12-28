@@ -1,3 +1,4 @@
+import { joinedHookRequest } from "./joinedHook.ts";
 import { gradeHookStills, hookPointSchema } from "./hookVision.ts";
 // Authenticated bridge for the external explainer worker. The worker holds only
 // EXPLAINER_WORKER_TOKEN; the service-role key never leaves Lovable Cloud.
@@ -6,6 +7,7 @@ import { renderWatermark } from "../_shared/exportBranding.ts";
 import { resolveAccountTier } from "../_shared/accountAccess.ts";
 import { exportResolution } from "../_shared/watermark.ts";
 import { z } from "npm:zod@3";
+import { MAX_PLANNED_CLIPS } from "../_shared/visualDirector.ts";
 
 const serviceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "";
 const db = createClient(Deno.env.get("SUPABASE_URL") ?? "", serviceKey, { auth: { persistSession: false } });
@@ -13,14 +15,21 @@ const json = (b: unknown, status = 200) => new Response(JSON.stringify(b), { sta
 const id = z.string().uuid();
 const path = z.string().regex(/^[0-9a-f-]{36}\/[0-9a-f-]{36}\/((scene-\d{1,4}(-(take-[0-9a-f-]{36}|recovered))?|final(-[0-9a-f-]{36})?)\.mp4|subtitles\.srt|music-[0-9a-f-]{36}\.(mp3|wav|m4a)|hook-\d{1,2}-[0-5]\.jpg)$/);
 const whiteboardClipPath = z.string().regex(/^[0-9a-f-]{36}\/whiteboard-motion\/[0-9a-f-]{36}\.mp4$/);
+const joinedHookPointSchema = hookPointSchema.extend({scene:z.number().int().nonnegative().max(MAX_PLANNED_CLIPS-1)});
+const hookReportSchema = (pointSchema: typeof hookPointSchema) => z.object({
+  status:z.enum(["passed","weak","unavailable"]),openingScore:z.number().min(0).max(100),summary:z.string().max(400),
+  points:z.array(pointSchema.extend({status:z.enum(["passed","weak"]),score:z.number().min(0).max(100),
+    reasons:z.array(z.string().max(260)).max(20),ratings:z.record(z.any()).optional()})).max(30),
+});
 const Body = z.discriminatedUnion("action", [
   z.object({ action:z.literal("presenter"),id,token:id,index:z.number().int().min(0).max(179),request_id:id,job_id:id.optional() }),
   z.object({ action:z.literal("hook_review"),id,token:id,output_path:path,points:z.array(hookPointSchema).min(1).max(4) }),
-  z.object({ action:z.literal("hook_report"),id,token:id,output_path:path,report:z.object({
-    status:z.enum(["passed","weak","unavailable"]),openingScore:z.number().min(0).max(100),summary:z.string().max(400),
-    points:z.array(hookPointSchema.extend({status:z.enum(["passed","weak"]),score:z.number().min(0).max(100),
-      reasons:z.array(z.string().max(260)).max(20),ratings:z.record(z.any()).optional()})).max(30),
-  }) }),
+  z.object({ action:z.literal("hook_report"),id,token:id,output_path:path,report:hookReportSchema(hookPointSchema) }),
+  z.object({ action:z.literal("claim_joined_hook"),token:id }),
+  z.object({ action:z.literal("joined_hook_poll"),id,token:id }),
+  z.object({ action:z.literal("joined_hook_upload"),id,token:id,path }),
+  z.object({ action:z.literal("joined_hook_review"),id,token:id,points:z.array(joinedHookPointSchema).length(3) }),
+  z.object({ action:z.literal("joined_hook_report"),id,token:id,report:hookReportSchema(joinedHookPointSchema) }),
   z.object({ action:z.literal("branding"),id,token:id }),
   z.object({action:z.literal("cleanup"),id,token:id}),
   z.object({ action: z.literal("claim"), token: id }),
@@ -94,6 +103,13 @@ Deno.serve(async (req) => {
   if (b.action === "claim") {
     const { data, error } = await db.rpc("claim_explainer_export", { token: b.token });
     return error ? json({ error: error.message }, 500) : json({ job: data?.[0] ?? null });
+  }
+  if (b.action === "claim_joined_hook") {
+    const {data,error} = await db.rpc("claim_joined_film_hook_check",{p_token:b.token});
+    return error ? json({error:"Could not claim a joined hook check."},503) : json({job:data?.[0] ?? null});
+  }
+  if (b.action === "joined_hook_poll" || b.action === "joined_hook_upload" || b.action === "joined_hook_review" || b.action === "joined_hook_report") {
+    return json(...await joinedHookRequest(db,b));
   }
   // Every other action requires the caller to hold the job's live lease.
   const { data: job } = await db.from("explainer_exports").select("id,owner_id,state,output_path,lease,lease_until,presenter_mode,presenter_reference,scenes,format,whiteboard_options").eq("id", b.id).maybeSingle();

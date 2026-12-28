@@ -12,9 +12,24 @@ const httpsUrl = z.string().url().refine((value) => {
   const url = new URL(value);
   return url.protocol === "https:" && !url.username && !url.password;
 }, "Public HTTPS URL required");
+const HookCheckRequest = z.object({
+  selected: z.object({
+    score: z.number().min(0).max(100),
+    openingNarration: z.string().max(1000),
+    firstFrame: z.string().max(380),
+    timedVisualBeats: z.array(z.object({ second: z.number().int().min(0).max(4), visual: z.string().max(115) })).length(5),
+    transition: z.string().max(160),
+    promisedPayoff: z.string().max(280),
+    payoffAnchor: z.string().max(140),
+  }),
+  words: z.array(z.object({
+    word: z.string().max(100), start: z.number().finite().nonnegative(), end: z.number().finite().nonnegative(),
+  })).max(50000),
+});
 const Request = z.discriminatedUnion("action", [
   z.object({ action: z.literal("submit"),
     video_clips: z.array(z.object({ url: httpsUrl, shot_index: z.number().int().nonnegative(), words: z.number().int().positive().optional() })).min(1).max(MAX_PLANNED_CLIPS),
+    hook_check: z.unknown().optional(),
     preserve_clip_audio: z.boolean().optional(),
     narrated_cuts: z.literal(true).optional(),
     soundtrack_url: httpsUrl.optional(),
@@ -26,6 +41,7 @@ const Request = z.discriminatedUnion("action", [
       position: z.string().max(30).optional(), opacity: z.number().optional(), scale: z.number().optional(),
     }).optional(),
   }),
+  z.object({ action: z.literal("hook_status"), id:z.string().uuid() }),
   z.object({ action: z.literal("status"), job_id: z.string().min(1).max(200) }),
 ]);
 
@@ -36,6 +52,15 @@ Deno.serve(async (req) => {
     if (!token) return json({ error: "Sign in to export a video." }, 401);
     const { data: { user } } = await admin.auth.getUser(token);
     if (!user) return json({ error: "Sign in to export a video." }, 401);
+    const parsed = Request.safeParse(await req.json());
+    if (!parsed.success) return json({ error: "Invalid stitch request", details: parsed.error.flatten() }, 400);
+    const input = parsed.data;
+    if (input.action === "hook_status") {
+      const {data,error} = await admin.from("joined_film_hook_checks").select("state,film_url,report")
+        .eq("owner_id",user.id).eq("id",input.id).maybeSingle();
+      if (error) return json({error:"The hook check could not be loaded."},503);
+      return data ? json(data) : json({error:"Hook check not found."},404);
+    }
     const caller = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_ANON_KEY")!, {
       global: { headers: { Authorization: `Bearer ${token}` } },
       auth: { persistSession: false },
@@ -43,9 +68,6 @@ Deno.serve(async (req) => {
     const tier = await resolveAccountTier(caller, user);
     const key = Deno.env.get("RUNPOD_API_KEY");
     if (!key) return json({ error: "Stitch service not configured" }, 500);
-    const parsed = Request.safeParse(await req.json());
-    if (!parsed.success) return json({ error: "Invalid stitch request", details: parsed.error.flatten() }, 400);
-    const input = parsed.data;
     if (input.action === "submit" && input.video_clips.length < 2 &&
       !(input.narrated_cuts && input.voiceover_url && input.preserve_clip_audio === false))
       return json({error:"Stitching requires two clips or one narrated clip."},400);
@@ -64,7 +86,25 @@ Deno.serve(async (req) => {
     });
     const data = await response.json();
     if (!response.ok || status) return json(data, response.status);
-    return json({ job_id: data.id, status: data.status ?? "IN_QUEUE" });
+    let hookCheckId: string | undefined;
+    if (input.action === "submit" && input.hook_check && input.narrated_cuts && typeof data.id === "string" && data.id) {
+      const hookCheck = HookCheckRequest.safeParse(input.hook_check);
+      if (!hookCheck.success) return json({ job_id: data.id, status: data.status ?? "IN_QUEUE" });
+      const id = crypto.randomUUID();
+      // Only the stitch service can associate a provider ID with the signed-in owner.
+      // Never forward hook metadata to RunPod or resubmit a stitch on a queue failure.
+      try {
+        const {error} = await admin.from("joined_film_hook_checks").insert({
+          id,owner_id:user.id,stitch_id:data.id,hook:{selected:hookCheck.data.selected},
+          words:hookCheck.data.words,clip_words:input.video_clips.map(clip=>clip.words ?? 1),
+        });
+        if (!error) hookCheckId = id;
+        else console.warn("Could not queue joined film hook check",error.code);
+      } catch {
+        console.warn("Could not queue joined film hook check");
+      }
+    }
+    return json({ job_id: data.id, status: data.status ?? "IN_QUEUE", ...(hookCheckId ? {hook_check_id:hookCheckId} : {}) });
   } catch (error) {
     return json({ error: error instanceof Error ? error.message : "Stitch request failed" }, 500);
   }
