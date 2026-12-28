@@ -12,7 +12,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from "@/components/ui/dialog";
 import { affectedPictureIds, regionFromDrag, type PictureRegion } from "../../../supabase/functions/visual-director/imageRevision";
 import { useProject } from "@/contexts/ProjectContext";
-import { keyframeClips, mergeVisualPlanBatches, PLAN_BATCH_BEATS, planBatchContext, splitPlanBeats, type VisualDirectorPlan } from "../../../supabase/functions/_shared/visualDirector";
+import { keyframeClips, MAX_PLANNED_CLIPS, mergeVisualPlanBatches, PLAN_BATCH_BEATS, planBatchContext, splitPlanBeats, type VisualDirectorPlan } from "../../../supabase/functions/_shared/visualDirector";
 import { spokenBeats } from "../../../supabase/functions/_shared/narratedCuts";
 import { countSpokenWords } from "../../../supabase/functions/_shared/narrationPerformance";
 import { estimatedNarrationSeconds, formatNarrationDuration, MAX_NARRATION_SECONDS, MAX_NARRATION_WORDS, MIN_NARRATION_SECONDS, MIN_NARRATION_WORDS, targetWordCount } from "../../../supabase/functions/_shared/narrationDraft";
@@ -169,6 +169,9 @@ export default function StoryFramesPage({ project, stickMode = false, videoTitle
     }, controller.signal).finally(() => { if (narrationController.current === controller) narrationController.current = null; });
   };
   const makePlan = () => run("Planning the story…", async () => {
+    if (plannedBeats.length > MAX_PLANNED_CLIPS) {
+      throw new Error(`Use up to ${MAX_PLANNED_CLIPS.toLocaleString()} clips per film (about ${(MAX_PLANNED_CLIPS * CHARACTER_CLIP_SECONDS * 2.5).toLocaleString()} words). Split longer scripts into separate parts.`);
+    }
     const style = `${selectedStyle.name}. ${selectedStyle.direction}`;
     const styleFields = stickMode ? { stick_figures: stickFigures } : { style };
     if (plannedChunks.length < 2) {

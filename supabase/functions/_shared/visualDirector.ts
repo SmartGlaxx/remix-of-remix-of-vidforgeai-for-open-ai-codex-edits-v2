@@ -29,6 +29,7 @@ export type MovedObject = { object: string; from: string; to: string; path: stri
 export type ObjectLedger = { stationary: PlacedObject[]; moving: MovedObject[] };
 export type VisualDirectorPlan = { title: string; visual_style: string; audio_mode?: StoryAudioMode; opening_only?: true; paired_10s?: true; stick_figures?: StickFigures; shots: ShotGuide[] };
 export const PLAN_BATCH_BEATS = 12;
+export const MAX_PLANNED_CLIPS = 2000;
 export type PlanBatchContext = {
   title: string;
   batch_index: number;

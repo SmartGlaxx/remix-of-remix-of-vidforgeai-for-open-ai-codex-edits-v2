@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { audioDirection, insertEndKeyframes, loneSceneShots, mergeVisualPlanBatches, PLAN_BATCH_BEATS, planBatchContext, splitPlanBeats, terminalSceneShots, validateVisualPlan, executionSteps, narrationLines, keyframeClips, trackObjects, type ShotGuide, type VisualDirectorPlan } from "../../supabase/functions/_shared/visualDirector";
+import { readFileSync } from "node:fs";
+import { audioDirection, insertEndKeyframes, loneSceneShots, MAX_PLANNED_CLIPS, mergeVisualPlanBatches, PLAN_BATCH_BEATS, planBatchContext, splitPlanBeats, terminalSceneShots, validateVisualPlan, executionSteps, narrationLines, keyframeClips, trackObjects, type ShotGuide, type VisualDirectorPlan } from "../../supabase/functions/_shared/visualDirector";
 
 const shot = (n: number, mode: "new_canvas" | "edit_previous", line: string, loc = "study"): ShotGuide => ({
   shot_index: n, narration_line: line, location_id: loc, generation_mode: mode,
@@ -184,5 +185,11 @@ describe("batched visual planning", () => {
     ]);
     expect(validateVisualPlan(merged, ["Beat one.", "Beat two.", "Beat three."])).toEqual([]);
     expect(keyframeClips(merged).map(({ start, end }) => [start, end])).toEqual([[1, 2], [2, 3], [4, 5]]);
+  });
+
+  it("aligns studio-stitch clip capacity with MAX_PLANNED_CLIPS so long batched plans can join", () => {
+    expect(MAX_PLANNED_CLIPS).toBe(2000);
+    const stitchSource = readFileSync("supabase/functions/studio-stitch/index.ts", "utf8");
+    expect(stitchSource).toContain(".max(MAX_PLANNED_CLIPS)");
   });
 });

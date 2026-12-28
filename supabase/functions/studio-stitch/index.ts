@@ -5,6 +5,7 @@ import { resolveAccountTier } from "../_shared/accountAccess.ts";
 import { exportResolution } from "../_shared/watermark.ts";
 import { z } from "npm:zod@3";
 import { STITCH_ENDPOINT, stitchEnvelope } from "./contract.ts";
+import { MAX_PLANNED_CLIPS } from "../_shared/visualDirector.ts";
 
 const admin = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!);
 const httpsUrl = z.string().url().refine((value) => {
@@ -13,7 +14,7 @@ const httpsUrl = z.string().url().refine((value) => {
 }, "Public HTTPS URL required");
 const Request = z.discriminatedUnion("action", [
   z.object({ action: z.literal("submit"),
-    video_clips: z.array(z.object({ url: httpsUrl, shot_index: z.number().int().nonnegative(), words: z.number().int().positive().optional() })).min(1).max(200),
+    video_clips: z.array(z.object({ url: httpsUrl, shot_index: z.number().int().nonnegative(), words: z.number().int().positive().optional() })).min(1).max(MAX_PLANNED_CLIPS),
     preserve_clip_audio: z.boolean().optional(),
     narrated_cuts: z.literal(true).optional(),
     soundtrack_url: httpsUrl.optional(),
