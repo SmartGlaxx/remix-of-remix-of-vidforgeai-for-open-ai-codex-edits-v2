@@ -235,7 +235,7 @@ const VoiceoverStep = () => {
         />
         <div className="flex justify-between text-[10px] text-muted-foreground mb-5">
           <span>{text.length.toLocaleString()} characters</span>
-          <span>Long scripts are split into 10,000-character parts</span>
+          <span>Long scripts are split into 5,000-character parts</span>
         </div>
 
         {/* Language filter */}

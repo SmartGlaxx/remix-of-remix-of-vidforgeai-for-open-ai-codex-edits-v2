@@ -133,7 +133,7 @@ it("splits long background chapter narration and reuses completed part recording
   expect(fetchMock).toHaveBeenCalledTimes(count);
   const bodies=fetchMock.mock.calls.map(call=>JSON.parse((call as unknown as [string,RequestInit])[1].body as string));
   expect(bodies.map(body=>body.text).join("")).toBe(text);
-  expect(bodies.every(body=>body.text.length<=10000 && body.voice==="eleven_Voice")).toBe(true);
+  expect(bodies.every(body=>body.text.length<=5000 && body.voice==="eleven_Voice")).toBe(true);
   files.delete("owner/narration-film-0.wav");
   await services.narrate(text,"owner/narration-film-0.wav",false);
   expect(fetchMock).toHaveBeenCalledTimes(count);

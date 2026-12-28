@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { countSpokenWords } from "../../supabase/functions/_shared/narrationPerformance";
-import { elevenLabsText, elevenLabsError, requestElevenLabsSpeech, wavFromPcm } from "../../supabase/functions/generate-speech/elevenlabs";
+import { elevenLabsText, elevenLabsError, elevenLabsTimeoutMs, requestElevenLabsSpeech, wavFromPcm } from "../../supabase/functions/generate-speech/elevenlabs";
 import { ELEVENLABS_MAX_CONCURRENCY, guardedElevenLabsSpeech } from "../../supabase/functions/generate-speech/elevenlabsConcurrency";
 
 describe("ElevenLabs performance narration", () => {
@@ -37,11 +37,15 @@ describe("ElevenLabs performance narration", () => {
 
   it("sends v4 audio tags and v4-compatible stability settings", async () => {
     const send = vi.fn<typeof fetch>().mockResolvedValue(new Response("audio"));
+    const timeout = vi.fn(() => new AbortController().signal);
+    vi.stubGlobal("AbortSignal", { timeout });
     await requestElevenLabsSpeech("mock", text, "Voice123", "eleven_v4", true, send);
     const payload = JSON.parse(String(send.mock.calls[0][1]?.body));
     expect(payload.model_id).toBe("eleven_v4");
     expect(payload.voice_settings).toEqual({stability:.5});
     expect(payload.text).toContain("[sighs]");
+    expect(elevenLabsTimeoutMs).toBe(135_000);
+    expect(timeout).toHaveBeenCalledWith(135_000);
   });
 
   it("passes manuscript cues through for v3 and turns legacy pauses into SSML", () => {

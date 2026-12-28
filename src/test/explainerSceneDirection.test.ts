@@ -64,9 +64,10 @@ describe("Explainer direction reconciliation through the actual planner", () => 
     const from = vi.fn().mockReturnValue({ upload, getPublicUrl: () => ({ data: { publicUrl: "https://test.invalid/speech/mock.mp3" } }) });
     const source = readFileSync("supabase/functions/generate-speech/index.ts", "utf8").replace(/^import .*;\n/gm, "");
     const code = ts.transpile(source, { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.None });
-    new Function("elevenLabsError", "requestElevenLabsSpeech", "wavFromPcm", "stripPerformanceTags", "guardedElevenLabsSpeech", "ElevenLabsConcurrencyError", "corsHeaders", "createClient", "defaultVoice", "elevenVoicePattern", "Deno", code)(
+    new Function("elevenLabsError", "requestElevenLabsSpeech", "wavFromPcm", "stripPerformanceTags", "defaultSpeechModel", "speechBatchAction", "guardedElevenLabsSpeech", "ElevenLabsConcurrencyError", "corsHeaders", "createClient", "defaultVoice", "elevenVoicePattern", "Deno", code)(
       elevenLabsError, (...args: Parameters<typeof requestElevenLabsSpeech>) => requestElevenLabsSpeech(args[0], args[1], args[2], args[3], args[4], send),
-      wavFromPcm, stripPerformanceTags, guardedElevenLabsSpeech, ElevenLabsConcurrencyError, {}, () => ({
+      wavFromPcm, stripPerformanceTags, "eleven_v4", () => { throw new Error("unexpected batch"); }, guardedElevenLabsSpeech, ElevenLabsConcurrencyError, {}, () => ({
+        auth: { getUser: async () => ({ data: { user: { id: "user-test" } }, error: null }) },
         storage: { from, getBucket: async () => ({ data: { public: true } }) },
         rpc: async (name: string) => ({ data: name === "claim_elevenlabs_speech_slot" ? 0 : true, error: null }),
       }), defaultVoice, elevenVoicePattern,
@@ -79,7 +80,7 @@ describe("Explainer direction reconciliation through the actual planner", () => 
     expect(await speech.json()).toMatchObject({ status: "completed", provider: "elevenlabs", voice: "eleven_Voice123" });
     expect(send).toHaveBeenCalledOnce();
     expect(send.mock.calls[0][0]).toContain("/Voice123?output_format=mp3_44100_128");
-    expect(JSON.parse(String(send.mock.calls[0][1]?.body))).toMatchObject({ model_id: "eleven_v3", text: expect.stringContaining("[sighs]") });
+    expect(JSON.parse(String(send.mock.calls[0][1]?.body))).toMatchObject({ model_id: "eleven_v4", text: expect.stringContaining("[sighs]") });
     expect(from).toHaveBeenCalledWith("speech");
     expect(upload).toHaveBeenCalledOnce();
   });

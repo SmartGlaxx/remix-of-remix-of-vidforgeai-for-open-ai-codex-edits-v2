@@ -1,4 +1,4 @@
-export const speechBatchCharacters = 10_000;
+export const speechBatchCharacters = 5_000;
 export const defaultSpeechModel = "eleven_v4";
 
 /** Preserve every character; prefer a nearby paragraph, then sentence or word break. */

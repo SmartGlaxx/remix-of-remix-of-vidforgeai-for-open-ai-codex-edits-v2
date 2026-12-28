@@ -1,7 +1,9 @@
 import { stripPerformanceTags } from "../../supabase/functions/_shared/narrationPerformance";
 import { alignedWords } from "../../supabase/functions/_shared/whiteboardCues";
 import { defaultVoice, elevenVoicePattern } from "../../supabase/functions/_shared/narrationVoice";
+import { defaultSpeechModel } from "../../supabase/functions/_shared/speechBatch";
 import { elevenLabsError, requestElevenLabsSpeech, wavFromPcm } from "../../supabase/functions/generate-speech/elevenlabs";
+import { speechBatchAction } from "../../supabase/functions/generate-speech/batches";
 import { ElevenLabsConcurrencyError, guardedElevenLabsSpeech } from "../../supabase/functions/generate-speech/elevenlabsConcurrency";
 import { prepareSceneAssets, speechRequest } from "../../explainer-worker/sceneAssets.mjs";
 import { readFileSync } from "node:fs";
@@ -22,12 +24,12 @@ function install(send: typeof fetch, publicBucket = "speech", queueError = false
     from: vi.fn(() => ({ upload: async () => ({}), getPublicUrl: () => ({ data: { publicUrl: "https://saved.test/narration.mp3" } }) })),
   };
   new Function("elevenLabsError", "requestElevenLabsSpeech", "wavFromPcm", "stripPerformanceTags",
-    "alignedWords", "defaultVoice", "elevenVoicePattern", "guardedElevenLabsSpeech", "ElevenLabsConcurrencyError", "Deno", "corsHeaders", "createClient", "fetch", compiled)(
+    "alignedWords", "defaultVoice", "elevenVoicePattern", "defaultSpeechModel", "speechBatchAction", "guardedElevenLabsSpeech", "ElevenLabsConcurrencyError", "Deno", "corsHeaders", "createClient", "fetch", compiled)(
     elevenLabsError, requestElevenLabsSpeech, wavFromPcm, stripPerformanceTags, alignedWords, defaultVoice, elevenVoicePattern,
-    guardedElevenLabsSpeech, ElevenLabsConcurrencyError,
+    defaultSpeechModel, speechBatchAction, guardedElevenLabsSpeech, ElevenLabsConcurrencyError,
     { env: { get: (key: string) => ({ SUPABASE_SERVICE_ROLE_KEY: "service-test", ELEVENLABS_VOICE_ID: "Default123", ELEVENLABS_API_KEY: "mock" })[key] },
       serve: (fn: typeof handler) => { handler = fn; } },
-    {}, () => ({ storage, rpc: async (name: string) => queueError && name === "claim_elevenlabs_speech_slot"
+    {}, () => ({ auth: { getUser: async () => ({ data: { user: { id: "user-test" } }, error: null }) }, storage, rpc: async (name: string) => queueError && name === "claim_elevenlabs_speech_slot"
       ? { data: null, error: new Error("queue unavailable") }
       : { data: name === "claim_elevenlabs_speech_slot" ? 0 : true, error: null } }), send,
   );

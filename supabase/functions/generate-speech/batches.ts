@@ -1,11 +1,11 @@
 import { z } from "npm:zod@3";
-import { defaultSpeechModel, joinSpeechWavs } from "../_shared/speechBatch.ts";
+import { defaultSpeechModel, joinSpeechWavs, speechBatchCharacters } from "../_shared/speechBatch.ts";
 import type { NarrationWord } from "../_shared/whiteboardCues.ts";
 
 const hash = z.string().regex(/^[a-f0-9]{64}$/);
 const schema = z.discriminatedUnion("action", [
-  z.object({ action: z.literal("batch_part"), batch_id: hash, batch_index: z.number().int().min(0).max(99), text: z.string().min(1).max(10_000), voice: z.string().max(100), emotion: z.string().max(40).optional(), word_timing: z.boolean().optional() }),
-  z.object({ action: z.literal("assemble"), batch_id: hash, part_keys: z.array(z.string().regex(/^\d{1,2}-[a-f0-9]{64}$/)).min(2).max(100) }),
+  z.object({ action: z.literal("batch_part"), batch_id: hash, batch_index: z.number().int().min(0).max(199), text: z.string().min(1).max(speechBatchCharacters), voice: z.string().max(100), emotion: z.string().max(40).optional(), word_timing: z.boolean().optional() }),
+  z.object({ action: z.literal("assemble"), batch_id: hash, part_keys: z.array(z.string().regex(/^\d{1,3}-[a-f0-9]{64}$/)).min(2).max(200) }),
 ]);
 
 type Capture = (bytes: Uint8Array, timings: NarrationWord[]) => Promise<Response>;

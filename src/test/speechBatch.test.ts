@@ -5,23 +5,23 @@ import { defaultSpeechModel, splitSpeech, joinSpeechWavs } from "../../supabase/
 import { wavFromPcm } from "../../supabase/functions/generate-speech/elevenlabs";
 import { speechBatchAction } from "../../supabase/functions/generate-speech/batches";
 
-it("defaults to v4 and prefers a paragraph nearest the 10,000 character boundary", () => {
+it("defaults to v4 and prefers a paragraph nearest the 5,000 character boundary", () => {
   expect(defaultSpeechModel).toBe("eleven_v4");
-  const text = "Word ".repeat(1800) + "\n\n" + "Next sentence. ".repeat(1000);
+  const text = "Word ".repeat(900) + "\n\n" + "Next sentence. ".repeat(500);
   const parts = splitSpeech(text);
-  expect(parts[0]).toHaveLength(9002);
+  expect(parts[0]).toHaveLength(4502);
   expect(parts.join("")).toBe(text);
-  expect(parts.every(part => part.length <= 10_000)).toBe(true);
+  expect(parts.every(part => part.length <= 5_000)).toBe(true);
 });
 it("falls back to sentences and words without cutting performance cues or losing text", () => {
-  for (const text of ["A sentence. ".repeat(2000), "word ".repeat(5000), "word ".repeat(1999) + "[deep breath] " + "word ".repeat(20)]) {
+  for (const text of ["A sentence. ".repeat(1000), "word ".repeat(2500), "word ".repeat(999) + "[deep breath] " + "word ".repeat(20)]) {
     const parts = splitSpeech(text);
     expect(parts.join("")).toBe(text);
-    expect(parts.every(part => part.length <= 10_000)).toBe(true);
+    expect(parts.every(part => part.length <= 5_000)).toBe(true);
     expect(parts.every(part => (part.match(/\[/g)?.length ?? 0) === (part.match(/\]/g)?.length ?? 0))).toBe(true);
   }
-  expect(() => splitSpeech("x".repeat(10001))).toThrow("too long");
-  expect(splitSpeech("a".repeat(10000))).toHaveLength(1);
+  expect(() => splitSpeech("x".repeat(5001))).toThrow("too long");
+  expect(splitSpeech("a".repeat(5000))).toHaveLength(1);
 });
 it("joins PCM samples in order with exact duration and a single valid WAV header", () => {
   const a = new Uint8Array(88200).fill(1), b = new Uint8Array(176400).fill(2);

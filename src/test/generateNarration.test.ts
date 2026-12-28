@@ -17,7 +17,7 @@ it("submits bounded parts separately then returns one saved assembled recording"
   const calls = invoke.mock.calls.map(call => call[1].body);
   const parts = calls.filter(body => body.action === "batch_part");
   expect(parts.map(body => body.text).join("")).toBe(text);
-  expect(parts.every(body => body.text.length <= 10000)).toBe(true);
+  expect(parts.every(body => body.text.length <= 5000)).toBe(true);
   expect(parts.every(body => body.voice === "eleven_Voice" && body.emotion === "happy")).toBe(true);
   expect(progress).toHaveBeenLastCalledWith(parts.length, parts.length);
   expect(calls.at(-1).action).toBe("assemble");

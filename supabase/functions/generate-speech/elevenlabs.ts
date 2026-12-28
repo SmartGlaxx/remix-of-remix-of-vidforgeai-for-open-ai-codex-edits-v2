@@ -1,6 +1,7 @@
 import { normalizeNarrationEmotion } from "../_shared/narrationEmotion.ts";
 
 const taggedModel = /^(eleven_v3|eleven_v4(?:_turbo)?)$/;
+export const elevenLabsTimeoutMs = 135_000;
 
 export function elevenLabsText(text: string, model: string) {
   if (taggedModel.test(model)) return text.replace(/<break\b[^>]*>/gi, " [pause] ");
@@ -27,7 +28,7 @@ export function requestElevenLabsSpeech(
         ? { stability: 0.5 }
         : { stability: 0.35, similarity_boost: 0.75, style: 0.45, use_speaker_boost: true },
     }),
-    signal: AbortSignal.timeout(55_000),
+    signal: AbortSignal.timeout(elevenLabsTimeoutMs),
   });
 }
 

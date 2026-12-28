@@ -92,7 +92,11 @@ async function elevenLabsSpeech(body: Record<string, unknown>, privateChapter: b
         },
       },
     );
-    if (!response.ok) return errJson(elevenLabsError(response.status), true);
+    if (!response.ok) {
+      const details = await response.text().catch(() => "");
+      console.error("ElevenLabs speech HTTP error:", response.status, details.slice(0, 500), { model, wav, withTimestamps, chars: text.length });
+      return errJson(elevenLabsError(response.status), true);
+    }
     let audio: Uint8Array;
     if (withTimestamps) {
       const data = await response.json();
@@ -100,10 +104,14 @@ async function elevenLabsSpeech(body: Record<string, unknown>, privateChapter: b
       wordTimings = alignedWords(data.alignment);
       if (!wordTimings.length) wordTimings = alignedWords(data.normalized_alignment);
     } else audio = new Uint8Array(await response.arrayBuffer());
-    if (!audio.length) return errJson("ElevenLabs returned empty audio.");
+    if (!audio.length) {
+      console.error("ElevenLabs returned empty audio", { model, wav, withTimestamps, chars: text.length });
+      return errJson("ElevenLabs returned empty audio.");
+    }
     bytes = wav ? wavFromPcm(audio, privateChapter ? 24000 : 44100) : audio;
   } catch (error) {
     if (error instanceof ElevenLabsConcurrencyError) return errJson(error.message, true);
+    console.error("ElevenLabs speech request failed:", error instanceof Error ? `${error.name}: ${error.message}` : String(error), { model, wav, withTimestamps, chars: text.length });
     return errJson("Could not read audio from ElevenLabs. Please try again.");
   }
   if (capture) return capture(bytes, wordTimings);
@@ -111,7 +119,10 @@ async function elevenLabsSpeech(body: Record<string, unknown>, privateChapter: b
   const bucket = admin.storage.from(bucketName);
   const path = `${crypto.randomUUID()}.${format}`;
   const { error } = await bucket.upload(path, bytes, { contentType, upsert: false });
-  if (error) return errJson("ElevenLabs returned audio but it could not be saved to the speech bucket.");
+  if (error) {
+    console.error("Speech bucket upload failed:", error.message);
+    return errJson("ElevenLabs returned audio but it could not be saved to the speech bucket.");
+  }
   return json({ status: "completed", audio_url: bucket.getPublicUrl(path).data.publicUrl,
     ...(wordTimings.length ? { wordTimings } : {}), characters: text.length, voice: `eleven_${voiceId}`, format, provider: "elevenlabs" });
 }
