@@ -386,6 +386,13 @@
       "when": 1798472667259,
       "tag": "0054_apply_whiteboard_options_and_refresh_schema",
       "breakpoints": true
+    },
+    {
+      "idx": 55,
+      "version": "7",
+      "when": 1798472840118,
+      "tag": "0055_bind_whiteboard_motion_uploads_to_owner_folder",
+      "breakpoints": true
     }
   ]
 }
