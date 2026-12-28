@@ -1,3 +1,5 @@
+import { productionChapterAnchors } from "../../../supabase/functions/_shared/productionHooks";
+import { assessProductionOpening, productionHookRequest } from "@/components/explainer/useProductionHooks";
 import HookQualityReport from "@/components/explainer/HookQualityReport";
 import HookCheck from "@/components/explainer/HookCheck";
 import { checkWrittenPayoff, type HookPlan, type HookProgress, type HookReport, type HookSpec, type HookStrategy } from "../../../supabase/functions/_shared/hookIntelligence";
@@ -56,15 +58,17 @@ const STORY_PROMPT_SUGGESTIONS = [
 ];
 
 /** Visual Director flow: plan → storyboard keyframes → silent clips → narrated film. */
-export default function StoryFramesPage({ project, stickMode = false, videoTitle = "", workspaceStage, seedScript = !project, renderStageFooter }: {
-  project?: ProjectSlot; stickMode?: boolean; videoTitle?: string; workspaceStage?: string; seedScript?: boolean;
+export default function StoryFramesPage({ project, stickMode = false, videoTitle = "", workspaceStage, standaloneHooks = false, seedScript = !project, renderStageFooter }: {
+  project?: ProjectSlot; stickMode?: boolean; videoTitle?: string; workspaceStage?: string; standaloneHooks?:boolean; seedScript?: boolean;
   renderStageFooter?: (progress: { busy: boolean; narration: boolean; pictures: boolean; clips: boolean; film: boolean }) => React.ReactNode;
 } = {}) {
-  const { scriptSections, voice, setVoice, voiceEmotion, setVoiceEmotion, soundtrackTracks = [] } = useProject();
+  const { scriptSections, scriptDraft, voice, setVoice, voiceEmotion, setVoiceEmotion, soundtrackTracks = [] } = useProject();
   // The page starts from what its project saved; inside a Director film a new story starts from the film's script.
   const storySlot = stickMode ? "stickStory" : "story";
   const [saved] = useState<Partial<SavedStory>>(() => project?.state?.[storySlot] ?? {});
-  const [hookPlan,setHookPlan] = useState(saved.hookPlan);
+  const hooksEnabled = !!workspaceStage || standaloneHooks;
+  const inheritedHook = standaloneHooks && seedScript ? scriptDraft?.productionHook?.plan : undefined;
+  const [hookPlan,setHookPlan] = useState(saved.hookPlan ?? (!saved.narration && !saved.plan ? inheritedHook : undefined));
   const [hookProgress,setHookProgress] = useState(saved.hookProgress);
   const [hookBrief,setHookBrief] = useState(saved.hookBrief);
   const [joinedHookJob,setJoinedHookJob] = useState(saved.joinedHookJob);
@@ -212,14 +216,20 @@ export default function StoryFramesPage({ project, stickMode = false, videoTitle
   const savedBatchProgress = planBatches?.signature === planSignature && plannedChunks.length > 0 && planBatches.batches.length > 0 && planBatches.batches.length < plannedChunks.length
     ? planBatches.batches
     : null;
-  const hookFormat = stickMode ? "stick-figure" : "character";
+  const hookFormat = standaloneHooks ? "director" : stickMode ? "stick-figure" : "character";
   const requestHook = (body:Record<string,unknown>,_label:string,signal?:AbortSignal) => call("generate-script",{
     explainerBrief:(storyPrompt.trim() || narration.trim()).slice(0,5000),format:hookFormat,
     seconds:Math.min(1800,Math.max(1,Math.round(estimatedNarrationSeconds(targetWordCount({mode:targetMode,value:targetValue}))))),...body,
   },signal);
   const editedOpening = !!hookPlan?.selected.openingNarration && !narration.trimStart().startsWith(hookPlan.selected.openingNarration);
   async function reviewEditedHook() {
-    if (!hookPlan || !editedOpening) return hookPlan;
+    if (!hookPlan) {
+      const next = await assessProductionOpening(narration,plan?.shots[0]?.image_prompt,undefined,
+        productionHookRequest(storyPrompt || narration,hookFormat,estimatedNarrationSeconds(countSpokenWords(narration))));
+      setHookPlan(next);
+      return next;
+    }
+    if (!editedOpening) return hookPlan;
     const candidate = {...candidateFromSpec(hookPlan.selected),openingNarration:sentences(narration)[0]?.trim() ?? ""};
     const selected = await reviewAuthoredHook(candidate,requestHook,narration);
     const next = {...hookPlan,selected};
@@ -257,10 +267,13 @@ export default function StoryFramesPage({ project, stickMode = false, videoTitle
     narrationController.current = controller;
     return run(WRITING_NARRATION, async () => {
       const briefKey = JSON.stringify([storyPrompt,hookFormat,targetMode,targetValue]);
-      const nextHook = workspaceStage ? hookBrief===briefKey && hookPlan ? hookPlan
+      let nextHook: HookPlan | undefined;
+      try {
+        nextHook = hooksEnabled ? hookBrief===briefKey && hookPlan ? hookPlan
         : await planHooks((body,label)=>requestHook(body,label,controller.signal),hookBrief===briefKey ? hookProgress : undefined,
           async (progress,reviewed)=>{setHookBrief(briefKey);setHookProgress(reviewed ? undefined : progress);setHookPlan(reviewed);},
           hookPlan ? [hookPlan.selected.strategy] : []) : undefined;
+      } catch { if (controller.signal.aborted) return; toast.warning("The opening could not be reviewed. Writing will continue."); }
       const data = await call("visual-director", { action: "write_narration", prompt: storyPrompt, target: { mode: targetMode, value: targetValue },
         ...(nextHook ? {hook:candidateFromSpec(nextHook.selected)} : {}) }, controller.signal);
       if (controller.signal.aborted) return;
@@ -270,7 +283,7 @@ export default function StoryFramesPage({ project, stickMode = false, videoTitle
         if (nextHook.selected.status==="weak") toast.warning("This opening failed the hook check after 5 tries and is likely weak.");
       }
       setInputMode("paste");
-      clearPlannedWork(); setVoiceoverUrl("");
+      clearPlannedWork(); setVoiceoverUrl(""); setNarrationWords([]);
     }, controller.signal).finally(() => { if (narrationController.current === controller) narrationController.current = null; });
   };
   const makePlan = () => run("Planning the story…", async () => {
@@ -278,8 +291,13 @@ export default function StoryFramesPage({ project, stickMode = false, videoTitle
       throw new Error(`Use up to ${MAX_PLANNED_CLIPS.toLocaleString()} clips per film (about ${(MAX_PLANNED_CLIPS * CHARACTER_CLIP_SECONDS * 2.5).toLocaleString()} words). Split longer scripts into separate parts.`);
     }
     const style = `${selectedStyle.name}. ${selectedStyle.direction}`;
-    const activeHook = workspaceStage ? await reviewEditedHook() : undefined;
-    const hook = activeHook ? candidateFromSpec(activeHook.selected) : undefined;
+    let activeHook: HookPlan | undefined;
+    if (hooksEnabled && (standaloneHooks || hookPlan)) {
+      try { activeHook = await reviewEditedHook(); }
+      catch { toast.warning("The opening could not be reviewed. Picture planning will continue."); }
+    }
+    const hook = activeHook && !activeHook.selected.firstFrame.startsWith("The author has not specified")
+      ? {...candidateFromSpec(activeHook.selected),openingNarration:activeHook.selected.openingNarration.slice(0,220)} : undefined;
     const styleFields = stickMode ? { stick_figures: stickFigures } : { style };
     if (plannedChunks.length < 2) {
       const data = await call("visual-director", { action: "plan", narration, paired_10s: true, audio_mode: "narration", ...(hook ? {hook} : {}), ...styleFields });
@@ -382,13 +400,14 @@ export default function StoryFramesPage({ project, stickMode = false, videoTitle
   const join = () => run("Joining clips…", async () => {
     if (!voiceoverUrl) throw new Error("Generate the narration audio before joining the film.");
     const ready = clips.filter((c) => c.video);
-    const opening = workspaceStage ? hookPlan?.selected : undefined;
+    const opening = hooksEnabled ? hookPlan?.selected : undefined;
     const { job_id, hook_check_id } = await call("studio-stitch", { action: "submit",
       video_clips: ready.map((c, i) => ({ url: c.video, shot_index: i,
         words: Math.max(1,countSpokenWords(plan!.shots.find(shot=>shot.shot_index===(plan!.paired_10s ? c.start : c.end))?.narration_line ?? "")) })),
       voiceover_url: voiceoverUrl, preserve_clip_audio:false, narrated_cuts:true,
       ...(soundtrackUrl.trim() ? {soundtrack_url:soundtrackUrl.trim()} : {}),
-      ...(opening ? {hook_check:{selected:opening,words:narrationWords.slice(0,50000).map(({word,start,end})=>({word:word.slice(0,100),start,end}))}} : {}),
+      ...(opening ? {hook_check:{selected:opening,retention:hookPlan?.retention,
+        chapter_anchors:standaloneHooks && hookPlan?.retention ? productionChapterAnchors(scriptSections) : undefined,words:narrationWords.slice(0,50000).map(({word,start,end})=>({word:word.slice(0,100),start,end}))}} : {}),
     });
     if (typeof hook_check_id === "string") {
       const next: JoinedHookJob = {id:hook_check_id,stitchId:job_id,phase:"stitching"};
@@ -442,10 +461,11 @@ export default function StoryFramesPage({ project, stickMode = false, videoTitle
       <div hidden={!!workspaceStage} className="workspace-page-head"><div><h2>{stickMode ? "Stick Figures" : "Story Frames"}</h2><p>Plan the opening and ending images for each clip, review the motion, then join the clips with narration and optional music.</p></div><div className="flex flex-wrap items-center gap-2"><ViralTitleDrawer title={videoTitle} topic={storyPrompt || narration} /><Button asChild variant="outline" size="sm"><Link to="/dashboard/social-readiness">Social Readiness Lab</Link></Button></div></div>
       <section data-story-stage="script" className="workspace-card space-y-4">
         <div data-video-stage="script"><h3 className="font-bold">1 · Narration</h3><p className="text-sm text-muted-foreground">Start with a short idea, or paste narration you have already written.</p></div>
-        {workspaceStage && hookPlan && <HookQualityReport plan={hookPlan} busy={!!busy} needsReview={editedOpening}
+        {hooksEnabled && hookPlan && <HookQualityReport plan={hookPlan} busy={!!busy} needsReview={editedOpening}
           onStyle={strategy=>changeStoryHook(strategy)} onRewrite={()=>changeStoryHook(hookPlan.selected.strategy,true)}
           onEdit={()=>{setInputMode("paste");window.setTimeout(()=>document.querySelector<HTMLTextAreaElement>('textarea[aria-label="Narration"]')?.focus(),0);}}
           onReview={()=>void run("Reviewing opening…",async()=>{await reviewEditedHook();})} hasAssets={!!voiceoverUrl || !!Object.keys(frames).length}/>}
+        {standaloneHooks && !hookPlan && narration.trim() && <Button variant="outline" size="sm" disabled={!!busy} onClick={()=>void run("Reviewing opening…",async()=>{await reviewEditedHook();})}>Review my opening</Button>}
         <div className="flex w-fit rounded-lg bg-muted p-1" role="group" aria-label="Narration input method">
           <Button type="button" size="sm" variant={inputMode === "write" ? "default" : "ghost"} onClick={() => setInputMode("write")}>Write from a prompt</Button>
           <Button type="button" size="sm" variant={inputMode === "paste" ? "default" : "ghost"} onClick={() => setInputMode("paste")}>Use my narration</Button>
@@ -555,7 +575,7 @@ export default function StoryFramesPage({ project, stickMode = false, videoTitle
       {film && <section data-story-stage="edit export" data-video-stage="export" className="workspace-card space-y-3"><h3 className="font-bold">4 · Film</h3>
         <AdaptiveVideo src={film} controls className="w-full rounded-lg">{cues.length > 0 && <CaptionTrack cues={cues} />}</AdaptiveVideo>
         {cues.length > 0 && <CaptionDownload cues={cues} />}
-        {workspaceStage && <HookCheck report={hookReport} planned={!!hookPlan} onScene={index=>{const shot=clips.filter(clip=>clip.video)[index]?.start;if(shot!==undefined && frames[shot])setEditingPicture(shot);}}/>}
+        {hooksEnabled && <HookCheck report={hookReport} planned={!!hookPlan} onScene={index=>{const shot=clips.filter(clip=>clip.video)[index]?.start;if(shot!==undefined && frames[shot])setEditingPicture(shot);}}/>}
         </section>}
       {workspaceStage === "generate" && !allFrames && <section className="ws-panel"><div className="ws-panel-head"><h3>Generation room</h3></div><div className="ws-empty"><h3>Prepare your pictures first</h3><p>Open Visuals to plan and draw the opening and ending pictures for your clips. Saved pictures and completed clips are reused.</p></div></section>}
       {workspaceStage === "edit" && !allFrames && <section className="ws-panel"><div className="ws-panel-head"><h3>Film review</h3></div><div className="ws-empty"><h3>No clips to review yet</h3><p>Prepare your pictures in Visuals, then animate them in Generate. Your clips will appear here for review and joining.</p></div></section>}

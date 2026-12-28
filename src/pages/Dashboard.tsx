@@ -1,3 +1,4 @@
+import HookCheck from "@/components/explainer/HookCheck";
 import WatermarkSettings, { useWatermarkPreview } from "@/components/common/WatermarkSettings";
 import { activeTake } from "@/components/dashboard/studioClipUtils";
 import SocialReadinessPage from "@/components/social/SocialReadinessPage";
@@ -63,7 +64,7 @@ function DashboardInner() {
   const [moreOpen, setMoreOpen] = useState(false);
   const [visited, setVisited] = useState<string[]>([]);
   const scroll = useRef<HTMLDivElement>(null);
-  const { topic, selectedTitle, studioClips, studioSequence, scriptSections, visualScenes, setStudioDraft,
+  const { topic, selectedTitle, studioClips, studioSequence, pendingStudioSequence, scriptSections, visualScenes, setStudioDraft,
     watermark, setWatermark, exportResolution, setExportResolution, studioBusy, sequenceBusy, storyFrames, setStoryFrames } = useProject();
   const exportBranding = useWatermarkPreview(watermark);
   const brandingShot = studioClips.find(shot => activeTake(shot)?.status === "passed" && activeTake(shot)?.videoUrl);
@@ -74,6 +75,10 @@ function DashboardInner() {
   const storySlot = useMemo<ProjectSlot | undefined>(() => director.activeId ? {
     id: director.activeId, state: storyFrames, caption_config: storyFrames.captions ?? null,
     save: (slice, value, extra) => setStoryFrames(saved => ({ ...saved, [slice]: value, ...(extra?.caption_config ? { captions: extra.caption_config } : {}) })),
+    checkpoint: async (slice,value,extra)=>{
+      const current = readDeviceFilm().storyFrames ?? {};
+      await director.checkpoint(director.activeId!,{storyFrames:{...current,[slice]:value,...(extra?.caption_config ? {captions:extra.caption_config} : {})}});
+    },
   // eslint-disable-next-line react-hooks/exhaustive-deps -- a fresh slot per open film is enough
   } : undefined, [director.activeId]);
   useEffect(() => {
@@ -157,7 +162,7 @@ function DashboardInner() {
             {page.id === "create" && <CreatePage />}
             {page.id === "projects" && <ProjectsPage />}
             {!needsName && page.id === "story-canvas" && <StoryCanvasPage />}
-            {shown("story-frames") && <div hidden={page.id !== "story-frames"}><StoryFramesPage project={storySlot} videoTitle={title} seedScript /></div>}
+            {shown("story-frames") && <div hidden={page.id !== "story-frames"}><StoryFramesPage project={storySlot} videoTitle={title} seedScript standaloneHooks /></div>}
             {shown("storyboard") && <div hidden={page.id !== "storyboard"}>
               <div className="workspace-page-head"><div><h2>Storyboard</h2><p>Every shot in story order. Each shot begins on its start frame and arrives at its end frame — both are needed before directing.</p></div><Button asChild><NavLink to="/dashboard/director"><Plus size={15} />New shot</NavLink></Button></div><section className="mb-5">
                 {visualScenes.length > 1 ? <div className="shot-grid">{visualScenes.slice(0, -1).map((scene, index) => { const end = visualScenes[index + 1]; const shot = studioClips.find(item => item.firstFrame === scene.imageUrl && scene.imageUrl); const done = shot && activeTake(shot)?.status === "passed"; const ready = scene.imageUrl && end.imageUrl; return <article key={scene.id} className="ws-panel shot-board">
@@ -165,14 +170,14 @@ function DashboardInner() {
                   <p className="truncate text-xs text-muted-foreground">{scene.section || `Scene ${index + 1}`}{scene.cameraAngle ? ` · ${scene.cameraAngle}` : ""}</p>
                   <div className="frames-pair"><div className="frame-view"><span className="badge">Start</span>{scene.imageUrl ? <img src={scene.imageUrl} alt={`Shot ${index + 1} start frame`} /> : <ImageIcon size={18} />}</div><div className="frame-view"><span className="badge">End</span>{end.imageUrl ? <img src={end.imageUrl} alt={`Shot ${index + 1} end frame`} /> : <ImageIcon size={18} />}</div></div>
                   <div className="mb-3 flex"><Pill tone={done ? "ok" : ready ? "iris" : "warn"}>{done ? "Approved" : ready ? "Frames ready" : "Missing frame"}</Pill></div>
-                  <Button size="sm" variant="outline" className="w-full" onClick={() => { setStudioDraft((draft) => ({ ...draft, startFrame: scene.imageUrl || "", endFrame: end.imageUrl || "", prompt: scene.prompt || scene.text })); navigate("/dashboard/director"); }}><Clapperboard size={15} />Direct this shot</Button></article>; })}</div> : <div className="ws-panel"><EmptyState icon={<Images />} title="No shots yet">Generate at least two storyboard frames to create a start/end pair for a shot.</EmptyState></div>}
+                  <Button size="sm" variant="outline" className="w-full" onClick={() => { setStudioDraft((draft) => ({ ...draft, startFrame: scene.imageUrl || "", endFrame: end.imageUrl || "", prompt: [scene.prompt || scene.text,scene.openingMotion].filter(Boolean).join("\n") })); navigate("/dashboard/director"); }}><Clapperboard size={15} />Direct this shot</Button></article>; })}</div> : <div className="ws-panel"><EmptyState icon={<Images />} title="No shots yet">Generate at least two storyboard frames to create a start/end pair for a shot.</EmptyState></div>}
               </section><details className="workspace-card" open={visualScenes.length < 2}><summary className="cursor-pointer font-bold">Create and manage storyboard frames</summary><div className="mt-5"><VisualsStep /></div></details>
             </div>}
             {shown("director") && <div className="director-page" hidden={page.id !== "director"}><StudioClipPanel visible={page.id === "director"} includeSequence={false} requestedShotId={new URLSearchParams(search).get("shot")} /></div>}
             {!needsName && page.id === "shot-lab" && <ShotLabPage />}
             {shown("music") && <div hidden={page.id !== "music"}><MusicStudioPage /></div>}
-            {shown("final-cut") && <div hidden={page.id !== "final-cut"}>
-              <StudioSequencePanel />
+            {(shown("final-cut") || !isExplainer && page.id === "export" && (pendingStudioSequence || studioSequence?.hookCheckId && !studioSequence.hookReport)) && <div hidden={page.id !== "final-cut"}>
+              <StudioSequencePanel onCheckpoint={pending=>director.activeId ? director.checkpoint(director.activeId,{pendingStudioSequence:pending}) : Promise.resolve()} onReviewShot={id=>navigate(`/dashboard/director?shot=${encodeURIComponent(id)}`)} />
             </div>}
             {shown("export") && <div hidden={page.id !== "export"} className="space-y-5">
               <div className="workspace-page-head"><div><h2>Export</h2><p>The stitched sequence, ready for delivery. Your export is exactly the Final cut — the same takes, order and stitch job.</p></div></div>
@@ -184,6 +189,8 @@ function DashboardInner() {
                   {studioSequence ? <Button asChild className="w-full"><a href={studioSequence.videoUrl} download><Download className="h-4 w-4" />Download finished film</a></Button> : <Button asChild className="w-full"><NavLink to="/dashboard/final-cut">Open Final cut</NavLink></Button>}
                 </div></Panel>
               </div>
+              {studioSequence && <HookCheck report={studioSequence.hookReport} planned={!!studioSequence.hookCheckId}
+                onScene={studioSequence.shotIds ? index=>{const id=studioSequence.shotIds?.[index]; if (id) navigate(`/dashboard/director?shot=${encodeURIComponent(id)}`);} : undefined}/>}
               <Panel title="Export history"><div className="ws-pad">{studioSequence ? <Kv label="Latest stitch"><span className="ws-mono break-all">{studioSequence.jobId || "Saved sequence"}</span></Kv> : <EmptyState title="No export history">Stitch the Final cut to save its export here.</EmptyState>}</div></Panel>
               <details className="ws-panel ws-pad space-y-3">
                 <summary className="cursor-pointer font-semibold">Branding for the next stitch</summary>

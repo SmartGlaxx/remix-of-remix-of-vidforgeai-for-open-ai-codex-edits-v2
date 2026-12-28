@@ -27,8 +27,9 @@ const Body = z.discriminatedUnion("action", [
   z.object({ action:z.literal("hook_report"),id,token:id,output_path:path,report:hookReportSchema(hookPointSchema) }),
   z.object({ action:z.literal("claim_joined_hook"),token:id }),
   z.object({ action:z.literal("joined_hook_poll"),id,token:id }),
-  z.object({ action:z.literal("joined_hook_upload"),id,token:id,path }),
-  z.object({ action:z.literal("joined_hook_review"),id,token:id,points:z.array(joinedHookPointSchema).length(3) }),
+  z.object({ action:z.literal("joined_hook_upload"),id,token:id,path:z.string().max(180) }),
+  z.object({ action:z.literal("joined_hook_transcript"),id,token:id,path:z.string().max(180) }),
+  z.object({ action:z.literal("joined_hook_review"),id,token:id,points:z.array(joinedHookPointSchema).min(1).max(4),batch:z.number().int().min(0).max(7).optional() }),
   z.object({ action:z.literal("joined_hook_report"),id,token:id,report:hookReportSchema(joinedHookPointSchema) }),
   z.object({ action:z.literal("branding"),id,token:id }),
   z.object({action:z.literal("cleanup"),id,token:id}),
@@ -108,7 +109,7 @@ Deno.serve(async (req) => {
     const {data,error} = await db.rpc("claim_joined_film_hook_check",{p_token:b.token});
     return error ? json({error:"Could not claim a joined hook check."},503) : json({job:data?.[0] ?? null});
   }
-  if (b.action === "joined_hook_poll" || b.action === "joined_hook_upload" || b.action === "joined_hook_review" || b.action === "joined_hook_report") {
+  if (b.action === "joined_hook_poll" || b.action === "joined_hook_upload" || b.action === "joined_hook_transcript" || b.action === "joined_hook_review" || b.action === "joined_hook_report") {
     return json(...await joinedHookRequest(db,b));
   }
   // Every other action requires the caller to hold the job's live lease.

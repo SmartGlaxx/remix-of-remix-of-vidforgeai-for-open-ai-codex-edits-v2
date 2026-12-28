@@ -1,3 +1,6 @@
+import { productionChapterAnchors } from "../../../supabase/functions/_shared/productionHooks";
+import HookCheck from "@/components/explainer/HookCheck";
+import { assessProductionOpening, productionHookRequest } from "@/components/explainer/useProductionHooks";
 import WatermarkSettings from "@/components/common/WatermarkSettings";
 import { usePlanTier } from "@/components/common/FeatureGate";
 import { canAccessFeature } from "@/lib/tierEntitlements";
@@ -8,7 +11,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { supabase } from "@/integrations/supabase/client";
 import { toast } from "@/hooks/use-toast";
-import { useProject, type StudioShot, type StudioTake } from "@/contexts/ProjectContext";
+import { useProject, type StudioShot, type StudioTake, type PendingStudioSequence } from "@/contexts/ProjectContext";
 import { activeTake, sequenceSummary, validateFrameUrl } from "./studioClipUtils";
 import { sequenceVideoUrl } from "./studioSequenceUtils";
 import StudioClipPlayer from "./StudioClipPlayer";
@@ -16,8 +19,9 @@ const POLL_MS = 5000;
 const usd = (n: number) => `$${n.toFixed(4)}`;
 type CutShot = { shot: StudioShot; take: StudioTake };
 
-export default function StudioSequencePanel() {
+export default function StudioSequencePanel({onReviewShot,onCheckpoint}:{onReviewShot?:(id:string)=>void;onCheckpoint?:(pending:PendingStudioSequence)=>Promise<void>} = {}) {
   const { voiceoverTracks, sequenceVoiceover, setSequenceVoiceover, soundtrackTracks, studioClips: shots, studioSequence, setStudioSequence,
+    pendingStudioSequence,setPendingStudioSequence,scriptDraft,scriptSections,
     sequenceSoundtrack: soundtrack, setSequenceSoundtrack: setSoundtrack,
     poolRate: rate, setPoolRate: setRate, studioBusy, setSequenceBusy,
     watermark, setWatermark, exportResolution, setExportResolution } = useProject();
@@ -31,8 +35,68 @@ export default function StudioSequencePanel() {
   const [removedIds, setRemovedIds] = useState<string[]>([]);
   const cancel = useRef(false);
   useEffect(() => () => { cancel.current = true; }, []);
-  useEffect(() => { setSequenceBusy(stitching); return () => setSequenceBusy(false); }, [stitching, setSequenceBusy]);
-  const busy = studioBusy || stitching;
+  const joining = stitching || !!pendingStudioSequence;
+  useEffect(() => { setSequenceBusy(joining); return () => setSequenceBusy(false); }, [joining, setSequenceBusy]);
+  const busy = studioBusy || joining;
+  useEffect(()=>{
+    if (!pendingStudioSequence) return;
+    const pending = pendingStudioSequence;
+    let live = true;
+    let timer:ReturnType<typeof setTimeout>;
+    const refresh = async ()=>{
+      try {
+        const {data:result,error} = await supabase.functions.invoke("studio-stitch",{body:{action:"status",job_id:pending.jobId},signal:AbortSignal.timeout?.(10000)});
+        if (!live) return;
+        let output = result?.status === "COMPLETED" ? result.output : undefined;
+        if (!output && error) {
+          const {data} = await supabase.functions.invoke("studio-stitch",{body:{action:"hook_status",id:pending.hookCheckId}});
+          if (!live) return;
+          if (data?.film_url) output = {url:data.film_url};
+        }
+        if (output) {
+          const videoUrl = sequenceVideoUrl(output);
+          setStudioSequence({...pending,videoUrl,saved:false});
+          setPendingStudioSequence(undefined);
+          toast({title:"Final cut ready"});
+          // Rehosting is optional recovery. Keep the provider URL available immediately.
+          void supabase.functions.invoke("rehost-video",{body:{url:videoUrl,label:`studio-sequence-${pending.jobId}`}})
+            .then(({data,error})=>{
+              if (error || data?.rehosted !== true || typeof data.url !== "string") return;
+              const hosted = validateFrameUrl(data.url,"Saved video");
+              if (hosted) setStudioSequence(current=>current?.jobId === pending.jobId ? {...current,videoUrl:hosted,saved:true} : current);
+            }).catch(()=>{});
+          return;
+        }
+        if (["FAILED","CANCELLED","TIMED_OUT"].includes(result?.status)) {
+          setStitchError(result.error || "The final cut could not be joined.");
+          setPendingStudioSequence(undefined);
+          return;
+        }
+      } catch { /* Recheck durable status on the next poll. */ }
+      if (live) timer=setTimeout(refresh,POLL_MS);
+    };
+    void refresh();
+    return ()=>{live=false;clearTimeout(timer);};
+  },[pendingStudioSequence,setPendingStudioSequence,setStudioSequence]);
+  const hookId = studioSequence?.hookCheckId;
+  const hasReport = !!studioSequence?.hookReport;
+  useEffect(()=>{
+    if (!hookId || hasReport || !studioSequence) return;
+    let live = true;
+    let timer:ReturnType<typeof setTimeout>;
+    const refresh = async ()=>{
+      try {
+        const {data} = await supabase.functions.invoke("studio-stitch",{body:{action:"hook_status",id:hookId}});
+        if (!live) return;
+        if (data?.report) {setStudioSequence(current=>current?.hookCheckId===hookId ? {...current,hookReport:data.report} : current);return;}
+      } catch { /* An advisory check cannot interrupt the finished cut. */ }
+      if (live) timer=setTimeout(refresh,POLL_MS);
+    };
+    void refresh();
+    return ()=>{live=false;clearTimeout(timer);};
+    // The captured sequence belongs to the stable hook ID.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  },[hookId,hasReport,setStudioSequence]);
   const approvedShots = useMemo(() => shots.flatMap((shot) => {
     const take = activeTake(shot);
     return take?.status === "passed" && take.videoUrl ? [{ shot, take }] : [];
@@ -65,16 +129,35 @@ export default function StudioSequencePanel() {
     try {
       const selectedVoiceover = voiceTracks.find(track => track.id === sequenceVoiceover);
       const selectedMusic = musicTracks.find((track) => track.id === soundtrack);
+      const durationSeconds = cut.reduce((total,{shot})=>total+shot.durationSeconds,0);
+      const scriptText = (scriptSections ?? []).map(section=>section.text).join(" ");
+      const text = selectedVoiceover?.prompt || cut.map(({shot})=>shot.dialogue).filter(Boolean).join(" ") || scriptText;
+      let opening = scriptDraft?.productionHook?.plan;
+      if ((onReviewShot || opening) && (!opening || opening.selected.openingNarration && !text.trimStart().startsWith(opening.selected.openingNarration))) {
+        try { opening = await assessProductionOpening(text,cut[0].shot.prompt,opening,productionHookRequest(text || cut[0].shot.prompt,"director",durationSeconds)); }
+        catch { opening = undefined; }
+      }
       const { data, error } = await supabase.functions.invoke("studio-stitch", { body: {
         action: "submit",
         ...(tier !== "free" ? { watermark: resolveWatermark(tier, watermark) } : {}),
         ...(canAccessFeature(tier, "export_4k") && exportResolution === "4k"
           ? { resolution: cut[0].shot.aspectRatio === "9:16" ? "2160x3840" : "3840x2160" } : {}),
+        ...(opening ? {hook_check:{
+          selected:opening.selected,retention:opening.retention,chapter_anchors:opening.retention ? productionChapterAnchors(scriptSections ?? []) : undefined,clip_seconds:cut.map(({shot})=>shot.durationSeconds),
+          words:(selectedVoiceover?.wordTimings ?? []).slice(0,50000).map(({word,start,end})=>({word:word.slice(0,100),start,end})),
+        }} : {}),
         video_clips: cut.map(({ take }, index) => ({ url: take.videoUrl ?? "", shot_index: index })),
         ...(selectedMusic?.url ? { soundtrack_url: selectedMusic.url } : {}),
         ...(selectedVoiceover?.url ? { voiceover_url: selectedVoiceover.url } : {}),
       } });
       if (error || !data?.job_id) throw new Error(error?.message || data?.error || "Could not start stitching");
+      if (data.hook_check_id && setPendingStudioSequence) {
+        const pending = {jobId:data.job_id,hookCheckId:data.hook_check_id,shotIds:cut.map(({shot})=>shot.id),
+          durationSeconds,soundtrack:selectedMusic,voiceover:selectedVoiceover};
+        setPendingStudioSequence(pending);
+        await onCheckpoint?.(pending);
+        return;
+      }
       const start = Date.now();
       while (!cancel.current) {
         if (Date.now() - start > 20 * 60 * 1000) throw new Error("Stitching took longer than expected. Your shots are still available; try again.");
@@ -102,7 +185,8 @@ export default function StudioSequencePanel() {
           if (cancel.current) return;
           setStudioSequence({
             videoUrl, saved, jobId: data.job_id,
-            durationSeconds: cut.reduce((total, { shot }) => total + shot.durationSeconds, 0),
+            durationSeconds,
+            ...(opening ? {hookReport:{status:"unavailable",openingScore:opening.selected.score,points:[],summary:"The hook check could not be queued. Your video is ready."}} : {}),
             soundtrack: selectedMusic,
             voiceover: selectedVoiceover,
           });
@@ -154,15 +238,17 @@ export default function StudioSequencePanel() {
       <section className="workspace-card space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3"><div><h3 className="font-semibold">Stitch final cut</h3><p className="mt-1 text-sm text-muted-foreground">Join this ordered list into one finished video.</p></div>
           <Button onClick={stitch} disabled={busy || cut.length < 2} size="lg" className="min-w-44 workspace-export">
-            {stitching ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Clapperboard className="mr-2 h-4 w-4" />}{stitching ? "Stitching…" : "Stitch final cut"}
+            {joining ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Clapperboard className="mr-2 h-4 w-4" />}{joining ? "Stitching…" : "Stitch final cut"}
           </Button>
         </div>
-        {stitching && <p role="status" className="text-sm text-muted-foreground">{stitchPhase}</p>}
+        {joining && <p role="status" className="text-sm text-muted-foreground">{pendingStudioSequence ? "Joining your final cut in the background…" : stitchPhase}</p>}
         {stitchError && <p role="alert" className="text-sm text-destructive">{stitchError}</p>}
         {studioSequence && <div className="space-y-3 border-t border-border pt-5">
           <div className="flex flex-wrap items-center justify-between gap-2"><h4 className="font-semibold">Finished video</h4>
             {studioSequence.jobId && <p className="max-w-full break-all rounded-md bg-background px-2.5 py-1.5 font-mono text-[11px] text-muted-foreground">Stitch job · {studioSequence.jobId}</p>}</div>
           <StudioClipPlayer key={studioSequence.videoUrl} label="Finished video" videoUrl={studioSequence.videoUrl} saved={studioSequence.saved} />
+          <HookCheck report={studioSequence.hookReport} planned={!!hookId} onScene={onReviewShot && studioSequence.shotIds
+            ? index=>{const shotId=studioSequence.shotIds?.[index]; if (shotId) onReviewShot(shotId);} : undefined}/>
         </div>}
       </section>
 

@@ -230,3 +230,30 @@ describe("Voiceover selection persistence", () => {
     expect(screen.getByRole("option", { name: "Narration" })).toBeInTheDocument();
   });
 });
+
+it("restores a submitted Director cut and displays the worker report after reopening", async () => {
+  const {default: StudioSequencePanel} = await import("./StudioSequencePanel");
+  const {hookCandidates,hookRatings} = await import("../../test/hookFixtures");
+  const {gateHook} = await import("../../../supabase/functions/_shared/hookIntelligence");
+  const approved = ["one","two"].map(id=>shot({id,takes:[take({status:"passed"})]}));
+  const selected = gateHook(hookCandidates[0],hookRatings(),1);
+  localStorage.setItem("vidforge_project_state_v1",JSON.stringify({studioClips:approved,scriptDraft:{productionHook:{plan:{selected,candidates:[selected]}}}}));
+  let complete = false;
+  invoke.mockImplementation(async (name,{body})=>{
+    if (name === "rehost-video") return {data:{rehosted:false}};
+    if (body.action === "submit") return {data:{job_id:"provider-job",hook_check_id:"worker-check"}};
+    if (body.action === "status") return {data:complete ? {status:"COMPLETED",output:{url:"https://example.com/director.mp4"}} : {status:"IN_PROGRESS"}};
+    if (body.action === "hook_status") return {data:{report:{status:"passed",openingScore:92,summary:"Director check saved.",points:[]}}};
+    throw Error("Unexpected function request");
+  });
+  const first = render(<StudioSequencePanel onReviewShot={vi.fn()} />);
+  fireEvent.click(screen.getByRole("button",{name:"Stitch final cut"}));
+  await screen.findByText("Joining your final cut in the background…");
+  expect(invoke.mock.calls[0]).toMatchObject(["studio-stitch",{body:{action:"submit",hook_check:{clip_seconds:[10,10]}}}]);
+  first.unmount();
+  complete = true;
+  render(<StudioSequencePanel onReviewShot={vi.fn()} />);
+  await screen.findByText("Director check saved.");
+  expect(screen.getByLabelText("Finished video")).toHaveAttribute("src","https://example.com/director.mp4");
+  expect(invoke.mock.calls.filter(([, {body}])=>body.action === "submit")).toHaveLength(1);
+});

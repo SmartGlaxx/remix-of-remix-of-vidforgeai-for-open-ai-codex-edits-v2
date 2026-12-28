@@ -1,4 +1,5 @@
-import { candidateSchema } from "../_shared/hookWriter.ts";
+import { lockOpening, plannedOpening } from "../_shared/productionHooks.ts";
+import { candidateSchema, retentionSchema } from "../_shared/hookWriter.ts";
 import { openingDirection } from "../_shared/hookIntelligence.ts";
 import { maxChapterCharacters } from "../_shared/explainerPlan.ts";
 import { whiteboardTransitionModes } from "../_shared/whiteboardTransitions.mjs";
@@ -240,6 +241,14 @@ Use exactly ${shotAllowance} beats of 10 seconds each, one per supplied narratio
     if (shortFilm && selectedHook?.success) messages.push({ role:"user", content:
       "Apply the locked opening to scene 1 only. Its precise opening composition and meaningful motion must appear first. Omit title cards and visual delays. Keep the supplied narration verbatim, add meaning rather than illustrating it literally. \n" +
       openingDirection(selectedHook.data, workerFormat) });
+    if (selectedHook?.success && !shortFilm && !fixedLines) {
+      const opening = selectedHook.data;
+      if (directing) {
+        if (!opening.firstFrame.startsWith("The author has not specified")) messages.push({role:"user",content:plannedOpening(opening,"character")});
+      } else {
+        messages.push({role:"user",content:`Use this exact opening sentence verbatim as the first spoken words: ${JSON.stringify(opening.openingNarration)}. Follow with ${opening.transition}. Deliver the promised payoff: ${opening.promisedPayoff}. Use this exact payoff phrase near the resolution: ${JSON.stringify(opening.payoffAnchor)}. For a multi-section script, also return retention {bridge,chapterHooks,openLoops}. Give one chapterHooks entry (up to 240 characters) per section boundary, describing how the previous section hands off. For each genuine open loop return {setup,resolution,chapterIndex,spokenAnchor}, the zero-based section index where it closes and an exact spoken phrase there. Use an empty array where there are no loops. Keep bridge under 280 characters and at most 15 handoffs and 12 loops.`});
+      }
+    }
     if (fixedLines) messages.push({ role: "user", content: `Visual direction pass only. The chapter has already been written. There are exactly ${count} locked, spoken lines below.
 Return the existing scene schema with one scene per line in this order. Copy each line exactly. Do not add dialogue, change a number, or create silent beats. Use one consistent narrator voice and keep performance tags unchanged. Quote cue phrases and typography from the corresponding spoken line.
 Locked lines: ${JSON.stringify(fixedLines)}
@@ -661,12 +670,20 @@ Chapter context: ${JSON.stringify(visualContext?.success ? visualContext.data : 
       }
       const structural = characterScriptPlan(Infinity).safeParse(candidate);
       if (!structural.success) return json({error:"The writer returned malformed script sections. No video was submitted."},502);
-      const wordCount = structural.data.sections.reduce((total, section) => total + countSpokenWords(section.text), 0);
-      const characters = structural.data.sections.map(s => s.text).join(" ").length;
-      const neededSeconds = result.success ? characterSeconds! : Math.ceil(wordCount / 2 / 5) * 5;
+      const sections = selectedHook?.success ? lockOpening(structural.data.sections,selectedHook.data.openingNarration) : structural.data.sections;
+      const wordCount = sections.reduce((total, section) => total + countSpokenWords(section.text), 0);
+      const characters = sections.map(s => s.text).join(" ").length;
+      const neededSeconds = result.success && wordCount <= characterWordLimit ? characterSeconds! : Math.ceil(wordCount / 2 / 5) * 5;
       if (characters > 20000 || neededSeconds > 1800) return json({error:"The written story exceeds the 30-minute or 20,000-character limit. Shorten the brief. No video was submitted."},502);
       const adjustedSeconds = Math.max(characterSeconds!, neededSeconds);
-      return json({sections:structural.data.sections,adjustedSeconds,wordCount,autoAdjusted:adjustedSeconds > characterSeconds!});
+      const retention = selectedHook?.success ? retentionSchema.safeParse(candidate.retention) : undefined;
+      return json({sections,adjustedSeconds,wordCount,autoAdjusted:adjustedSeconds > characterSeconds!,
+        ...(retention?.success ? {retention:retention.data} : {})});
+    }
+    if (selectedHook?.success && !directing && !shortFilm) {
+      const retention = retentionSchema.safeParse(parsed.retention);
+      if (retention.success) parsed.retention = retention.data;
+      else delete parsed.retention;
     }
     return json(parsed);
   } catch (e) {

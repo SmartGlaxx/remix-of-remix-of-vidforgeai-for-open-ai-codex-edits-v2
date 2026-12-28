@@ -35,18 +35,19 @@ export type EditableTake = FilmTake & { video_url?: string | null; audio_url?: s
 type RetakeRequest = { shotId: string; direction: string; requestId: string; emotion?: NarrationEmotion };
 const activeStates: string[] = [...ACTIVE_TAKE_STATES];
 
-export default function CharacterFilmEditor({ owner, film, shots, takes, onChanged }: {
+export default function CharacterFilmEditor({ owner, film, shots, takes, onChanged, initialShotId }: {
   owner: string;
   film: EditableFilm;
   shots: EditableFilmShot[];
   takes: EditableTake[];
   onChanged: () => void;
+  initialShotId?:string;
 }) {
   const [view, setView] = useState<"both" | "videos" | "images">("both");
   const isStill = (item: EditableFilmShot) => Boolean(item.direction?.still_motion);
   const hasImages = shots.some(isStill);
   const editableShots = useMemo(() => shots.filter(item => isStill(item) ? view !== "videos" && !!item.board_start_path : view !== "images" && !!item.video_path), [shots, view]);
-  const [selected, setSelected] = useState(0);
+  const [selected, setSelected] = useState(()=>Math.max(0,editableShots.findIndex(item=>item.id===initialShotId)));
   const [instruction, setInstruction] = useState("");
   const [delivery,setDelivery] = useState<{ shotId:string; emotion:NarrationEmotion }>();
   const [music, setMusic] = useState<File | null>(null);

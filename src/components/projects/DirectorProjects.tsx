@@ -5,7 +5,7 @@ import { registerSaveFlusher, type SaveStatus } from "./useProjectAutosave";
 
 const ACTIVE_KEY = "vidforge_active_director_project";
 type Opened = { id: string; title: string; state: Record<string, any> };
-type Value = { activeId: string | null; status: SaveStatus; open: (project: Opened) => void; adopt: (id: string) => void; close: (id: string) => void };
+type Value = { activeId: string | null; status: SaveStatus; open: (project: Opened) => void; adopt: (id: string) => void; close: (id: string) => void; checkpoint:(id:string,patch:Record<string,unknown>)=>Promise<void> };
 const Ctx = createContext<Value | null>(null);
 
 export function directorProgress(state: Record<string, any>) {
@@ -26,14 +26,20 @@ export function DirectorProjects({ children }: { children: ReactNode }) {
   const active = useRef(activeId); active.current = activeId;
   const pending = useRef<{ id: string; state: Record<string, any> } | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout>>();
+  const writing = useRef(Promise.resolve());
   const flush = useCallback(async (leaving = false) => {
     clearTimeout(timer.current);
     const next = pending.current;
     if (!next) return;
     pending.current = null;
     setStatus("saving");
-    try { await (leaving ? updateProjectOnLeave : updateProject)(next.id, { state: next.state, progress: directorProgress(next.state) }); if (!pending.current) setStatus("saved"); }
-    catch { setStatus("error"); }
+    const write = writing.current.then(async()=>{
+      try { await (leaving ? updateProjectOnLeave : updateProject)(next.id, { state: next.state, progress: directorProgress(next.state) });
+        if (!pending.current && active.current === next.id) setStatus("saved");
+      } catch { if (active.current === next.id) setStatus("error"); }
+    });
+    writing.current = write;
+    await write;
   }, []);
   useEffect(() => registerSaveFlusher((leaving) => flush(leaving)), [flush]);
   const persist = useCallback((state: Record<string, any>) => {
@@ -42,6 +48,14 @@ export function DirectorProjects({ children }: { children: ReactNode }) {
     clearTimeout(timer.current);
     timer.current = setTimeout(() => void flush(), 1200);
   }, [flush]);
+  const checkpoint = useCallback(async (id:string,patch:Record<string,unknown>)=>{
+    if (id !== active.current) return;
+    const current = pending.current?.id === id ? pending.current.state : readDeviceFilm();
+    const state = {...current,...patch};
+    try { window.localStorage.setItem(PROJECT_STORAGE_KEY,JSON.stringify(state)); } catch { /* device storage may be full */ }
+    pending.current = {id,state};
+    await flush(true);
+  },[flush]);
   const setActive = (id: string | null) => {
     try { id ? window.localStorage.setItem(ACTIVE_KEY, id) : window.localStorage.removeItem(ACTIVE_KEY); } catch { /* private mode */ }
     active.current = id; setActiveId(id);
@@ -60,7 +74,7 @@ export function DirectorProjects({ children }: { children: ReactNode }) {
     try { window.localStorage.removeItem(PROJECT_STORAGE_KEY); } catch { /* private mode */ }
     setActive(null); setMount((n) => n + 1);
   }, []);
-  return <Ctx.Provider value={{ activeId, status, open, adopt, close }}><ProjectProvider key={mount} onPersist={persist}>{children}</ProjectProvider></Ctx.Provider>;
+  return <Ctx.Provider value={{ activeId, status, open, adopt, close, checkpoint }}><ProjectProvider key={mount} onPersist={persist}>{children}</ProjectProvider></Ctx.Provider>;
 }
 
 export function useDirectorProjects() {

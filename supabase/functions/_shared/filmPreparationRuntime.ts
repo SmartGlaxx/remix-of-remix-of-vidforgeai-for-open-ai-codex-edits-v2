@@ -1,3 +1,4 @@
+import { productionChapterAnchors } from "./productionHooks.ts";
 import { splitSpeech, joinSpeechWavs } from "./speechBatch.ts";
 import { masterComponentSheet, spatialResultSchema } from "./spatialChaining.ts";
 import { sharesSpatialKeyframe } from "./spatialBoundary.ts";
@@ -119,15 +120,15 @@ export function preparationServices(id: string, owner: string, signal?: AbortSig
   const reserve = (kind: Parameters<typeof reserveCost>[2]) => token ? reserveCost(id,owner,kind) : Promise.resolve();
   return {
     load: () => loadFilm(id), film: persisted.film, shot: persisted.shot,
-    async script(topic, seconds) {
+    async script(topic, seconds, openingHook) {
       await reserve("plan");
-      const data = await planner({ characterScript:true, title: topic, duration: `${seconds} seconds`, tone: "Warm and clear", hook: "Plain opening", language: "English" },()=>reserve("plan"));
+      const data = await planner({ characterScript:true, title: topic, duration: `${seconds} seconds`, tone: "Warm and clear", hook: "Plain opening", language: "English", ...(openingHook ? {openingHook} : {}) },()=>reserve("plan"));
       const text = assembleScript(data.sections);
       if (!text || text.length > 20000) throw new Error("The writer returned an invalid script.");
       const adjustedSeconds = data.adjustedSeconds === undefined ? seconds : data.adjustedSeconds;
       if (!Number.isInteger(adjustedSeconds) || adjustedSeconds < seconds || adjustedSeconds > 1800)
         throw new Error("The writer returned an invalid adjusted runtime.");
-      return {script:text,adjustedSeconds};
+      return {script:text,adjustedSeconds,...(data.retention ? {retention:data.retention,chapterAnchors:productionChapterAnchors(data.sections)} : {})};
     },
     async commitScript(values, directions) {
       const {error} = await admin.rpc("resize_character_script", {p_id:id,p_owner:owner,p_token:token,
@@ -234,9 +235,9 @@ export function preparationServices(id: string, owner: string, signal?: AbortSig
       return spatialResultSchema.parse(await planner({ automatic: true, cameraMode, parallelShots: true,
         defaultEmotion, shotLines, chapterSeconds, sceneRecords: [scene], spatialContext }, () => reserve("plan")));
     },
-    async plan(lines, seconds, scenes, previous, maxShots, adaptiveAction, cameraMode, parallelShots, mixed, defaultEmotion, independentVisualBrief, clipSeconds) {
+    async plan(lines, seconds, scenes, previous, maxShots, adaptiveAction, cameraMode, parallelShots, mixed, defaultEmotion, independentVisualBrief, clipSeconds, openingHook) {
       await reserve("plan");
-      return directedChapterSchema.parse(await planner({ automatic: true, adaptiveAction, cameraMode, parallelShots, mixed, defaultEmotion, independentVisualBrief, clipSeconds, shotLines: lines, chapterSeconds: seconds, sceneRecords: scenes, previousBeat: previous?.direction ?? null, ...(maxShots ? { maxShots } : {}) },()=>reserve("plan")));
+      return directedChapterSchema.parse(await planner({ automatic: true, adaptiveAction, cameraMode, parallelShots, mixed, defaultEmotion, independentVisualBrief, clipSeconds, ...(openingHook ? {openingHook} : {}), shotLines: lines, chapterSeconds: seconds, sceneRecords: scenes, previousBeat: previous?.direction ?? null, ...(maxShots ? { maxShots } : {}) },()=>reserve("plan")));
     },
     async replan(shots, scene, check) {
       const first = shots[0];

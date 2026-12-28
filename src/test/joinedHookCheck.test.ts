@@ -26,7 +26,7 @@ function source(path: string) {
 
 function workerBridge() {
   const row: Record<string, unknown> = {
-    id, owner_id: owner, stitch_id: "confirmed-stitch", lease, state: "pending", film_url: null, review_started: false,
+    id, owner_id: owner, stitch_id: "confirmed-stitch", lease, state: "pending", film_url: null, review_started: false, review_batch:0, transcript_started:false,
     created_at: new Date().toISOString(), hook: {selected: opening},
   };
   const grade = vi.fn(async () => {
@@ -114,10 +114,10 @@ function stitchEndpoint(insertError = false) {
     from: () => query,
   });
   const names = ["createClient", "Deno", "fetch", "z", "corsHeaders", "MAX_PLANNED_CLIPS", "resolveAccountTier",
-    "STITCH_ENDPOINT", "stitchEnvelope", "exportResolution", "renderWatermark"];
+    "STITCH_ENDPOINT", "stitchEnvelope", "exportResolution", "renderWatermark", "retentionSchema"];
   new Function(...names, source("supabase/functions/studio-stitch/index.ts"))(
     createClient, {env: {get: () => "mock-key"}, serve: (fn: typeof serve) => { serve = fn; }},
-    send, z, {}, 2000, () => "free", "mock-stitch-endpoint", (input: unknown) => input, () => "1280x720", () => undefined,
+    send, z, {}, 2000, () => "free", "mock-stitch-endpoint", (input: unknown) => input, () => "1280x720", () => undefined, z.unknown(),
   );
   const call = (body: object, token = owner) => serve(new Request("https://example.test/studio-stitch", {
     method: "POST", headers: {Authorization: `Bearer ${token}`}, body: JSON.stringify(body),
@@ -161,4 +161,36 @@ describe("stitch submission and report access", () => {
     expect(filters).toEqual({owner_id: owner, id});
     expect(send).not.toHaveBeenCalled();
   });
+});
+
+it("reviews chapter handoffs and open loops at spoken section boundaries",()=>{
+  const aligned = [
+    ...words,
+    {word:"Policy",start:17,end:17.4},
+    {word:"changed.",start:17.4,end:18},
+    {word:"The",start:18.4,end:18.6},
+    {word:"door",start:18.6,end:19},
+    {word:"opened.",start:19,end:19.5},
+  ];
+  const points = joinedHookWindows({
+    selected:opening,chapterAnchors:["policy changed"],retention:{
+      bridge:"Continue the first question.",chapterHooks:["Show what the old policy held back."],
+      openLoops:[{chapterIndex:1,setup:"A locked door",resolution:"The policy opens it",spokenAnchor:"the door opened"}],
+    },
+  },aligned,[],25,[10,10,5]);
+  expect(points.map(point=>point.role)).toEqual(["opening","bridge","handoff","loop","payoff"]);
+  expect(points.find(point=>point.role==="handoff")).toMatchObject({start:15,end:19,scene:1});
+  expect(points.find(point=>point.role==="loop")).toMatchObject({start:16.4,end:21.5,scene:1});
+});
+
+it("keeps critique batches sequential and rejects replaying any accepted batch", async () => {
+  const {call,row,grade} = workerBridge();
+  await call("joined_hook_poll");
+  const points = [{stillPaths:[`${owner}/${id}/hook-4-0.jpg`]}];
+  expect((await call("joined_hook_review",{batch:1,points}))[1]).toBe(409);
+  expect((await call("joined_hook_review",{batch:0,points}))[1]).toBeUndefined();
+  expect((await call("joined_hook_review",{batch:0,points}))[1]).toBe(409);
+  expect((await call("joined_hook_review",{batch:1,points}))[1]).toBeUndefined();
+  expect(row.review_batch).toBe(2);
+  expect(grade).toHaveBeenCalledTimes(2);
 });

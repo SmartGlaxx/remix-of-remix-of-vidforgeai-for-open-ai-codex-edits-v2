@@ -1,3 +1,5 @@
+import { candidateFromSpec } from "../../../../supabase/functions/_shared/hookPlanning";
+import { assessProductionOpening, productionHookRequest } from "@/components/explainer/useProductionHooks";
 import { readFunctionError } from "@/lib/functionError";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
@@ -98,7 +100,7 @@ async function pollVisualJob(endpointId: string, jobId: string, timeoutMs = 600_
 const VisualsStep = () => {
   const [searchParams, setSearchParams] = useSearchParams();
   const {
-    selectedTitle, scriptSections, scriptMeta,
+    selectedTitle, scriptSections, scriptMeta, scriptDraft, setScriptDraft,
     visualScenes, setVisualScenes,
     visualBible, setVisualBible,
     visualCount, setVisualCount,
@@ -291,6 +293,15 @@ const VisualsStep = () => {
     const targetCount = clamp(Math.round(visualCount), visualRange.min, visualRange.max);
     setIsPlanning(true);
     try {
+      const current = scriptDraft?.productionHook;
+      let opening = current?.plan;
+      if (!opening || (opening.selected.openingNarration && !scriptText.trimStart().startsWith(opening.selected.openingNarration))) {
+        try {
+          opening = await assessProductionOpening(scriptText,visualScenes[0]?.imagePrompt,opening,
+            productionHookRequest(selectedTitle || scriptText,"director",Math.max(1,Math.round((scriptMeta?.minutes ?? 8)*60))));
+          setScriptDraft?.(value=>({...value,productionHook:{...current,plan:opening}}));
+        } catch { opening = undefined; }
+      }
       const { data, error: invokeError } = await supabase.functions.invoke("plan-storyboard", {
         body: {
           scriptText,
@@ -300,6 +311,7 @@ const VisualsStep = () => {
           palette: visualPalette,
           ambiance: visualAmbiance,
           engine: visualEngine,
+          ...(opening ? {openingHook:candidateFromSpec(opening.selected)} : {}),
         },
       });
       if (invokeError) throw new Error(await readFunctionError(invokeError));
@@ -317,6 +329,7 @@ const VisualsStep = () => {
         visualPurpose: f.visual_purpose,
         conceptualPrompt: trimText(f.conceptualPrompt || "", 720),
         imagePrompt: trimText(f.imagePrompt || "", 1400),
+        ...(!i && opening ? {openingMotion:opening.selected.timedVisualBeats.map(beat=>beat.visual).join(" ")} : {}),
         negativePrompt: f.negativePrompt || "",
         previousImageDependency: f.previous_image_dependency !== false,
         prompt: trimText(f.imagePrompt || f.conceptualPrompt || "", 1400),

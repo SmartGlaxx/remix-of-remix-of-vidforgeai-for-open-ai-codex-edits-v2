@@ -1,3 +1,8 @@
+import HookQualityReport from "@/components/explainer/HookQualityReport";
+import { useProductionHooks } from "@/components/explainer/useProductionHooks";
+import { candidateFromSpec } from "../../../../supabase/functions/_shared/hookPlanning";
+import { checkWrittenPayoff } from "../../../../supabase/functions/_shared/hookIntelligence";
+import { lockOpening } from "../../../../supabase/functions/_shared/productionHooks";
 import { ViralTitleDrawer } from "@/components/social/SocialReadinessPage";
 import { readFunctionError } from "@/lib/functionError";
 import { useRef, useState } from "react";
@@ -24,15 +29,31 @@ const tones = [
 
 const ScriptStep = () => {
   const { topic, setTopic, selectedTitle, setSelectedTitle, scriptSections, setScriptSections, scriptMeta, setScriptMeta,
-    scriptDraft, setScriptDraft } = useProject();
+    scriptDraft, setScriptDraft, visualScenes, setVisualScenes, studioClips } = useProject();
   const [selectedTone, setSelectedTone] = useDraftField(scriptDraft, setScriptDraft, "selectedTone");
   const [duration, setDuration] = useDraftField(scriptDraft, setScriptDraft, "duration");
-  const [hook, setHook] = useDraftField(scriptDraft, setScriptDraft, "hook");
+  const [hook] = useDraftField(scriptDraft, setScriptDraft, "hook");
   const [language, setLanguage] = useDraftField(scriptDraft, setScriptDraft, "language");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const generation = useRef<AbortController | null>(null);
   const title = topic.trim() || selectedTitle?.trim() || "";
+  const scriptText = scriptSections.map(section=>section.text).join(" ");
+  const firstPlan = scriptDraft.productionHook?.plan?.selected.firstFrame;
+  const currentPicture = visualScenes?.[0]?.imagePrompt;
+  const hooks = useProductionHooks({
+    draft:scriptDraft.productionHook,save:productionHook=>setScriptDraft(current=>({...current,productionHook})),
+    brief:[title,tones[selectedTone].label,language].filter(Boolean).join("\n"),format:"director",
+    seconds:(Number(duration.match(/^(\d+)/)?.[1]) || 8)*60,text:scriptText,
+    picture:currentPicture && !(firstPlan && currentPicture.startsWith(firstPlan)) ? currentPicture : undefined,
+    hasAssets:!!(visualScenes?.some(scene=>scene.imageUrl) || studioClips?.length),
+    replace:(plan,previous)=>{
+      setScriptSections(lockOpening(scriptSections,plan.selected.openingNarration,previous?.selected.openingNarration));
+      if (visualScenes?.length) setVisualScenes(visualScenes.map((scene,i)=>i ? scene : {...scene,
+        prompt:plan.selected.firstFrame,imagePrompt:plan.selected.firstFrame,status:"pending",
+        openingMotion:plan.selected.timedVisualBeats.map(beat=>beat.visual).join(" ")}));
+    },
+  });
 
   const generate = async () => {
     if (!title) {
@@ -44,13 +65,17 @@ const ScriptStep = () => {
     setLoading(true);
     setError(null);
     try {
+      const opening = await hooks.prepare(controller.signal);
       const { data, error } = await supabase.functions.invoke("generate-script", {
-        body: { title, tone: tones[selectedTone].label, duration, hook, language }, signal: controller.signal,
+        body: { title, tone: tones[selectedTone].label, duration, hook, language, ...(opening ? {openingHook:candidateFromSpec(opening.selected)} : {}) }, signal: controller.signal,
       });
       if (error) throw new Error(await readFunctionError(error));
       if (data?.error) throw new Error(data.error);
       if (controller.signal.aborted) return;
-      setScriptSections(spokenSections(data?.sections));
+      const sections = spokenSections(data?.sections);
+      const finished = opening ? lockOpening(sections,opening.selected.openingNarration) : sections;
+      setScriptSections(finished);
+      if (opening) hooks.save({key:hooks.key,plan:checkWrittenPayoff({...opening,retention:data.retention ?? opening.retention},finished.map(section=>section.text).join(" "))});
       setScriptMeta(data?.meta ?? null);
     } catch (e) {
       if (controller.signal.aborted) return;
@@ -80,6 +105,11 @@ const ScriptStep = () => {
 
   return (
     <div className="space-y-6">
+      {hooks.state.plan && <HookQualityReport plan={hooks.state.plan} busy={loading || hooks.busy} needsReview={hooks.stale}
+        onStyle={style=>void hooks.change(style)} onRewrite={()=>void hooks.change(hooks.state.plan!.selected.strategy,true)}
+        onEdit={()=>document.querySelector<HTMLTextAreaElement>('[aria-label="Script section 1"]')?.focus()} onReview={()=>void hooks.review()} />}
+      {!hooks.state.plan && scriptText.trim() && <Button size="sm" variant="outline" disabled={loading || hooks.busy} onClick={()=>void hooks.review()}>Review my opening</Button>}
+      {hooks.state.unavailable && <p className="text-sm text-muted-foreground">The hook critic was unavailable. You can still use the script.</p>}
       {/* Script draft */}
       {(loading || scriptSections.length > 0) && (
       <section className="space-y-4">
@@ -173,14 +203,6 @@ const ScriptStep = () => {
               <option>10-15 min</option>
               <option>15-20 min</option>
               <option>20-30 min</option>
-            </select>
-          </div>
-          <div>
-            <label className="text-[10px] text-muted-foreground mb-1 block font-medium">Hook Style</label>
-            <select value={hook} onChange={(e) => setHook(e.target.value)} className="w-full bg-background/80 border border-border rounded-xl px-3 py-2.5 text-sm text-foreground focus:ring-2 focus:ring-primary/40">
-              <option>Question</option>
-              <option>Shocking Fact</option>
-              <option>Story Opener</option>
             </select>
           </div>
           <div>

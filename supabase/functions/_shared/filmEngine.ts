@@ -1,3 +1,4 @@
+import type { HookPlan } from "./hookIntelligence.ts";
 import { filmSections } from "./filmSections.ts";
 import { settleWork } from "./filmLimits.ts";
 import type { FilmImage, StillMotion } from "./characterCreative.ts";
@@ -5,7 +6,7 @@ import { completeFilmScenes } from "./filmSceneAssembly.ts";
 import { FILM_VIDEO_CONCURRENCY, readyShots, orderedInputs, pendingExtraction, type Assembly, type FilmDirection } from "./filmWorkflow.ts";
 import { assertPreparedShot, hasPreparedFrames, requiresExtraction, type EventDirection, type FrameCheck, type Preparation, type SceneRecord } from "./automaticDirection.ts";
 export type Shot = FilmDirection & {started_ms?:number;render_ms?:number;poll_after?:number;poll_failures?:number;id:string;request_id:string;state:string;animation_id?:string;video_path?:string;frame_path?:string;board_start_path?:string;board_end_path?:string|null;frame_job_id?:string;error?:string;direction?:EventDirection;frame_check?:FrameCheck|null;correction_attempts?:number};
-export type Film = {stitch_sections?:Assembly[];cap_cents?:number;reserved_cents?:number;asset_paths?:FilmImage[];id:string;owner_id:string;state:string;seconds:number;estimated_usd?:number;script?:string;image_path?:string;scenes?:SceneRecord[];preparation?:Preparation|null;audio_mode:string;narration:{chapter:number;path:string;seconds:number}[];chapters:Assembly[];final_video_path?:string;music_path?:string|null;output_history?:string[];error?:string};
+export type Film = {hook_plan?:HookPlan;stitch_sections?:Assembly[];cap_cents?:number;reserved_cents?:number;asset_paths?:FilmImage[];id:string;owner_id:string;state:string;seconds:number;estimated_usd?:number;script?:string;image_path?:string;scenes?:SceneRecord[];preparation?:Preparation|null;audio_mode:string;narration:{chapter:number;path:string;seconds:number}[];chapters:Assembly[];final_video_path?:string;music_path?:string|null;output_history?:string[];error?:string};
 export type AssemblyClip = {url:string;shot_index:number;still_motion?:StillMotion;narration_frames?:number};
 export interface FilmServices {
   openingClips?: boolean;

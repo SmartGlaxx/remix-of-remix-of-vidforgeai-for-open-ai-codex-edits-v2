@@ -7,10 +7,10 @@ import { finishHookCheck, hookStillTimes, hookWindows } from "../../explainer-wo
 import { formats } from "../components/explainer/explainerTypes";
 import { hookCandidates, hookRatings, mockHookReply } from "./hookFixtures";
 
-it("keeps the worker mirror exact, all 27 strategies, and a first beat for all 13 formats",()=>{
+it("keeps the worker mirror exact, all 27 strategies, and a first beat for all Explainer formats and Director",()=>{
   expect(readFileSync("explainer-worker/hookIntelligence.ts","utf8").split('from "../supabase/functions/_shared/').join('from "./')).toBe(readFileSync("supabase/functions/_shared/hookIntelligence.ts","utf8"));
   expect(hookStrategies).toHaveLength(27);
-  expect(Object.keys(firstBeatRules).sort()).toEqual(Object.keys(formats).sort());
+  expect(Object.keys(firstBeatRules).sort()).toEqual([...Object.keys(formats),"director"].sort());
   expect(Object.values(hookWeights).reduce((a,b)=>a+b,0)).toBe(100);
   expect([74.9,75,85,90,95].map(hookBand)).toEqual(["Rejected","Needs revision","Approved","Excellent","Exceptional"]);
 });
