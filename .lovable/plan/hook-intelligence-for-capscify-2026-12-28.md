@@ -1,128 +1,144 @@
 # Hook Intelligence for Capscify
 
-## What I checked
+This replaces the earlier plan and folds in all three of your decisions.
 
-- The narration writer today only asks the outline for "a specific hook" (one free-text field) and tells single-pass scripts to "start with a clear opening". Chapter 1 has no opening rule.
-- The Visual Director has no hook rule at all; its rules cover continuity, object tracking and motion.
+## What exists today
+
+- The narration writer asks the outline for "a specific hook" in one free-text field and tells short scripts to "start with a clear opening". Chapter 1 has no opening rule.
+- The Visual Director has no hook rule; its rules cover continuity, object tracking and motion.
 - Nothing scores an opening, and no screen reports on it.
 
-So the attached document is right: this is a new shared capability, not a line added to two prompts. I agree with its direction and would change four things, listed under "Where I differ from the document".
+## Your decisions
 
-## How it will work
+1. A failed opening is retried up to 5 times. If it still fails, writing continues and you are told the opening failed the hook check and is likely weak. Nothing blocks the video.
+2. The Hook Check runs after every new video, and each hook is judged by its position and job in the video, not all against the opening's standard.
+3. The planner always picks the best-fitting hook style automatically, and you can change it to another afterwards.
+
+## How it works
 
 ```text
 Brief, audience, video type, length
         |
         v
-Hook Intelligence  (text only, before anything paid)
-  1. write 5 competing openings (words + pictures together)
-  2. a separate critic scores each one
-  3. pick the best, refine once, check timing and feasibility
+Hook Intelligence (text only, before anything paid)
+  5 competing openings -> separate critic scores them -> best one chosen
+  fails the check?  retry, up to 5 times
         |
         v
-Approved hook (saved with the draft)
-   |                         |
-   v                         v
-Narration writer        Visual Director
-(opening line fixed)    (first picture + 5-second beats fixed)
+Chosen hook saved with the draft (passed, or marked "likely weak")
+   |                          |
+   v                          v
+Narration writer         Visual Director
+(opening line fixed)     (first picture + 5-second beats fixed)
         |
         v
-Hook Quality Gate  -> pass: production may start
-                   -> fail: one bounded rewrite, then a clear message
+Hook Quality Report on the Script step (you can change the style here)
         |
         v
-Video made
+Video made (never blocked by a weak hook)
         |
         v
-Hook Check on the finished video (watches the first 5 seconds)
+Hook Check on the finished video (every hook point, judged by its role)
 ```
 
-### 1. One shared hook, written before anything else
-- A library of 27 hook strategies (the document's list). The planner picks what suits the topic, audience and video type, and the last few strategies used by the same person are passed in so it does not repeat one formula.
-- Five candidates per video. Each has: strategy, exact opening words, first picture, what changes on screen second by second, the question it plants, the payoff it promises and where that payoff lands, and the spoken length.
-- Words and pictures are judged as a pair, never separately.
+## 1. One shared hook, chosen before writing
 
-### 2. Scoring and the gate
-- Eight criteria with the document's weights: immediate attention 20, curiosity 20, visual impact 15, relevance 10, words-and-picture fit 10, clarity 10, originality 5, truthfulness and payoff 10.
-- Pass mark 85, kept as one adjustable number. Attention, clarity and truthfulness each have their own minimum (70) that a high total cannot override.
-- Checks the app does itself, with no AI call: opening words fit 5 seconds at the real narration pace (about 11 to 13 words), no banned openers ("Welcome", "In this video", bare "Have you ever wondered", like-and-subscribe), the first picture is not an empty establishing shot, title card or static pose, and the promised payoff appears later in the outline.
-- A separate critic request does the scoring, so the writer does not mark its own work.
-- On a fail: one rewrite of the best candidate using the critic's notes, then one fresh set. After that the app stops and says why, with the option to edit the opening yourself or accept it anyway (see decision 1).
+- A library of 27 hook strategies. The planner picks what suits the topic, audience and video type, and avoids the strategies you used most recently.
+- Five candidates per video. Each one pairs the exact opening words with the first picture, what changes on screen second by second, the question it plants, the payoff it promises and where that payoff lands.
+- Words and pictures are judged as a pair, by a separate critic so the writer never marks its own work.
 
-### 3. Narration writer
-- The approved opening line becomes the fixed first sentence of the script (single-pass scripts, the master outline and Chapter 1).
-- The outline also plans a bridge for seconds 5 to 15, a hook at each chapter handoff, open loops with the place each one is closed, and the final payoff. No fake suspense or repeated cliffhangers.
+## 2. Scoring
 
-### 4. Visual Director
-- Shot 1 follows the approved first picture and timed beats. It must add meaning to the words rather than illustrate them literally, with movement from the first second.
-- Per video type: whiteboard opens on a partly drawn or instantly revealed hero drawing instead of slowly sketching a generic figure; character and stick-figure films open on a strong pose mid-action; data videos open on a readable, verified contrast; the remaining types get their own first-beat rule.
-- No arbitrary zooms, flashes or rapid cuts.
+- Eight criteria: immediate attention 20, curiosity 20, visual impact 15, audience relevance 10, words-and-picture fit 10, clarity 10, originality 5, truthfulness and payoff 10.
+- Pass mark 85 out of 100, kept as one adjustable number. Attention, clarity and truthfulness each need at least 70; a high total cannot hide a failure in one of them.
+- Checks the app does itself, with no AI request: the opening words fit 5 seconds at real narration pace (about 11 to 13 words); no banned openers ("Welcome", "In this video", a bare "Have you ever wondered", like-and-subscribe); the first picture is not an empty establishing shot, title card, logo or static pose; the promised payoff appears later in the script.
+- Bands: 95+ Exceptional, 90 to 94 Excellent, 85 to 89 Approved, 75 to 84 Needs revision, under 75 Rejected.
 
-### 5. The hook grading screens
-Two views, because they answer different questions.
+## 3. When an opening fails
 
-**Hook Quality Report (before production)** on the Script step, next to the manuscript:
-- Overall score with its band (Exceptional, Excellent, Approved, Needs revision, Rejected).
-- Eight bars, one per criterion, each with a one-line reason.
-- The chosen opening line and first picture, plus the four runners-up with their scores and a "Use this one" button.
-- Any failed check in plain words, with "Rewrite hook" and "Edit it myself".
+- Up to 5 retries, each using the critic's notes, alternating between rewriting the best candidate and writing a fresh set.
+- After the fifth failure the best-scoring opening is kept and marked "likely weak". Narration, scene planning and video production carry on as normal.
+- You see a warning on the Hook Quality Report and a one-time notice: "This opening failed the hook check after 5 tries and is likely weak", with the failed checks listed and optional "Rewrite hook" and "Edit it myself" actions.
+- Worst case is 12 small text requests. No picture, voice or video is ever made for a rejected opening.
+
+## 4. Narration writer
+
+- The chosen opening line becomes the fixed first sentence of the script, for short scripts and for Chapter 1 of long ones.
+- The outline also plans a bridge for seconds 5 to 15, a hook at each chapter handoff, open loops with the place each is closed, and the final payoff. No fake suspense, repeated cliffhangers or unsupported statistics.
+- Long scripts decide the hook once; later chapters cost nothing extra.
+
+## 5. Visual Director
+
+- Shot 1 follows the chosen first picture and timed beats, with movement from the first second. It must add meaning to the words rather than illustrate them literally.
+- Each video type gets its own first-beat rule: whiteboard opens on a partly drawn or instantly revealed hero drawing instead of slowly sketching a generic figure; character and stick-figure films open on a strong pose mid-action; data videos open on a readable, verified contrast.
+- No arbitrary zooms, flashing or rapid cuts.
+
+## 6. Hook Quality Report (before the video is made)
+
+On the Script step, beside the manuscript:
+- Overall score and band, eight bars each with a one-line reason.
+- The chosen opening line and first picture, and the hook style by name.
+- "Change hook style": the four runners-up first (already scored, switching is instant and free), then the rest of the library (one new opening is written and scored for that style).
+- Changing the hook replaces only the opening line and the first scene guide. If audio or pictures already exist for that scene, the app tells you they need regenerating and waits for you; it never regenerates paid work on its own.
+- A style you choose is still graded and flagged if weak, never blocked or switched back.
 - A fixed note: scores are editorial judgement, not a prediction of views.
 
-**Hook Check (after the video is made)** on the finished video:
-- Takes about six stills from the first 5 seconds, the words actually spoken in that window from the saved narration timing, and the approved hook.
-- Reports: did the opening line finish inside 5 seconds, did the planned first picture appear on frame 1, did the planned change happen on screen, and a regraded score beside the planned score.
-- Shows the stills as a strip with the spoken words underneath, so you can see why it scored as it did.
-- It never re-renders anything. It only advises: "Regenerate opening scene" stays your choice.
+## 7. Hook Check (after the video is made)
 
-### 6. Your own openings
-If you write or edit the first lines or the first scene guide yourself, the app grades it and flags weaknesses but does not change it.
+Runs automatically on every new video and reviews each hook point against its own job:
 
-### 7. Scope
-- Phase 1: all 13 Explainer Studio video types (single-pass and chaptered scripts, in-browser drafting and the background worker).
+| Point | What it is judged on |
+| --- | --- |
+| Opening, 0 to 5 s | Attention, curiosity, planned first picture on frame 1, planned change visible, opening line finished inside 5 s; full regrade beside the planned score |
+| Bridge, 5 to 15 s | Keeps the question open and gives a reason to stay; not judged on shock |
+| Chapter handoffs | Last line and picture point forward to the next chapter |
+| Open loops | Each one is actually closed where planned |
+| Payoff | The ending delivers what the opening promised |
+
+- For each point it takes a few stills from the finished video and the words actually spoken there.
+- The screen shows a timeline of the points, each with its stills, the spoken words underneath, and "pass" or "weak" with the reason.
+- It only advises. It never delays delivery, re-renders or spends on regeneration; "Regenerate this scene" just opens the existing scene editor.
+- Short videos with no chapters check only the opening, bridge and payoff. Stills per point are capped so long videos stay affordable.
+
+## 8. Your own openings
+
+If you write or edit the opening line or first scene guide yourself, the app grades it and flags weaknesses but never rewrites it.
+
+## 9. Scope
+
+- Phase 1: all 13 Explainer Studio video types, including long chaptered scripts, resumed drafts and background drafting.
 - Phase 2: Story Frames / Director picture planning and Character Animation.
-- Phase 3 (later, not in this build): learn from real retention once platform analytics are connected.
-- Saved drafts and finished videos are untouched; they simply show "No hook report" until re-drafted.
+- Later, not in this build: learning from real audience retention.
+- Saved drafts and finished videos are untouched; they show "No hook report" until re-drafted.
 
-## Where I differ from the document
+## 10. Steps
 
-1. It asks for a hard stop on every failed hook. I recommend a stop with an "accept anyway" escape, so a strict critic can never lock you out of making a video.
-2. It mixes pre-production scoring with "watching the video". I split these into the two screens above so the cheap text check gates spending and the video check only reports.
-3. Five candidates and the critic should be two text requests, not ten. Worst case with retries is six. No image, voice or video is made for rejected candidates.
-4. Long batched scripts: the hook is decided once at the outline and passed into chapter 1 and picture batch 1 only, so later batches cost nothing extra.
-
-## Decisions I need from you
-
-1. Failed hook after retries: stop with an "accept anyway" button (my recommendation), or a hard stop with no override?
-2. Hook Check on finished videos: run automatically on every new video (my recommendation), or only when you press a button?
-3. Should viewers see a simple "Hook style" picker (five choices plus Automatic), or keep it fully automatic?
-
-## How the work is split
-
-1. I write the merged Codex prompt: the document's sections plus the points above, the existing prompt batch (Visual Director persona, anti-copy rules, object-repeat cap, expression presets, Claude writer option, click-to-edit boxes) referenced so the two do not collide.
-2. Codex opens the PR. You share the link.
-3. I inspect it against the checklist below, run the mocked tests, apply the database update, deploy the affected backend services, and check both screens in the preview on desktop and mobile in light and dark.
+1. On approval I give you one complete Codex prompt (a single text, no separate amendments) to paste with the OpenAI document.
+2. Codex opens the PR and you send me the link.
+3. I inspect it against the checklist, run the mocked tests, apply the database update, deploy the backend services, and check both screens on desktop and mobile in light and dark.
 4. Muse rebuilds the Explainer worker.
-5. One real video of your choice as the final proof, only with your go-ahead.
+5. One real video as final proof, only with your go-ahead.
 
 ## My inspection checklist
 
-- Every new automatic plan passes through the hook step; no path skips it (single-pass, chaptered, resumed draft, background worker, batched picture plans).
-- No paid image, voice or video request can start while the gate is failed and not overridden.
-- Retries are bounded and counted; an uncertain paid request is never re-sent.
-- Minimums really override a high total.
-- Opening length is measured in real spoken words, using the existing word counter.
-- A user-edited opening is graded but never rewritten.
-- Old drafts open, save and export exactly as before.
-- Both screens match what is saved, including runners-up and failure reasons.
-- Hook Check uses the finished video's real frames and real narration timing, and cannot trigger a re-render.
+- Every new automatic plan goes through the hook step on every path.
+- Exactly 5 retries at most, and a weak hook never blocks writing or Generate video.
+- The warning appears for weak openings and not for passing ones.
+- Minimums override a high total; opening length uses real spoken words.
+- Each hook point is graded only on its own role.
+- Switching to a runner-up makes no request; a new style makes two.
+- Changing the hook never regenerates paid work automatically.
+- User-written openings are graded, never rewritten.
+- Old drafts open, save and export as before.
+- Hook Check cannot fail, delay or re-render a video.
 
 ## Technical details
 
-- New pure module `supabase/functions/_shared/hookIntelligence.ts`: strategy list, `HookSpec` type, weights, threshold, `scoreHook`, `gateHook` (minimums, banned openers, 5-second word budget via `countSpokenWords`, payoff-present check), `selectHook`. Mirrored for the worker the same way `formatArt.mjs` is, with a guard test.
-- `generate-script/explainerWriter.ts`: new actions `story_hooks` (five candidates, strict JSON schema) and `story_hook_review` (critic). `story_outline` gains `openingHook`, `bridge`, `chapterHooks`, `openLoops`; `story_narration` and `story_chapter` (index 0) receive the approved spec and must open with its line. Strict schemas and local validation, as the outline already does.
-- `_shared/visualDirector.ts` and `visual-director/index.ts`: optional `hook` input on `plan` and on `plan_batch` index 0; a shot-1 rule block in `visualDirectorSystem`; validation that shot 1 carries the approved first frame and motion. `generate-script/index.ts` scene planning prompts get the same first-scene rule per format.
-- Storage: hook spec and plan-stage report inside `manuscript.story` (`story_draft`); a new nullable `hook_report` jsonb column on `explainer_exports` for the post-render check, written only by the service role through `explainer-bridge`. Both migration histories (Drizzle and Supabase) updated together, with the insert grant and schema reload; `validate_explainer_manuscript` extended only if scene-level keys are added.
-- Draft fingerprint, autosave, submission and `projectVideo.ts` reconstruction updated together so the hook survives reopen, revert and "keep separate".
-- Hook Check: `explainer-worker` extracts stills from the first 5 seconds after assembly (FFmpeg is already in the image), reads the saved word timeline, calls a vision review through the bridge, saves `hook_report`. New worker files added to both Docker COPY lists. A failed check never fails the export.
-- UI: `HookQualityReport.tsx` and `HookCheck.tsx` under `src/components/explainer/`, wired into `FormatStudio.tsx` Script step and the finished-video view.
-- Tests (all mocked, no paid calls): candidate selection, weights and minimums, over-length openings, banned openers, weak or delayed first picture, word-picture mismatch, missing payoff, bounded retries, locked openings, each video type's first-beat rule, chaptered and batched flows, old-draft compatibility, both screens.
+- Shared pure module `supabase/functions/_shared/hookIntelligence.ts`: strategies, `HookSpec`, weights, `HOOK_PASS_SCORE = 85`, `HOOK_MINIMUM = 70`, `HOOK_MAX_RETRIES = 5`, `HOOK_ROLE_RULES`, `scoreHook`, `gateHook`, `selectHook`, `hookBand`. Mirrored for the worker like `formatArt.mjs`, with a guard test.
+- `generate-script/explainerWriter.ts`: new `story_hooks` and `story_hook_review` actions with strict schemas; `story_outline` gains `openingHook`, `bridge`, `chapterHooks`, `openLoops`; `story_narration` and chapter 0 must open with the chosen line. Spec carries `status: "passed" | "weak"` and `strategySource: "auto" | "user"`.
+- `_shared/visualDirector.ts`, `visual-director/index.ts`, `generate-script/index.ts`: optional `hook` input for the plan and batch 0, shot-1 rule block, per-format first-beat rules, shot-1 validation.
+- Storage: spec, candidates and report inside `manuscript.story` (`story_draft`); new nullable `hook_report jsonb` on `explainer_exports`, written only by the service role through `explainer-bridge`; both migration histories updated with grants and a schema reload.
+- Draft autosave, fingerprint, submission and `projectVideo.ts` updated together.
+- `explainer-worker`: FFmpeg stills per hook window, saved word timeline, vision review via the bridge; new files added to both Docker COPY lists.
+- UI: `HookQualityReport.tsx` and `HookCheck.tsx` in `src/components/explainer/`, wired into `FormatStudio.tsx`.
+- All tests mocked; no paid calls.
