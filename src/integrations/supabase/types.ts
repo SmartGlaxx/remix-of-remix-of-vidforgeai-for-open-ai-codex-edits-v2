@@ -386,6 +386,7 @@ export type Database = {
           voice: string
           voice_emotion: string | null
           watermark_config: Json | null
+          whiteboard_options: Json | null
           whiteboard_style: string
           whiteboard_transition: string | null
         }
@@ -430,6 +431,7 @@ export type Database = {
           voice?: string
           voice_emotion?: string | null
           watermark_config?: Json | null
+          whiteboard_options?: Json | null
           whiteboard_style?: string
           whiteboard_transition?: string | null
         }
@@ -473,6 +475,7 @@ export type Database = {
           voice?: string
           voice_emotion?: string | null
           watermark_config?: Json | null
+          whiteboard_options?: Json | null
           whiteboard_style?: string
           whiteboard_transition?: string | null
         }
@@ -657,6 +660,7 @@ export type Database = {
           voice: string
           voice_emotion: string | null
           watermark_config: Json | null
+          whiteboard_options: Json | null
           whiteboard_style: string
           whiteboard_transition: string | null
         }[]

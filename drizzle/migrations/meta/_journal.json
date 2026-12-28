@@ -379,6 +379,13 @@
       "when": 1798448400000,
       "tag": "0053_whiteboard_options",
       "breakpoints": true
+    },
+    {
+      "idx": 54,
+      "version": "7",
+      "when": 1798472667259,
+      "tag": "0054_apply_whiteboard_options_and_refresh_schema",
+      "breakpoints": true
     }
   ]
 }
