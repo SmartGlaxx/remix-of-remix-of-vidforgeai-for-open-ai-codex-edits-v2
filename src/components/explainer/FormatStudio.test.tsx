@@ -21,13 +21,13 @@ HTMLElement.prototype.scrollIntoView ??= () => {};
 
 
 const db = vi.hoisted(() => ({
-  invoke:vi.fn(), fetchProject: vi.fn(), insert: vi.fn(), range: vi.fn(), eq: vi.fn().mockReturnThis(),
+  upload:vi.fn(), invoke:vi.fn(), fetchProject: vi.fn(), insert: vi.fn(), range: vi.fn(), eq: vi.fn().mockReturnThis(),
   select: vi.fn().mockReturnThis(), in: vi.fn().mockReturnThis(), order: vi.fn().mockReturnThis(),
 }));
-vi.mock("@/contexts/AuthContext", () => ({ useAuth: () => ({ user: { id: "owner" } }) }));
+vi.mock("@/contexts/AuthContext", () => ({ useAuth: () => ({ user: { id: "00000000-0000-4000-8000-000000000001" } }) }));
 vi.mock("@/integrations/supabase/client", () => ({ supabase: {
   from: () => db, functions: { invoke: db.invoke },
-  storage: { from: () => ({ createSignedUrl: async () => ({ data: { signedUrl: "https://example.test/film.mp4" } }) }) },
+  storage: { from: () => ({ upload:db.upload, createSignedUrl: async () => ({ data: { signedUrl: "https://example.test/film.mp4" } }) }) },
 } }));
 vi.mock("@/components/projects/storyProjects", async original => ({
   ...await original<typeof import("@/components/projects/storyProjects")>(),
@@ -74,12 +74,20 @@ it("filters whiteboard image types and submits the selected style and transition
   const preset = screen.getByRole("button", { name: "Hyper-realistic studio photo" });
   fireEvent.click(preset);
   expect(preset).toHaveAttribute("aria-pressed", "true");
-  fireEvent.change(screen.getByLabelText("Scene transitions"), { target: { value: "iris_reveal" } });
+  const transitions=screen.getByLabelText("Scene transitions");
+  for(const direction of ["left","right","up","down"]) expect(within(transitions).getByRole("option",{name:`Slide ${direction}`})).toBeInTheDocument();
+  fireEvent.change(transitions, { target: { value: "slide_up" } });
+  fireEvent.change(screen.getByLabelText("Board camera"),{target:{value:"zoom_out"}});
+  fireEvent.change(screen.getByLabelText("Board lettering"),{target:{value:"underline"}});
+  fireEvent.click(screen.getByLabelText("Show drawing hand"));
+  fireEvent.click(screen.getByLabelText("Draw a border on every board"));
+  fireEvent.click(screen.getByLabelText(/Float and bounce/));
   visit("generate");
   expect(screen.getByRole("region", { name: "Draft summary" })).toHaveTextContent("Hyper-realistic studio photo");
   fireEvent.click(screen.getByRole("button", { name: "Generate video" }));
   await waitFor(() => expect(db.insert).toHaveBeenCalledWith(expect.objectContaining({
-    whiteboard_style: "hyper-realistic", whiteboard_transition: "iris_reveal",
+    whiteboard_style: "hyper-realistic", whiteboard_transition: "slide_up",
+    whiteboard_options: {camera:"zoom_out",lettering:"underline",showHand:false,border:true,floatObjects:true},
   })));
 });
 
@@ -98,7 +106,7 @@ it.each([
   fireEvent.change(screen.getByLabelText("Title"), { target: { value: "  " + topic + "  " } });
   fireEvent.change(screen.getByLabelText("Prompt"),{target:{value:"Explain with concrete examples"}});
   fireEvent.click(screen.getByRole("button", { name: "Generate video" }));
-  await waitFor(() => expect(db.insert).toHaveBeenCalledWith({ ...(format==="whiteboard"?{drawing_hand:"white",whiteboard_style:"classic-clipart",whiteboard_transition:"auto"}:{}), ...(format==="data"?{data_look:"mixed"}:{}), id: expect.any(String), prompt:"Explain with concrete examples", music_config:{enabled:true}, topic, format, host, voice:"eleven_default", presenter_mode:format==="whiteboard"?"voice_only":"illustrated_host", seconds: 60 }));
+  await waitFor(() => expect(db.insert).toHaveBeenCalledWith({ ...(format==="whiteboard"?{drawing_hand:"white",whiteboard_style:"classic-clipart",whiteboard_transition:"auto",whiteboard_options:{camera:"static",floatObjects:false,lettering:"none",showHand:true,border:false}}:{}), ...(format==="data"?{data_look:"mixed"}:{}), id: expect.any(String), prompt:"Explain with concrete examples", music_config:{enabled:true}, topic, format, host, voice:"eleven_default", presenter_mode:format==="whiteboard"?"voice_only":"illustrated_host", seconds: 60 }));
 });
 
 it("refreshes the selected format every five seconds and displays each job state", async () => {
@@ -115,7 +123,7 @@ it("refreshes the selected format every five seconds and displays each job state
     await act(() => vi.advanceTimersByTimeAsync(state === "running" ? 1 : 5000));
     expect(screen.getByText(state)).toBeInTheDocument();
   }
-  expect(db.eq).toHaveBeenCalledWith("owner_id", "owner");
+  expect(db.eq).toHaveBeenCalledWith("owner_id", "00000000-0000-4000-8000-000000000001");
   expect(db.eq).toHaveBeenCalledWith("format", "data");
 });
 
@@ -364,4 +372,22 @@ it("submits a custom Explainer runtime and blocks invalid entries", async () => 
   expect(screen.getByText("2 min 45 sec")).toBeVisible();
   fireEvent.click(screen.getByRole("button", { name: "Generate video" }));
   await waitFor(() => expect(db.insert).toHaveBeenCalledWith(expect.objectContaining({ seconds: 165 })));
+});
+
+it("uploads, assigns, and removes a silent motion insert", async () => {
+  db.range.mockResolvedValue({data:[],count:0});
+  db.invoke.mockResolvedValue({data:{voices:[]}});
+  db.upload.mockResolvedValue({error:null});
+  render(<MemoryRouter initialEntries={["/?format=whiteboard&stage=visuals"]}><TestWorkflow/><FormatStudio/></MemoryRouter>);
+  const input=screen.getByLabelText("Motion clip (optional)");
+  fireEvent.change(input,{target:{files:[new File(["bad"],"sample.txt",{type:"text/plain"})]}});
+  expect(db.upload).not.toHaveBeenCalled();
+  const video=new File(["sample"],"ltx.mp4",{type:"video/mp4"});
+  fireEvent.change(input,{target:{files:[video]}});
+  expect(await screen.findByLabelText("Play motion clip in scene")).toHaveValue("1");
+  expect(db.upload).toHaveBeenCalledWith(expect.stringMatching(/^00000000-0000-4000-8000-000000000001\/whiteboard-motion\/[0-9a-f-]+\.mp4$/),video,{contentType:"video/mp4"});
+  fireEvent.change(screen.getByLabelText("Play motion clip in scene"),{target:{value:"2"}});
+  expect(screen.getByLabelText("Play motion clip in scene")).toHaveValue("2");
+  fireEvent.click(screen.getByRole("button",{name:"Remove motion clip"}));
+  expect(screen.queryByLabelText("Play motion clip in scene")).not.toBeInTheDocument();
 });

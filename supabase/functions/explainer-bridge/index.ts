@@ -11,6 +11,7 @@ const db = createClient(Deno.env.get("SUPABASE_URL") ?? "", serviceKey, { auth: 
 const json = (b: unknown, status = 200) => new Response(JSON.stringify(b), { status, headers: { "Content-Type": "application/json" } });
 const id = z.string().uuid();
 const path = z.string().regex(/^[0-9a-f-]{36}\/[0-9a-f-]{36}\/((scene-\d{1,4}(-(take-[0-9a-f-]{36}|recovered))?|final(-[0-9a-f-]{36})?)\.mp4|subtitles\.srt|music-[0-9a-f-]{36}\.(mp3|wav|m4a))$/);
+const whiteboardClipPath = z.string().regex(/^[0-9a-f-]{36}\/whiteboard-motion\/[0-9a-f-]{36}\.mp4$/);
 const Body = z.discriminatedUnion("action", [
   z.object({ action:z.literal("presenter"),id,token:id,index:z.number().int().min(0).max(179),request_id:id,job_id:id.optional() }),
   z.object({ action:z.literal("branding"),id,token:id }),
@@ -31,7 +32,7 @@ const Body = z.discriminatedUnion("action", [
     patch: z.record(z.any()), progress: z.string().max(200).optional(), operation: z.string().max(200).nullable().optional() }),
   z.object({ action: z.literal("invoke"), id, token: id, name: z.enum(["generate-script", "generate-visual", "generate-speech", "generate-music"]), body: z.record(z.any()) }),
   z.object({ action: z.literal("upload_url"), id, token: id, path }),
-  z.object({ action: z.literal("download_url"), id, token: id, path }),
+  z.object({ action: z.literal("download_url"), id, token: id, path: z.union([path, whiteboardClipPath]) }),
 ]);
 
 function safeEqual(a: string, b: string) {
@@ -88,7 +89,7 @@ Deno.serve(async (req) => {
     return error ? json({ error: error.message }, 500) : json({ job: data?.[0] ?? null });
   }
   // Every other action requires the caller to hold the job's live lease.
-  const { data: job } = await db.from("explainer_exports").select("id,owner_id,state,output_path,lease,lease_until,presenter_mode,presenter_reference,scenes").eq("id", b.id).maybeSingle();
+  const { data: job } = await db.from("explainer_exports").select("id,owner_id,state,output_path,lease,lease_until,presenter_mode,presenter_reference,scenes,format,whiteboard_options").eq("id", b.id).maybeSingle();
   // A lease that ran out but was not taken over still belongs to this worker: a long
   // step must not throw away the item it just finished. A takeover changes the token.
   if (!job || job.lease !== b.token) return json({ error: "Lost export lease" }, 409);
@@ -139,7 +140,11 @@ Deno.serve(async (req) => {
   if (b.action === "invoke") {
     return invokeInternal(b.name, b.body);
   }
-  if (!b.path.startsWith(`${job.owner_id}/${job.id}/`)) return json({ error: "Path outside job" }, 403);
+  const attachedMotion = b.action === "download_url" && job.format === "whiteboard"
+    && whiteboardClipPath.safeParse(b.path).success
+    && b.path.startsWith(`${job.owner_id}/whiteboard-motion/`)
+    && b.path === job.whiteboard_options?.motionClip?.path;
+  if (!attachedMotion && !b.path.startsWith(`${job.owner_id}/${job.id}/`)) return json({ error: "Path outside job" }, 403);
   const bucket = db.storage.from("film-media");
   const r = b.action === "upload_url" ? await bucket.createSignedUploadUrl(b.path, { upsert: true }) : await bucket.createSignedUrl(b.path, 600);
   if (r.error) return json({ error: r.error.message }, 500);

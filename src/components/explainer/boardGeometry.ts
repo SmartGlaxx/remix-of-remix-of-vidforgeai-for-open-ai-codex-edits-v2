@@ -9,6 +9,9 @@ export interface BoardStroke {
   path?: BoardPoint[];
   phase?: "outline" | "fill";
   perimeter?: boolean;
+  brushWidth?: number;
+  boardBeat?: number;
+  frame?: boolean;
 }
 
 type Edge = { from: number; to: number; direction: number };
@@ -76,7 +79,7 @@ function inkColor(pixels: Uint8ClampedArray, members: number[]) {
   return `rgb(${rgb.map(v => Math.round(v / members.length)).join(",")})`;
 }
 
-export function extractBoardStrokes(pixels: Uint8ClampedArray, inkThreshold = 216): BoardStroke[] {
+export function extractBoardStrokes(pixels: Uint8ClampedArray, inkThreshold = 216, traceOnly = false): BoardStroke[] {
   const labels = new Int32Array(boardWidth * boardHeight);
   const ink = new Uint8Array(labels.length);
   for (let p = 0; p < labels.length; p++) {
@@ -145,17 +148,17 @@ export function extractBoardStrokes(pixels: Uint8ClampedArray, inkThreshold = 21
     let sweep: number[] = [];
     function flush() {
       if (!sweep.length) return;
-      strokes.push({ points: sweep, path: sweep.map(pixelPoint), component: seed, phase: "fill", color: inkColor(pixels, sweep) });
+      strokes.push({ points: sweep, path: sweep.map(pixelPoint), component: seed, phase: "fill", ...(traceOnly ? { brushWidth: sweep.length > 12 ? 5.4 : 4.6 } : {}), color: inkColor(pixels, sweep) });
       sweep = [];
     }
     // +45 degree runs, alternately reversed. Only connect sweeps when the
     // connector remains in the ink island; holes receive real pen lifts.
     const intersected = [...diagonals.keys()].sort((a, b) => a - b);
     const first = intersected[0], last = intersected[intersected.length - 1];
-    if (last - first < 3 || points.length < 9 || !points.some(p => {
+    if (!traceOnly && (last - first < 3 || points.length < 9 || !points.some(p => {
       const x = p % boardWidth, y = Math.floor(p / boardWidth);
       return member(x - 1, y, label) && member(x + 1, y, label) && member(x, y - 1, label) && member(x, y + 1, label);
-    })) continue;
+    }))) continue;
     const rows = intersected.filter(d => (d - first) % 3 === 0 || d === last);
     for (const [index, diagonal] of rows.entries()) {
       const direction = index % 2 ? -1 : 1;

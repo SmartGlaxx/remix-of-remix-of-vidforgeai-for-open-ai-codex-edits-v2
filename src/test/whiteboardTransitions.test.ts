@@ -11,9 +11,9 @@ it("uses one catalog in the worker, studio and provider schema", () => {
   expect(readFileSync("supabase/functions/_shared/whiteboardTransitions.mjs"))
     .toEqual(readFileSync("src/components/explainer/whiteboardTransitions.mjs"));
   expect(whiteboardTransitionIds).toEqual([
-    "cut", "board_erase", "board_pan", "slide_left", "slide_right", "drop_down", "mount_up",
+    "cut", "board_erase", "board_pan", "slide_left", "slide_right", "slide_up", "slide_down", "drop_down", "mount_up",
     "push_left", "push_right", "push_up", "push_down", "diagonal_wipe_tl", "diagonal_wipe_tr",
-    "curtain_open", "iris_reveal", "paper_peel", "zoom_out_fade", "soft_dissolve",
+    "curtain_open", "iris_reveal", "paper_peel", "zoom_in_fade", "zoom_out_fade", "soft_dissolve",
   ]);
   for (const id of whiteboardTransitionIds.filter(id => id !== "cut")) {
     const frames = whiteboardTransitions[id].frames;
