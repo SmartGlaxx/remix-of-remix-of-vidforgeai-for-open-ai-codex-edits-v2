@@ -381,7 +381,6 @@ export type Database = {
           seconds: number
           state: string
           story_draft: Json | null
-          hook_report: Json | null
           thumbnail_path: string | null
           topic: string
           voice: string
@@ -427,7 +426,6 @@ export type Database = {
           seconds: number
           state?: string
           story_draft?: Json | null
-          hook_report?: Json | null
           thumbnail_path?: string | null
           topic: string
           voice?: string
@@ -472,7 +470,6 @@ export type Database = {
           seconds?: number
           state?: string
           story_draft?: Json | null
-          hook_report?: Json | null
           thumbnail_path?: string | null
           topic?: string
           voice?: string
@@ -658,7 +655,6 @@ export type Database = {
           seconds: number
           state: string
           story_draft: Json | null
-          hook_report: Json | null
           thumbnail_path: string | null
           topic: string
           voice: string
