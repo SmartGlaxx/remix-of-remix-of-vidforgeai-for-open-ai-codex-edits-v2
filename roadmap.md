@@ -1,3 +1,12 @@
+# Hook Check rollout — PRs #145 and #146
+
+- [x] Confirm both PRs are merged; review joined-film code and apply pending 0057/0058 unchanged through the migration tool.
+- [x] Verify the hook report column, private joined-check queue, service-only claims and blocked anonymous endpoints.
+- [x] Deploy generate-script, visual-director, explainer-bridge and studio-stitch; fix the shared hook-writer import so visual-director bundles.
+- [x] Pass 97 mocked tests and a signed-in browser check: close during joining, reopen with film while check runs, reopen with report, no duplicate submission; Script report and exactly two style-change calls.
+- [x] Request frontend publication; completion not independently verified.
+- [ ] Rebuild and redeploy explainer-worker from the latest commit, then confirm startup and both queues with Muse. Blocked here: no Docker, host connection or worker deployment tools. No paid jobs authorized.
+
 # Batched picture planning and lifted caps
 
 - [x] Split long Story Frames / Character Animation scripts into sequential 12-beat (~2-minute) picture-planning batches (`plan_batch`) carrying continuity context and checkpointing each completed batch for one-click resume.
