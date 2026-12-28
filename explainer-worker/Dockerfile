@@ -14,7 +14,7 @@ COPY supabase/functions/_shared/narrationPerformance.ts supabase/functions/_shar
 COPY src/components/explainer/whiteboardStyles.mjs src/components/explainer/whiteboardTransitions.mjs src/components/explainer/whiteboardTiming.mjs /src/components/explainer/
 COPY src/components/explainer/dataPresentation.mjs /src/components/explainer/dataPresentation.mjs
 COPY src/components/explainer/formatArt.mjs /src/components/explainer/formatArt.mjs
-COPY explainer-worker/hookIntelligence.ts explainer-worker/hookCheck.mjs ./
+COPY explainer-worker/hookIntelligence.ts explainer-worker/hookCheck.mjs explainer-worker/joinedHookCheck.mjs ./
 COPY explainer-worker/watermark.mjs explainer-worker/music.mjs explainer-worker/worker.mjs explainer-worker/sceneAssets.mjs explainer-worker/narrationPassages.mjs explainer-worker/planContext.mjs explainer-worker/exportQuality.mjs explainer-worker/whiteboardExport.mjs explainer-worker/renderRetry.mjs explainer-worker/durableSave.mjs ./
 COPY src/components/explainer/sceneEditing.mjs /src/components/explainer/sceneEditing.mjs
 CMD ["node","worker.mjs"]

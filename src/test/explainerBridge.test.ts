@@ -21,9 +21,10 @@ function setup(result = { data: { job: { id: jobId } }, error: null } as { data:
   const job = { id: exportId, owner_id: owner, lease, lease_until: new Date(Date.now() + 60000).toISOString(), presenter_mode: "animated_presenter", presenter_reference: `${owner}/host.png`, scenes: [{ line: "Hello", presenter_request: requestId }], ...jobPatch };
   const query: any = { select: () => query, eq: () => query, maybeSingle: async () => ({ data: job }) };
   let handler: ((req: Request) => Promise<Response>) | undefined;
-  new Function("createClient", "z", "Deno", code)(
+  new Function("createClient", "z", "Deno", "MAX_PLANNED_CLIPS", code)(
     () => ({ functions: { invoke }, from: () => query, storage: {from: () => ({ createSignedUrl:signed })} }), z,
     { env: { get: (name: string) => ({ SUPABASE_URL: "https://example.test", SUPABASE_SERVICE_ROLE_KEY: serverKey, EXPLAINER_WORKER_TOKEN: workerKey })[name] }, serve: (fn: typeof handler) => { handler = fn; } },
+    2000,
   );
   return { invoke, signed, call: async (extra: Record<string, unknown> = {}, auth = workerKey) => {
     if (!handler) throw new Error("Bridge handler not installed");
@@ -75,9 +76,10 @@ describe("saving progress through the bridge", () => {
     const read: any = { select: () => read, eq: () => read, maybeSingle: async () => ({ data: job }) };
     const write: any = { eq: () => write, select: () => write, maybeSingle: async () => ({ data: { id: exportId }, error: null }) };
     let handler: ((req: Request) => Promise<Response>) | undefined;
-    new Function("createClient", "z", "Deno", code)(
+    new Function("createClient", "z", "Deno", "MAX_PLANNED_CLIPS", code)(
       () => ({ rpc, from: () => ({ ...read, update: (patch: unknown) => { updates.push(patch); return write; } }) }), z,
       { env: { get: (name: string) => ({ SUPABASE_URL: "https://example.test", SUPABASE_SERVICE_ROLE_KEY: serverKey, EXPLAINER_WORKER_TOKEN: workerKey })[name] }, serve: (fn: typeof handler) => { handler = fn; } },
+      2000,
     );
     const call = (body: Record<string, unknown>) => handler!(new Request("https://example.test", { method: "POST", headers: { Authorization: `Bearer ${workerKey}`, "Content-Type": "application/json" }, body: JSON.stringify({ id: exportId, token, ...body }) }));
     return { call, rpc, updates };

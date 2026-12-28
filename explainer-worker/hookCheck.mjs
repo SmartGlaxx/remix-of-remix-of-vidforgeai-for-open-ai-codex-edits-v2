@@ -1,7 +1,10 @@
-import { execFileSync } from "node:child_process";
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { hookTokens, reviewHookPoint } from "./hookIntelligence.ts";
+
+const runCommand = promisify(execFile);
 
 export const hookReviewBatchSize = 4;
 
@@ -71,8 +74,7 @@ export function hookStillTimes(point) {
   return Array.from({ length:count },(_,i)=>point.start+(point.end-point.start)*i/count);
 }
 
-export async function reviewFinishedHooks({ plan, scenes, durations, filmSeconds, source, dir, prefix, upload, review }) {
-  const points = hookWindows(plan, scenes, durations, filmSeconds);
+export async function reviewFinishedHooks({ plan, scenes, durations, filmSeconds, source, dir, prefix, upload, review, points = hookWindows(plan, scenes, durations, filmSeconds) }) {
   const grades = [];
   for (let from=0;from<points.length;from+=hookReviewBatchSize) {
     const batch = points.slice(from,from+hookReviewBatchSize);
@@ -81,7 +83,7 @@ export async function reviewFinishedHooks({ plan, scenes, durations, filmSeconds
       for (const [j,timestamp] of times.entries()) {
         const name = `hook-${from+i}-${j}.jpg`;
         const local = join(dir,name);
-        execFileSync("ffmpeg",["-v","error","-y","-ss",String(timestamp),"-i",source,"-frames:v","1","-vf","scale=480:-2","-q:v","5",local],{timeout:10_000});
+        await runCommand("ffmpeg",["-v","error","-y","-ss",String(timestamp),"-i",source,"-frames:v","1","-vf","scale=480:-2","-q:v","5",local],{timeout:10_000});
         const path = `${prefix}/${name}`;
         await upload(path,await readFile(local));
         point.stillPaths.push(path);
