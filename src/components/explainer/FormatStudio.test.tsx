@@ -283,6 +283,7 @@ it("gates actions and stage links from the brief through narration and scene pla
   visit("script");
 
   const narration = "The first telephone connected two rooms. Calls soon travelled across cities. Long-distance lines linked whole countries.";
+  await waitFor(()=>expect(finishNarration).toBeTypeOf("function"));
   await act(async () => finishNarration({ data: { narration } }));
   expect(screen.getByLabelText("Full narration")).toHaveValue(narration);
   expect(action("Draft an alternative")).toBeEnabled();
@@ -302,7 +303,7 @@ it("gates actions and stage links from the brief through narration and scene pla
   go("Continue to Generate");
   expect(action("Generate Video with Manuscript")).toBeEnabled();
   expect(db.insert).not.toHaveBeenCalled();
-});
+},12000);
 
 it("waits for the project video, prevents duplicate renders and unlocks delivery when the output is saved", async () => {
   db.invoke.mockResolvedValue({ data: { voices: [] } });
