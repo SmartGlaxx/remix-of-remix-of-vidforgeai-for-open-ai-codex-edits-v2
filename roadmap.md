@@ -1,3 +1,9 @@
+# Batched picture planning and lifted caps
+
+- [x] Split long Story Frames / Character Animation scripts into sequential 12-beat (~2-minute) picture-planning batches (`plan_batch`) carrying continuity context and checkpointing each completed batch for one-click resume.
+- [x] Lift the 12,000-character script cap, 96-clip / 192-picture limits, and 200-part narration batch cap; surface exact error details instead of generic "Request failed" or "Invalid narration batch." messages.
+- [x] All 44 focused mocked tests and preview build pass; deployed `visual-director` and `generate-speech`. No paid API calls were made.
+
 # Eleven v4 narration batching
 
 - [x] Default new speech to Eleven v4 and split long narration at paragraph, sentence or word boundaries below 10,000 characters.

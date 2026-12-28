@@ -4,8 +4,8 @@ import type { NarrationWord } from "../_shared/whiteboardCues.ts";
 
 const hash = z.string().regex(/^[a-f0-9]{64}$/);
 const schema = z.discriminatedUnion("action", [
-  z.object({ action: z.literal("batch_part"), batch_id: hash, batch_index: z.number().int().min(0).max(199), text: z.string().min(1).max(speechBatchCharacters), voice: z.string().max(100), emotion: z.string().max(40).optional(), word_timing: z.boolean().optional() }),
-  z.object({ action: z.literal("assemble"), batch_id: hash, part_keys: z.array(z.string().regex(/^\d{1,3}-[a-f0-9]{64}$/)).min(2).max(200) }),
+  z.object({ action: z.literal("batch_part"), batch_id: hash, batch_index: z.number().int().min(0).max(9999), text: z.string().min(1).max(speechBatchCharacters), voice: z.string().max(100), emotion: z.string().max(40).optional(), word_timing: z.boolean().optional() }),
+  z.object({ action: z.literal("assemble"), batch_id: hash, part_keys: z.array(z.string().regex(/^\d{1,4}-[a-f0-9]{64}$/)).min(2).max(10000) }),
 ]);
 
 type Capture = (bytes: Uint8Array, timings: NarrationWord[]) => Promise<Response>;
@@ -14,7 +14,14 @@ type Generate = (body: Record<string, unknown>, capture: Capture) => Promise<Res
 /** Caller identity is verified by the entrypoint; paths never come from arbitrary URLs. */
 export async function speechBatchAction(body: unknown, owner: string, admin: any, generate: Generate, json: (value: unknown, status?: number) => Response) {
   const parsed = schema.safeParse(body);
-  if (!parsed.success) return json({ error: "Invalid narration batch." }, 400);
+  if (!parsed.success) {
+    const flat = parsed.error.flatten();
+    const detail = [
+      ...flat.formErrors,
+      ...Object.entries(flat.fieldErrors).flatMap(([field, msgs]) => (msgs ?? []).map((m) => `${field}: ${m}`)),
+    ].join("; ");
+    return json({ error: detail ? `Invalid narration batch (${detail}).` : "Invalid narration batch." }, 400);
+  }
   const b = parsed.data;
   const bucket = admin.storage.from("film-media");
   const prefix = `${owner}/speech-batches/${b.batch_id}/`;

@@ -368,3 +368,43 @@ it("joins one opening-only clip with narration and music while suppressing clip 
     }}));
   } finally { timer.mockRestore(); }
 });
+
+it("plans long scripts in sequential 12-beat batches, surfaces real errors, and resumes without re-running completed batches", async () => {
+  const longNarration = Array.from({ length: 16 }, (_, i) => `Sentence ${i + 1} has enough spoken words to fill a ten second clip cleanly and naturally with concrete visual action today.`).join(" ");
+  const makeBatchPlan = (beats: string[]) => ({
+    title: "Long Film",
+    visual_style: "Cinematic photorealism",
+    paired_10s: true,
+    shots: [
+      ...beats.map((line, i) => ({
+        ...picturePlan.shots[i === 0 ? 0 : 1],
+        shot_index: i + 1,
+        generation_mode: i === 0 ? "new_canvas" : "edit_previous",
+        source_shot_index: i === 0 ? null : i,
+        narration_line: line,
+      })),
+      { ...picturePlan.shots[1], shot_index: beats.length + 1, source_shot_index: beats.length, narration_line: beats[beats.length - 1] },
+    ],
+  });
+  let calls = 0;
+  db.invoke.mockImplementation(async (_name, { body }) => {
+    calls += 1;
+    if (calls === 1) return { data: { plan: makeBatchPlan(body.beats) } };
+    if (calls === 2) return { data: { error: { beats: ["Planner rate limit reached"] } } };
+    return { data: { plan: makeBatchPlan(body.beats) } };
+  });
+  const save = vi.fn();
+  render(<StoryFramesPage project={{ id: "long-story", save, caption_config: null, state: { story: { narration: longNarration } } }} />);
+  fireEvent.click(screen.getByRole("button", { name: "Plan the pictures" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("beats: Planner rate limit reached");
+  const resume = screen.getByRole("button", { name: "Continue planning (1 of 2 batches)" });
+  fireEvent.click(resume);
+  await screen.findByRole("button", { name: "Draw the pictures" });
+  const batchCalls = db.invoke.mock.calls.filter(([, { body }]) => body.action === "plan_batch");
+  expect(batchCalls).toHaveLength(3);
+  expect(batchCalls[0][1].body.batch_index).toBe(0);
+  expect(batchCalls[0][1].body.beats).toHaveLength(12);
+  expect(batchCalls[0][1].body.previous_context).toBeUndefined();
+  expect(batchCalls[2][1].body.batch_index).toBe(1);
+  expect(batchCalls[2][1].body.previous_context).toMatchObject({ title: "Long Film", batch_index: 0, batch_count: 2 });
+});

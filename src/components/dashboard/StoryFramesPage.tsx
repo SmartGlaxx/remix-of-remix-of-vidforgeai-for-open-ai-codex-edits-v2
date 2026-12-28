@@ -12,7 +12,8 @@ import { Textarea } from "@/components/ui/textarea";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from "@/components/ui/dialog";
 import { affectedPictureIds, regionFromDrag, type PictureRegion } from "../../../supabase/functions/visual-director/imageRevision";
 import { useProject } from "@/contexts/ProjectContext";
-import { keyframeClips, type VisualDirectorPlan } from "../../../supabase/functions/_shared/visualDirector";
+import { keyframeClips, mergeVisualPlanBatches, PLAN_BATCH_BEATS, planBatchContext, splitPlanBeats, type VisualDirectorPlan } from "../../../supabase/functions/_shared/visualDirector";
+import { spokenBeats } from "../../../supabase/functions/_shared/narratedCuts";
 import { countSpokenWords } from "../../../supabase/functions/_shared/narrationPerformance";
 import { estimatedNarrationSeconds, formatNarrationDuration, MAX_NARRATION_SECONDS, MAX_NARRATION_WORDS, MIN_NARRATION_SECONDS, MIN_NARRATION_WORDS, targetWordCount } from "../../../supabase/functions/_shared/narrationDraft";
 import { sequenceVideoUrl } from "./studioSequenceUtils";
@@ -31,8 +32,9 @@ import { clipProductionProgress } from "@/components/explainer/productionProgres
 
 type Frame = { path: string; url: string };
 type Clip = { start: number; end: number; prompt: string; state: string; video?: string; error?: string; jobId?: string; requestId?: string };
+type SavedPlanBatches = { signature: string; batches: VisualDirectorPlan[] };
 type SavedStory = { narration: string; storyPrompt: string; inputMode: "write" | "paste"; targetMode: "words" | "seconds"; targetValue: number; imageStyle: CharacterImageStyleId;
-  stickFigures?: StickFigures; soundtrackUrl?: string; voice?: string; voiceEmotion?: NarrationEmotion; voiceoverUrl: string; plan: VisualDirectorPlan | null; frames: Record<number, Frame>; clips: Clip[]; film: string };
+  stickFigures?: StickFigures; soundtrackUrl?: string; voice?: string; voiceEmotion?: NarrationEmotion; voiceoverUrl: string; plan: VisualDirectorPlan | null; planBatches?: SavedPlanBatches | null; frames: Record<number, Frame>; clips: Clip[]; film: string };
 const WRITING_NARRATION = "Writing your narration…";
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const done = (s: string) => ["ready", "failed", "save_failed"].includes(s);
@@ -75,6 +77,7 @@ export default function StoryFramesPage({ project, stickMode = false, videoTitle
   const [targetMode, setTargetMode] = useState<"words" | "seconds">(saved.targetMode ?? "words");
   const [targetValue, setTargetValue] = useState(saved.targetValue ?? 90);
   const [plan, setPlan] = useState<VisualDirectorPlan | null>(saved.plan ?? null);
+  const [planBatches, setPlanBatches] = useState<SavedPlanBatches | null>(saved.planBatches ?? null);
   const [frames, setFrames] = useState<Record<number, Frame>>(saved.frames ?? {});
   const [clips, setClips] = useState<Clip[]>(saved.clips ?? []);
   const [film, setFilm] = useState(saved.film ?? "");
@@ -111,9 +114,27 @@ export default function StoryFramesPage({ project, stickMode = false, videoTitle
   async function call(name: string, body: unknown, signal?: AbortSignal) {
     const { data, error } = await supabase.functions.invoke(name, { body, ...(signal ? { signal } : {}) });
     if (error || data?.error) {
-      let msg = data?.error;
-      try { msg ??= (await (error as any)?.context?.json())?.error; } catch { /* keep default */ }
-      throw new Error([typeof msg === "string" ? msg : "Request failed", ...(data?.issues ?? [])].join(" · "));
+      let raw: unknown = data?.error;
+      let issues: string[] = Array.isArray(data?.issues) ? data.issues : [];
+      if (raw == null && (error as any)?.context) {
+        try {
+          const ctx = (error as any).context as Response;
+          const parsed = await (ctx.clone ? ctx.clone().json() : ctx.json());
+          if (parsed?.error != null) raw = parsed.error;
+          else if (typeof parsed?.message === "string") raw = parsed.message;
+          if (!issues.length && Array.isArray(parsed?.issues)) issues = parsed.issues;
+        } catch { /* keep fallback */ }
+      }
+      const formatError = (value: unknown): string => {
+        if (typeof value === "string" && value.trim()) return value.trim();
+        if (value && typeof value === "object") {
+          const entries = Object.entries(value as Record<string, unknown>)
+            .flatMap(([k, v]) => (Array.isArray(v) ? v.map((item) => `${k}: ${String(item)}`) : v ? [`${k}: ${String(v)}`] : []));
+          if (entries.length) return entries.join("; ");
+        }
+        return typeof (error as any)?.message === "string" && (error as any).message.trim() ? (error as any).message.trim() : "Request failed";
+      };
+      throw new Error([formatError(raw), ...issues].join(" · "));
     }
     return data;
   }
@@ -122,12 +143,20 @@ export default function StoryFramesPage({ project, stickMode = false, videoTitle
     try { await task(); } catch (e) { if (!signal?.aborted) setError(e instanceof Error ? e.message : String(e)); } finally { setBusy(""); }
   }
 
-  const clearPlannedWork = () => { setPlan(null); setFrames({}); setClips([]); setFilm(""); };
+  const clearPlannedWork = () => { setPlan(null); setPlanBatches(null); setFrames({}); setClips([]); setFilm(""); };
   const selectedStyle = characterImageStyle(imageStyle)!;
   const planStyleName = plan?.stick_figures ? stickPresets[plan.stick_figures.preset].name : selectedStyle.name;
   const castNeedsPlan = !!(stickMode && plan && stickSettingsSignature(plan.stick_figures) !== stickSettingsSignature(stickFigures));
   const namedCast = stickFigures.cast.map(person => person.name.trim().toLowerCase());
   const invalidCast = stickMode && (namedCast.some(name => !name) || new Set(namedCast).size !== namedCast.length);
+  const planSignature = JSON.stringify([narration.trim(), stickMode ? stickSettingsSignature(stickFigures) : imageStyle]);
+  const plannedBeats = narration.trim()
+    ? spokenBeats(narration.trim(), Math.max(1, Math.ceil(countSpokenWords(narration.trim()) / (CHARACTER_CLIP_SECONDS * 2.5))))
+    : [];
+  const plannedChunks = plannedBeats.length > PLAN_BATCH_BEATS ? splitPlanBeats(plannedBeats, PLAN_BATCH_BEATS) : [];
+  const savedBatchProgress = planBatches?.signature === planSignature && plannedChunks.length > 0 && planBatches.batches.length > 0 && planBatches.batches.length < plannedChunks.length
+    ? planBatches.batches
+    : null;
   const writeNarration = () => {
     const controller = new AbortController();
     narrationController.current = controller;
@@ -141,9 +170,32 @@ export default function StoryFramesPage({ project, stickMode = false, videoTitle
   };
   const makePlan = () => run("Planning the story…", async () => {
     const style = `${selectedStyle.name}. ${selectedStyle.direction}`;
-    const data = await call("visual-director", { action: "plan", narration, paired_10s:true, audio_mode: "narration",
-      ...(stickMode ? { stick_figures: stickFigures } : { style }) });
-    setPlan(data.plan); setFrames({}); setClips([]); setFilm("");
+    const styleFields = stickMode ? { stick_figures: stickFigures } : { style };
+    if (plannedChunks.length < 2) {
+      const data = await call("visual-director", { action: "plan", narration, paired_10s: true, audio_mode: "narration", ...styleFields });
+      setPlan(data.plan); setPlanBatches(null); setFrames({}); setClips([]); setFilm("");
+      return;
+    }
+    const completed: VisualDirectorPlan[] = savedBatchProgress ? [...savedBatchProgress] : [];
+    for (let i = completed.length; i < plannedChunks.length; i++) {
+      setBusy(`Planning pictures batch ${i + 1} of ${plannedChunks.length}…`);
+      const previous_context = i > 0 ? planBatchContext(completed[i - 1], i - 1, plannedChunks.length) : undefined;
+      const data = await call("visual-director", {
+        action: "plan_batch",
+        beats: plannedChunks[i],
+        batch_index: i,
+        batch_count: plannedChunks.length,
+        ...(previous_context ? { previous_context } : {}),
+        paired_10s: true,
+        audio_mode: "narration",
+        ...styleFields,
+      });
+      if (!data?.plan) throw new Error(`Batch ${i + 1} of ${plannedChunks.length} did not return a picture plan. Completed batches are saved.`);
+      completed.push(data.plan);
+      setPlanBatches({ signature: planSignature, batches: [...completed] });
+    }
+    setPlan(mergeVisualPlanBatches(completed));
+    setPlanBatches(null); setFrames({}); setClips([]); setFilm("");
   });
   const generateNarration = () => run("Generating narration audio…", async () => {
     const data = await generateSpeechNarration({ text: narration.trim(), voice, emotion: voiceEmotion, response_format: "mp3" }, (part,total) => setBusy(`Generating narration part ${part} of ${total}…`));
@@ -244,7 +296,7 @@ export default function StoryFramesPage({ project, stickMode = false, videoTitle
   ) : [];
   const drawn = Object.keys(frames).length;
   const progress = film ? "Film ready" : readyClips ? `${readyClips} clips animated` : plan ? `${drawn} of ${plan.shots.length} pictures drawn` : narration.trim() ? "Narration written" : "Not started";
-  const story: SavedStory = { narration, storyPrompt, inputMode, targetMode, targetValue, imageStyle, ...(stickMode ? { stickFigures } : {}), soundtrackUrl, ...(ownsVoice ? { voice, voiceEmotion } : {}), voiceoverUrl, plan, frames, clips, film };
+  const story: SavedStory = { narration, storyPrompt, inputMode, targetMode, targetValue, imageStyle, ...(stickMode ? { stickFigures } : {}), soundtrackUrl, ...(ownsVoice ? { voice, voiceEmotion } : {}), voiceoverUrl, plan, ...(planBatches ? { planBatches } : {}), frames, clips, film };
   const snapshot = JSON.stringify([story, captions, progress]);
   const loadedSnapshot = useRef(snapshot);
   useEffect(() => {
@@ -324,7 +376,7 @@ export default function StoryFramesPage({ project, stickMode = false, videoTitle
         {invalidCast && <p className="text-sm text-destructive">Give each recurring character a distinct name.</p>}
         {castNeedsPlan && <p role="status" className="text-sm text-muted-foreground">Plan the pictures again to use the updated stick figure settings. Your current pictures and clips still use the earlier plan.</p>}
         <div className="flex flex-wrap items-center gap-3">
-          <Button onClick={makePlan} disabled={!!busy || !narration.trim() || invalidCast}>Plan the pictures</Button>
+          <Button onClick={makePlan} disabled={!!busy || !narration.trim() || invalidCast}>{savedBatchProgress ? `Continue planning (${savedBatchProgress.length} of ${plannedChunks.length} batches)` : "Plan the pictures"}</Button>
           {narration.trim() && <p className="text-sm text-muted-foreground">{wordCount} words · about {formatNarrationDuration(estimatedNarrationSeconds(wordCount))} at a natural pace</p>}
         </div>
       </section>

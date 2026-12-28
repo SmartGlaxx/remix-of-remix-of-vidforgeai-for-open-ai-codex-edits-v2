@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { audioDirection, insertEndKeyframes, loneSceneShots, terminalSceneShots, validateVisualPlan, executionSteps, narrationLines, keyframeClips, trackObjects, type ShotGuide, type VisualDirectorPlan } from "../../supabase/functions/_shared/visualDirector";
+import { audioDirection, insertEndKeyframes, loneSceneShots, mergeVisualPlanBatches, PLAN_BATCH_BEATS, planBatchContext, splitPlanBeats, terminalSceneShots, validateVisualPlan, executionSteps, narrationLines, keyframeClips, trackObjects, type ShotGuide, type VisualDirectorPlan } from "../../supabase/functions/_shared/visualDirector";
 
 const shot = (n: number, mode: "new_canvas" | "edit_previous", line: string, loc = "study"): ShotGuide => ({
   shot_index: n, narration_line: line, location_id: loc, generation_mode: mode,
@@ -143,4 +143,46 @@ it("keeps stored cast identities in keyframes, revisions, and motion while expre
   expect(clip.prompt.length).toBeLessThan(4000);
   p.shots[1].cast_ids = ["Z"];
   expect(validateVisualPlan(p, [lines[0]])).toContain("Shot 2 must list each visible saved character ID once, or use an empty cast_ids array.");
+});
+
+describe("batched visual planning", () => {
+  it("splits 146 beats into 13 sequential batches of at most 12 beats without losing any beat", () => {
+    const beats = Array.from({ length: 146 }, (_, i) => `Beat ${i + 1}.`);
+    const chunks = splitPlanBeats(beats);
+    expect(PLAN_BATCH_BEATS).toBe(12);
+    expect(chunks).toHaveLength(13);
+    expect(chunks.every((c) => c.length >= 1 && c.length <= 12)).toBe(true);
+    expect(chunks.flat()).toEqual(beats);
+  });
+
+  it("merges sequential paired batches into one valid renumbered plan even when the next batch stays in the same room", () => {
+    const batch1: VisualDirectorPlan = {
+      ...plan([
+        shot(1, "new_canvas", "Beat one.", "study"),
+        shot(2, "edit_previous", "Beat two.", "study"),
+        shot(3, "edit_previous", "Beat two.", "study"),
+      ]),
+      paired_10s: true,
+    };
+    const ctx = planBatchContext(batch1, 0, 2);
+    expect(ctx).toMatchObject({ title: "t", batch_index: 0, batch_count: 2, last_location_id: "study", last_narration_line: "Beat two." });
+
+    const batch2: VisualDirectorPlan = {
+      ...plan([
+        shot(1, "new_canvas", "Beat three.", "study"),
+        shot(2, "edit_previous", "Beat three.", "study"),
+      ]),
+      paired_10s: true,
+    };
+    const merged = mergeVisualPlanBatches([batch1, batch2]);
+    expect(merged.shots.map((s) => [s.shot_index, s.generation_mode, s.source_shot_index])).toEqual([
+      [1, "new_canvas", null],
+      [2, "edit_previous", 1],
+      [3, "edit_previous", 2],
+      [4, "new_canvas", null],
+      [5, "edit_previous", 4],
+    ]);
+    expect(validateVisualPlan(merged, ["Beat one.", "Beat two.", "Beat three."])).toEqual([]);
+    expect(keyframeClips(merged).map(({ start, end }) => [start, end])).toEqual([[1, 2], [2, 3], [4, 5]]);
+  });
 });

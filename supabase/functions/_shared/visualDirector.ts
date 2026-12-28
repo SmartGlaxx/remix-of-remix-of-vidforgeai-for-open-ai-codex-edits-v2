@@ -28,6 +28,64 @@ export type MovedObject = { object: string; from: string; to: string; path: stri
 /** stationary: things in the same place as the previous keyframe; moving: things that changed place since it. */
 export type ObjectLedger = { stationary: PlacedObject[]; moving: MovedObject[] };
 export type VisualDirectorPlan = { title: string; visual_style: string; audio_mode?: StoryAudioMode; opening_only?: true; paired_10s?: true; stick_figures?: StickFigures; shots: ShotGuide[] };
+export const PLAN_BATCH_BEATS = 12;
+export type PlanBatchContext = {
+  title: string;
+  batch_index: number;
+  batch_count: number;
+  last_location_id: string;
+  last_narration_line: string;
+  last_image_prompt: string;
+  last_object_ledger?: ObjectLedger;
+};
+
+/** Splits narration beats into sequential planning batches so long films never time out. */
+export function splitPlanBeats(beats: string[], batchSize = PLAN_BATCH_BEATS): string[][] {
+  const size = Math.max(1, Math.floor(batchSize));
+  const batches: string[][] = [];
+  for (let i = 0; i < beats.length; i += size) batches.push(beats.slice(i, i + size));
+  return batches;
+}
+
+/** Summarizes the end of a completed batch so the next batch keeps visual and story continuity. */
+export function planBatchContext(plan: VisualDirectorPlan, batchIndex: number, batchCount: number): PlanBatchContext {
+  const last = plan.shots[plan.shots.length - 1];
+  return {
+    title: plan.title,
+    batch_index: batchIndex,
+    batch_count: batchCount,
+    last_location_id: last?.location_id ?? "",
+    last_narration_line: last?.narration_line ?? "",
+    last_image_prompt: (last?.image_prompt ?? "").slice(0, 600),
+    ...(last?.object_ledger ? { last_object_ledger: last.object_ledger } : {}),
+  };
+}
+
+/** Combines sequentially planned batches into one renumbered, continuity-tracked VisualDirectorPlan. */
+export function mergeVisualPlanBatches(batches: VisualDirectorPlan[]): VisualDirectorPlan {
+  if (!batches.length) throw new Error("At least one planned batch is required.");
+  const first = batches[0];
+  const combined: ShotGuide[] = [];
+  for (const [bIndex, batch] of batches.entries()) {
+    for (const [sIndex, rawShot] of batch.shots.entries()) {
+      const prev = combined[combined.length - 1];
+      const isBatchStart = bIndex > 0 && sIndex === 0;
+      let motion = rawShot.motion_direction;
+      if (isBatchStart && rawShot.generation_mode === "new_canvas" && prev && rawShot.location_id === prev.location_id && !/time|reverse|angle/i.test(motion)) {
+        motion = `New angle cut. ${motion}`.trim();
+      }
+      const shotIndex = combined.length + 1;
+      combined.push({
+        ...rawShot,
+        shot_index: shotIndex,
+        generation_mode: isBatchStart ? "new_canvas" : rawShot.generation_mode,
+        source_shot_index: isBatchStart || rawShot.generation_mode === "new_canvas" ? null : shotIndex - 1,
+        motion_direction: motion,
+      });
+    }
+  }
+  return trackObjects({ ...first, shots: combined });
+}
 
 export function visualDirectorSystem(openingOnly = false) {
   return `You are an expert film director and visual continuity supervisor.
