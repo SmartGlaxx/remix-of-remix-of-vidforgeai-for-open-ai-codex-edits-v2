@@ -42,10 +42,9 @@ export function EmotionSelect({ value, onChange, label = "Emotion", disabled = f
   </label>;
 }
 
-export function VoiceSettings({value,onChange,disabled=false,onCatalog,emotion,onEmotionChange,narration,}:{
+export function VoiceSettings({value,onChange,disabled=false,onCatalog,emotion,onEmotionChange,}:{
   value:string;onChange:(voice:string)=>void;disabled?:boolean;onCatalog?:(voices:NarratorVoice[])=>void;
   emotion?:NarrationEmotion;onEmotionChange?:(emotion:NarrationEmotion)=>void;
-  narration?:string;
 }){
   value=narrationVoice(value);
   const { catalog, catalogError } = useNarratorCatalog();
@@ -59,7 +58,7 @@ export function VoiceSettings({value,onChange,disabled=false,onCatalog,emotion,o
         {list.map(voice=><option key={voice.id} value={voice.id}>{[voice.name, [voice.accent, voice.gender].filter(Boolean).join(" ")].filter(Boolean).join(" · ")}</option>)}
       </select>
     </label>
-    <VoiceAudition voice={value} voiceName={list.find(voice => voice.id === value)?.name ?? "Saved ElevenLabs voice"} previewUrl={list.find(voice => voice.id === value)?.previewUrl} narration={narration} emotion={emotion} disabled={disabled} />
+    <VoiceAudition voice={value} voiceName={list.find(voice => voice.id === value)?.name ?? "Saved ElevenLabs voice"} previewUrl={list.find(voice => voice.id === value)?.previewUrl} emotion={emotion} disabled={disabled} />
     {emotion && onEmotionChange && <div className="space-y-1">
       <EmotionSelect label="Default vocal delivery" value={emotion} onChange={onEmotionChange} disabled={disabled} />
 

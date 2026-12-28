@@ -791,7 +791,7 @@ function ExportForm({owner,format,project,projectTitle,stage,sending,setSending}
       <section className="workspace-card space-y-4">
         <fieldset className="space-y-3 rounded-xl border border-border p-4" disabled={sending}>
           <legend className="px-1 text-sm font-semibold">Audio</legend>
-          <div className="space-y-3 rounded-lg bg-muted/40 p-3"><VoiceSettings value={voice} onChange={setVoice} onCatalog={setVoiceCatalog} emotion={emotion} onEmotionChange={setEmotion} disabled={sending} narration={fullNarration ?? (chapterReads?.length ? chapterReads.join("\n\n") : narrationFromScenes(manuscript?.scenes.filter(scene => scene.direction?.sound !== "silence") ?? []))}/></div>
+          <div className="space-y-3 rounded-lg bg-muted/40 p-3"><VoiceSettings value={voice} onChange={setVoice} onCatalog={setVoiceCatalog} emotion={emotion} onEmotionChange={setEmotion} disabled={sending} /></div>
           <p className="text-xs text-muted-foreground">The narrator reads your manuscript. Add pauses, sighs and other cues on each scene.</p>
         </fieldset>
         <fieldset disabled={!!readiness.busy}><CaptionSettings value={captions} onChange={setCaptions}/></fieldset>
