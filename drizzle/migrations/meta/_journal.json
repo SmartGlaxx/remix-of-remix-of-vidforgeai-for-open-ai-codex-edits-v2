@@ -414,6 +414,13 @@
       "when": 1798488600000,
       "tag": "0058_joined_film_hook_checks",
       "breakpoints": true
+    },
+    {
+      "idx": 59,
+      "version": "7",
+      "when": 1798493928553,
+      "tag": "0059_apply_hook_reports_and_refresh_schema",
+      "breakpoints": true
     }
   ]
 }

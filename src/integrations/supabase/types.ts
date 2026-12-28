@@ -357,6 +357,7 @@ export type Database = {
           error: string | null
           export_resolution: string | null
           format: string
+          hook_report: Json | null
           host: string
           id: string
           lease: string | null
@@ -402,6 +403,7 @@ export type Database = {
           error?: string | null
           export_resolution?: string | null
           format: string
+          hook_report?: Json | null
           host: string
           id: string
           lease?: string | null
@@ -446,6 +448,7 @@ export type Database = {
           error?: string | null
           export_resolution?: string | null
           format?: string
+          hook_report?: Json | null
           host?: string
           id?: string
           lease?: string | null
@@ -478,6 +481,58 @@ export type Database = {
           whiteboard_options?: Json | null
           whiteboard_style?: string
           whiteboard_transition?: string | null
+        }
+        Relationships: []
+      }
+      joined_film_hook_checks: {
+        Row: {
+          clip_words: NonNullable<Json>
+          created_at: string
+          film_url: string | null
+          hook: NonNullable<Json>
+          id: string
+          lease: string | null
+          lease_until: string | null
+          next_poll_at: string
+          owner_id: string
+          report: Json | null
+          review_started: boolean
+          state: string
+          stitch_id: string
+          words: NonNullable<Json>
+        }
+        ComputedFields: never
+        Insert: {
+          clip_words: NonNullable<Json>
+          created_at?: string
+          film_url?: string | null
+          hook: NonNullable<Json>
+          id?: string
+          lease?: string | null
+          lease_until?: string | null
+          next_poll_at?: string
+          owner_id: string
+          report?: Json | null
+          review_started?: boolean
+          state?: string
+          stitch_id: string
+          words: NonNullable<Json>
+        }
+        Update: {
+          clip_words?: NonNullable<Json>
+          created_at?: string
+          film_url?: string | null
+          hook?: NonNullable<Json>
+          id?: string
+          lease?: string | null
+          lease_until?: string | null
+          next_poll_at?: string
+          owner_id?: string
+          report?: Json | null
+          review_started?: boolean
+          state?: string
+          stitch_id?: string
+          words?: NonNullable<Json>
         }
         Relationships: []
       }
@@ -631,6 +686,7 @@ export type Database = {
           error: string | null
           export_resolution: string | null
           format: string
+          hook_report: Json | null
           host: string
           id: string
           lease: string | null
@@ -670,6 +726,16 @@ export type Database = {
           isOneToOne: false
           isSetofReturn: true
         }
+      }
+      claim_joined_film_hook_check: {
+        Args: { p_token: string }
+        Returns: {
+          clip_words: Json
+          hook: Json
+          id: string
+          owner_id: string
+          words: Json
+        }[]
       }
       claim_social_research: {
         Args: {

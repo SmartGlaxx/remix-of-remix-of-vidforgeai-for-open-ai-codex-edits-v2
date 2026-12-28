@@ -1,4 +1,4 @@
-import { candidateSchema } from "../generate-script/hookWriter.ts";
+import { candidateSchema } from "../_shared/hookWriter.ts";
 import { type HookCandidate } from "../_shared/hookIntelligence.ts";
 import { spokenBeats } from "../_shared/narratedCuts.ts";
 import { CHARACTER_CLIP_SECONDS } from "../_shared/characterVideo.ts";

@@ -1,5 +1,5 @@
 import { z } from "npm:zod@3";
-import { firstBeatRules, hookCriteria, hookLabels, hookStrategies } from "../_shared/hookIntelligence.ts";
+import { firstBeatRules, hookCriteria, hookLabels, hookStrategies } from "./hookIntelligence.ts";
 
 const line = (max: number) => z.string().trim().min(1).max(max);
 const wireString = { type:"string" };

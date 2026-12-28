@@ -1,4 +1,4 @@
-import { candidateSchema, hookGeneration, hookReview, retentionLimits, retentionSchema, retentionWire, writeHooks } from "./hookWriter.ts";
+import { candidateSchema, hookGeneration, hookReview, retentionLimits, retentionSchema, retentionWire, writeHooks } from "../_shared/hookWriter.ts";
 import { z } from "npm:zod@3";
 import { chapterBudget, lockedVoicePrefix, maxChapterCharacters, narrationMaxCharacters, sceneSlices, targetNarrationWords } from "../_shared/explainerPlan.ts";
 

@@ -1,4 +1,4 @@
-import { candidateSchema } from "./hookWriter.ts";
+import { candidateSchema } from "../_shared/hookWriter.ts";
 import { openingDirection } from "../_shared/hookIntelligence.ts";
 import { maxChapterCharacters } from "../_shared/explainerPlan.ts";
 import { whiteboardTransitionModes } from "../_shared/whiteboardTransitions.mjs";

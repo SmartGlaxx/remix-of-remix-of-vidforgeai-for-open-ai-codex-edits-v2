@@ -21,7 +21,7 @@ const chapters = [
   { text: "In the early 2000s prepaid service arrived. For the first time, people could call from home.", summary: "Queues gave way to calls from home.", openingStrategy: "Specific turning point" },
 ];
 
-const hookWriterSource = readFileSync("supabase/functions/generate-script/hookWriter.ts", "utf8")
+const hookWriterSource = readFileSync("supabase/functions/_shared/hookWriter.ts", "utf8")
   .replace(/^import .*;\n/gm, "").replace(/^export (const|async function)/gm,"$1").replace(/export type /g,"type ");
 const hookWriterCode = ts.transpile(hookWriterSource,{target:ts.ScriptTarget.ES2022});
 const writerSource = readFileSync("supabase/functions/generate-script/explainerWriter.ts", "utf8")
