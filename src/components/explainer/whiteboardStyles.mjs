@@ -19,7 +19,7 @@ export const whiteboardStyles = [
     "Studio cutout editorial photography with controlled colors, contemporary styling and readable expressions. Keep all photographic effects inside the subject silhouette."),
   style("product-render", "Photorealistic 3D render", realistic, "Precise surfaces and realistic materials.",
     "Photorealistic 3D product render with crisp edges and convincing materials. Confine specular highlights, reflections and shading to the object. Do not render a studio set."),
-  style("stylized-3d", "Stylized 3D figurine", realistic, "Rounded figurines with expressive faces.",
+  style("stylized-3d", "Stylized 3D cartoon", realistic, "Rounded 3D characters with expressive faces.",
     "Appealing stylized 3D figurines with rounded forms, clear facial expressions and vivid matte materials. Keep the silhouettes strong."),
   style("claymation", "Clay stop-motion", realistic, "Sculpted clay and tactile details.",
     "Hand-sculpted clay stop-motion models with expressive poses and subtle fingerprints in the colored clay only. Keep the outlines distinct."),
