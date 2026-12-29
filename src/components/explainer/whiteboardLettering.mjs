@@ -1,4 +1,5 @@
 export const defaultWhiteboardTextDensity = .3;
+export const maxWhiteboardHeadingLength = 200;
 
 export const boardLetteringPositions = [
   "top-left", "top-right", "left-margin", "right-margin",
@@ -8,7 +9,7 @@ export const boardLetteringPositions = [
 export function whiteboardHeadingText(scene) {
   const explicit = scene.typography?.text;
   const text = String(explicit ?? scene.label ?? "").trim().replace(/\s+/g, " ");
-  if (!text || text.length > 80 || !/[\p{L}\p{N}]/u.test(text)) return "";
+  if (!text || text.length > (explicit == null ? 80 : maxWhiteboardHeadingLength) || !/[\p{L}\p{N}]/u.test(text)) return "";
   if (explicit == null && (/^(?:scene|shot|beat|slide|part|chapter)(?:\s+\d+)?(?:\s*[:.–-])?$/i.test(text)
     || /^(?:introduction|opening|closing|overview|summary|conclusion|untitled)$/i.test(text))) return "";
   return text;

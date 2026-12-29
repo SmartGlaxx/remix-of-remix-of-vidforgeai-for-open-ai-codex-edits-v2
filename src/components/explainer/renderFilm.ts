@@ -217,8 +217,7 @@ export async function renderFilm(scenes: FilmScene[], progress: (seconds: number
       // A frame at exactly duration is outside the fixed-rate scene export.
       const lastFrame = (Math.round(timing.duration * whiteboardFps) - 1) / whiteboardFps;
       const end = writeBoardFrame ? lastFrame : timing.duration;
-      const letterTiming = asset.title && planBoardLettering(asset.title.heading.from,scene.boardRange,
-        asset.title.lines.length,!!asset.title.decoration,transition,end);
+      const letterTiming = asset.title && planBoardLettering(asset.title.heading.from,scene.boardRange,transition,end);
       const timeline = planBoard(asset.strokes, { lettering:letterTiming, traceOnly: asset.traceOnly, openingHero:scene.openingHook, duration: timing.duration, speechDuration: asset.audio.duration, transition,
         drawingEnd: writeBoardFrame ? lastFrame : undefined,
         range: scene.boardRange, cues: scene.boardCues, words: scene.wordTimings, srt: scene.srt,
@@ -231,7 +230,7 @@ export async function renderFilm(scenes: FilmScene[], progress: (seconds: number
         const stillSeconds=asset.traceOnly ? Math.max(1,minimumBoardDrawingSeconds(priorStrokes,prior?.boardRange)) : 1;
         previous = finishedBoard(priorArtwork?.art ?? asset.prior, planBoard(priorStrokes, {
           duration: stillSeconds, speechDuration: stillSeconds, range: prior?.boardRange, traceOnly: asset.traceOnly,
-          lettering: asset.priorTitle && asset.priorTitle.heading.from < (prior?.boardRange?.to ?? 1) ? {initial:true,sweeps:[]} : undefined,
+          lettering: asset.priorTitle && asset.priorTitle.heading.from < (prior?.boardRange?.to ?? 1) ? {initial:true} : undefined,
         }), canvas.width, canvas.height, scene.whiteboardStyle, asset.boardOptions.camera, prior?.boardRange?.to ?? 1, asset.traceOnly, prior?.motionInset, asset.priorTitle);
       }
       return { timeline, transition, previous, effect, lastFrame, options: asset.boardOptions };

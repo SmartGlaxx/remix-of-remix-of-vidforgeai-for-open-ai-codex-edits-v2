@@ -133,23 +133,22 @@ it.each(["front","behind"] as const)("composites the %s title as a partial sweep
   bitmap.height=40;
   const lettering={
     heading:{text:"Watch it grow",from:0,to:.5,position:"top-left",layer,variant:0},
-    x:80,y:140,angle:0,color:"#222",
-    lines:[{bitmap,x:0,y:0,path:[{x:0,y:20},{x:160,y:20}]}],
+    x:80,y:140,angle:0,bitmap,
   };
-  const timing={initial:false,sweeps:[{liftStart:2,start:2.1,end:2.5}]};
+  const timing={initial:false,sweep:{liftStart:1.8,start:2,end:3}} as const;
   const plan=planBoard(strokes,{duration:3,speechDuration:3,traceOnly:true,lettering:timing});
   const board=createBoardRenderer(artwork,plan,1280,720,"classic-clipart",false,true,false,lettering);
-  board.draw(output.ctx,2.1);
+  board.draw(output.ctx,2);
   expect(output.pen.drawImage.mock.calls.some(args=>args[0]===bitmap)).toBe(false);
   output.pen.drawImage.mockClear();
-  board.draw(output.ctx,2.3);
+  board.draw(output.ctx,2.5);
   const paints=output.pen.drawImage.mock.calls;
   const artLayer=layers.find(({operations})=>operations.includes("source-in"))!.pen.canvas;
   expect(paints[1][0]).toBe(layer==="behind" ? bitmap : artLayer);
   expect(paints[2][0]).toBe(layer==="behind" ? artLayer : bitmap);
   expect(paints.find(args=>args[0]===bitmap)?.[3]).toBeCloseTo(80);
-  const continued=planBoard(strokes,{duration:3,speechDuration:3,traceOnly:true,range:{from:.5,to:1},lettering:{initial:true,sweeps:[]}});
+  const continued=planBoard(strokes,{duration:3,speechDuration:3,traceOnly:true,range:{from:.5,to:1},lettering:{initial:true}});
   output.pen.drawImage.mockClear();
   createBoardRenderer(artwork,continued,1280,720,"classic-clipart",false,true,false,lettering).draw(output.ctx,0);
-  expect(output.pen.drawImage).toHaveBeenCalledWith(bitmap,0,0,160,40,0,0,160,40);
+  expect(output.pen.drawImage).toHaveBeenCalledWith(bitmap,0,0,160,40,0,-20,160,40);
 });

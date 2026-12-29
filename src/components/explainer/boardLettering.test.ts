@@ -1,5 +1,5 @@
-import { expect, it } from "vitest";
-import { boardLetteringStyle, letteringPoint, wrapBoardLettering } from "./boardLettering";
+import { expect, it, vi } from "vitest";
+import { boardLetteringStyle, prepareBoardLettering, wrapBoardLettering } from "./boardLettering";
 import { boardLetteringPositions, planWhiteboardHeadings } from "./whiteboardLettering.mjs";
 import { whiteboardOptions } from "./whiteboardMotion";
 import { planBoard, minimumBoardDrawingSeconds, planBoardLettering } from "./boardTimeline";
@@ -60,7 +60,12 @@ it("uses an installed-style-family match and a user override, and keeps every in
   expect(whiteboardLetteringTheme("architectural-draft").font).toBe("mono");
   expect(whiteboardLetteringTheme("editorial-photo",whiteboardOptions({fontFamily:"condensed"}).fontFamily).font).toBe("condensed");
   for (const style of whiteboardStyles) {
-    for (const color of whiteboardLetteringTheme(style.id).ink) {
+    const palette:string[]=whiteboardLetteringTheme(style.id).ink;
+    if (!style.monochrome) expect(palette.some(color=>{
+      const channels=color.slice(1).match(/.{2}/g)!.map(hex=>parseInt(hex,16));
+      return Math.max(...channels)-Math.min(...channels)>=80;
+    })).toBe(true);
+    for (const color of palette) {
       const rgb=color.slice(1).match(/.{2}/g)!.map(hex=>parseInt(hex,16)/255);
       const linear=rgb.map(channel=>channel<=.04045 ? channel/12.92 : ((channel+.055)/1.055)**2.4);
       const luminance=linear[0]*.2126+linear[1]*.7152+linear[2]*.0722;
@@ -70,22 +75,54 @@ it("uses an installed-style-family match and a user override, and keeps every in
   }
 });
 
-it("fits three straight lettering sweeps plus a box within the artwork-only segment duration",()=>{
+const twentyWords = "Clean water helps small gardens grow during hot weather and gives their roots enough moisture to keep making fresh leaves.";
+
+it("keeps all twenty words and wraps the block into four balanced lines",()=>{
+  const heading = planWhiteboardHeadings([{typography:{text:twentyWords},label:"Scene 1"}],"test",whiteboardOptions({lettering:"marker"}))[0][0];
+  const lines = wrapBoardLettering(heading.text,35,text=>text.length);
+  expect(lines).toHaveLength(4);
+  expect(lines?.join(" ")).toBe(twentyWords);
+});
+
+it.each([["Seed"],["Seed shoot"],["Seed shoot petal"],["Seed shoot petal green"]] as const)(
+  "builds one bitmap and one one-second sweep for %s, with or without decoration", (text)=>{
+    const fillText = vi.fn();
+    const stroke = vi.fn();
+    const fake = vi.spyOn(HTMLCanvasElement.prototype,"getContext").mockImplementation(function(this:HTMLCanvasElement) {
+      return {canvas:this,measureText:(line:string)=>({width:line.length*60}),fillText,stroke,
+        save:vi.fn(),restore:vi.fn(),fillRect:vi.fn(),drawImage:vi.fn(),
+        moveTo:vi.fn(),lineTo:vi.fn(),beginPath:vi.fn(),closePath:vi.fn(),
+        getImageData:()=>({data:new Uint8ClampedArray(48*27*4).fill(255)})};
+    } as unknown as typeof HTMLCanvasElement.prototype.getContext);
+    try {
+      const source=document.createElement("canvas");
+      const heading:BoardHeading={text,from:0,to:1,position:"left-margin",layer:"front",variant:0};
+      for (const decoration of ["marker","boxed","underline"] as const) {
+        fillText.mockClear();
+        stroke.mockClear();
+        const block=prepareBoardLettering(source,heading,"classic-clipart",whiteboardOptions({lettering:decoration}),"sans-serif");
+        expect(block?.bitmap).toBeInstanceOf(HTMLCanvasElement);
+        expect(fillText).toHaveBeenCalledTimes(text.split(" ").length);
+        expect(stroke).toHaveBeenCalledTimes(decoration==="marker" ? 0 : 1);
+        expect(planBoardLettering(heading.from,undefined,0,3)).toEqual({
+          initial:false,sweep:{liftStart:expect.any(Number),start:expect.closeTo(1.6,12),end:expect.closeTo(2.6,12)},
+        });
+      }
+    } finally { fake.mockRestore(); }
+  },
+);
+
+it("uses the artwork-only segment duration, retaining shared lettering and fitting sub-second scenes",()=>{
   const art:BoardStroke[]=Array.from({length:38},(_,i)=>({points:[i,i+1],color:"#282828"}));
-  const minimum=minimumBoardDrawingSeconds(art);
-  const timing=whiteboardSceneTiming(3,{},false,false,minimum);
+  const timing=whiteboardSceneTiming(3,{},false,false,minimumBoardDrawingSeconds(art));
   const lastFrame=timing.duration-1/30;
-  const lettering=planBoardLettering(0,undefined,3,true,0,lastFrame)!;
+  const lettering=planBoardLettering(0,undefined,0,lastFrame)!;
   const plan=planBoard(art,{...timing,speechStart:0,speechDuration:3,traceOnly:true,drawingEnd:lastFrame,lettering});
   expect(plan.duration).toBe(timing.duration);
   expect(plan.marks).toHaveLength(art.length);
-  expect(plan.marks.at(-1)!.end).toBeLessThanOrEqual(lettering.sweeps[0].liftStart+1e-8);
-  expect(lettering.sweeps.at(-1)!.end-lettering.sweeps[0].liftStart).toBeLessThan(1.21);
-  for (const line of lettering.sweeps.slice(0,3)) {
-    expect(line.end-line.start).toBeGreaterThanOrEqual(.25);
-    expect(line.end-line.start).toBeLessThan(.45);
-  }
-  expect(letteringPoint([{x:20,y:18},{x:100,y:18}],.4)).toMatchObject({x:52,y:18,tangent:0});
-  expect(planBoardLettering(.5,{from:0,to:.5},3,false,0,lastFrame)).toBeUndefined();
-  expect(planBoardLettering(0,{from:.5,to:1},3,false,0,lastFrame)).toEqual({initial:true,sweeps:[]});
+  expect(plan.marks.at(-1)!.end).toBeLessThanOrEqual(lettering.sweep!.liftStart+1e-8);
+  expect(lettering.sweep!.end-lettering.sweep!.start).toBeCloseTo(1,12);
+  expect(planBoardLettering(0,undefined,0,.5)).toEqual({initial:false,sweep:{liftStart:0,start:0,end:.5}});
+  expect(planBoardLettering(.5,{from:0,to:.5},0,lastFrame)).toBeUndefined();
+  expect(planBoardLettering(0,{from:.5,to:1},0,lastFrame)).toEqual({initial:true});
 });

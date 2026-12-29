@@ -1,7 +1,7 @@
 export const whiteboardStyleCategories = ["Realistic & 3D", "Illustration & Print", "Black & White"];
 
 const [realistic, illustration, monochrome] = whiteboardStyleCategories;
-const isolated = "Use a pure blank white background (#FFFFFF): uniform solid white in every corner and between subjects, with generous white margins. Keep the foreground subjects and ink islands distinct and self-contained. No scenery, environment, sky, horizon, room, walls, floor, landscape, borders, outer frame, vignette, or cast/drop shadows. Leave the drawing hand and marker out of the artwork.";
+const isolated = "Use a pure blank white background (#FFFFFF): uniform solid white in every corner and between subjects, with generous white margins. Keep the foreground subjects and ink islands distinct and self-contained. No scenery, environment, sky, horizon, room, walls, floor, landscape, borders, outer frame, vignette, or cast/drop shadows. Omit all generated lettering, words and captions so they can be placed separately. Leave the drawing hand and marker out of the artwork.";
 export const classicWhiteboardDirection = "One clipart composition on uniform #FFFFFF paper, including every corner and all gaps between subjects. Preserve generous white margins on every side. Use smooth closed contours, flat solid colors, and consistent dark outlines. Draw clear faces and hands with readable silhouettes. Stage one concept as distinct ink islands separated by generous pure-white gaps. Arrange subjects and props in explanation order. Keep each object self-contained so its outline and fill can be revealed before the next object. Leave the drawing hand and marker out of the artwork. No background tint, vignette, drop shadow, ground plane, paper texture, gradients, pencil hatching, watercolor washes, or text.";
 
 const style = (id, name, category, description, medium, blackAndWhite = false) => ({
@@ -94,16 +94,16 @@ export const whiteboardFonts = {
 };
 
 const letteringThemes = {
-  [realistic]: { font: "serif", ink: ["#203146", "#57332d", "#244637", "#3c3051"] },
-  [illustration]: { font: "marker", ink: ["#223850", "#773843", "#205346", "#533575"] },
+  [realistic]: { font: "serif", ink: ["#203146", "#a04329", "#187354", "#3c3051"] },
+  [illustration]: { font: "marker", ink: ["#223850", "#a53758", "#067361", "#533575"] },
   [monochrome]: { font: "sans", ink: ["#202020", "#393939", "#484848", "#2c2c2c"] },
 };
 
 const letteringAccents = {
-  "classic-clipart": { ink: ["#19445b", "#8a3731", "#25573e", "#49396f"] },
-  "stylized-3d": { font: "sans", ink: ["#293c75", "#692b54", "#19604f", "#784623"] },
-  claymation: { font: "marker", ink: ["#713c31", "#47416b", "#34573d", "#2b4f68"] },
-  "paper-cutout": { font: "condensed", ink: ["#78403a", "#33574f", "#4a386e", "#27465f"] },
+  "classic-clipart": { ink: ["#19445b", "#ac3c32", "#186f4b", "#49396f"] },
+  "stylized-3d": { font: "sans", ink: ["#293c75", "#a22767", "#087368", "#784623"] },
+  claymation: { font: "marker", ink: ["#a6452e", "#47416b", "#31743d", "#2b4f68"] },
+  "paper-cutout": { font: "condensed", ink: ["#aa453e", "#0d7267", "#4a386e", "#27465f"] },
   "product-render": { font: "sans" },
   "low-poly": { font: "condensed" },
   "black-white-ink": { font: "marker" },
@@ -115,14 +115,14 @@ const letteringAccents = {
   "manga-screentone": { font: "condensed" },
   "black-silhouette": { font: "condensed" },
   "architectural-draft": { font: "mono" },
-  "comic-halftone": { font: "condensed", ink: ["#343778", "#7c2d49", "#245465", "#743323"] },
-  "watercolor-wash": { font: "serif", ink: ["#37502f", "#6a324c", "#254f68", "#694425"] },
-  "gouache-paint": { ink: ["#295547", "#733737", "#4e4173", "#254562"] },
-  "flat-vector": { font: "sans", ink: ["#235064", "#693767", "#215748", "#783622"] },
+  "comic-halftone": { font: "condensed", ink: ["#343778", "#ad2f58", "#146780", "#743323"] },
+  "watercolor-wash": { font: "serif", ink: ["#37502f", "#a53163", "#1d648e", "#694425"] },
+  "gouache-paint": { ink: ["#117252", "#a13d46", "#4e4173", "#254562"] },
+  "flat-vector": { font: "sans", ink: ["#235064", "#a23683", "#0b7351", "#783622"] },
   "isometric-vector": { font: "mono" },
-  "risograph-print": { font: "condensed", ink: ["#762f47", "#343c76", "#583569", "#245651"] },
-  "linocut-print": { font: "serif", ink: ["#343e62", "#71392e", "#295244", "#5b3055"] },
-  "neon-marker": { ink: ["#472775", "#185047", "#76264b", "#244676"] },
+  "risograph-print": { font: "condensed", ink: ["#aa315a", "#3d4aa6", "#583569", "#245651"] },
+  "linocut-print": { font: "serif", ink: ["#343e62", "#a94725", "#187452", "#5b3055"] },
+  "neon-marker": { ink: ["#472775", "#007563", "#a82864", "#244676"] },
 };
 
 export function whiteboardLetteringTheme(styleId, fontFamily = "auto") {

@@ -95,30 +95,23 @@ export function boardCueWindows(cues: BoardCue[], words: NarrationWord[] = [], s
   });
 }
 
-export type BoardLetteringTiming = {
-  initial: boolean;
-  sweeps: { liftStart:number; start:number; end:number }[];
-};
+export type BoardLetteringTiming =
+  | { initial:true; sweep?:never }
+  | { initial:false; sweep:{ liftStart:number; start:number; end:number } };
 
 export function planBoardLettering(
-  from: number, range: {from:number;to:number} | undefined, lines: number, decoration: boolean,
-  start: number, end: number,
+  from: number, range: {from:number;to:number} | undefined, start: number, end: number,
 ): BoardLetteringTiming | undefined {
-  if (from < (range?.from ?? 0)) return {initial:true,sweeps:[]};
-  if (from >= (range?.to ?? 1) || !lines || end <= start) return;
-  const approach=.065, next=.035, rule=.095;
-  const lineTime=lines===3 ? .31 : .34;
-  const nominal=approach+lines*lineTime+(lines-1)*next+(decoration ? next+rule : 0);
-  const available=end-start;
-  const scale=Math.min(1,available*.84/nominal);
-  const hold=Math.min(.16,available*.08);
-  let at=end-hold-nominal*scale;
-  const sweeps=Array.from({length:lines+Number(decoration)},(_,i)=>{
-    const liftStart=at, start=at+(i ? next : approach)*scale;
-    at=start+(i<lines ? lineTime : rule)*scale;
-    return {liftStart,start,end:at};
-  });
-  return {initial:false,sweeps};
+  if (from < (range?.from ?? 0)) return {initial:true};
+  if (from >= (range?.to ?? 1) || end <= start) return;
+  const available = end-start;
+  const duration = Math.min(1,available);
+  const spare = available-duration;
+  const hold = Math.min(.6,spare*.20);
+  const approach = Math.min(.075,(spare-hold)*.20);
+  const finish = end-hold;
+  const sweepStart = Math.max(start,finish-duration);
+  return {initial:false,sweep:{liftStart:Math.max(start,sweepStart-approach),start:sweepStart,end:finish}};
 }
 
 interface TimelineOptions {
@@ -189,7 +182,7 @@ export function minimumBoardDrawingSeconds(strokes: BoardStroke[], range?: Timel
 export function planBoard(strokes: BoardStroke[], options: TimelineOptions): BoardTimeline {
   const { duration, speechDuration, speechStart, range, cues = [], words, srt, timingScale } = options;
   const transition = options.transition ?? 0;
-  const letteringStart = options.lettering?.sweeps[0]?.liftStart;
+  const letteringStart = options.lettering?.sweep?.liftStart;
   const drawingEnd = clamp(letteringStart ?? options.drawingEnd ?? duration, transition, duration);
   const islands = boardIslands(strokes);
   const { initial, drawing } = boardPartition(islands, range, options.traceOnly);
