@@ -201,6 +201,7 @@ it("uses one artwork sample and the same 3-second narration timing with or witho
   vi.stubGlobal("fetch", vi.fn(async () => ({ ok: true, arrayBuffer: async () => new ArrayBuffer(1) })));
   vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockImplementation(function(this:HTMLCanvasElement) {
     return { canvas:this,fillRect:vi.fn(),drawImage:vi.fn(),fillText:vi.fn(),strokeText:vi.fn(),
+      save:vi.fn(),restore:vi.fn(),beginPath:vi.fn(),moveTo:vi.fn(),lineTo:vi.fn(),closePath:vi.fn(),stroke:vi.fn(),
       measureText:(text:string)=>({width:text.length*15}),getImageData:()=>({data:new Uint8ClampedArray(48*27*4).fill(255)}) };
   } as unknown as typeof HTMLCanvasElement.prototype.getContext);
   vi.spyOn(HTMLCanvasElement.prototype, "toDataURL").mockReturnValue("data:image/png;base64,frame");
@@ -213,7 +214,7 @@ it("uses one artwork sample and the same 3-second narration timing with or witho
   expect(boardStrokes).toHaveBeenCalledOnce();
   expect(loadDrawingHand).not.toHaveBeenCalled();
   expect(drawBoard).toHaveBeenCalledWith(expect.anything(),expect.anything(),[],expect.any(Number),undefined,
-    expect.objectContaining({lettering:expect.objectContaining({lines:expect.any(Array)}),timeline:expect.objectContaining({lettering:expect.anything()})}));
+    expect.objectContaining({lettering:expect.objectContaining({bitmap:expect.any(HTMLCanvasElement)}),timeline:expect.objectContaining({lettering:expect.anything()})}));
   await renderFilm([{...scene,whiteboardOptions:{showHand:false}}],vi.fn(),signal,"whiteboard",60,undefined,undefined,withoutText,vi.fn(async()=>{}));
   expect(withoutText.mock.calls).toEqual(withText.mock.calls);
   expect(frames).toHaveBeenCalledTimes(102);

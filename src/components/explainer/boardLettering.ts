@@ -28,37 +28,46 @@ export function boardLetteringStyle(heading: BoardHeading, style: string | undef
   };
 }
 
-/** Measure full strings at their real font size, balancing breaks within three lines. */
+/** Balance line breaks at the actual font size, using at most four rows. */
 export function wrapBoardLettering(text: string, width: number, measure: (value:string)=>number) {
-  if (measure(text) <= width) return [text];
-  let tokens: string[] = text.match(/\S+\s*/g) ?? [];
-  if (tokens.some(token => measure(token.trimEnd()) > width)) {
-    tokens = tokens.flatMap(token => measure(token.trimEnd()) > width ? [...token] : [token]);
-  }
-  const ranges = tokens.map((_, start) => tokens.map((_, end) => end >= start ? tokens.slice(start,end+1).join("").trim() : ""));
-  for (const count of [2, 3]) {
-    let best: string[] | undefined, cost = Infinity;
-    const aim = measure(text) / count;
-    function split(start: number, lines: string[], difference: number) {
-      const left = count - lines.length;
-      if (!left) {
-        if (start === tokens.length && difference < cost) { best = lines; cost = difference; }
-        return;
-      }
-      for (let end = left === 1 ? tokens.length - 1 : start; end <= tokens.length - left; end++) {
-        const line = ranges[start]?.[end], length = line ? measure(line) : 0;
-        if (length > 0 && length <= width) split(end+1, [...lines,line], difference + (length - aim)**2);
-      }
+  const totalWidth = measure(text);
+  if (totalWidth <= width) return [text];
+  const tokens = (text.match(/\S+\s*/g) ?? []).flatMap(token => measure(token.trimEnd()) > width ? [...token] : [token]);
+  const spans = tokens.map((_, start) => {
+    const choices: { next:number; text:string; width:number }[] = [];
+    let joined = "";
+    for (let end = start; end < tokens.length; end++) {
+      joined += tokens[end];
+      const line = joined.trim();
+      if (!line) continue;
+      const measured = measure(line);
+      if (measured > width) break;
+      choices.push({ next:end+1, text:line, width:measured });
     }
-    split(0, [], 0);
-    if (best) return best;
+    return choices;
+  });
+  for (let count = 2; count <= 4; count++) {
+    const aim = totalWidth / count;
+    let suffixes = new Map<number, { lines:string[]; cost:number }>([[tokens.length,{lines:[],cost:0}]]);
+    for (let row = 0; row < count; row++) {
+      const current = new Map<number, { lines:string[]; cost:number }>();
+      for (const [start,choices] of spans.entries()) {
+        for (const choice of choices) {
+          const suffix = suffixes.get(choice.next);
+          if (!suffix) continue;
+          const cost = suffix.cost+(choice.width-aim)**2;
+          if (cost < (current.get(start)?.cost ?? Infinity)) current.set(start,{lines:[choice.text,...suffix.lines],cost});
+        }
+      }
+      suffixes = current;
+    }
+    const best = suffixes.get(0);
+    if (best) return best.lines;
   }
 }
 
-export type LetteringSweep = { path: BoardPoint[]; bitmap?:HTMLCanvasElement; x?:number; y?:number; highlight?:boolean };
 export type BoardLetteringArtwork = {
-  heading: BoardHeading; x:number; y:number; angle:number; color:string;
-  lines:LetteringSweep[]; decoration?:LetteringSweep;
+  heading: BoardHeading; x:number; y:number; angle:number; bitmap:HTMLCanvasElement;
 };
 
 function letteringCanvas(width:number, height:number) {
@@ -121,55 +130,62 @@ export function prepareBoardLettering(
   const candidates=[0,-.045,.045,-.085,.085].map(offset=>Math.max(edge+blockHeight/2,Math.min(height-Math.max(edge,102)-blockHeight/2,y0+offset*height)));
   const y=candidates.reduce((best,current)=>ink(x+left,current-blockHeight/2,blockWidth,blockHeight)<ink(x+left,best-blockHeight/2,blockWidth,blockHeight) ? current : best);
   const overlap=ink(x+left,y-blockHeight/2,blockWidth,blockHeight);
-  const top=-blockHeight/2;
-  const lines=rows.map((text,i)=>{
-    const lineWidth=widths[i];
-    const lineX=zone.align==="left" ? 0 : zone.align==="right" ? -lineWidth : -lineWidth/2;
-    const lineY=top+i*rowHeight;
-    const layer=letteringCanvas(lineWidth+2*pad,rowHeight+pad*2);
-    layer.font=font;
-    layer.textBaseline="middle";
-    layer.fillStyle=styleGuide.color;
-    const middleY=pad+rowHeight*.49;
-    if (heading.layer==="front" && overlap>.07) {
-      layer.lineJoin="round";
-      layer.lineWidth=3;
-      layer.strokeStyle="rgba(255,255,255,.92)";
-      layer.strokeText(text,pad,middleY);
+  const inset = pad+7;
+  const layer = letteringCanvas(blockWidth+2*inset,blockHeight+2*inset);
+  const leftEdge = inset, rightEdge = inset+blockWidth;
+  const top = inset, bottom = inset+blockHeight;
+  layer.strokeStyle = styleGuide.color;
+  layer.lineJoin = "round";
+  layer.lineCap = "round";
+  // Decorations are baked into the same image as the text. The wipe reveals
+  // each column of pixels once, including any box, underline or highlight.
+  if (styleGuide.decoration !== "none") {
+    layer.save();
+    const highlight = styleGuide.decoration === "highlight";
+    layer.globalAlpha = highlight ? .20 : .84;
+    layer.lineWidth = highlight ? 16 : 2.8;
+    const ruleY = highlight ? bottom-rowHeight*.39 : bottom-1;
+    layer.beginPath();
+    if (styleGuide.decoration === "boxed") {
+      layer.moveTo(leftEdge-8,bottom+4);
+      layer.lineTo(rightEdge+9,bottom+2);
+      layer.lineTo(rightEdge+10,top+1);
+      layer.lineTo(leftEdge-10,top-1);
+      layer.closePath();
+    } else {
+      layer.moveTo(leftEdge,ruleY);
+      layer.lineTo(rightEdge,ruleY-2);
     }
-    if (styleGuide.shadow) {
-      layer.shadowColor="rgba(22,22,25,.16)";
-      layer.shadowBlur=3;
-      layer.shadowOffsetY=2;
-    }
-    layer.fillText(text,pad,middleY);
-    return {bitmap:layer.canvas,x:lineX-pad,y:lineY-pad,
-      path:[{x:lineX-pad,y:lineY+rowHeight*.63},{x:lineX+lineWidth+pad,y:lineY+rowHeight*.63}]};
-  });
-  const end=left+blockWidth, bottom=top+blockHeight;
-  let decoration: LetteringSweep | undefined;
-  switch (styleGuide.decoration) {
-    case "underline":
-      decoration={path:[{x:left,y:bottom-1},{x:end,y:bottom-3}]}; break;
-    case "boxed":
-      decoration={path:[{x:left-8,y:bottom+4},{x:end+9,y:bottom+2},{x:end+10,y:top+1},{x:left-10,y:top-1},{x:left-8,y:bottom+4}]}; break;
-    case "highlight": {
-      const middle=top+(rows.length-.4)*rowHeight;
-      decoration={path:[{x:left-3,y:middle},{x:end+3,y:middle-1}],highlight:true}; break;
-    }
+    layer.stroke();
+    layer.restore();
   }
-  return {heading,x,y,angle:styleGuide.angle,color:styleGuide.color,lines,decoration};
-}
-
-export function letteringPoint(path:BoardPoint[], progress:number) {
-  const lengths=path.slice(1).map((to,i)=>Math.hypot(to.x-path[i].x,to.y-path[i].y));
-  let remaining=Math.max(0,Math.min(1,progress))*lengths.reduce((sum,value)=>sum+value,0);
-  let segment=0;
-  while (segment<lengths.length-1 && remaining>lengths[segment]) remaining-=lengths[segment++];
-  const from=path[segment], to=path[segment+1];
-  const fraction=lengths[segment] ? remaining/lengths[segment] : 0;
-  return {x:from.x+(to.x-from.x)*fraction,y:from.y+(to.y-from.y)*fraction,
-    segment,tangent:Math.atan2(to.y-from.y,to.x-from.x)};
+  layer.font = font;
+  layer.textBaseline = "middle";
+  layer.fillStyle = styleGuide.color;
+  const halo = heading.layer==="front" && overlap>.07;
+  if (halo) {
+    layer.lineWidth = 3;
+    layer.strokeStyle = "rgba(255,255,255,.92)";
+  }
+  for (const [i, text] of rows.entries()) {
+    const lineWidth = widths[i];
+    const lineX = leftEdge+(zone.align==="right" ? blockWidth-lineWidth : zone.align==="center" ? (blockWidth-lineWidth)/2 : 0);
+    const lineY = top+(i+.49)*rowHeight;
+    if (halo) layer.strokeText(text,lineX,lineY);
+    if (styleGuide.shadow) {
+      layer.save();
+      layer.shadowColor = "rgba(22,22,25,.16)";
+      layer.shadowBlur = 3;
+      layer.shadowOffsetY = 2;
+    }
+    layer.fillText(text,lineX,lineY);
+    if (styleGuide.shadow) layer.restore();
+  }
+  // Rotate around the existing alignment anchor, then locate the bitmap's
+  // left-center. The pen and clip edge use this same origin and angle.
+  const offset = left-inset;
+  return {heading,x:x+offset*Math.cos(styleGuide.angle),y:y+offset*Math.sin(styleGuide.angle),
+    angle:styleGuide.angle,bitmap:layer.canvas};
 }
 
 export function placeLetteringPoint(art:BoardLetteringArtwork, p:BoardPoint) {

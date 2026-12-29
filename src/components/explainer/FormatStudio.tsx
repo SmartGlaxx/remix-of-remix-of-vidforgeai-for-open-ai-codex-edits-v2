@@ -21,7 +21,7 @@ import { HandSelect } from "./HandSelect";
 import { WhiteboardStylePicker } from "./WhiteboardStylePicker";
 import { defaultWhiteboardStyle, getWhiteboardStyle, whiteboardFonts } from "./whiteboardStyles.mjs";
 import { whiteboardTransitionIds, whiteboardTransitionMode, whiteboardTransitions } from "./whiteboardTransitions.mjs";
-import { whiteboardHeadingText } from "./whiteboardLettering.mjs";
+import { maxWhiteboardHeadingLength, whiteboardHeadingText } from "./whiteboardLettering.mjs";
 import { whiteboardCameraOptions, whiteboardLetteringOptions, whiteboardOptions } from "./whiteboardMotion";
 import { handTones, type HandTone } from "./drawingHand";
 import { VoiceSettings, defaultVoice } from "./VoiceSettings";
@@ -956,7 +956,7 @@ function ExportForm({owner,format,project,projectTitle,stage,sending,setSending}
             {!!manuscript?.scenes.length&&<details className="space-y-2"><summary className="cursor-pointer text-sm">Board text and continuation by scene</summary>
               <ol className="max-h-72 space-y-3 overflow-y-auto py-1">{manuscript.scenes.map((scene,index)=><li key={index} className="space-y-1">
                 {board.lettering!=="none"&&<div className="grid gap-2 sm:grid-cols-2">
-                  <label className="ws-field">Scene {index+1} lettering<input className={field} maxLength={80}
+                  <label className="ws-field">Scene {index+1} lettering<input className={field} maxLength={maxWhiteboardHeadingLength}
                     placeholder={scene.typography?.text === "" ? "Skip lettering" : whiteboardHeadingText({label:scene.label}) || "Optional heading"} value={scene.typography?.text??""}
                     onChange={e=>updateBoardBeat(index,{typography:{text:e.target.value}})}/></label>
                   <label className="ws-field">Scene {index+1} lettering layer<select className={field} value={scene.boardLetteringLayer??"auto"}
