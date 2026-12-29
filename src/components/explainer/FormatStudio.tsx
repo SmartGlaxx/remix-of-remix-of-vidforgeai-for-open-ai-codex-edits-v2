@@ -19,8 +19,9 @@ import type { NarrationEmotion } from "../../../supabase/functions/_shared/narra
 import type { TablesInsert } from "@/integrations/supabase/types";
 import { HandSelect } from "./HandSelect";
 import { WhiteboardStylePicker } from "./WhiteboardStylePicker";
-import { defaultWhiteboardStyle, getWhiteboardStyle } from "./whiteboardStyles.mjs";
+import { defaultWhiteboardStyle, getWhiteboardStyle, whiteboardFonts } from "./whiteboardStyles.mjs";
 import { whiteboardTransitionIds, whiteboardTransitionMode, whiteboardTransitions } from "./whiteboardTransitions.mjs";
+import { whiteboardHeadingText } from "./whiteboardLettering.mjs";
 import { whiteboardCameraOptions, whiteboardLetteringOptions, whiteboardOptions } from "./whiteboardMotion";
 import { handTones, type HandTone } from "./drawingHand";
 import { VoiceSettings, defaultVoice } from "./VoiceSettings";
@@ -56,7 +57,7 @@ import { ProjectThumbnail } from "@/components/projects/ProjectThumbnail";
 import { projectArtwork } from "@/components/projects/projectArt";
 import { exportPreview, useProjectThumbnails } from "@/components/projects/projectThumbnail";
 import ProjectVideoDetails from "./ProjectVideoDetails";
-import { VIDEO_COLUMNS, draftFingerprint, formFromVideo, planSignature as signPlan, retrySummary, sameDraft, samePlanSignature, videoStateLabel, type VideoRecord } from "./projectVideo";
+import { VIDEO_COLUMNS, draftFingerprint, formFromVideo, planSignature as signPlan, retrySummary, savedWhiteboardDraftOptions, sameDraft, samePlanSignature, videoStateLabel, type VideoRecord } from "./projectVideo";
 
 
 type Format = keyof typeof formats;
@@ -66,7 +67,7 @@ type VideoLink = { ids:string[]; signature:string; baseline?: CleanDraft };
 const draftValues = ({form,captions}:CleanDraft) => ({
   ...form, alternates:undefined,
   whiteboardStyle: getWhiteboardStyle(form.whiteboardStyle).id === defaultWhiteboardStyle ? undefined : form.whiteboardStyle,
-  whiteboardOptions: sameDraft(whiteboardOptions(form.whiteboardOptions),whiteboardOptions(null)) ? undefined : form.whiteboardOptions,
+  whiteboardOptions: savedWhiteboardDraftOptions(form.whiteboardOptions),
   whiteboardTransition: whiteboardTransitionMode(form.whiteboardTransition) === "auto" ? undefined : form.whiteboardTransition,
   manuscript:form.manuscript?{scenes:form.manuscript.scenes,musicBrief:form.manuscript.musicBrief,story:form.manuscript.story}:null,captions,
 });
@@ -79,6 +80,7 @@ type ManuscriptScene = {
   transitionText?: string;
   direction?: { sound?: string };
   typography?: { text: string };
+  boardLetteringLayer?: "front" | "behind";
   boardContinue?: boolean;
   chapterIndex?: number;
   passageIndex?: number;
@@ -299,10 +301,11 @@ function ExportForm({owner,format,project,projectTitle,stage,sending,setSending}
   const formValue={topic,prompt,manuscript,alternates,pacing,seconds,emotion,watermark,resolution,voice,mode,host,music,...(format==="whiteboard"?{hand,whiteboardStyle,whiteboardTransition,whiteboardOptions:board}:{}),...(format==="data"?{look}:{})};
   const formSnapshot=JSON.stringify([topic,prompt,captions,look,manuscript,pacing,seconds,emotion,watermark,resolution,voice,mode,host,hand,music,alternates,whiteboardStyle,whiteboardTransition,board]);
   // What the video is made from. A project asks before a changed draft replaces the video it already has.
-  const fingerprint=draftFingerprint([...(manuscript?.story?.hookPlan ? [manuscript.story.hookPlan.selected] : []),topic.trim(),prompt.trim(),seconds,pacing,emotion,format==="data"?look:null,voice,mode,host,format==="whiteboard"?hand:null,music,captions,watermark,resolution,manuscript?.scenes.map(scene=>[scene.line,scene.prompt,scene.label,...(format==="whiteboard" && (scene.typography || scene.boardContinue !== undefined) ? [scene.typography,scene.boardContinue] : [])])??null,
+  const draftBoardOptions = format==="whiteboard" ? savedWhiteboardDraftOptions(board) : undefined;
+  const fingerprint=draftFingerprint([...(manuscript?.story?.hookPlan ? [manuscript.story.hookPlan.selected] : []),topic.trim(),prompt.trim(),seconds,pacing,emotion,format==="data"?look:null,voice,mode,host,format==="whiteboard"?hand:null,music,captions,watermark,resolution,manuscript?.scenes.map(scene=>[scene.line,scene.prompt,scene.label,...(format==="whiteboard" && (scene.typography || scene.boardContinue !== undefined) ? [scene.typography,scene.boardContinue] : []),...(format==="whiteboard" && scene.boardLetteringLayer ? [scene.boardLetteringLayer] : [])])??null,
     ...(format==="whiteboard" && (whiteboardStyle!==defaultWhiteboardStyle || whiteboardTransition!=="auto")
       ? [whiteboardStyle,whiteboardTransition] : []),
-    ...(format==="whiteboard" && !sameDraft(board,whiteboardOptions(null)) ? [board] : [])]);
+    ...(draftBoardOptions ? [draftBoardOptions] : [])]);
   // Judged from the saved link, not the loaded row, so a change made in the first moments still asks.
   const cleanDraft:CleanDraft={form:formValue,captions};
   const changed=!!project&&link.ids.length>0&&!!link.signature&&(link.baseline?!sameDraft(draftValues(cleanDraft),draftValues(link.baseline)):fingerprint!==link.signature);
@@ -938,12 +941,29 @@ function ExportForm({owner,format,project,projectTitle,stage,sending,setSending}
             <label className="ws-field">Board lettering<select className={field} value={board.lettering} onChange={e=>setBoard(whiteboardOptions({...board,lettering:e.target.value}))}>
               {Object.entries(whiteboardLetteringOptions).map(([id,label])=><option key={id} value={id}>{label}</option>)}
             </select></label>
+            {board.lettering!=="none"&&<div className="grid gap-3 sm:grid-cols-2">
+              <label className="ws-field">Font family<select className={field} value={board.fontFamily} onChange={e=>setBoard(whiteboardOptions({...board,fontFamily:e.target.value}))}>
+                {Object.entries(whiteboardFonts).map(([id,label])=><option key={id} value={id}>{String(label)}</option>)}
+              </select></label>
+              <label className="ws-field">Lettering frequency<select className={field} value={String(board.textDensity)} onChange={e=>setBoard(whiteboardOptions({...board,textDensity:Number(e.target.value)}))}>
+                {[.2,.25,.3,.35,.4].map(density=><option key={density} value={String(density)}>{Math.round(density*100)}% of boards</option>)}
+                {![.2,.25,.3,.35,.4].includes(board.textDensity)&&<option value={String(board.textDensity)}>{Math.round(board.textDensity*100)}% of boards</option>}
+              </select></label>
+            </div>}
+            {board.lettering!=="none"&&<p className="text-xs text-muted-foreground">Short headings appear on selected boards. Lettering stays visible while the same board continues.</p>}
             <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={board.border} onChange={e=>setBoard({...board,border:e.target.checked})}/>Draw a border on every board</label>
             <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={board.floatObjects} onChange={e=>setBoard({...board,floatObjects:e.target.checked})}/>Float and bounce selected objects onto the board</label>
             {!!manuscript?.scenes.length&&<details className="space-y-2"><summary className="cursor-pointer text-sm">Board text and continuation by scene</summary>
               <ol className="max-h-72 space-y-3 overflow-y-auto py-1">{manuscript.scenes.map((scene,index)=><li key={index} className="space-y-1">
-                {board.lettering!=="none"&&<label className="ws-field">Scene {index+1} lettering<input className={field} maxLength={64} value={scene.typography?.text??scene.label}
-                  onChange={e=>updateBoardBeat(index,{typography:{text:e.target.value}})}/></label>}
+                {board.lettering!=="none"&&<div className="grid gap-2 sm:grid-cols-2">
+                  <label className="ws-field">Scene {index+1} lettering<input className={field} maxLength={80}
+                    placeholder={scene.typography?.text === "" ? "Skip lettering" : whiteboardHeadingText({label:scene.label}) || "Optional heading"} value={scene.typography?.text??""}
+                    onChange={e=>updateBoardBeat(index,{typography:{text:e.target.value}})}/></label>
+                  <label className="ws-field">Scene {index+1} lettering layer<select className={field} value={scene.boardLetteringLayer??"auto"}
+                    onChange={e=>updateBoardBeat(index,{boardLetteringLayer:e.target.value==="front"||e.target.value==="behind"?e.target.value:undefined})}>
+                    <option value="auto">Auto</option><option value="front">In front of artwork</option><option value="behind">Behind artwork</option>
+                  </select></label>
+                </div>}
                 {index>0&&<label className="ws-field">Scene {index+1} board<select className={field} value={scene.boardContinue===undefined?"auto":scene.boardContinue?"continue":"new"}
                   onChange={e=>updateBoardBeat(index,{boardContinue:e.target.value==="auto"?undefined:e.target.value==="continue"})}>
                   <option value="auto">Use scene plan</option><option value="continue">Continue previous board</option><option value="new">Start a new board</option>

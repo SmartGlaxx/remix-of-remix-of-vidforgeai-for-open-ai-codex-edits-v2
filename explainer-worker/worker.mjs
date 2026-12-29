@@ -1,3 +1,4 @@
+import { planWhiteboardHeadings } from "../src/components/explainer/whiteboardLettering.mjs";
 import { workJoinedHook } from "./joinedHookCheck.mjs";
 import { finishHookCheck, reviewFinishedHooks } from "./hookCheck.mjs";
 import { normalizePictureMentions, pictureRetakeRequest } from "../supabase/functions/_shared/explainerPictures.mjs";
@@ -5,7 +6,7 @@ import { brandExport } from "./watermark.mjs";
 import { stripPerformanceTags } from "../supabase/functions/_shared/narrationPerformance.ts";
 import { savedNarrationSceneCount } from "../supabase/functions/_shared/explainerPlan.ts";
 import { draftExplainer } from "../supabase/functions/_shared/explainerDraft.ts";
-import { arrangeScenes, boardDescription, previousPlate, whiteboardPageHeadings } from "../src/components/explainer/sceneEditing.mjs";
+import { arrangeScenes, boardDescription, previousPlate } from "../src/components/explainer/sceneEditing.mjs";
 import { prepareMusic } from "./music.mjs";
 import { renderValidatedClip } from "./renderRetry.mjs";
 import { retrySave, reuseStoredClip } from "./durableSave.mjs";
@@ -230,15 +231,17 @@ async function work(job,token){
     await storeWhiteboardMotion(response, destination);
     localMotion = destination;
   }
+  let headings;
   async function withBoardPage(scene, index) {
     const prior = previousPlate(scenes,index);
     const openingHook = index === 0 && !!job.story_draft?.hookPlan;
     if (!whiteboard) return { ...scene, previousPlate:prior, openingHook };
+    headings ??= planWhiteboardHeadings(scenes,job.id,job.whiteboard_options);
     if (index === motionIndex) await loadMotionClip();
     return {
       ...scene, openingHook,
-      boardHeadings: whiteboardPageHeadings(scenes,index),
-      previousPlate: prior && { ...prior, boardHeadings:whiteboardPageHeadings(scenes,index-1), motionInset:motionOnPage(index-1) },
+      boardHeadings: headings[index],
+      previousPlate: prior && { ...prior, boardHeadings:headings[index-1], motionInset:motionOnPage(index-1) },
       motionInset: motionOnPage(index),
       motionClipFile: index === motionIndex ? localMotion : undefined,
     };

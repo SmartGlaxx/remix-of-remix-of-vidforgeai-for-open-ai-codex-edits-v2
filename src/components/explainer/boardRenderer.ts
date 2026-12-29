@@ -1,5 +1,6 @@
 import { boardHeight, boardWidth, type BoardPoint } from "./boardGeometry";
-import { boardPointAt, penArc, type BoardMark, type BoardMotion, type BoardTimeline } from "./boardTimeline";
+import { letteringPoint, placeLetteringPoint, type BoardLetteringArtwork, type LetteringSweep } from "./boardLettering";
+import { boardPointAt, penArc, type BoardLetteringTiming, type BoardMark, type BoardMotion, type BoardTimeline } from "./boardTimeline";
 import { drawHand, drawEraser, type HandModel } from "./drawingHand";
 import { getWhiteboardStyle } from "./whiteboardStyles.mjs";
 import { whiteboardFloatOffset, withWhiteboardCamera, type WhiteboardCamera } from "./whiteboardMotion";
@@ -51,7 +52,75 @@ function trace(ctx: CanvasRenderingContext2D, motion: BoardMotion, progress: num
   ctx.stroke();
 }
 
-export function createBoardRenderer(image: HTMLImageElement | HTMLCanvasElement, timeline: BoardTimeline, width: number, height: number, style?: string, floatObjects = false, traceOnly = false, motionInset = false) {
+function paintLettering(
+  ctx:CanvasRenderingContext2D, art:BoardLetteringArtwork, timing:BoardLetteringTiming, time:number,
+) {
+  ctx.save();
+  ctx.translate(art.x,art.y);
+  if (art.angle) ctx.rotate(art.angle);
+  const fraction=(index:number)=>{
+    if (timing.initial) return 1;
+    const sweep=timing.sweeps[index];
+    return Math.max(0,Math.min(1,(time-sweep.start)/(sweep.end-sweep.start)));
+  };
+  const rule=()=>{
+    const decoration=art.decoration;
+    if (!decoration) return;
+    const progress=fraction(art.lines.length);
+    if (progress<=0) return;
+    const point=letteringPoint(decoration.path,progress);
+    ctx.save();
+    ctx.strokeStyle=art.color;
+    ctx.globalAlpha=decoration.highlight ? .18 : .84;
+    ctx.lineWidth=decoration.highlight ? 16 : 2.8;
+    ctx.lineCap="round";
+    ctx.lineJoin="round";
+    ctx.beginPath();
+    ctx.moveTo(decoration.path[0].x,decoration.path[0].y);
+    for (let i=1;i<=point.segment;i++) ctx.lineTo(decoration.path[i].x,decoration.path[i].y);
+    ctx.lineTo(point.x,point.y);
+    ctx.stroke();
+    ctx.restore();
+  };
+  if (art.decoration?.highlight) rule();
+  for (const [index,line] of art.lines.entries()) {
+    const progress=fraction(index);
+    if (progress<=0 || !line.bitmap || line.x === undefined || line.y === undefined) continue;
+    const width=Math.min(line.bitmap.width,line.bitmap.width*progress);
+    ctx.drawImage(line.bitmap,0,0,width,line.bitmap.height,line.x,line.y,width,line.bitmap.height);
+  }
+  if (!art.decoration?.highlight) rule();
+  ctx.restore();
+}
+
+function letteringHand(
+  art:BoardLetteringArtwork, timing:BoardLetteringTiming, time:number, origin:BoardPoint | undefined, exit:BoardPoint | undefined, duration:number,
+) {
+  if (!timing.sweeps.length || time<timing.sweeps[0].liftStart) return;
+  const segments:LetteringSweep[]=art.decoration ? [...art.lines,art.decoration] : art.lines;
+  const i=timing.sweeps.findIndex(sweep=>time<sweep.end);
+  if (i===-1) {
+    const last=placeLetteringPoint(art,segments.at(-1)!.path.at(-1)!);
+    const end=timing.sweeps.at(-1)!.end;
+    const span=Math.min(.22,duration-end);
+    if (exit && span>0 && time<end+span) {
+      const phase=(time-end)/span;
+      return {point:penArc(last,exit,phase),tangent:.6,lift:Math.min(1,phase*4)};
+    }
+    return exit ? undefined : {point:last,tangent:art.angle,lift:.65};
+  }
+  const sweep=timing.sweeps[i], path=segments[i].path;
+  if (time<sweep.start) {
+    const target=placeLetteringPoint(art,path[0]);
+    const previous=i ? placeLetteringPoint(art,segments[i-1].path.at(-1)!) : origin ?? {x:target.x-18,y:target.y+14};
+    const phase=(time-sweep.liftStart)/(sweep.start-sweep.liftStart);
+    return {point:penArc(previous,target,phase),tangent:Math.atan2(target.y-previous.y,target.x-previous.x),lift:Math.sin(Math.PI*phase)};
+  }
+  const point=letteringPoint(path,(time-sweep.start)/(sweep.end-sweep.start));
+  return {point:placeLetteringPoint(art,point),tangent:point.tangent+art.angle,lift:0};
+}
+
+export function createBoardRenderer(image: HTMLImageElement | HTMLCanvasElement, timeline: BoardTimeline, width: number, height: number, style?: string, floatObjects = false, traceOnly = false, motionInset = false, lettering?:BoardLetteringArtwork) {
   const iw = "naturalWidth" in image ? image.naturalWidth : image.width;
   const ih = "naturalHeight" in image ? image.naturalHeight : image.height;
   const drawWidth = motionInset ? Math.floor(width * .63) : width;
@@ -95,6 +164,7 @@ export function createBoardRenderer(image: HTMLImageElement | HTMLCanvasElement,
   const floatStartTime = marks[entrance]?.start ?? Infinity, floatEndTime = marks[floatEnd]?.end ?? -Infinity;
   const floatMask = entrance >= 0 ? layer(width, height) : undefined;
   const toScreen = (p: BoardPoint) => ({ x: left + p.x * sx, y: top + p.y * sy });
+  const letteringTiming = timeline.lettering;
   let completed = 0, floated = entrance;
 
   // The sample paths only control visibility. All visible color and texture
@@ -147,6 +217,7 @@ export function createBoardRenderer(image: HTMLImageElement | HTMLCanvasElement,
     const active = marks[completed];
     const fraction = active && time >= active.start ? (time - active.start) / (active.end - active.start) : 0;
     ctx.drawImage(surface, 0, 0);
+    if (lettering?.heading.layer === "behind" && letteringTiming) paintLettering(ctx,lettering,letteringTiming,time);
     let shift = 0;
     if (!traceOnly && !active && timeline.exit) {
       // The final board also shows fine edges and light details that fell
@@ -164,8 +235,17 @@ export function createBoardRenderer(image: HTMLImageElement | HTMLCanvasElement,
     } else if (completed || timeline.initial.length || fraction > 0) {
       paintMask(ctx, revealed.canvas, active, fraction);
     }
-    if (!hand || !marks.length) return;
+    if (lettering?.heading.layer === "front" && letteringTiming) paintLettering(ctx,lettering,letteringTiming,time);
+    if (!hand) return;
     const last = marks[completed - 1];
+    if (lettering && letteringTiming?.sweeps.length && time>=letteringTiming.sweeps[0].liftStart) {
+      const previous=last?.path.at(-1) ?? timeline.initial.at(-1)?.path.at(-1);
+      const motion=letteringHand(lettering,letteringTiming,time,previous && toScreen(previous),
+        timeline.exit ? {x:drawWidth+96,y:height+65} : undefined,timeline.duration);
+      if (motion) drawHand(ctx,motion.point.x,motion.point.y,hand.model,hand.art,{tangent:motion.tangent,lift:motion.lift});
+      return;
+    }
+    if (!marks.length) return;
     const travelAngle = (from: BoardPoint, to: BoardPoint) => Math.atan2((to.y - from.y) * sy, (to.x - from.x) * sx);
     let pose: BoardPoint | undefined, tangent = 0, lift = 0;
     if (active && time >= active.start) {
@@ -183,7 +263,7 @@ export function createBoardRenderer(image: HTMLImageElement | HTMLCanvasElement,
       const rest = Math.sin(Math.PI * Math.min(1, (time - last.end) / (active.liftStart - last.end)));
       pose = { x: at.x + rest * 2.4, y: at.y + rest * 3.2 };
       lift = .62 * rest;
-    } else if (last && timeline.exit) {
+    } else if (last && timeline.exit && !letteringTiming?.sweeps.length) {
       const span = Math.min(.42, timeline.duration - last.end);
       if (span > 0 && time < last.end + span) {
         const t = (time - last.end) / span;
@@ -207,10 +287,10 @@ export function createBoardRenderer(image: HTMLImageElement | HTMLCanvasElement,
     withBoardPalette(ctx, style, () => draw(ctx, time, hand)) };
 }
 
-export function finishedBoard(image: HTMLImageElement | HTMLCanvasElement, timeline: BoardTimeline, width: number, height: number, style?: string, camera: WhiteboardCamera = "static", progress = 1, traceOnly = false, motionInset = false) {
+export function finishedBoard(image: HTMLImageElement | HTMLCanvasElement, timeline: BoardTimeline, width: number, height: number, style?: string, camera: WhiteboardCamera = "static", progress = 1, traceOnly = false, motionInset = false, lettering?:BoardLetteringArtwork) {
   const plate = layer(width, height);
   withWhiteboardCamera(plate, camera, progress, () =>
-    createBoardRenderer(image, timeline, width, height, style, false, traceOnly, motionInset).draw(plate, timeline.duration), motionInset);
+    createBoardRenderer(image, timeline, width, height, style, false, traceOnly, motionInset, lettering).draw(plate, timeline.duration), motionInset);
   return plate.canvas;
 }
 

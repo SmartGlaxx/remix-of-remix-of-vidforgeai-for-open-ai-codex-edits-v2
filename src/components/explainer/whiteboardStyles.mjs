@@ -83,3 +83,51 @@ const byId = new Map(whiteboardStyles.map(preset => [preset.id, preset]));
 export function getWhiteboardStyle(id) {
   return byId.get(id) ?? whiteboardStyles[0];
 }
+
+export const whiteboardFonts = {
+  auto: "Match image style (suggested)",
+  sans: "DM Sans",
+  marker: "Caveat",
+  serif: "Cormorant Garamond",
+  condensed: "Barlow Condensed",
+  mono: "DM Mono",
+};
+
+const letteringThemes = {
+  [realistic]: { font: "serif", ink: ["#203146", "#57332d", "#244637", "#3c3051"] },
+  [illustration]: { font: "marker", ink: ["#223850", "#773843", "#205346", "#533575"] },
+  [monochrome]: { font: "sans", ink: ["#202020", "#393939", "#484848", "#2c2c2c"] },
+};
+
+const letteringAccents = {
+  "classic-clipart": { ink: ["#19445b", "#8a3731", "#25573e", "#49396f"] },
+  "stylized-3d": { font: "sans", ink: ["#293c75", "#692b54", "#19604f", "#784623"] },
+  claymation: { font: "marker", ink: ["#713c31", "#47416b", "#34573d", "#2b4f68"] },
+  "paper-cutout": { font: "condensed", ink: ["#78403a", "#33574f", "#4a386e", "#27465f"] },
+  "product-render": { font: "sans" },
+  "low-poly": { font: "condensed" },
+  "black-white-ink": { font: "marker" },
+  "graphite-pencil": { font: "marker" },
+  "charcoal-sketch": { font: "serif" },
+  "ballpoint-pen": { font: "marker" },
+  "bw-photo": { font: "serif" },
+  "woodcut-engraving": { font: "serif" },
+  "manga-screentone": { font: "condensed" },
+  "black-silhouette": { font: "condensed" },
+  "architectural-draft": { font: "mono" },
+  "comic-halftone": { font: "condensed", ink: ["#343778", "#7c2d49", "#245465", "#743323"] },
+  "watercolor-wash": { font: "serif", ink: ["#37502f", "#6a324c", "#254f68", "#694425"] },
+  "gouache-paint": { ink: ["#295547", "#733737", "#4e4173", "#254562"] },
+  "flat-vector": { font: "sans", ink: ["#235064", "#693767", "#215748", "#783622"] },
+  "isometric-vector": { font: "mono" },
+  "risograph-print": { font: "condensed", ink: ["#762f47", "#343c76", "#583569", "#245651"] },
+  "linocut-print": { font: "serif", ink: ["#343e62", "#71392e", "#295244", "#5b3055"] },
+  "neon-marker": { ink: ["#472775", "#185047", "#76264b", "#244676"] },
+};
+
+export function whiteboardLetteringTheme(styleId, fontFamily = "auto") {
+  const style = getWhiteboardStyle(styleId);
+  const theme = { ...letteringThemes[style.category], ...letteringAccents[style.id] };
+  const font = fontFamily !== "auto" && Object.hasOwn(whiteboardFonts, fontFamily) ? fontFamily : theme.font;
+  return { font, ink: theme.ink };
+}

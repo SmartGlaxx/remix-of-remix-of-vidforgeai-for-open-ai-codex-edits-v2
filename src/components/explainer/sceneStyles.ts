@@ -2,6 +2,7 @@ import { type HandModel } from "./drawingHand";
 import { boardWidth, boardHeight, extractBoardStrokes, type BoardStroke } from "./boardGeometry";
 import { knockOutBoardBackground } from "./boardBackground";
 import { planBoard, type BoardTimeline } from "./boardTimeline";
+import type { BoardLetteringArtwork } from "./boardLettering";
 import { createBoardRenderer } from "./boardRenderer";
 export type { BoardStroke } from "./boardGeometry";
 import { formatArt } from "./formatArt.mjs";
@@ -35,7 +36,7 @@ const boardRenderers = new WeakMap<BoardTimeline, ReturnType<typeof createBoardR
 export function drawBoard(
   ctx: CanvasRenderingContext2D, image: HTMLImageElement | HTMLCanvasElement, strokes: BoardStroke[],
   progress: number, hand?: { model: HandModel; art: HTMLCanvasElement },
-  frame?: { timeline: BoardTimeline; time: number; whiteboardStyle?: string; floatObjects?: boolean; traceOnly?: boolean; motionInset?: boolean },
+  frame?: { timeline: BoardTimeline; time: number; whiteboardStyle?: string; floatObjects?: boolean; traceOnly?: boolean; motionInset?: boolean; lettering?:BoardLetteringArtwork },
 ) {
   const { width, height } = ctx.canvas;
   // Preserve the still-frame cutoff for callers holding older sampled strokes.
@@ -52,7 +53,7 @@ export function drawBoard(
   const timeline = frame?.timeline ?? planBoard(strokes, { duration: 1, speechDuration: 1 });
   let renderer = boardRenderers.get(timeline);
   if (!renderer) {
-    renderer = createBoardRenderer(image, timeline, width, height, frame?.whiteboardStyle, frame?.floatObjects, frame?.traceOnly, frame?.motionInset);
+    renderer = createBoardRenderer(image, timeline, width, height, frame?.whiteboardStyle, frame?.floatObjects, frame?.traceOnly, frame?.motionInset, frame?.lettering);
     if (frame) boardRenderers.set(timeline, renderer);
   }
   renderer.draw(ctx, frame?.time ?? progress, hand);

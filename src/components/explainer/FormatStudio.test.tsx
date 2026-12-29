@@ -79,7 +79,11 @@ it("filters whiteboard image types and submits the selected style and transition
   for(const direction of ["left","right","up","down"]) expect(within(transitions).getByRole("option",{name:`Slide ${direction}`})).toBeInTheDocument();
   fireEvent.change(transitions, { target: { value: "slide_up" } });
   fireEvent.change(screen.getByLabelText("Board camera"),{target:{value:"zoom_out"}});
+  expect(screen.getByLabelText("Board lettering")).toHaveValue("none");
+  expect(screen.queryByLabelText("Font family")).toBeNull();
   fireEvent.change(screen.getByLabelText("Board lettering"),{target:{value:"underline"}});
+  fireEvent.change(screen.getByLabelText("Font family"),{target:{value:"mono"}});
+  fireEvent.change(screen.getByLabelText("Lettering frequency"),{target:{value:"0.25"}});
   fireEvent.click(screen.getByLabelText("Show drawing hand"));
   fireEvent.click(screen.getByLabelText("Draw a border on every board"));
   fireEvent.click(screen.getByLabelText(/Float and bounce/));
@@ -88,7 +92,7 @@ it("filters whiteboard image types and submits the selected style and transition
   fireEvent.click(screen.getByRole("button", { name: "Generate video" }));
   await waitFor(() => expect(db.insert).toHaveBeenCalledWith(expect.objectContaining({
     whiteboard_style: "hyper-realistic", whiteboard_transition: "slide_up",
-    whiteboard_options: {camera:"zoom_out",lettering:"underline",showHand:false,border:true,floatObjects:true},
+    whiteboard_options: {camera:"zoom_out",lettering:"underline",showHand:false,border:true,floatObjects:true,fontFamily:"mono",textDensity:.25},
   })));
 });
 
@@ -107,7 +111,7 @@ it.each([
   fireEvent.change(screen.getByLabelText("Title"), { target: { value: "  " + topic + "  " } });
   fireEvent.change(screen.getByLabelText("Prompt"),{target:{value:"Explain with concrete examples"}});
   fireEvent.click(screen.getByRole("button", { name: "Generate video" }));
-  await waitFor(() => expect(db.insert).toHaveBeenCalledWith({ ...(format==="whiteboard"?{drawing_hand:"white",whiteboard_style:"classic-clipart",whiteboard_transition:"auto",whiteboard_options:{camera:"static",floatObjects:false,lettering:"none",showHand:true,border:false}}:{}), ...(format==="data"?{data_look:"mixed"}:{}), id: expect.any(String), prompt:"Explain with concrete examples", music_config:{enabled:true}, topic, format, host, voice:"eleven_default", presenter_mode:format==="whiteboard"?"voice_only":"illustrated_host", seconds: 60 }));
+  await waitFor(() => expect(db.insert).toHaveBeenCalledWith({ ...(format==="whiteboard"?{drawing_hand:"white",whiteboard_style:"classic-clipart",whiteboard_transition:"auto",whiteboard_options:{camera:"static",floatObjects:false,lettering:"none",showHand:true,border:false,fontFamily:"auto",textDensity:.3}}:{}), ...(format==="data"?{data_look:"mixed"}:{}), id: expect.any(String), prompt:"Explain with concrete examples", music_config:{enabled:true}, topic, format, host, voice:"eleven_default", presenter_mode:format==="whiteboard"?"voice_only":"illustrated_host", seconds: 60 }));
 });
 
 it("refreshes the selected format every five seconds and displays each job state", async () => {
