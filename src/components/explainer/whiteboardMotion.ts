@@ -1,3 +1,6 @@
+import { whiteboardFonts } from "./whiteboardStyles.mjs";
+import { defaultWhiteboardTextDensity } from "./whiteboardLettering.mjs";
+
 export const whiteboardCameraOptions = {
   static: "Static",
   pan_left: "Pan left",
@@ -75,6 +78,8 @@ export type WhiteboardOptions = WhiteboardMotion & {
   showHand: boolean;
   border: boolean;
   lettering: WhiteboardLettering;
+  fontFamily: "auto" | "sans" | "marker" | "serif" | "condensed" | "mono";
+  textDensity: number;
   motionClip?: { path: string; beat: number };
 };
 
@@ -86,7 +91,17 @@ export function whiteboardOptions(value: unknown): WhiteboardOptions {
     showHand: saved?.showHand !== false,
     border: saved?.border === true,
     lettering: saved?.lettering && Object.prototype.hasOwnProperty.call(whiteboardLetteringOptions, saved.lettering) ? saved.lettering : "none",
+    fontFamily: typeof saved?.fontFamily === "string" && Object.prototype.hasOwnProperty.call(whiteboardFonts,saved.fontFamily) ? saved.fontFamily : "auto",
+    textDensity: typeof saved?.textDensity === "number" && Number.isFinite(saved.textDensity)
+      ? Math.round(Math.max(.2,Math.min(.4,saved.textDensity))*100)/100 : defaultWhiteboardTextDensity,
     ...(typeof clip?.path === "string" && /^([0-9a-f-]{36})\/whiteboard-motion\/[0-9a-f-]{36}\.mp4$/.test(clip.path)
       && Number.isInteger(clip.beat) && clip.beat >= 1 && clip.beat <= 400 ? { motionClip: clip } : {}),
   };
+}
+
+// Defaults introduced after earlier exports keep those exports' draft fingerprints stable.
+export function whiteboardFingerprintOptions(value: WhiteboardOptions) {
+  const { fontFamily, textDensity, ...legacy } = value;
+  return { ...legacy, ...(fontFamily !== "auto" ? {fontFamily} : {}),
+    ...(textDensity !== defaultWhiteboardTextDensity ? {textDensity} : {}) };
 }

@@ -1,5 +1,6 @@
 import { expect, it } from "vitest";
-import { arrangeScenes, boardDescription, whiteboardPageHeadings } from "../components/explainer/sceneEditing.mjs";
+import { arrangeScenes, boardDescription } from "../components/explainer/sceneEditing.mjs";
+import { planWhiteboardHeadings } from "../components/explainer/whiteboardLettering.mjs";
 import { minimumBoardDrawingSeconds, planBoard } from "../components/explainer/boardTimeline";
 import type { BoardStroke } from "../components/explainer/boardGeometry";
 import { whiteboardOptions, whiteboardFloatOffset } from "../components/explainer/whiteboardMotion";
@@ -23,7 +24,10 @@ it("keeps related different subjects and lettering on one narrated page until a 
   ]);
   expect(boardDescription(scenes,0,true)).toContain("isolated sprout");
   expect(boardDescription(scenes,0,true)).not.toContain("isolated roots");
-  expect(whiteboardPageHeadings(scenes,1).map(({text})=>text)).toEqual(["SEED","WATER","SPROUT"]);
+  const headings=planWhiteboardHeadings(scenes,"shared-board",whiteboardOptions({lettering:"marker"}));
+  expect(headings[1]).toEqual(headings[0]);
+  expect(headings[2]).toEqual(headings[0]);
+  expect(new Set(headings.flat().map(heading=>heading.text)).size).toBe(1);
 });
 
 it("respects a manual same-board choice and a manual fresh-board choice", () => {
@@ -62,7 +66,7 @@ it("preserves all earlier ink, including text, and gives every disconnected path
 
 it("normalizes malformed saved options and returns floating artwork to its anchor", () => {
   expect(whiteboardOptions({camera:"bad",showHand:false,lettering:"boxed",motionClip:{path:"https://x.test/video.mp4",beat:1}}))
-    .toEqual({camera:"static",showHand:false,lettering:"boxed",border:false,floatObjects:false});
+    .toEqual({camera:"static",showHand:false,lettering:"boxed",border:false,floatObjects:false,fontFamily:"auto",textDensity:.3});
   expect(whiteboardFloatOffset(0,-720)).toBe(-720);
   expect(whiteboardFloatOffset(.8,-720)).toBeGreaterThan(0);
   expect(whiteboardFloatOffset(1,-720)).toBe(0);

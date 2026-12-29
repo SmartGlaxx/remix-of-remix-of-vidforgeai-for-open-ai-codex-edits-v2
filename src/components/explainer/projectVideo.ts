@@ -1,5 +1,5 @@
 import type { HookReport } from "../../../supabase/functions/_shared/hookIntelligence";
-import { whiteboardOptions } from "./whiteboardMotion";
+import { whiteboardFingerprintOptions, whiteboardOptions } from "./whiteboardMotion";
 import { getWhiteboardStyle } from "./whiteboardStyles.mjs";
 import { whiteboardTransitionMode } from "./whiteboardTransitions.mjs";
 import { narrationFromScenes, type StoryDraft } from "../../../supabase/functions/_shared/explainerPlan";
@@ -18,6 +18,12 @@ export type VideoRecord = {
   caption_config?: Record<string, any> | null; watermark_config?: Record<string, any> | null; export_resolution?: string | null;
 };
 export const VIDEO_COLUMNS = "id,format,topic,prompt,seconds,state,progress,output_path,thumbnail_path,error,operation,created_at,voice,voice_emotion,pacing,presenter_mode,host,drawing_hand,whiteboard_style,whiteboard_transition,whiteboard_options,data_look,music_config,music_brief,caption_config,watermark_config,export_resolution,scenes,edit_request,music_path,output_history,story_draft,hook_report";
+
+/** Preserve the signature of old exports while tracking explicit lettering choices. */
+export function savedWhiteboardDraftOptions(value: unknown) {
+  const options=whiteboardOptions(value);
+  return sameDraft(options,whiteboardOptions(null)) ? undefined : whiteboardFingerprintOptions(options);
+}
 
 /** The planning signature a manuscript is drafted against; a manuscript is current only while this still matches. */
 export function planSignature(input: { title: string; prompt: string; format: string; seconds: number; pacing: string; emotion: string; look?: string | null }) {

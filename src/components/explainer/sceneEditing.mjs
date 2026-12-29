@@ -89,15 +89,3 @@ export function previousPlate(scenes,index) {
   if (!prev?.image || !(paintsWhiteboardTransition(effect) || effect === "paper_wipe" || effect === "dissolve")) return undefined;
   return {image:prev.cameraRange ? prev.image : prev.endImage ?? prev.image,direction:prev.cameraRange?.direction ?? prev.direction,...(prev.boardRange ? {boardRange:prev.boardRange} : {})};
 }
-
-// Each render (and retake) receives the same page headings, including the
-// words that were already written in a prior narration beat.
-export function whiteboardPageHeadings(scenes, index) {
-  const range = scenes[index]?.boardRange;
-  const members = range ? scenes.filter(scene => scene.boardRange?.source === range.source) : [scenes[index]];
-  return members.filter(Boolean).map(scene => ({
-    text: String(scene.typography?.text ?? scene.label ?? "").trim().slice(0, 64),
-    from: scene.boardRange?.from ?? 0,
-    to: scene.boardRange?.to ?? 1,
-  }));
-}

@@ -19,6 +19,7 @@ export interface BoardTimeline {
   marks: BoardMark[];
   duration: number;
   exit: boolean;
+  lettering?: BoardLetteringTiming;
 }
 
 const clamp = (n: number, low: number, high: number) => Math.max(low, Math.min(high, n));
@@ -94,6 +95,32 @@ export function boardCueWindows(cues: BoardCue[], words: NarrationWord[] = [], s
   });
 }
 
+export type BoardLetteringTiming = {
+  initial: boolean;
+  sweeps: { liftStart:number; start:number; end:number }[];
+};
+
+export function planBoardLettering(
+  from: number, range: {from:number;to:number} | undefined, lines: number, decoration: boolean,
+  start: number, end: number,
+): BoardLetteringTiming | undefined {
+  if (from < (range?.from ?? 0)) return {initial:true,sweeps:[]};
+  if (from >= (range?.to ?? 1) || !lines || end <= start) return;
+  const approach=.065, next=.035, rule=.095;
+  const lineTime=lines===3 ? .31 : .34;
+  const nominal=approach+lines*lineTime+(lines-1)*next+(decoration ? next+rule : 0);
+  const available=end-start;
+  const scale=Math.min(1,available*.84/nominal);
+  const hold=Math.min(.16,available*.08);
+  let at=end-hold-nominal*scale;
+  const sweeps=Array.from({length:lines+Number(decoration)},(_,i)=>{
+    const liftStart=at, start=at+(i ? next : approach)*scale;
+    at=start+(i<lines ? lineTime : rule)*scale;
+    return {liftStart,start,end:at};
+  });
+  return {initial:false,sweeps};
+}
+
 interface TimelineOptions {
   duration: number;
   traceOnly?: boolean;
@@ -107,6 +134,7 @@ interface TimelineOptions {
   words?: NarrationWord[];
   srt?: string;
   timingScale?: number;
+  lettering?: BoardLetteringTiming;
 }
 
 type Island = { x: number; y: number; motions: BoardMotion[] };
@@ -161,7 +189,8 @@ export function minimumBoardDrawingSeconds(strokes: BoardStroke[], range?: Timel
 export function planBoard(strokes: BoardStroke[], options: TimelineOptions): BoardTimeline {
   const { duration, speechDuration, speechStart, range, cues = [], words, srt, timingScale } = options;
   const transition = options.transition ?? 0;
-  const drawingEnd = clamp(options.drawingEnd ?? duration, transition, duration);
+  const letteringStart = options.lettering?.sweeps[0]?.liftStart;
+  const drawingEnd = clamp(letteringStart ?? options.drawingEnd ?? duration, transition, duration);
   const islands = boardIslands(strokes);
   const { initial, drawing } = boardPartition(islands, range, options.traceOnly);
   // A planned whiteboard hook can already show its hero illustration at
@@ -237,7 +266,12 @@ export function planBoard(strokes: BoardStroke[], options: TimelineOptions): Boa
     }
   }
 
-  const minimumMark = options.traceOnly ? strictMarkSeconds : 0;
+  // A short lettering sweep borrows time from the existing scene. Preserve
+  // the full stroke hold whenever there is room, and keep marks serial.
+  const fittedMinimum = letteringStart !== undefined && markCount
+    ? Math.min(strictMarkSeconds,Math.max(0,speechEnd-Math.max(transition,speechStart ?? 0))/markCount)
+    : strictMarkSeconds;
+  const minimumMark = options.traceOnly ? fittedMinimum : 0;
   if (minimumMark && batches.some(batch => batch.end - batch.start < batch.motions.length * minimumMark)) {
     // A tight cue must not make two disconnected paths appear on one frame.
     // Spread these consecutive beats across the available drawing window.
@@ -278,7 +312,7 @@ export function planBoard(strokes: BoardStroke[], options: TimelineOptions): Boa
       start = end;
     });
   }
-  return { initial, marks, duration, exit: (range?.to ?? 1) === 1 };
+  return { initial, marks, duration, exit: (range?.to ?? 1) === 1, ...(options.lettering ? {lettering:options.lettering} : {}) };
 }
 
 export function penArc(from: BoardPoint, to: BoardPoint, progress: number) {

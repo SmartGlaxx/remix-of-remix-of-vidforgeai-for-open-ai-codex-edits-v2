@@ -27,3 +27,12 @@ it("recognizes manual undo and surrounding whitespace but still detects meaningf
   expect(sameDraft({line:"Save now."}, {line:"Spend now."})).toBe(false);
   expect(samePlanSignature(JSON.stringify(["Banks "," How banks work ","illustrated",30,"fast","happy",null]), JSON.stringify(["Banks","How banks work","illustrated",30,"fast","happy",null]))).toBe(true);
 });
+
+it("restores new Whiteboard lettering settings and defaults older saved options",()=>{
+  const video={id:"saved",topic:"On the board",format:"whiteboard",seconds:60,state:"done",
+    progress:"",error:null,created_at:"",output_path:null,whiteboard_options:{lettering:"marker"}};
+  expect(formFromVideo(video,"whiteboard").form.whiteboardOptions).toMatchObject({lettering:"marker",fontFamily:"auto",textDensity:.3});
+  expect(formFromVideo({...video,whiteboard_options:{lettering:"marker",fontFamily:"condensed",textDensity:.25}},"whiteboard").form.whiteboardOptions)
+    .toMatchObject({lettering:"marker",fontFamily:"condensed",textDensity:.25});
+  expect(formFromVideo(video,"illustrated").form).not.toHaveProperty("whiteboardOptions");
+});

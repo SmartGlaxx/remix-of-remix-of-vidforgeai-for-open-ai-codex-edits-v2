@@ -194,3 +194,27 @@ it("skips loading and drawing the hand for a strict handless export", async () =
   expect(loadDrawingHand).not.toHaveBeenCalled();
   expect(drawBoard).toHaveBeenCalledWith(expect.anything(),expect.anything(),[],expect.any(Number),undefined,expect.objectContaining({traceOnly:true}));
 });
+
+it("uses one artwork sample and the same 3-second narration timing with or without a handless heading", async () => {
+  vi.stubGlobal("OfflineAudioContext", class { decodeAudioData = async () => ({ duration: 3 }); });
+  vi.stubGlobal("Image", class { naturalWidth=1280; naturalHeight=720; decode = async () => {}; });
+  vi.stubGlobal("fetch", vi.fn(async () => ({ ok: true, arrayBuffer: async () => new ArrayBuffer(1) })));
+  vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockImplementation(function(this:HTMLCanvasElement) {
+    return { canvas:this,fillRect:vi.fn(),drawImage:vi.fn(),fillText:vi.fn(),strokeText:vi.fn(),
+      measureText:(text:string)=>({width:text.length*15}),getImageData:()=>({data:new Uint8ClampedArray(48*27*4).fill(255)}) };
+  } as unknown as typeof HTMLCanvasElement.prototype.getContext);
+  vi.spyOn(HTMLCanvasElement.prototype, "toDataURL").mockReturnValue("data:image/png;base64,frame");
+  const signal=new AbortController().signal;
+  Object.defineProperty(signal,"throwIfAborted",{value:()=>{}});
+  const scene={line:"Narration",prompt:"Artwork",label:"Scene 1",image:"image",audio:"audio",
+    typography:{text:"A small seed changes the whole garden every season"}};
+  const withText=vi.fn(), withoutText=vi.fn(), frames=vi.fn(async()=>{});
+  await renderFilm([{...scene,whiteboardOptions:{showHand:false,lettering:"marker"}}],vi.fn(),signal,"whiteboard",60,undefined,undefined,withText,frames);
+  expect(boardStrokes).toHaveBeenCalledOnce();
+  expect(loadDrawingHand).not.toHaveBeenCalled();
+  expect(drawBoard).toHaveBeenCalledWith(expect.anything(),expect.anything(),[],expect.any(Number),undefined,
+    expect.objectContaining({lettering:expect.objectContaining({lines:expect.any(Array)}),timeline:expect.objectContaining({lettering:expect.anything()})}));
+  await renderFilm([{...scene,whiteboardOptions:{showHand:false}}],vi.fn(),signal,"whiteboard",60,undefined,undefined,withoutText,vi.fn(async()=>{}));
+  expect(withoutText.mock.calls).toEqual(withText.mock.calls);
+  expect(frames).toHaveBeenCalledTimes(102);
+});
