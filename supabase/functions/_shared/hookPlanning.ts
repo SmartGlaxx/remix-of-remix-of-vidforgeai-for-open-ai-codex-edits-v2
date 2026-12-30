@@ -63,6 +63,11 @@ export async function chooseHookStyle(strategy: HookStrategy, request: HookReque
 }
 
 export async function reviewAuthoredHook(candidate: HookCandidate, request: HookRequest, manuscript: string) {
-  const ratings = await review([candidate],request,manuscript.slice(0,4000) + "\n" + manuscript.slice(-8000));
+  // Keep short scripts intact; reserve one character for the separator when
+  // sampling a long script so the critic's 12,000-character limit is respected.
+  const context = manuscript.length <= 12_000
+    ? manuscript
+    : manuscript.slice(0,4000) + "\n" + manuscript.slice(-7999);
+  const ratings = await review([candidate],request,context);
   return gateHook(candidate, ratings[0], 1, "user", true);
 }

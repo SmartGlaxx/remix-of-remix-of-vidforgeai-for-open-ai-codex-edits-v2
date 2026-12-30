@@ -6,6 +6,7 @@ import { draftExplainer } from "../../supabase/functions/_shared/explainerDraft"
 import { finishHookCheck, hookStillTimes, hookWindows } from "../../explainer-worker/hookCheck.mjs";
 import { formats } from "../components/explainer/explainerTypes";
 import { hookCandidates, hookRatings, mockHookReply } from "./hookFixtures";
+import { hookReview } from "../../supabase/functions/_shared/hookWriter";
 
 it("keeps the worker mirror exact, all 27 strategies, and a first beat for all Explainer formats and Director",()=>{
   expect(readFileSync("explainer-worker/hookIntelligence.ts","utf8").split('from "../supabase/functions/_shared/').join('from "./')).toBe(readFileSync("supabase/functions/_shared/hookIntelligence.ts","utf8"));
@@ -65,6 +66,27 @@ it("uses exactly two requests for a weak menu choice and leaves a user-authored 
   const checked=await reviewAuthoredHook(written,request,"Welcome to the channel. Trains respond to signals.");
   expect(checked).toMatchObject({openingNarration:written.openingNarration,userAuthored:true,status:"weak"});
   expect(request).toHaveBeenCalledTimes(3);
+});
+
+it.each([0, 47, 7999, 8000, 11999, 12000, 12001, 1000000])("reviews a %i-character authored script within the critic schema", async length=>{
+  const manuscript = length >= 20
+    ? "Opening. " + "x".repeat(length - 18) + " Payoff. "
+    : "x".repeat(length);
+  const candidate = hookCandidates[0];
+  const request = vi.fn(async body=>{
+    const parsed = hookReview.safeParse({...body, explainerBrief:"Train signals", format:"whiteboard", seconds:600});
+    expect(parsed.success).toBe(true);
+    const context = body.manuscript as string | undefined;
+    if (length <= 12000) expect(context ?? "").toBe(manuscript);
+    else {
+      expect(context).toHaveLength(12000);
+      expect(context).toBe(manuscript.slice(0,4000) + "\n" + manuscript.slice(-7999));
+    }
+    return {reviews:[hookRatings()]};
+  });
+  const result = await reviewAuthoredHook(candidate, request, manuscript);
+  expect(request).toHaveBeenCalledTimes(1);
+  expect(result).toMatchObject({openingNarration:candidate.openingNarration, userAuthored:true, status:"passed"});
 });
 
 it("prepares hooks before prose and sends its visual directions only to the first batch", async()=>{
