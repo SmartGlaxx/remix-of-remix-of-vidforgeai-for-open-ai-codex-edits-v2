@@ -111,6 +111,9 @@ export default function StoryFramesPage({ project, stickMode = false, videoTitle
   const [viewing, setViewing] = useState<{ url: string; label: string } | null>(null);
   const drag = useRef<{ x: number; y: number } | null>(null);
   const closeEditor = () => { setEditingPicture(null); setCandidate(null); setImageChanges(""); setRegion(null); };
+  const openPictureEditor = (picture: number) => {
+    setEditingPicture(picture); setImageChanges(""); setCandidate(null); setRegion(null); setError("");
+  };
   const highlight = (e: React.PointerEvent<HTMLDivElement>, finish: boolean) => {
     if (!drag.current) return;
     const next = regionFromDrag(drag.current, { x: e.clientX, y: e.clientY }, e.currentTarget.getBoundingClientRect());
@@ -433,8 +436,9 @@ export default function StoryFramesPage({ project, stickMode = false, videoTitle
   });
 
   const allFrames = plan && plan.shots.every((s) => frames[s.shot_index]);
-  const allClipsReady = plan && keyframeClips(plan).every((pair) =>
-    clips.some((c) => c.start === pair.start && c.end === pair.end && c.video));
+  const plannedClips = plan ? keyframeClips(plan) : [];
+  const clipsByPair = new Map(clips.map(clip => [`${clip.start}-${clip.end}`, clip]));
+  const allClipsReady = plannedClips.length > 0 && plannedClips.every(({ start, end }) => clipsByPair.get(`${start}-${end}`)?.video);
   const readyClips = clips.filter((c) => c.video).length;
   const wordCount = countSpokenWords(narration);
   const captionSeconds = voiceoverSeconds || estimatedNarrationSeconds(wordCount);
@@ -443,6 +447,7 @@ export default function StoryFramesPage({ project, stickMode = false, videoTitle
       plan.shots.map(shot=>shot.narration_line), captionSeconds,
   ) : [];
   const drawn = Object.keys(frames).length;
+  const hasClipPreviews = plannedClips.length > 0 && drawn > 0;
   const progress = film ? "Film ready" : readyClips ? `${readyClips} clips animated` : plan ? `${drawn} of ${plan.shots.length} pictures drawn` : narration.trim() ? "Narration written" : "Not started";
   const story: SavedStory = { joinedHookJob,hookPlan,hookProgress,hookBrief,hookReport,narrationWords, narration, storyPrompt, inputMode, targetMode, targetValue, imageStyle, ...(stickMode ? { stickFigures } : {}), soundtrackUrl, ...(ownsVoice ? { voice, voiceEmotion } : {}), voiceoverUrl, plan, ...(planBatches ? { planBatches } : {}), frames, clips, film };
   const snapshot = JSON.stringify([story, captions, progress]);
@@ -534,8 +539,8 @@ export default function StoryFramesPage({ project, stickMode = false, videoTitle
         </div>
       </section>
       {busy && <p role="status" className="flex items-center gap-2 text-sm"><Loader2 className="h-4 w-4 animate-spin" />{busy}</p>}
-      {plan && <ProductionProgress percent={clipProductionProgress(drawn + readyClips + (voiceoverUrl ? 1 : 0), plan.shots.length + keyframeClips(plan).length + 1, !!film)}
-        detail={`${drawn} of ${plan.shots.length} pictures · ${readyClips} of ${keyframeClips(plan).length} clips saved`}
+      {plan && <ProductionProgress percent={clipProductionProgress(drawn + readyClips + (voiceoverUrl ? 1 : 0), plan.shots.length + plannedClips.length + 1, !!film)}
+        detail={`${drawn} of ${plan.shots.length} pictures · ${readyClips} of ${plannedClips.length} clips saved`}
         status={error ? "Paused — review the error below. Saved work is kept." : busy || (film ? "Film ready" : allClipsReady ? "Ready to join clips" : "Waiting for the next production step")} />}
       {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
       {plan && <section data-story-stage="visuals" data-video-stage="visuals" className="workspace-card space-y-3">
@@ -547,7 +552,7 @@ export default function StoryFramesPage({ project, stickMode = false, videoTitle
               <img src={frames[s.shot_index].url} alt={`Picture ${s.shot_index}`} className="h-auto w-full" /></button>
             : <div className="aspect-[3/2] rounded-lg bg-muted" />}
           <p className="font-semibold">Picture {s.shot_index} · {s.generation_mode === "edit_previous" ? `edit of picture ${s.source_shot_index}` : "new scene"}</p>
-          {frames[s.shot_index] && <Button type="button" size="sm" variant="outline" disabled={!!busy} aria-label={`Change picture ${s.shot_index}`} onClick={() => { setEditingPicture(s.shot_index); setImageChanges(""); setCandidate(null); setRegion(null); setError(""); }}>Change picture</Button>}
+          {frames[s.shot_index] && <Button type="button" size="sm" variant="outline" disabled={!!busy} aria-label={`Change picture ${s.shot_index}`} onClick={() => openPictureEditor(s.shot_index)}>Change picture</Button>}
           <p className="text-muted-foreground">“{s.narration_line}”</p>
           <p><span className="font-medium">Motion:</span> {s.motion_direction}</p>
           <p><span className="font-medium">Position:</span> {s.delta_action.relative_distance}</p>
@@ -558,14 +563,49 @@ export default function StoryFramesPage({ project, stickMode = false, videoTitle
           </>}
         </article>)}</div>
       </section>}
-      {allFrames && <section data-story-stage="generate edit" data-video-stage="generate" className="workspace-card space-y-3">
-        <div className="flex items-center justify-between gap-3"><h3 className="font-bold">3 · Clips · {keyframeClips(plan!).length}</h3>
-          <Button hidden={workspaceStage === "edit"} onClick={animate} disabled={!!busy || !!allClipsReady || castNeedsPlan}>{clips.some((c) => !c.video && (c.requestId || c.jobId) && !done(c.state)) ? "Continue animating" : "Animate clips"}</Button></div>
-        <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">{clips.map((c) => <article key={`${c.start}-${c.end}`} className="rounded-xl border border-border p-3 text-sm space-y-2">
-          <p className="font-semibold">Opening picture {c.start} · {c.state}</p>
-          {c.video ? <AdaptiveVideo src={c.video} controls className="w-full rounded-lg" /> : <img src={frames[c.start].url} alt="Opening" className="h-auto w-full rounded" />}
-          {c.error && <p className="text-destructive text-xs">{c.error}</p>}
-        </article>)}</div>
+      {hasClipPreviews && <section data-story-stage="generate edit" data-video-stage="generate" className="workspace-card space-y-3">
+        <div className="flex items-center justify-between gap-3"><h3 className="font-bold">3 · Clips · {plannedClips.length}</h3>
+          <Button hidden={workspaceStage === "edit"} onClick={animate} disabled={!allFrames || !!busy || allClipsReady || castNeedsPlan}>{clips.some((c) => !c.video && (c.requestId || c.jobId) && !done(c.state)) ? "Continue animating" : "Animate clips"}</Button></div>
+        {!allFrames && <p className="text-sm text-muted-foreground">Draw the missing pictures in Visuals before animating.</p>}
+        <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">{plannedClips.map(({ start, end }, index) => {
+          const key = `${start}-${end}`;
+          const clip = clipsByPair.get(key);
+          const previous = plannedClips[index - 1];
+          const continues = previous?.end === start;
+          const clipLabel = `Clip ${index + 1}`;
+          return <article key={key} aria-label={clipLabel} className="space-y-3 rounded-xl border border-border p-3 text-sm">
+            <header className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
+              <h4 className="font-semibold">{clipLabel}{clip && <span className="ml-2 text-xs font-normal text-muted-foreground">{clip.state}</span>}</h4>
+              {previous && (continues
+                ? <span className="text-xs text-muted-foreground">Shares picture {start} with clip {index}</span>
+                : <span className="rounded-md bg-primary/10 px-2 py-0.5 text-xs font-semibold text-primary">Scene change</span>)}
+            </header>
+            <div className="grid grid-cols-2 gap-2">
+              {(["Opening", "Ending"] as const).map((side) => {
+                const picture = side === "Opening" ? start : end;
+                const separate = side === "Opening" || start !== end;
+                const frame = separate ? frames[picture] : undefined;
+                const label = `${side} picture ${picture}`;
+                return <figure key={side} className="min-w-0 space-y-1">
+                  <figcaption className="text-xs font-medium">{separate ? label : "Ending picture"}</figcaption>
+                  {frame ? <>
+                    <button type="button" className="block aspect-video w-full overflow-hidden rounded-md bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                      aria-label={`View ${side.toLowerCase()} picture ${picture} for ${clipLabel.toLowerCase()}`}
+                      onClick={() => setViewing({ url: frame.url, label: `${clipLabel} · ${label}` })}>
+                      <img src={frame.url} alt={label} loading="lazy" className="h-full w-full object-contain" />
+                    </button>
+                    <Button type="button" size="sm" variant="outline" disabled={!!busy} aria-label={`Change ${side.toLowerCase()} picture ${picture} for ${clipLabel.toLowerCase()}`}
+                      onClick={() => openPictureEditor(picture)}>Change</Button>
+                  </> : <div className="grid aspect-video place-items-center rounded-md bg-muted p-2 text-center text-xs text-muted-foreground">
+                    {separate ? "Picture pending" : "No separate ending picture"}
+                  </div>}
+                </figure>;
+              })}
+            </div>
+            {clip?.video && <AdaptiveVideo src={clip.video} controls className="w-full rounded-lg" />}
+            {clip?.error && <p className="text-destructive text-xs">{clip.error}</p>}
+          </article>;
+        })}</div>
         {readyClips > 0 && allClipsReady && <div hidden={workspaceStage === "generate"} data-video-stage="edit" className="flex flex-wrap items-center gap-3">
           <Button onClick={join} disabled={!!busy || !voiceoverUrl || joinedHookJob?.phase==="stitching"}>Join {readyClips} {readyClips === 1 ? "clip" : "clips"} into a film</Button>
           {joinedHookJob?.phase==="stitching" && <p role="status" className="text-sm text-muted-foreground">Joining clips in the background…</p>}
@@ -577,8 +617,8 @@ export default function StoryFramesPage({ project, stickMode = false, videoTitle
         {cues.length > 0 && <CaptionDownload cues={cues} />}
         {hooksEnabled && <HookCheck report={hookReport} planned={!!hookPlan} onScene={index=>{const shot=clips.filter(clip=>clip.video)[index]?.start;if(shot!==undefined && frames[shot])setEditingPicture(shot);}}/>}
         </section>}
-      {workspaceStage === "generate" && !allFrames && <section className="ws-panel"><div className="ws-panel-head"><h3>Generation room</h3></div><div className="ws-empty"><h3>Prepare your pictures first</h3><p>Open Visuals to plan and draw the opening and ending pictures for your clips. Saved pictures and completed clips are reused.</p></div></section>}
-      {workspaceStage === "edit" && !allFrames && <section className="ws-panel"><div className="ws-panel-head"><h3>Film review</h3></div><div className="ws-empty"><h3>No clips to review yet</h3><p>Prepare your pictures in Visuals, then animate them in Generate. Your clips will appear here for review and joining.</p></div></section>}
+      {workspaceStage === "generate" && !hasClipPreviews && <section className="ws-panel"><div className="ws-panel-head"><h3>Generation room</h3></div><div className="ws-empty"><h3>Prepare your pictures first</h3><p>Open Visuals to plan and draw the opening and ending pictures for your clips. Saved pictures and completed clips are reused.</p></div></section>}
+      {workspaceStage === "edit" && !hasClipPreviews && <section className="ws-panel"><div className="ws-panel-head"><h3>Film review</h3></div><div className="ws-empty"><h3>No clips to review yet</h3><p>Prepare your pictures in Visuals, then animate them in Generate. Your clips will appear here for review and joining.</p></div></section>}
       {workspaceStage === "export" && !film && <section className="ws-panel"><div className="ws-panel-head"><h3>Delivery</h3></div><div className="ws-empty"><h3>Your film is not joined yet</h3><p>Review and join your ready clips in Edit, then return here for the finished film and captions.</p></div></section>}
       <Dialog open={editingPicture != null} onOpenChange={(open) => { if (!open && !busy) closeEditor(); }}>
         <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-4xl">
