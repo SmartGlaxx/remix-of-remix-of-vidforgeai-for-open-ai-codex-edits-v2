@@ -213,8 +213,12 @@ it("uses one artwork sample and the same 3-second narration timing with or witho
   await renderFilm([{...scene,whiteboardOptions:{showHand:false,lettering:"marker"}}],vi.fn(),signal,"whiteboard",60,undefined,undefined,withText,frames);
   expect(boardStrokes).toHaveBeenCalledOnce();
   expect(loadDrawingHand).not.toHaveBeenCalled();
-  expect(drawBoard).toHaveBeenCalledWith(expect.anything(),expect.anything(),[],expect.any(Number),undefined,
-    expect.objectContaining({lettering:expect.objectContaining({bitmap:expect.any(HTMLCanvasElement)}),timeline:expect.objectContaining({lettering:expect.anything()})}));
+  const rendered = vi.mocked(drawBoard).mock.calls[0][5];
+  expect(rendered?.lettering?.bitmap).toBeInstanceOf(HTMLCanvasElement);
+  const lineCount = rendered?.lettering?.lines.length ?? 0;
+  expect(lineCount).toBeGreaterThan(1);
+  expect(rendered?.timeline.lettering?.sweeps).toHaveLength(lineCount);
+  expect(vi.mocked(drawBoard).mock.calls[0][4]).toBeUndefined();
   await renderFilm([{...scene,whiteboardOptions:{showHand:false}}],vi.fn(),signal,"whiteboard",60,undefined,undefined,withoutText,vi.fn(async()=>{}));
   expect(withoutText.mock.calls).toEqual(withText.mock.calls);
   expect(frames).toHaveBeenCalledTimes(102);

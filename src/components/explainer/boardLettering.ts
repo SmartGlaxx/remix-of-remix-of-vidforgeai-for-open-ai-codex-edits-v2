@@ -68,6 +68,7 @@ export function wrapBoardLettering(text: string, width: number, measure: (value:
 
 export type BoardLetteringArtwork = {
   heading: BoardHeading; x:number; y:number; angle:number; bitmap:HTMLCanvasElement;
+  lines: { top:number; height:number; centerY:number }[];
 };
 
 function letteringCanvas(width:number, height:number) {
@@ -137,8 +138,7 @@ export function prepareBoardLettering(
   layer.strokeStyle = styleGuide.color;
   layer.lineJoin = "round";
   layer.lineCap = "round";
-  // Decorations are baked into the same image as the text. The wipe reveals
-  // each column of pixels once, including any box, underline or highlight.
+  // Decorations share the text bitmap so their pixels appear with each line.
   if (styleGuide.decoration !== "none") {
     layer.save();
     const highlight = styleGuide.decoration === "highlight";
@@ -181,11 +181,16 @@ export function prepareBoardLettering(
     layer.fillText(text,lineX,lineY);
     if (styleGuide.shadow) layer.restore();
   }
-  // Rotate around the existing alignment anchor, then locate the bitmap's
-  // left-center. The pen and clip edge use this same origin and angle.
+  // Divide the whole bitmap into line bands, including the decoration padding.
+  const lines = rows.map((_, i) => {
+    const bandTop = i === 0 ? 0 : top+i*rowHeight;
+    const bandBottom = i === rows.length-1 ? layer.canvas.height : top+(i+1)*rowHeight;
+    return {top:bandTop,height:bandBottom-bandTop,centerY:top+(i+.49)*rowHeight-layer.canvas.height/2};
+  });
+  // The pen and crop edge share the bitmap's left-center origin and angle.
   const offset = left-inset;
   return {heading,x:x+offset*Math.cos(styleGuide.angle),y:y+offset*Math.sin(styleGuide.angle),
-    angle:styleGuide.angle,bitmap:layer.canvas};
+    angle:styleGuide.angle,bitmap:layer.canvas,lines};
 }
 
 export function placeLetteringPoint(art:BoardLetteringArtwork, p:BoardPoint) {

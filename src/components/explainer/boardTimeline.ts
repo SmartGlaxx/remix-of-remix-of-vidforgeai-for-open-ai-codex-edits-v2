@@ -95,15 +95,16 @@ export function boardCueWindows(cues: BoardCue[], words: NarrationWord[] = [], s
   });
 }
 
+export type BoardLetteringSweep = { liftStart:number; start:number; end:number };
 export type BoardLetteringTiming =
-  | { initial:true; sweep?:never }
-  | { initial:false; sweep:{ liftStart:number; start:number; end:number } };
+  | { initial:true; sweeps?:never }
+  | { initial:false; sweeps:BoardLetteringSweep[] };
 
 export function planBoardLettering(
-  from: number, range: {from:number;to:number} | undefined, start: number, end: number,
+  from: number, range: {from:number;to:number} | undefined, start: number, end: number, lineCount: number,
 ): BoardLetteringTiming | undefined {
   if (from < (range?.from ?? 0)) return {initial:true};
-  if (from >= (range?.to ?? 1) || end <= start) return;
+  if (from >= (range?.to ?? 1) || end <= start || lineCount < 1) return;
   const available = end-start;
   const duration = Math.min(1,available);
   const spare = available-duration;
@@ -111,7 +112,17 @@ export function planBoardLettering(
   const approach = Math.min(.075,(spare-hold)*.20);
   const finish = end-hold;
   const sweepStart = Math.max(start,finish-duration);
-  return {initial:false,sweep:{liftStart:Math.max(start,sweepStart-approach),start:sweepStart,end:finish}};
+  const slot = duration/lineCount;
+  const returnTime = Math.min(.045,slot*.22);
+  const sweeps = Array.from({length:lineCount},(_,index) => {
+    const lineStart = sweepStart+index*slot;
+    return {
+      liftStart:index === 0 ? Math.max(start,sweepStart-approach) : lineStart-returnTime,
+      start:lineStart,
+      end:index === lineCount-1 ? finish : sweepStart+(index+1)*slot-returnTime,
+    };
+  });
+  return {initial:false,sweeps};
 }
 
 interface TimelineOptions {
@@ -182,7 +193,7 @@ export function minimumBoardDrawingSeconds(strokes: BoardStroke[], range?: Timel
 export function planBoard(strokes: BoardStroke[], options: TimelineOptions): BoardTimeline {
   const { duration, speechDuration, speechStart, range, cues = [], words, srt, timingScale } = options;
   const transition = options.transition ?? 0;
-  const letteringStart = options.lettering?.sweep?.liftStart;
+  const letteringStart = options.lettering?.sweeps?.[0]?.liftStart;
   const drawingEnd = clamp(letteringStart ?? options.drawingEnd ?? duration, transition, duration);
   const islands = boardIslands(strokes);
   const { initial, drawing } = boardPartition(islands, range, options.traceOnly);

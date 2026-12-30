@@ -1,6 +1,7 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { createBoardRenderer } from "../components/explainer/boardRenderer";
-import { planBoard } from "../components/explainer/boardTimeline";
+import { planBoard, planBoardLettering } from "../components/explainer/boardTimeline";
+import * as drawingHand from "../components/explainer/drawingHand";
 import type { BoardStroke } from "../components/explainer/boardGeometry";
 import { whiteboardStyles } from "../components/explainer/whiteboardStyles.mjs";
 
@@ -31,7 +32,7 @@ function canvasFixture() {
         operations.push(pen.globalCompositeOperation);
       }),
       createPattern: vi.fn(), stroke: vi.fn(), clip: vi.fn(), fill: vi.fn(),
-      fillRect: vi.fn(), clearRect: vi.fn(), translate: vi.fn(), scale: vi.fn(),
+      fillRect: vi.fn(), clearRect: vi.fn(), translate: vi.fn(), scale: vi.fn(), rect: vi.fn(),
       moveTo: vi.fn(), lineTo: vi.fn(), beginPath: vi.fn(),
     };
     return { pen, palettes, operations, ctx: pen as unknown as CanvasRenderingContext2D };
@@ -126,29 +127,54 @@ it("moves only a compact traced island off-board and keeps the earlier concept i
   expect(flying[2]).toBeLessThan(0);
 });
 
-it.each(["front","behind"] as const)("composites the %s title as a partial sweep, then holds it on a shared board", layer => {
+it.each(["front","behind"] as const)("reveals only the active line of a %s title, then holds it on a shared board", layer => {
   const {output,layers}=canvasFixture();
   const bitmap=document.createElement("canvas");
   bitmap.width=160;
-  bitmap.height=40;
+  bitmap.height=160;
   const lettering={
     heading:{text:"Watch it grow",from:0,to:.5,position:"top-left",layer,variant:0},
     x:80,y:140,angle:0,bitmap,
+    lines:Array.from({length:4},(_,index)=>({top:index*40,height:40,centerY:index*40-60})),
   };
-  const timing={initial:false,sweep:{liftStart:1.8,start:2,end:3}} as const;
+  const timing=planBoardLettering(0,undefined,0,3,4)!;
+  const sweeps=timing.sweeps!;
   const plan=planBoard(strokes,{duration:3,speechDuration:3,traceOnly:true,lettering:timing});
   const board=createBoardRenderer(artwork,plan,1280,720,"classic-clipart",false,true,false,lettering);
-  board.draw(output.ctx,2);
+  board.draw(output.ctx,sweeps[0].start);
   expect(output.pen.drawImage.mock.calls.some(args=>args[0]===bitmap)).toBe(false);
-  output.pen.drawImage.mockClear();
-  board.draw(output.ctx,2.5);
-  const paints=output.pen.drawImage.mock.calls;
   const artLayer=layers.find(({operations})=>operations.includes("source-in"))!.pen.canvas;
-  expect(paints[1][0]).toBe(layer==="behind" ? bitmap : artLayer);
-  expect(paints[2][0]).toBe(layer==="behind" ? artLayer : bitmap);
-  expect(paints.find(args=>args[0]===bitmap)?.[3]).toBeCloseTo(80);
+  const hand=vi.spyOn(drawingHand,"drawHand").mockImplementation(()=>{});
+  const pen={model:{} as drawingHand.HandModel,art:document.createElement("canvas")};
+  for (const [index,sweep] of sweeps.entries()) {
+    output.pen.drawImage.mockClear();
+    output.pen.rect.mockClear();
+    board.draw(output.ctx,(sweep.start+sweep.end)/2,pen);
+    const paints=output.pen.drawImage.mock.calls;
+    expect(paints[1][0]).toBe(layer==="behind" ? bitmap : artLayer);
+    expect(paints[2][0]).toBe(layer==="behind" ? artLayer : bitmap);
+    const rects=output.pen.rect.mock.calls;
+    expect(rects).toHaveLength(index === 0 ? 1 : 2);
+    if (index > 0) expect(rects[0]).toEqual([0,-80,160,index*40]);
+    const [x,y,width,height]=rects.at(-1)!;
+    expect([x,y,height]).toEqual([0,-80+index*40,40]);
+    expect(width).toBeCloseTo(80);
+    const [,penX,penY,,,motion]=hand.mock.calls.at(-1)!;
+    expect(penX).toBeCloseTo(160);
+    expect(penY).toBe(80+index*40);
+    expect(motion?.lift).toBe(0);
+  }
+  output.pen.rect.mockClear();
+  board.draw(output.ctx,(sweeps[1].liftStart+sweeps[1].start)/2,pen);
+  expect(output.pen.rect.mock.calls).toEqual([[0,-80,160,40]]);
+  const [,returnX,returnY,,,returnMotion]=hand.mock.calls.at(-1)!;
+  expect(returnX).toBeCloseTo(160);
+  expect(returnY).toBeCloseTo(100);
+  expect(returnMotion?.lift).toBeCloseTo(1);
   const continued=planBoard(strokes,{duration:3,speechDuration:3,traceOnly:true,range:{from:.5,to:1},lettering:{initial:true}});
   output.pen.drawImage.mockClear();
+  output.pen.rect.mockClear();
   createBoardRenderer(artwork,continued,1280,720,"classic-clipart",false,true,false,lettering).draw(output.ctx,0);
-  expect(output.pen.drawImage).toHaveBeenCalledWith(bitmap,0,0,160,40,0,-20,160,40);
+  expect(output.pen.drawImage).toHaveBeenCalledWith(bitmap,0,-80);
+  expect(output.pen.rect).not.toHaveBeenCalled();
 });
