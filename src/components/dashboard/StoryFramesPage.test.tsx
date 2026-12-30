@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render as renderUI, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render as renderUI, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import type { ReactElement } from "react";
 import { afterEach, expect, it, vi } from "vitest";
@@ -88,15 +88,33 @@ it("rebuilds only clips affected by a picture revision and keeps the other scene
     fireEvent.click(await screen.findByRole("button", { name: "Draw the pictures" }));
     const animate = await screen.findByRole("button", { name: "Animate clips" });
     await waitFor(() => expect(animate).toBeEnabled());
+    const first = within(screen.getByRole("article", { name: "Clip 1" }));
+    const continued = within(screen.getByRole("article", { name: "Clip 2" }));
+    const cut = within(screen.getByRole("article", { name: "Clip 3" }));
+    expect(first.getByAltText("Opening picture 1")).toHaveAttribute("src", "https://image.test/1.png");
+    expect(first.getByAltText("Ending picture 2")).toHaveAttribute("src", "https://image.test/2.png");
+    expect(continued.getByAltText("Opening picture 2")).toHaveAttribute("src", "https://image.test/2.png");
+    expect(continued.getByText("Shares picture 2 with clip 1")).toBeInTheDocument();
+    expect(cut.getByText("Scene change")).toBeInTheDocument();
+    expect(cut.getByAltText("Opening picture 4")).toHaveAttribute("src", "https://image.test/4.png");
+    expect(cut.getByAltText("Ending picture 5")).toHaveAttribute("src", "https://image.test/5.png");
+    fireEvent.click(first.getByRole("button", { name: "View ending picture 2 for clip 1" }));
+    expect(screen.getByRole("dialog", { name: "Clip 1 · Ending picture 2" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Close" }));
     fireEvent.click(animate);
     await waitFor(() => expect(screen.getByRole("button", { name: "Join 3 clips into a film" })).toBeInTheDocument());
     expect(animate).toBeDisabled();
+    expect(first.getByAltText("Ending picture 2")).toBeInTheDocument();
     const submissions = () => db.invoke.mock.calls.filter(([name, { body }]) => name === "character-animation" && body.action === "submit");
     expect(submissions()).toHaveLength(3);
-    fireEvent.click(screen.getByRole("button", { name: "Change picture 2" }));
+    fireEvent.click(first.getByRole("button", { name: "Change ending picture 2 for clip 1" }));
     fireEvent.change(screen.getByLabelText("Picture changes"), { target: { value: "Move the pen." } });
     fireEvent.click(screen.getByRole("button", { name: "Generate revision" }));
     fireEvent.click(await screen.findByRole("button", { name: "Use revised picture" }));
+    expect(first.getByAltText("Ending picture 2")).toHaveAttribute("src", "https://image.test/revised.png");
+    expect(continued.getByAltText("Opening picture 2")).toHaveAttribute("src", "https://image.test/revised.png");
+    expect(continued.getByText("Picture pending")).toBeInTheDocument();
+    expect(cut.getByAltText("Opening picture 4")).toHaveAttribute("src", "https://image.test/4.png");
     fireEvent.click(screen.getByRole("button", { name: "Continue drawing" }));
     await waitFor(() => expect(screen.getByRole("button", { name: "Animate clips" })).toBeEnabled());
     fireEvent.click(screen.getByRole("button", { name: "Animate clips" }));
@@ -361,6 +379,9 @@ it("joins one opening-only clip with narration and music while suppressing clip 
       clips:[{start:1,end:1,state:"ready",video:"https://video.test/silent.mp4"}],
     };
     render(<StoryFramesPage project={{id:"story",save:vi.fn(),caption_config:null,state:{story:saved}}} />);
+    const clip = within(screen.getByRole("article", { name: "Clip 1" }));
+    expect(clip.getByAltText("Opening picture 1")).toBeInTheDocument();
+    expect(clip.getByText("No separate ending picture")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button",{name:"Join 1 clip into a film"}));
     await waitFor(()=>expect(db.invoke).toHaveBeenCalledWith("studio-stitch",{body:{
       action:"submit",video_clips:[{url:"https://video.test/silent.mp4",shot_index:0,words:2}],
