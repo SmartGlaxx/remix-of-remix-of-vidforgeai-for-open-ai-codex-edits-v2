@@ -132,7 +132,7 @@ export default function StoryFramesPage({ project, stickMode = false, videoTitle
       setFrames((current) => Object.fromEntries(Object.entries(current).map(([id, frame]) => [id, { ...frame, url: fresh.get(frame.path) ?? frame.url }])));
     });
     return () => { active = false; };
-  }, [project, saved]);
+  }, [project?.id, saved]);
 
   async function call(name: string, body: unknown, signal?: AbortSignal) {
     const { data, error } = await supabase.functions.invoke(name, { body, ...(signal ? { signal } : {}) });

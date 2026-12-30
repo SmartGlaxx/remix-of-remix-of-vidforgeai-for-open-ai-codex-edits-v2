@@ -7,8 +7,8 @@ import { hookCriteria } from "../../../supabase/functions/_shared/hookIntelligen
 
 const render = (ui: ReactElement) => renderUI(<MemoryRouter>{ui}</MemoryRouter>);
 
-const db = vi.hoisted(() => ({ invoke: vi.fn(), setVoice: vi.fn(), setVoiceEmotion: vi.fn() }));
-vi.mock("@/integrations/supabase/client", () => ({ supabase: { functions: { invoke: db.invoke }, storage:{from:()=>({createSignedUrls:async()=>({data:[]}),createSignedUrl:async(path:string)=>({data:{signedUrl:`https://storage.test/${path}`}})})} } }));
+const db = vi.hoisted(() => ({ invoke: vi.fn(), setVoice: vi.fn(), setVoiceEmotion: vi.fn(), signPictures: vi.fn(async () => ({ data: [] as { path: string; signedUrl: string }[] })) }));
+vi.mock("@/integrations/supabase/client", () => ({ supabase: { functions: { invoke: db.invoke }, storage:{from:()=>({createSignedUrls:db.signPictures,createSignedUrl:async(path:string)=>({data:{signedUrl:`https://storage.test/${path}`}})})} } }));
 vi.mock("@/contexts/ProjectContext", () => ({ useProject: () => ({ scriptSections: [{ text: "My exact finished narration." }], voice: "eleven_test_voice", setVoice: db.setVoice, voiceEmotion: "neutral", setVoiceEmotion: db.setVoiceEmotion }) }));
 vi.mock("@/components/explainer/VoiceSettings", () => ({ VoiceSettings: () => <div>Voice settings</div> }));
 
@@ -20,6 +20,16 @@ const picturePlan = { title: "Study", visual_style: "Watercolor storybook", shot
   camera: { framing: "medium", angle: "eye_level", camera_motion: "static" }, locked_invariants: ["room"], needs_motion: true,
   delta_action: { relative_distance: "At the table" }, image_prompt: "A study.",
 })) };
+
+it("refreshes saved picture links once across project saves and stage navigation", async () => {
+  db.signPictures.mockResolvedValueOnce({ data: [{ path: "picture-1.png", signedUrl: "https://image.test/fresh.png" }] });
+  const project = { id: "saved-project", state: { story: { plan: picturePlan, frames: { 1: { path: "picture-1.png", url: "https://image.test/expired.png" } } } }, caption_config: null, save: vi.fn() };
+  const view = renderUI(<MemoryRouter><StoryFramesPage project={project} workspaceStage="generate" /></MemoryRouter>);
+  await waitFor(() => expect(screen.getByAltText("Opening picture 1")).toHaveAttribute("src", "https://image.test/fresh.png"));
+  view.rerender(<MemoryRouter><StoryFramesPage project={{ ...project, save: vi.fn() }} workspaceStage="edit" /></MemoryRouter>);
+  await waitFor(() => expect(screen.getByAltText("Opening picture 1")).toHaveAttribute("src", "https://image.test/fresh.png"));
+  expect(db.signPictures).toHaveBeenCalledTimes(1);
+});
 
 it.each([false, true])("shows real picture-production progress (stick figures=%s)", async stickMode => {
   db.invoke.mockImplementation(async (_name, { body }) => ({ data: body.action === "plan" ? { plan: { ...picturePlan, ...(body.stick_figures ? { stick_figures: body.stick_figures } : {}) } }

@@ -1,3 +1,11 @@
+# PR #150 saved Character Animation pictures
+
+- [x] Confirm PR #150 is already merged; independent review found no blocking issues.
+- [x] Initial 53 focused tests and compilation pass.
+- [x] Fix repeated saved-picture signing after project refreshes; add regression coverage.
+- [ ] Recheck Generate and Edit with the owner’s saved pictures and rendered clips, with generation and writes blocked.
+- [ ] Publish the frontend and confirm deployment.
+
 # Hook Check rollout — PR #147 (Director and Classic Character Animation)
 
 - [x] Confirmed PR #147 is merged; applied pending 0060 unchanged through the migration tool (0061 refreshes the schema) and verified the new columns and service-only access.
