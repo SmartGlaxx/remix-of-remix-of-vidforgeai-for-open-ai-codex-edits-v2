@@ -21,6 +21,7 @@ export interface BoardTimeline {
   duration: number;
   exit: boolean;
   lettering?: BoardLetteringTiming;
+  compressed?: boolean;
   artworkSweeps?: WhiteboardSweepPlan;
 }
 
@@ -167,7 +168,10 @@ function boardIslands(strokes: BoardStroke[]) {
 
 const readingOrder = (a: Island, b: Island) => (a.x + a.y * .65) - (b.x + b.y * .65);
 
-const strictMarkSeconds = 2 / whiteboardFps;
+// Preferred pacing in the sampled board's coordinate space. The frame cadence
+// is a preference for short marks, not a minimum when narration is tight.
+const preferredMarkSeconds = 2 / whiteboardFps;
+const drawingPixelsPerSecond = 70;
 
 function boardPartition(islands: Island[], range?: TimelineOptions["range"], traceOnly = false) {
   const strictRange = range && traceOnly;
@@ -197,29 +201,22 @@ function addOpeningHero(initial: BoardMotion[], drawing: Island[], openingHero?:
   }
 }
 
-export function minimumBoardDrawingSeconds(strokes: BoardStroke[], range?: TimelineOptions["range"], openingHero?: boolean) {
-  const { initial, drawing } = boardPartition(boardIslands(strokes), range, true);
-  addOpeningHero(initial, drawing, openingHero);
-  const marks = drawing.reduce((total, island) => total + island.motions.length, 0);
-  return marks > 0 ? marks * strictMarkSeconds + 1 / whiteboardFps : 0;
-}
-
 export function planBoard(strokes: BoardStroke[], options: TimelineOptions): BoardTimeline {
   const { duration, speechDuration, speechStart, range, cues = [], words, srt, timingScale } = options;
   const transition = options.transition ?? 0;
   const letteringStart = options.lettering?.sweeps?.[0]?.liftStart;
-  const drawingEnd = clamp(letteringStart ?? options.drawingEnd ?? duration, transition, duration);
+  const drawingEnd = clamp(Math.min(letteringStart ?? duration, options.drawingEnd ?? duration), transition, duration);
+  const drawingStart = clamp(speechStart ?? transition, transition, drawingEnd);
   const islands = boardIslands(strokes);
   const { initial, drawing } = boardPartition(islands, range, options.traceOnly);
   addOpeningHero(initial, drawing, options.openingHero);
   const spokenEnd = (speechStart ?? 0) + speechDuration;
-  const markCount = drawing.reduce((total, island) => total + island.motions.length, 0);
-  const speechEnd = Math.min(drawingEnd, Math.max(spokenEnd, options.traceOnly ? (speechStart ?? 0) + markCount * strictMarkSeconds : 0));
+  const speechEnd = clamp(spokenEnd, drawingStart, drawingEnd);
   const windows = boardCueWindows(cues, words, srt, timingScale).map(window => {
     if (!window) return;
     const start = window.start + (speechStart ?? 0), end = window.end + (speechStart ?? 0);
     const limit = speechStart === undefined ? drawingEnd : speechEnd;
-    if (start < limit && end > transition) return { start, end: Math.min(limit, end) };
+    if (start < limit && end > drawingStart) return { start: Math.max(drawingStart, start), end: Math.min(limit, end) };
   });
   const fallbackEnd = speechStart === undefined
     ? Math.min(drawingEnd, Math.max(transition, Math.min(duration * .85, speechDuration)))
@@ -244,12 +241,12 @@ export function planBoard(strokes: BoardStroke[], options: TimelineOptions): Boa
   for (const group of groups) {
     if (!group.window) { pending.push(...group.motions); continue; }
     const last = batches[batches.length - 1];
-    const start = clamp(group.window.start, transition, drawingEnd), end = clamp(group.window.end, start, drawingEnd);
+    const { start, end } = group.window;
     if (last && start < last.end) {
       last.motions.push(...pending, ...group.motions);
       last.end = Math.max(last.end, end);
     } else {
-      const gap = start - (last?.end ?? transition);
+      const gap = start - (last?.end ?? drawingStart);
       if (pending.length && gap >= .04) batches.push({ motions: pending, start: start - gap, end: start });
       batches.push({ motions: pending.length && gap < .04 ? [...pending, ...group.motions] : group.motions, start, end });
     }
@@ -257,13 +254,13 @@ export function planBoard(strokes: BoardStroke[], options: TimelineOptions): Boa
   }
   if (pending.length) {
     const last = batches[batches.length - 1];
-    const start = last?.end ?? transition;
+    const start = last?.end ?? drawingStart;
     if (last && fallbackEnd - start < .04) last.motions.push(...pending);
     else batches.push({ motions: pending, start, end: Math.max(start, fallbackEnd) });
   }
 
   if (speechStart !== undefined && batches.length) {
-    batches[0].start = Math.max(transition, speechStart);
+    batches[0].start = drawingStart;
     batches[batches.length - 1].end = speechEnd;
     // Keep a brief rest between concepts. Spread drawing into longer gaps instead
     // of parking the hand in place for the middle of a spoken statement.
@@ -277,53 +274,46 @@ export function planBoard(strokes: BoardStroke[], options: TimelineOptions): Boa
     }
   }
 
-  // A short lettering sweep borrows time from the existing scene. Preserve
-  // the full stroke hold whenever there is room, and keep marks serial.
-  const fittedMinimum = letteringStart !== undefined && markCount
-    ? Math.min(strictMarkSeconds,Math.max(0,speechEnd-Math.max(transition,speechStart ?? 0))/markCount)
-    : strictMarkSeconds;
-  const minimumMark = options.traceOnly ? fittedMinimum : 0;
-  if (minimumMark && batches.some(batch => batch.end - batch.start < batch.motions.length * minimumMark)) {
-    // A tight cue must not make two disconnected paths appear on one frame.
-    // Spread these consecutive beats across the available drawing window.
-    const extra = Math.max(0, speechEnd - Math.max(transition, speechStart ?? 0) - markCount * minimumMark);
-    let cursor = Math.max(transition, speechStart ?? 0);
-    for (const batch of batches) {
-      batch.start = cursor;
-      cursor += batch.motions.length * (minimumMark + extra / markCount);
-      batch.end = cursor;
-    }
-  }
-
   const marks: BoardMark[] = [];
   const firstPoint = batches[0]?.motions[0]?.path[0];
   const entry = speechStart !== undefined && firstPoint
     ? { x: firstPoint.x + 14, y: firstPoint.y + 10 }
     : { x: boardWidth + 25, y: boardHeight + 15 };
   let pen = initial[initial.length - 1]?.path.at(-1) ?? entry;
+  let compressed = false;
   for (const batch of batches) {
     const span = batch.end - batch.start;
+    const minimumMark = speechStart === undefined && options.traceOnly
+      ? Math.min(preferredMarkSeconds, span / batch.motions.length) : 0;
     const spare = Math.max(0, span - batch.motions.length * minimumMark);
     const approach = speechStart !== undefined && !marks.length ? Math.min(.12, spare * .12) : 0;
     const measures = batch.motions.map((motion, i) => {
       const from = pen;
       const gap = distance(pen, motion.path[0]);
       pen = motion.path[motion.path.length - 1];
+      const pathCost = Math.max(1.8, motion.cost[motion.cost.length - 1]);
       return { motion, from, lift: (approach && !i) || gap <= .8 ? 0 : clamp(gap * .23, 2, 24),
-        ink: Math.max(1.8, motion.cost[motion.cost.length - 1]) };
+        ink: speechStart === undefined ? pathCost : Math.max(preferredMarkSeconds, pathCost / drawingPixelsPerSecond) };
     });
     const ink = measures.reduce((sum, measure) => sum + measure.ink, 0);
     const travel = measures.reduce((sum, measure) => sum + measure.lift, 0);
     const travelTime = travel ? Math.min((spare - approach) * .23, travel * .018) : 0;
+    const availableInk = spare - approach - travelTime;
+    // Keep every path in order. A dense batch may complete several marks
+    // between captured frames, while a sparse one holds at its natural finish.
+    const inkTime = speechStart === undefined ? availableInk : Math.min(ink, availableInk);
+    if (speechStart !== undefined && inkTime < ink - 1e-9) compressed = true;
+    const finish = inkTime === availableInk ? batch.end : batch.start + approach + travelTime + inkTime;
     let start = batch.start;
     measures.forEach(({ motion, from, lift, ink: weight }, i) => {
-      const touch = start + (i ? 0 : approach) + (travel ? travelTime * lift / travel : 0);
-      const end = i === measures.length - 1 ? batch.end : touch + minimumMark + (spare - approach - travelTime) * weight / ink;
+      const touch = Math.min(finish, start + (i ? 0 : approach) + (travel ? travelTime * lift / travel : 0));
+      const end = i === measures.length - 1 ? finish : Math.min(finish, touch + minimumMark + inkTime * weight / ink);
       marks.push({ ...motion, from, liftStart: start, start: touch, end });
       start = end;
     });
   }
-  return { initial, marks, duration, exit: (range?.to ?? 1) === 1, ...(options.lettering ? {lettering:options.lettering} : {}) };
+  return { initial, marks, duration, exit: (range?.to ?? 1) === 1, ...(compressed ? { compressed } : {}),
+    ...(options.lettering ? { lettering: options.lettering } : {}) };
 }
 
 export function penArc(from: BoardPoint, to: BoardPoint, progress: number) {

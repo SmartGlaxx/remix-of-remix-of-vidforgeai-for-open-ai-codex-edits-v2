@@ -100,6 +100,23 @@ it("renders saved pixel-only classic art through completion without a style fiel
   expect(output.pen.drawImage).toHaveBeenLastCalledWith(artwork, 0, 0, 1280, 720);
 });
 
+it("commits all source-pixel strokes that finish between captured frames", () => {
+  const { layers, output } = canvasFixture();
+  const paths = Array.from({ length: 120 }, (_, i): BoardStroke => ({
+    points: [], component: 1, color: "#406879", phase: "fill", brushWidth: 3.5,
+    path: [{ x: i + 1, y: 10 }, { x: i + 1, y: 12 }],
+  }));
+  const plan = planBoard(paths, { duration: .4, speechDuration: .2, speechStart: 0, traceOnly: true });
+  const board = createBoardRenderer(artwork, plan, 1280, 720, "classic-clipart", false, true);
+  board.draw(output.ctx, 1 / 30);
+  board.draw(output.ctx, .2);
+  const revealMask = layers.find(({ pen }) => pen.stroke.mock.calls.length === paths.length)!;
+  expect(revealMask.pen.moveTo.mock.calls).toEqual(paths.map(path => [path.path![0].x, 10]));
+  board.draw(output.ctx, .3);
+  expect(revealMask.pen.stroke).toHaveBeenCalledTimes(paths.length);
+  expect(output.pen.drawImage).not.toHaveBeenCalledWith(artwork, 0, 0, 1280, 720);
+});
+
 it("finishes strict photo and color strokes through the mask with no untraced final paint", () => {
   const { layers, output } = canvasFixture();
   const fill: BoardStroke = {
