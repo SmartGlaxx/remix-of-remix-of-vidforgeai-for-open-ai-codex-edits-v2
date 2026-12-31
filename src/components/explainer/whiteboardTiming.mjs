@@ -2,7 +2,7 @@ import { paintsWhiteboardTransition, whiteboardTransitionSeconds } from "./white
 
 export const whiteboardFps = 30;
 
-export function whiteboardSceneTiming(naturalSeconds, scene, hasPrevious, silent = false) {
+export function whiteboardSceneTiming(naturalSeconds, scene, hasPrevious, silent = false, drawingSeconds = 0) {
   if (!Number.isFinite(naturalSeconds) || naturalSeconds <= 0) {
     throw new Error("Whiteboard narration has an unreadable duration.");
   }
@@ -13,7 +13,7 @@ export function whiteboardSceneTiming(naturalSeconds, scene, hasPrevious, silent
   const audioOffset = silent ? 0 : Math.floor(Math.min(.25, transition) * whiteboardFps) / whiteboardFps;
   const narrationSeconds = silent ? 0 : naturalSeconds;
   const hold = silent ? .5 : scene.passage_audio && scene.audio_end != null ? 0 : .2;
-  const duration = Math.ceil((audioOffset + narrationSeconds + hold) * whiteboardFps - 1e-9) / whiteboardFps;
+  const duration = Math.ceil((audioOffset + Math.max(narrationSeconds, drawingSeconds) + hold) * whiteboardFps - 1e-9) / whiteboardFps;
   return { audioOffset, narrationSeconds, duration };
 }
 

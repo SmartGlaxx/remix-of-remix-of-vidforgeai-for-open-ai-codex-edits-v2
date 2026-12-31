@@ -95,8 +95,8 @@ it.each([
 it.each([
   { timelineSeconds: 3, legacyDrawingHold: false, runtime: 3 },
   { timelineSeconds: undefined, legacyDrawingHold: false, runtime: 3 },
-  { timelineSeconds: undefined, legacyDrawingHold: true, runtime: 3 },
-])("uses the narration clock for a fresh render, including a legacy scene ($legacyDrawingHold)", async ({ timelineSeconds, legacyDrawingHold, runtime }) => {
+  { timelineSeconds: undefined, legacyDrawingHold: true, runtime: 4 },
+])("preserves the playback length for a legacy scene ($legacyDrawingHold)", async ({ timelineSeconds, legacyDrawingHold, runtime }) => {
   vi.mocked(boardStrokes).mockReturnValue([{ points: [0, 1], color: "black" }]);
   let time = 0;
   let stopTime = -1;
@@ -195,10 +195,10 @@ it("skips loading and drawing the hand for a strict handless export", async () =
   await renderFilm([scene], vi.fn(), signal, "whiteboard", 60, undefined, undefined, undefined, vi.fn(async () => {}));
   expect(loadDrawingHand).not.toHaveBeenCalled();
   expect(drawBoard).toHaveBeenCalledWith(expect.anything(),expect.anything(),[],expect.any(Number),undefined,
-    expect.objectContaining({timeline:expect.objectContaining({artworkSweeps:expect.anything(),marks:[]})}));
+    expect.objectContaining({traceOnly:true,timeline:expect.objectContaining({marks:[]})}));
 });
 
-it("renders four separate lines and finished artwork within a 10-second narration clock", async () => {
+it("renders four separate lines without sampling the lettering as artwork", async () => {
   vi.stubGlobal("OfflineAudioContext", class { decodeAudioData = async () => ({ duration: 10 }); });
   vi.stubGlobal("Image", class { naturalWidth=1280; naturalHeight=720; decode = async () => {}; });
   vi.stubGlobal("fetch", vi.fn(async () => ({ ok: true, arrayBuffer: async () => new ArrayBuffer(1) })));
@@ -216,7 +216,7 @@ it("renders four separate lines and finished artwork within a 10-second narratio
     wordTimings:text.split(" ").map((word,i)=>({word,start:i*2+.2,end:i*2+1}))};
   const withText=vi.fn(), withoutText=vi.fn(), frames=vi.fn(async()=>{});
   await renderFilm([{...scene,whiteboardOptions:{showHand:false,lettering:"marker"}}],vi.fn(),signal,"whiteboard",60,undefined,undefined,withText,frames);
-  expect(boardStrokes).not.toHaveBeenCalled();
+  expect(boardStrokes).toHaveBeenCalledOnce();
   expect(loadDrawingHand).not.toHaveBeenCalled();
   const rendered = vi.mocked(drawBoard).mock.calls[0][5];
   expect(rendered?.lettering?.bitmap).toBeInstanceOf(HTMLCanvasElement);
@@ -227,8 +227,32 @@ it("renders four separate lines and finished artwork within a 10-second narratio
   await renderFilm([{...scene,whiteboardOptions:{showHand:false}}],vi.fn(),signal,"whiteboard",60,undefined,undefined,withoutText,vi.fn(async()=>{}));
   expect(withoutText.mock.calls[0][1][0].duration).toBe(withText.mock.calls[0][1][0].duration);
   expect(withText.mock.calls[0][1][0].reveal).toEqual({
-    narration_ms:10000,reveal_ms:6755,scene_ms:10200,line_count:4,compressed_reveal:false,alignment_fallback:false,
+    narration_ms:10000,reveal_ms:9567,scene_ms:10200,line_count:4,compressed_reveal:false,alignment_fallback:false,
   });
   expect(rendered?.timeline.marks).toEqual([]);
   expect(frames).toHaveBeenCalledTimes(306);
+});
+
+
+it("keeps individual marks when the paragraph is shorter than the artwork's measured drawing time", async () => {
+  vi.stubGlobal("OfflineAudioContext", class { decodeAudioData = async () => ({ duration: 2 }); });
+  vi.stubGlobal("Image", class { naturalWidth=1280; naturalHeight=720; decode = async () => {}; });
+  vi.stubGlobal("fetch", vi.fn(async () => ({ ok: true, arrayBuffer: async () => new ArrayBuffer(1) })));
+  vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({} as CanvasRenderingContext2D);
+  vi.spyOn(HTMLCanvasElement.prototype, "toDataURL").mockReturnValue("data:image/png;base64,frame");
+  const strokes = Array.from({ length: 45 }, (_, component) => ({
+    component, points: [component * 2, component * 2 + 1], color: "black",
+  }));
+  vi.mocked(boardStrokes).mockReturnValueOnce(strokes);
+  const timing = vi.fn();
+  const signal = new AbortController().signal;
+  Object.defineProperty(signal,"throwIfAborted",{value:()=>{}});
+  await renderFilm([{
+    line:"Narration",prompt:"Drawing",label:"Scene",image:"image",audio:"audio",whiteboardOptions:{showHand:false},
+  }],vi.fn(),signal,"whiteboard",30,undefined,undefined,timing,vi.fn(async()=>{}));
+  const board = vi.mocked(drawBoard).mock.calls[0][5]?.timeline;
+  expect(board?.artworkSweeps).toBeUndefined();
+  expect(board?.marks).toHaveLength(strokes.length);
+  expect(board?.marks.at(-1)?.end).toBeCloseTo(3);
+  expect(timing.mock.calls[0][1][0].reveal).toMatchObject({narration_ms:2000,reveal_ms:3000,scene_ms:3233});
 });
