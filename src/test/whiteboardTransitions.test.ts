@@ -63,9 +63,9 @@ it.each(whiteboardTransitionIds)("aligns the %s transition to whole 30 fps frame
   const frames = whiteboardTransitions[effect].frames;
   const scene = { edit: { effect, seconds: frames / whiteboardFps } };
   const timing = whiteboardSceneTiming(2.011, scene, true);
-  expect(timing.audioOffset).toBe(frames / whiteboardFps);
+  expect(timing.audioOffset).toBe(Math.min(frames,7) / whiteboardFps);
   expect(timing.narrationSeconds).toBe(2.011);
-  expect(Math.round(timing.duration * whiteboardFps)).toBe(frames + 73);
+  expect(Math.round(timing.duration * whiteboardFps)).toBe(Math.min(frames,7) + 67);
   expect(whiteboardSceneTiming(2.011, scene, false).audioOffset).toBe(0);
 });
 

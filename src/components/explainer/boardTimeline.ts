@@ -1,6 +1,7 @@
 import { cueTokens, findCue, type BoardCue, type NarrationWord } from "../../../supabase/functions/_shared/whiteboardCues";
 import { boardWidth, boardHeight, pixelPoint, type BoardPoint, type BoardStroke } from "./boardGeometry";
 import { whiteboardFps } from "./whiteboardTiming.mjs";
+import type { WhiteboardSweepPlan } from "./boardSweeps";
 
 export interface BoardMotion {
   stroke: BoardStroke;
@@ -20,6 +21,7 @@ export interface BoardTimeline {
   duration: number;
   exit: boolean;
   lettering?: BoardLetteringTiming;
+  artworkSweeps?: WhiteboardSweepPlan;
 }
 
 const clamp = (n: number, low: number, high: number) => Math.max(low, Math.min(high, n));

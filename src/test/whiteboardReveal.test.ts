@@ -1,6 +1,7 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { createBoardRenderer } from "../components/explainer/boardRenderer";
 import { planBoard, planBoardLettering } from "../components/explainer/boardTimeline";
+import { planWhiteboardSweeps } from "../components/explainer/boardSweeps";
 import * as drawingHand from "../components/explainer/drawingHand";
 import type { BoardStroke } from "../components/explainer/boardGeometry";
 import { whiteboardStyles } from "../components/explainer/whiteboardStyles.mjs";
@@ -127,6 +128,28 @@ it("moves only a compact traced island off-board and keeps the earlier concept i
   expect(flying[2]).toBeLessThan(0);
 });
 
+it("clips the finished source artwork by narration regions without drawing or filling paths", () => {
+  const {output,layers} = canvasFixture();
+  const timeline = planWhiteboardSweeps({
+    line:"First plant. Second plant.",start:0,end:4,duration:4.2,
+    cues:[{phrase:"First plant",subject:"Seed",focus:[.25,.5]},{phrase:"Second plant",subject:"Seedling",focus:[.75,.5]}],
+    words:[{word:"First",start:1,end:1.2},{word:"plant",start:1.2,end:1.8},
+      {word:"Second",start:3,end:3.2},{word:"plant",start:3.2,end:3.8}],
+  });
+  const board = createBoardRenderer(artwork,timeline,1280,720,"editorial-photo");
+  board.draw(output.ctx,.5);
+  expect(output.pen.drawImage).not.toHaveBeenCalledWith(artwork,0,0,1280,720);
+  output.pen.drawImage.mockClear();
+  board.draw(output.ctx,1.4);
+  expect(output.pen.drawImage.mock.calls.filter(call=>call[0]===artwork)).toHaveLength(1);
+  expect(output.pen.clip).toHaveBeenCalledWith(expect.any(fakePath));
+  expect(output.pen.stroke).not.toHaveBeenCalled();
+  expect(output.pen.fill).not.toHaveBeenCalled();
+  expect(layers.flatMap(({pen})=>[...pen.stroke.mock.calls,...pen.fill.mock.calls])).toHaveLength(0);
+  board.draw(output.ctx,4);
+  expect(output.pen.drawImage).toHaveBeenLastCalledWith(artwork,0,0,1280,720);
+});
+
 it.each(["front","behind"] as const)("reveals only the active line of a %s title, then holds it on a shared board", layer => {
   const {output,layers}=canvasFixture();
   const bitmap=document.createElement("canvas");
@@ -135,7 +158,7 @@ it.each(["front","behind"] as const)("reveals only the active line of a %s title
   const lettering={
     heading:{text:"Watch it grow",from:0,to:.5,position:"top-left",layer,variant:0},
     x:80,y:140,angle:0,bitmap,
-    lines:Array.from({length:4},(_,index)=>({top:index*40,height:40,centerY:index*40-60})),
+    lines:Array.from({length:4},(_,index)=>({top:index*40,height:40,centerY:index*40-60,text:"Watch it grow"})),
   };
   const timing=planBoardLettering(0,undefined,0,3,4)!;
   const sweeps=timing.sweeps!;

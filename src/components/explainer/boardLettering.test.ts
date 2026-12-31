@@ -2,7 +2,7 @@ import { expect, it, vi } from "vitest";
 import { boardLetteringStyle, prepareBoardLettering, wrapBoardLettering } from "./boardLettering";
 import { boardLetteringPositions, planWhiteboardHeadings } from "./whiteboardLettering.mjs";
 import { whiteboardOptions } from "./whiteboardMotion";
-import { planBoard, minimumBoardDrawingSeconds, planBoardLettering } from "./boardTimeline";
+import { planBoard, planBoardLettering } from "./boardTimeline";
 import { whiteboardSceneTiming } from "./whiteboardTiming.mjs";
 import { whiteboardLetteringTheme, whiteboardStyles } from "./whiteboardStyles.mjs";
 import type { BoardStroke } from "./boardGeometry";
@@ -126,7 +126,7 @@ it.each([["Seed"],["Seed shoot"],["Seed shoot petal"],["Seed shoot petal green"]
 
 it("uses the artwork-only segment duration, retaining shared lettering and fitting sub-second scenes",()=>{
   const art:BoardStroke[]=Array.from({length:38},(_,i)=>({points:[i,i+1],color:"#282828"}));
-  const timing=whiteboardSceneTiming(3,{},false,false,minimumBoardDrawingSeconds(art));
+  const timing=whiteboardSceneTiming(3,{},false);
   const lastFrame=timing.duration-1/30;
   const lettering=planBoardLettering(0,undefined,0,lastFrame,4)!;
   const plan=planBoard(art,{...timing,speechStart:0,speechDuration:3,traceOnly:true,drawingEnd:lastFrame,lettering});

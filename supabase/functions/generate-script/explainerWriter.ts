@@ -1,6 +1,6 @@
 import { candidateSchema, hookGeneration, hookReview, retentionLimits, retentionSchema, retentionWire, writeHooks } from "../_shared/hookWriter.ts";
 import { z } from "npm:zod@3";
-import { chapterBudget, lockedVoicePrefix, maxChapterCharacters, narrationMaxCharacters, sceneSlices, targetNarrationWords } from "../_shared/explainerPlan.ts";
+import { chapterBudget, conceptLines, lockedVoicePrefix, maxChapterCharacters, narrationMaxCharacters, sceneSlices, targetNarrationWords } from "../_shared/explainerPlan.ts";
 
 const text = (max: number) => z.string().trim().min(1).max(max);
 const outlineLimits = { retention:retentionLimits, summary: 600, voiceText: 240, voiceList: 14, voiceItem: 100, title: 100, beats: 9, chapterText: 320 };
@@ -26,6 +26,9 @@ const chapterSchema = z.object({
 }).strict();
 const requestSchema = z.discriminatedUnion("action", [
   hookGeneration, hookReview,
+  z.object({action:z.literal("story_concepts"), format:z.literal("whiteboard"),
+    sentences:z.array(z.string().min(1).max(1000)).min(2).max(600),
+    conceptCount:z.number().int().min(2).max(180)}),
   z.object({ action: z.literal("story_narration"), explainerBrief: text(5000), format: text(32),
     seconds: z.number().int().min(1).max(1800), openingHook: candidateSchema.optional(), defaultEmotion: z.string().max(60).optional() }),
   z.object({ action: z.literal("story_outline"), explainerBrief: text(5000), format: text(32),
@@ -164,6 +167,27 @@ export async function writeExplainer(body: unknown, env: (name: string) => strin
 
   try {
     if (input.action === "story_hooks" || input.action === "story_hook_review") return await writeHooks(input, modelRequest);
+    if (input.action === "story_concepts") {
+      const {sentences,conceptCount} = input;
+      if (sentences.length > conceptCount*7 || sentences.length < conceptCount*2
+        || sentences.join("").length > maxChapterCharacters) {
+        return {status:400,data:{error:"The Whiteboard concept request is outside the sentence budget."}};
+      }
+      const responseFormat = {type:"json_schema",json_schema:{name:"whiteboard_concepts",strict:true,schema:{
+        type:"object",properties:{conceptEnds:{type:"array",items:{type:"integer"},minItems:conceptCount,maxItems:conceptCount}},
+        required:["conceptEnds"],additionalProperties:false,
+      }}};
+      const system = "Group a Whiteboard narration into concepts. One picture must explain the complete mechanism, comparison or outcome in each group. Put examples, their explanations and their outcomes together. Merge minor points with their neighbors. Keep contiguous sentences in order. Prefer 15–35 seconds of speech per concept (roughly 34–78 words), with 2–7 complete sentences and at most 1,000 characters per concept. Return only the one-based sentence number where each group ends. Never rewrite, omit or repeat narration.";
+      let correction = "";
+      for (let attempt=0;attempt<2;attempt++) {
+        const response = await modelRequest(system,
+          `Return exactly ${conceptCount} increasing conceptEnds, ending at ${sentences.length}. ${JSON.stringify(sentences.map((text,i)=>[i+1,text]))}${correction}`,responseFormat);
+        const ends = z.array(z.number().int()).length(conceptCount).safeParse(response?.conceptEnds);
+        if (ends.success && conceptLines(sentences,ends.data,conceptCount)) return {status:200,data:{conceptEnds:ends.data}};
+        correction = "\nCheck the end numbers: every group must have 2–7 sentences and no more than 1,000 characters.";
+      }
+      return {status:502,data:{error:"The Whiteboard planner could not group the narration into complete concepts."}};
+    }
     if (input.action === "story_narration") {
       const target = targetNarrationWords(input.seconds);
       const opening = input.openingHook?.openingNarration;
@@ -228,7 +252,7 @@ JSON: {hook,takeaway,voice:{persona,tone,rhythm,vocabulary:[string],avoid:[strin
     const retention = outline.retention;
     const { openingHook: _opening, retention: _retention, ...chapterArc } = outline;
     const instructions = `Write only chapter ${chapterIndex + 1} of ${outline.chapters.length}, in the brief's language. Continue directly from the previous ending where one exists.
-Use connected, conversational paragraphs and at least ${chapter.scenes} complete sentences for later scene cuts. Keep each sentence under 600 characters. Aim for about ${chapter.targetWords} spoken words, without padding or changing your tone.
+Use connected, conversational paragraphs ${input.format === "whiteboard" ? "organized by concept, with complete sentences for later concept grouping" : `and at least ${chapter.scenes} complete sentences for later scene cuts`}. Keep each sentence under 600 characters. Aim for about ${chapter.targetWords} spoken words, without padding or changing your tone.
 Let the outline control the arc. Carry forward only what serves the next point. Avoid repeating earlier explanations or openings, avoid announcing a new chapter, and don't reveal later chapters' takeaways early. Optional expressive tags belong inline. For charts include the relevant values in the narration itself.
 Return {text,summary,openingStrategy}. text is the verbatim performable chapter with no headings. summary is a concise cumulative memory of what has already been established, including this chapter. openingStrategy names how this chapter opens.
 Brief: ${input.explainerBrief}\nFormat: ${input.format}
@@ -245,7 +269,7 @@ Handoff: ${JSON.stringify(continuity)}`;
           continue;
         }
         try {
-          sceneSlices(result.data.text, chapter.scenes);
+          if (input.format !== "whiteboard") sceneSlices(result.data.text, chapter.scenes);
           return { status: 200, data: { chapter: result.data } };
         } catch (error) { correction = "\nRevise the chapter. " + (error as Error).message; }
       } else correction = "\nFollow the specified fields and return a complete chapter as valid JSON.";

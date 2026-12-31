@@ -19,10 +19,12 @@ export type StoryOutline = {
   hook: string; takeaway: string; targetWords: number; voice: VoiceManifest; chapters: ChapterOutline[];
 };
 export type SpokenChapter = { text: string; summary: string; openingStrategy: string };
-export type ChapterDraft = { outline: StoryOutline; chapters: SpokenChapter[]; warnings?: string[]; narration?: never; sceneCount?: never };
-export type NarrationDraft = { narration: string; sceneCount?: number; outline?: never; chapters?: never; warnings?: never };
-type PendingStory = { narration?: never; sceneCount?: never; outline?: never; chapters?: never; warnings?: never };
-export type StoryDraft = (ChapterDraft | NarrationDraft | PendingStory) & { hookPlan?: HookPlan; hookProgress?: HookProgress };
+export type ChapterDraft = { outline: StoryOutline; chapters: SpokenChapter[]; warnings?: string[]; narration?: never };
+export type NarrationDraft = { narration: string; outline?: never; chapters?: never; warnings?: never };
+type PendingStory = { narration?: never; outline?: never; chapters?: never; warnings?: never };
+export type StoryDraft = (ChapterDraft | NarrationDraft | PendingStory) & {
+  hookPlan?: HookPlan; hookProgress?: HookProgress; sceneCount?: number; conceptEnds?: number[][];
+};
 
 export function narrationFromScenes(scenes: { line: string; narrationLead?: string }[]) {
   return scenes.map((scene, i) => (i ? scene.narrationLead ?? " " : "") + scene.line).join("");
@@ -80,6 +82,28 @@ export function narrationSceneCount(text: string, target: number) {
 
 export function savedNarrationSceneCount(value: unknown, budget: number) {
   return typeof value === "number" && Number.isInteger(value) && value > 0 && value <= budget ? value : undefined;
+}
+
+export function conceptTarget(text:string, budget:number) {
+  const spans = sentences(text);
+  const minimum = Math.max(1,Math.ceil(spans.length/7));
+  const maximum = Math.max(1,Math.min(budget,Math.floor(spans.length/2)));
+  return Math.max(minimum,Math.min(maximum,Math.round(countSpokenWords(text)/54)));
+}
+
+export function conceptLines(spans:string[], ends:number[], expected:number) {
+  if (ends.length !== expected || ends.at(-1) !== spans.length) return;
+  const lines: string[] = [];
+  let start = 0;
+  for (const end of ends) {
+    const size = end-start;
+    if (!Number.isInteger(end) || size > 7 || size < (spans.length === 1 ? 1 : 2)) return;
+    const line = spans.slice(start,end).join("").trim();
+    if (!countSpokenWords(line) || line.length > 1000) return;
+    lines.push(line);
+    start=end;
+  }
+  return lines;
 }
 
 const words = (text: string) => stripPerformanceTags(text).toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
@@ -140,10 +164,10 @@ export function sceneSlices(text: string, count: number): string[] {
   return lines;
 }
 
-export function chapterProblems(chapter: SpokenChapter, prior: SpokenChapter[], slots: number) {
+export function chapterProblems(chapter: SpokenChapter, prior: SpokenChapter[], slots?: number) {
   const problems: string[] = [];
   let lines: string[] = [];
-  try { lines = sceneSlices(chapter.text, slots); }
+  try { if (slots !== undefined) lines = sceneSlices(chapter.text, slots); }
   catch (error) { problems.push((error as Error).message); }
   const intro = opening(chapter.text);
   if (intro.split(" ").length === 6 && prior.some(earlier => opening(earlier.text) === intro)) {

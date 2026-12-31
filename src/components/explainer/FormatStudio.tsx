@@ -442,7 +442,7 @@ function ExportForm({owner,format,project,projectTitle,stage,sending,setSending}
       const editOpening = index === 0 && sentences(line)[0]?.trim() !== sentences(current.scenes[0].line)[0]?.trim();
       const hookPlan = existingHook && editOpening ? {...existingHook,needsAuthoredReview:true} : existingHook;
       const editedStory: StoryDraft | undefined = current.story?.narration !== undefined
-        ? { sceneCount:current.story.sceneCount, narration:narrationFromScenes(scenes), hookPlan }
+        ? { sceneCount:current.story.sceneCount, conceptEnds:current.story.conceptEnds, narration:narrationFromScenes(scenes), hookPlan }
         : current.story && { ...current.story, hookPlan };
       return { ...current, scenes, story: editedStory };
     });
@@ -576,9 +576,11 @@ function ExportForm({owner,format,project,projectTitle,stage,sending,setSending}
       });
       const original = current.story;
       const changedStory: StoryDraft = authored ? original : original.outline ? {
-        warnings:original.warnings, outline:{ ...original.outline, openingHook:candidateFromSpec(next) },
+        warnings:original.warnings, sceneCount:original.sceneCount, conceptEnds:original.conceptEnds,
+        outline:{ ...original.outline, openingHook:candidateFromSpec(next) },
         chapters:original.chapters.map((chapter,i)=>i ? chapter : { ...chapter,text:replace(chapter.text) }),
-      } : original.narration !== undefined ? { narration:replace(original.narration),sceneCount:scenes.length ? original.sceneCount : undefined } : original;
+      } : original.narration !== undefined ? { narration:replace(original.narration),sceneCount:scenes.length ? original.sceneCount : undefined,
+        conceptEnds:scenes.length ? original.conceptEnds : undefined } : original;
       const selectedPlan = { ...original.hookPlan, selected:next, reviewedGuide:guide, needsAuthoredReview:false,
         sceneNeedsRegeneration:!!video?.scenes?.[0]?.image || !!video?.scenes?.[0]?.audio || original.hookPlan.sceneNeedsRegeneration };
       const written = changedStory.narration ?? changedStory.chapters?.at(-1)?.text;
@@ -870,7 +872,10 @@ function ExportForm({owner,format,project,projectTitle,stage,sending,setSending}
           </div>}
           {story?.outline&&<StoryOutlineEditor story={{ outline: story.outline, chapters: story.chapters }}
             disabled={sending || (!manuscriptValid && story.chapters.length > 0)}
-            onChange={outline=>setManuscript(current=>current?.story?.outline ? {...current,story:{outline,chapters:current.story.chapters,warnings:current.story.warnings,hookPlan:current.story.hookPlan}} : current)}/>}
+            onChange={outline=>setManuscript(current=>current?.story?.outline ? {...current,story:{
+              outline,chapters:current.story.chapters,warnings:current.story.warnings,hookPlan:current.story.hookPlan,
+              conceptEnds:current.story.conceptEnds,sceneCount:current.story.sceneCount,
+            }} : current)}/>}
           {manuscript && <HookQualityReport plan={hookPlan} busy={sending} onStyle={style=>void changeHook(style)}
             onRewrite={()=>hook && void changeHook(hook.strategy,true)} onEdit={()=> (document.getElementById("manuscript-scene-0")?.querySelector("textarea")
               ?? document.querySelector<HTMLTextAreaElement>("#hook-narration-editor textarea"))?.focus()}

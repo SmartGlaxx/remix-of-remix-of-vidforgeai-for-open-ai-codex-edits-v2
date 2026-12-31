@@ -10,6 +10,7 @@ vi.mock("./boardRenderer", async importOriginal => ({
   ...await importOriginal<typeof import("./boardRenderer")>(),
   drawBoardTransition: vi.fn(),
   finishedBoard: vi.fn(() => document.createElement("canvas")),
+  markerFoley: vi.fn(),
 }));
 vi.mock("./drawingHand", () => ({ handForVoice: () => "female", loadDrawingHand: vi.fn(async () => ({width:1448,height:1086})) }));
 vi.mock("./whiteboardAudio", () => ({ whiteboardAudio: async () => new Blob(["voice"]) }));
@@ -17,8 +18,8 @@ afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); vi.clearAllMocks(
 
 it.each([
   { effect: "cut", seconds: 0, offset: 0 },
-  { effect: "board_pan", seconds: .65, offset: 20 / 30 },
-  { effect: "board_erase", seconds: 1.1, offset: 33 / 30 },
+  { effect: "board_pan", seconds: .65, offset: 7 / 30 },
+  { effect: "board_erase", seconds: 1.1, offset: 7 / 30 },
 ])("plays natural narration and starts it after the $effect transition", async ({effect, seconds, offset}) => {
   let time = 0;
   let stopTime = -1;
@@ -77,15 +78,15 @@ it.each([
   const result = await renderFilm([scene, second], vi.fn(), signal, "whiteboard", 60,
     {enabled:true,burnIn:false} as Parameters<typeof renderFilm>[5], subtitles, timing);
   expect(sources.map(source => source.playbackRate.value)).toEqual([1, 1]);
-  expect(sources.map(source => source.start.mock.calls[0][0])).toEqual([0, 2.4 + offset]);
+  expect(sources.map(source => source.start.mock.calls[0][0])).toEqual([0, 2.2 + offset]);
   expect(timing).toHaveBeenCalledWith([2, 3], [
-    {duration:2.4, audioOffset:0, narrationSeconds:2},
-    {duration:expect.closeTo(3.4 + offset, 4), audioOffset:offset, narrationSeconds:3},
+    expect.objectContaining({duration:2.2, audioOffset:0, narrationSeconds:2}),
+    expect.objectContaining({duration:expect.closeTo(3.2 + offset, 4), audioOffset:offset, narrationSeconds:3}),
   ]);
   expect(subtitles.mock.calls[0][0]).toContain("00:00:00,000 --> 00:00:02,000");
   const stamp = (time: number) => new Date(Math.round(time * 1000)).toISOString().slice(11, 23).replace(".", ",");
-  expect(subtitles.mock.calls[0][0]).toContain(stamp(2.4 + offset) + " --> " + stamp(5.4 + offset));
-  expect(stopTime).toBe(Math.ceil(5.8 + offset));
+  expect(subtitles.mock.calls[0][0]).toContain(stamp(2.2 + offset) + " --> " + stamp(5.2 + offset));
+  expect(stopTime).toBe(Math.ceil(5.4 + offset));
   expect(result.size).toBeGreaterThan(0);
   expect(requestFrame).toHaveBeenCalledTimes(stopTime + 1);
   expect(document.querySelector("canvas")).toBeNull();
@@ -94,8 +95,8 @@ it.each([
 it.each([
   { timelineSeconds: 3, legacyDrawingHold: false, runtime: 3 },
   { timelineSeconds: undefined, legacyDrawingHold: false, runtime: 3 },
-  { timelineSeconds: undefined, legacyDrawingHold: true, runtime: 4 },
-])("uses the Whiteboard timeline of $runtime seconds and plays narration once", async ({ timelineSeconds, legacyDrawingHold, runtime }) => {
+  { timelineSeconds: undefined, legacyDrawingHold: true, runtime: 3 },
+])("uses the narration clock for a fresh render, including a legacy scene ($legacyDrawingHold)", async ({ timelineSeconds, legacyDrawingHold, runtime }) => {
   vi.mocked(boardStrokes).mockReturnValue([{ points: [0, 1], color: "black" }]);
   let time = 0;
   let stopTime = -1;
@@ -162,16 +163,17 @@ it.each(whiteboardTransitionIds)("renders the exact frames for %s without overdr
   vi.stubGlobal("cancelAnimationFrame", vi.fn());
   vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({} as CanvasRenderingContext2D);
   vi.spyOn(HTMLCanvasElement.prototype, "toDataURL").mockReturnValue("data:image/png;base64,frame");
-  const activeFrames = whiteboardTransitions[effect].frames;
+  const authoredFrames = whiteboardTransitions[effect].frames;
+  const activeFrames = Math.min(7,authoredFrames);
   const frames = vi.fn(async () => {});
   const timing = vi.fn();
   const scene = { line: "Narration", prompt: "Drawing", label: "Scene", image: "image", audio: "audio",
-    edit: { effect, seconds: activeFrames / 30 }, previousPlate: { image: "prior" } };
+    edit: { effect, seconds: authoredFrames / 30 }, previousPlate: { image: "prior" } };
   const signal = new AbortController().signal;
   Object.defineProperty(signal, "throwIfAborted", { value: () => {} });
   await renderFilm([scene], vi.fn(), signal, "whiteboard", 60, undefined, undefined, timing, frames);
-  const total = activeFrames + 21;
-  expect(timing).toHaveBeenCalledWith([.271], [{ audioOffset: activeFrames / 30, narrationSeconds: .271, duration: total / 30 }]);
+  const total = activeFrames + 15;
+  expect(timing).toHaveBeenCalledWith([.271], [expect.objectContaining({ audioOffset: activeFrames / 30, narrationSeconds: .271, duration: total / 30 })]);
   expect(frames).toHaveBeenCalledTimes(total);
   expect(drawBoardTransition).toHaveBeenCalledTimes(activeFrames);
   expect(drawBoard).toHaveBeenCalledTimes(total - activeFrames);
@@ -192,34 +194,41 @@ it("skips loading and drawing the hand for a strict handless export", async () =
   Object.defineProperty(signal, "throwIfAborted", { value: () => {} });
   await renderFilm([scene], vi.fn(), signal, "whiteboard", 60, undefined, undefined, undefined, vi.fn(async () => {}));
   expect(loadDrawingHand).not.toHaveBeenCalled();
-  expect(drawBoard).toHaveBeenCalledWith(expect.anything(),expect.anything(),[],expect.any(Number),undefined,expect.objectContaining({traceOnly:true}));
+  expect(drawBoard).toHaveBeenCalledWith(expect.anything(),expect.anything(),[],expect.any(Number),undefined,
+    expect.objectContaining({timeline:expect.objectContaining({artworkSweeps:expect.anything(),marks:[]})}));
 });
 
-it("uses one artwork sample and the same 3-second narration timing with or without a handless heading", async () => {
-  vi.stubGlobal("OfflineAudioContext", class { decodeAudioData = async () => ({ duration: 3 }); });
+it("renders four separate lines and finished artwork within a 10-second narration clock", async () => {
+  vi.stubGlobal("OfflineAudioContext", class { decodeAudioData = async () => ({ duration: 10 }); });
   vi.stubGlobal("Image", class { naturalWidth=1280; naturalHeight=720; decode = async () => {}; });
   vi.stubGlobal("fetch", vi.fn(async () => ({ ok: true, arrayBuffer: async () => new ArrayBuffer(1) })));
   vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockImplementation(function(this:HTMLCanvasElement) {
     return { canvas:this,fillRect:vi.fn(),drawImage:vi.fn(),fillText:vi.fn(),strokeText:vi.fn(),
       save:vi.fn(),restore:vi.fn(),beginPath:vi.fn(),moveTo:vi.fn(),lineTo:vi.fn(),closePath:vi.fn(),stroke:vi.fn(),
-      measureText:(text:string)=>({width:text.length*15}),getImageData:()=>({data:new Uint8ClampedArray(48*27*4).fill(255)}) };
+      measureText:(text:string)=>({width:text.length*60}),getImageData:()=>({data:new Uint8ClampedArray(48*27*4).fill(255)}) };
   } as unknown as typeof HTMLCanvasElement.prototype.getContext);
   vi.spyOn(HTMLCanvasElement.prototype, "toDataURL").mockReturnValue("data:image/png;base64,frame");
   const signal=new AbortController().signal;
   Object.defineProperty(signal,"throwIfAborted",{value:()=>{}});
-  const scene={line:"Narration",prompt:"Artwork",label:"Scene 1",image:"image",audio:"audio",
-    typography:{text:"A small seed changes the whole garden every season"}};
+  const text = "Seed shoot petal green";
+  const scene={line:text,prompt:"Artwork",label:"Scene 1",image:"image",audio:"audio",
+    boardHeadings:[{text,from:0,to:1,position:"left-margin",layer:"front" as const,variant:0}],
+    wordTimings:text.split(" ").map((word,i)=>({word,start:i*2+.2,end:i*2+1}))};
   const withText=vi.fn(), withoutText=vi.fn(), frames=vi.fn(async()=>{});
   await renderFilm([{...scene,whiteboardOptions:{showHand:false,lettering:"marker"}}],vi.fn(),signal,"whiteboard",60,undefined,undefined,withText,frames);
-  expect(boardStrokes).toHaveBeenCalledOnce();
+  expect(boardStrokes).not.toHaveBeenCalled();
   expect(loadDrawingHand).not.toHaveBeenCalled();
   const rendered = vi.mocked(drawBoard).mock.calls[0][5];
   expect(rendered?.lettering?.bitmap).toBeInstanceOf(HTMLCanvasElement);
   const lineCount = rendered?.lettering?.lines.length ?? 0;
-  expect(lineCount).toBeGreaterThan(1);
+  expect(lineCount).toBe(4);
   expect(rendered?.timeline.lettering?.sweeps).toHaveLength(lineCount);
   expect(vi.mocked(drawBoard).mock.calls[0][4]).toBeUndefined();
   await renderFilm([{...scene,whiteboardOptions:{showHand:false}}],vi.fn(),signal,"whiteboard",60,undefined,undefined,withoutText,vi.fn(async()=>{}));
-  expect(withoutText.mock.calls).toEqual(withText.mock.calls);
-  expect(frames).toHaveBeenCalledTimes(102);
+  expect(withoutText.mock.calls[0][1][0].duration).toBe(withText.mock.calls[0][1][0].duration);
+  expect(withText.mock.calls[0][1][0].reveal).toEqual({
+    narration_ms:10000,reveal_ms:6755,scene_ms:10200,line_count:4,compressed_reveal:false,alignment_fallback:false,
+  });
+  expect(rendered?.timeline.marks).toEqual([]);
+  expect(frames).toHaveBeenCalledTimes(306);
 });
