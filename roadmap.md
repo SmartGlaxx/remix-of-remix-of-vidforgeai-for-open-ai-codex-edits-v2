@@ -1,8 +1,8 @@
 # PR #152 narration-clock timing review
 
 - [x] Reviewed timing migrations (identical additive JSON column + schema reload), generate-script, explainer-bridge and worker flow; 266 focused offline checks pass, including real FFmpeg timing tests; current compilation is green.
-- [ ] Independent PR #152 review is running; report any confirmed findings before owner rollout.
-- [ ] Report confirmed findings and owner rollout steps. Deployment remains owner-only; do not apply migrations or deploy functions, worker or frontend for this request.
+- [x] Independent PR #152 review completed: one high finding. Reassembling legacy Whiteboard clips can fail the new narration-duration gate; proposed correction is to gate only new narration-clock timings while recording timing for every export. No code fix authorized by the review-only request.
+- [x] Report confirmed finding and owner rollout prerequisites: fix legacy reassembly compatibility, then apply timing migration before deploying generate-script, explainer-bridge and worker. Deployment remains owner-only; no migrations, functions, worker or frontend deployed for this request.
 - [ ] After confirmed owner deployment and explicit paid-test approval: regenerate “Why Your Savings Account Is Losing You Money” exactly once, preserving its saved script and 180-second target; measure MP4 duration and report scene count and per-scene timings. Blocked on deployment and approval. Saved source export e544ee9a-0fdb-4188-a2a4-1d0830317cf3 has 18 scenes, 2,388 narration characters and a 180-second target; script MD5 92826223eda8e9e47fd5ec91fe21e0ec. Timing column is currently absent. No regenerated MP4 or new timing table exists yet.
 
 # PR #150 saved Character Animation pictures
@@ -11,7 +11,7 @@
 - [x] Initial 53 focused tests and compilation pass.
 - [x] Fix repeated saved-picture signing after project refreshes; add regression coverage.
 - [x] Generate and Edit passed on saved project first: all six rendered clips and both pictures loaded; shared/cut labels, both picture editors, full-size view and playback passed. Generation and live writes blocked; no paid requests.
-- [x] Frontend publishing requested for https://framebound-story-forge.lovable.app. Completion has not yet been independently confirmed.
+- [ ] Frontend publication stopped because the approved version could not be confirmed. Await a new explicit publish request; do not include PR #152 in a rollout without owner approval.
 
 # Hook Check rollout — PR #147 (Director and Classic Character Animation)
 
