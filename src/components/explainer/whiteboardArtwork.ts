@@ -1,3 +1,5 @@
+import { boardHeight, boardWidth } from "./boardGeometry";
+import { boardStrokes } from "./sceneStyles";
 import type { WhiteboardOptions } from "./whiteboardMotion";
 
 export type BoardArtwork = HTMLImageElement | HTMLCanvasElement;
@@ -6,8 +8,8 @@ export type BoardHeading = {
   position: string; layer: "front" | "behind"; variant: number;
 };
 
-export function prepareBoardArtwork(image: HTMLImageElement, options: WhiteboardOptions): BoardArtwork {
-  if (!options.border) return image;
+export function prepareBoardArtwork(image: HTMLImageElement, style: string | undefined, options: WhiteboardOptions) {
+  if (!options.border) return { art: image, strokes: boardStrokes(image, style, true) };
   const art = document.createElement("canvas");
   art.width = 1280;
   art.height = 720;
@@ -20,8 +22,13 @@ export function prepareBoardArtwork(image: HTMLImageElement, options: Whiteboard
   const fit = Math.min((width - 2 * gutter) / image.naturalWidth, (height - 2 * gutter) / image.naturalHeight);
   const w = image.naturalWidth * fit, h = image.naturalHeight * fit;
   pen.drawImage(image, (width - w) / 2, (height - h) / 2, w, h);
+  const strokes = boardStrokes(art, style, true);
+
+  const x = 6, y = 6, right = boardWidth - x, bottom = boardHeight - y;
+  const path = [{ x, y }, { x: right, y }, { x: right, y: bottom }, { x, y: bottom }, { x, y }];
   pen.strokeStyle = "#1a1918";
   pen.lineWidth = 3.6;
-  pen.strokeRect(20, 20, width-40, height-40);
-  return art;
+  pen.strokeRect(x * width / boardWidth, y * height / boardHeight, (right - x) * width / boardWidth, (bottom - y) * height / boardHeight);
+  strokes.unshift({ points: [], path, color: "#1a1918", phase: "outline", boardBeat: 0, frame: true });
+  return { art, strokes };
 }
