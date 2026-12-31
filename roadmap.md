@@ -3,8 +3,8 @@
 - [x] Confirm PR #150 is already merged; independent review found no blocking issues.
 - [x] Initial 53 focused tests and compilation pass.
 - [x] Fix repeated saved-picture signing after project refreshes; add regression coverage.
-- [ ] Recheck Generate and Edit with the owner’s saved pictures and rendered clips, with generation and writes blocked.
-- [ ] Publish the frontend and confirm deployment.
+- [x] Generate and Edit passed on saved project first: all six rendered clips and both pictures loaded; shared/cut labels, both picture editors, full-size view and playback passed. Generation and live writes blocked; no paid requests.
+- [x] Frontend publishing requested for https://framebound-story-forge.lovable.app. Completion has not yet been independently confirmed.
 
 # Hook Check rollout — PR #147 (Director and Classic Character Animation)
 
