@@ -38,6 +38,14 @@ const Body = z.discriminatedUnion("action", [
     music_brief:z.string().max(1200).optional(), music_url:z.string().url().optional(), music_job_id:z.string().optional(), music_attempted:z.boolean().optional(), music_note:z.string().max(450).optional(),
     assembly_retries:z.number().int().min(1).max(2).optional(),
     story_draft: z.record(z.any()).optional(),
+    whiteboard_export_timing: z.object({
+      selected_duration_seconds:z.number().positive(), narration_seconds:z.number().nonnegative().nullable(),
+      final_duration_seconds:z.number().positive(), scenes:z.array(z.object({
+        scene_index:z.number().int().min(0).max(399), narration_ms:z.number().int().nonnegative().nullable(),
+        reveal_ms:z.number().int().nonnegative().nullable(), scene_ms:z.number().int().positive(),
+        line_count:z.number().int().min(0).max(4).nullable(), compressed_reveal:z.boolean().optional(), alignment_fallback:z.boolean().optional(),
+      })).max(400),
+    }).optional(),
     scenes: z.array(z.any()).max(400).optional(), progress: z.string().max(200).optional(),
     operation: z.string().max(200).nullable().optional(), state: z.enum(["running", "done", "attention"]).optional(),
     error: z.string().max(500).optional(), output_path: path.optional(), thumbnail_path: path.nullable().optional(),
@@ -162,6 +170,7 @@ Deno.serve(async (req) => {
     return json({ok:true,retained:true});
   }
   if (b.action === "save") {
+    if (b.patch.whiteboard_export_timing && job.format !== "whiteboard") return json({error:"Whiteboard timing is only available for Whiteboard exports."},400);
     if (b.patch.thumbnail_path && !b.patch.thumbnail_path.startsWith(`${job.owner_id}/${job.id}/`)) {
       return json({ error: "Path outside job" }, 403);
     }

@@ -87,6 +87,7 @@ function letteringHand(
   const index = sweeps.findIndex(sweep => time < sweep.end);
   if (index >= 0) {
     const sweep = sweeps[index], y = art.lines[index].centerY;
+    if (time < sweep.liftStart) return;
     if (time >= sweep.start) {
       return {point:placeLetteringPoint(art,{x:x*letteringProgress(sweep,time),y}),tangent:art.angle,lift:0};
     }
@@ -113,7 +114,70 @@ function letteringHand(
   return exit ? undefined : {point:last,tangent:art.angle,lift:.65};
 }
 
+function createSweepRenderer(image: HTMLImageElement | HTMLCanvasElement, timeline: BoardTimeline, width: number, height: number, style?: string, floatObjects = false, motionInset = false, lettering?: BoardLetteringArtwork) {
+  const plan = timeline.artworkSweeps!;
+  const drawWidth = motionInset ? Math.floor(width*.63) : width;
+  const iw = "naturalWidth" in image ? image.naturalWidth : image.width;
+  const ih = "naturalHeight" in image ? image.naturalHeight : image.height;
+  const scale = Math.min(drawWidth/iw,height/ih), w = iw*scale, h = ih*scale;
+  const left = (drawWidth-w)/2, top = (height-h)/2;
+  const surface = boardSurface(width,height);
+  const timing = timeline.lettering;
+  const sweeps = plan.sweeps.map(sweep => {
+    const shape = new Path2D();
+    sweep.region.forEach(({x,y},i) => {
+      if (i) shape.lineTo(left+x*w,top+y*h);
+      else shape.moveTo(left+x*w,top+y*h);
+    });
+    shape.closePath();
+    return {...sweep,shape};
+  });
+  return { draw(ctx: CanvasRenderingContext2D, time: number, hand?: BoardHand) {
+    withBoardPalette(ctx,style,() => {
+      ctx.drawImage(surface,0,0);
+      const behind = lettering?.heading.layer === "behind";
+      if (behind && timing) paintLettering(ctx,lettering,timing,time);
+      const active = sweeps.find(sweep=>time < sweep.end);
+      const floating = floatObjects && active && active === sweeps[0] && sweeps.length > 1 && time >= active.start
+        ? whiteboardFloatOffset((time-active.start)/(active.end-active.start),-height) : 0;
+      function paint(right: number, region?: Path2D, displacement = 0) {
+        if (right <= 0) return;
+        ctx.save();
+        if (displacement) ctx.translate(0,displacement);
+        if (region) ctx.clip(region);
+        ctx.beginPath();
+        ctx.rect(0,0,left+right*w,height);
+        ctx.clip();
+        // White pixels remain transparent to typography under the artwork.
+        if (behind) ctx.globalCompositeOperation = "multiply";
+        ctx.drawImage(image,left,top,w,h);
+        ctx.restore();
+      }
+      if (!active) paint(plan.to);
+      else {
+        paint(plan.from);
+        for (const sweep of sweeps) {
+          if (time <= sweep.start) continue;
+          const progress = Math.min(1,(time-sweep.start)/(sweep.end-sweep.start));
+          paint(sweep.left+(sweep.right-sweep.left)*progress,sweep.shape,sweep===active ? floating : 0);
+        }
+      }
+      if (lettering && !behind && timing) paintLettering(ctx,lettering,timing,time);
+      if (!hand) return;
+      const letters = timing?.sweeps;
+      const motion = lettering && letters && time >= letters[0].liftStart && time < letters.at(-1)!.end
+        ? letteringHand(lettering,letters,time,undefined,undefined,timeline.duration) : undefined;
+      if (motion) drawHand(ctx,motion.point.x,motion.point.y,hand.model,hand.art,{tangent:motion.tangent,lift:motion.lift});
+      else if (active && time >= active.start) {
+        const progress = (time-active.start)/(active.end-active.start);
+        drawHand(ctx,left+w*(active.left+(active.right-active.left)*progress),top+h*active.y+floating,hand.model,hand.art,{tangent:0,lift:0});
+      }
+    });
+  } };
+}
+
 export function createBoardRenderer(image: HTMLImageElement | HTMLCanvasElement, timeline: BoardTimeline, width: number, height: number, style?: string, floatObjects = false, traceOnly = false, motionInset = false, lettering?:BoardLetteringArtwork) {
+  if (timeline.artworkSweeps) return createSweepRenderer(image,timeline,width,height,style,floatObjects,motionInset,lettering);
   const iw = "naturalWidth" in image ? image.naturalWidth : image.width;
   const ih = "naturalHeight" in image ? image.naturalHeight : image.height;
   const drawWidth = motionInset ? Math.floor(width * .63) : width;
@@ -407,7 +471,10 @@ export function drawBoardTransition(ctx: CanvasRenderingContext2D, previous: HTM
 }
 
 export function markerFoley(ctx: Pick<BaseAudioContext, "createBuffer">, timeline: BoardTimeline) {
-  const intervals = timeline.marks.filter(mark => mark.end - mark.start > .018 && mark.length > .2);
+  const intervals = (timeline.artworkSweeps ? [
+    ...timeline.artworkSweeps.sweeps.map(sweep=>({...sweep,length:(sweep.right-sweep.left)*boardWidth,stroke:{phase:"outline"}})),
+    ...(timeline.lettering?.sweeps ?? []).map(sweep=>({...sweep,length:100,stroke:{phase:"outline"}})),
+  ].sort((a,b)=>a.end-b.end) : timeline.marks).filter(mark => mark.end - mark.start > .018 && mark.length > .2);
   if (!intervals.length) return;
   const sampleRate = 12000;
   const buffer = ctx.createBuffer(1, Math.ceil(intervals[intervals.length - 1].end * sampleRate), sampleRate);

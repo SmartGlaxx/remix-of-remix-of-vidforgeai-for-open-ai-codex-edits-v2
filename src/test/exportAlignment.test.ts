@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { whiteboardSceneTiming } from "../components/explainer/whiteboardTiming.mjs";
+import { whiteboardDurationError, whiteboardSceneTiming } from "../components/explainer/whiteboardTiming.mjs";
 import { stitchWhiteboardClips } from "../../explainer-worker/whiteboardExport.mjs";
 import { narrationAlignmentArgs, sceneTimingArgs, subtitleSrt } from "../../explainer-worker/exportQuality.mjs";
 
@@ -60,9 +60,9 @@ it("gives a whiteboard its full recorded duration and leaves transition and clos
   const voice = 10.16;
   const timing = whiteboardSceneTiming(voice, { edit: { effect: "board_pan", seconds: .65 } }, true);
   expect(timing.narrationSeconds).toBe(voice);
-  expect(timing.audioOffset).toBe(20 / 30);
-  expect(timing.duration).toBe(337 / 30);
-  expect(timing.duration - timing.audioOffset - voice).toBeGreaterThanOrEqual(.4);
+  expect(timing.audioOffset).toBe(7 / 30);
+  expect(timing.duration).toBe(318 / 30);
+  expect(timing.duration - voice).toBeLessThanOrEqual(.5);
   expect(whiteboardSceneTiming(voice, { edit: { effect: "board_pan", seconds: .65 } }, false).audioOffset).toBe(0);
 });
 
@@ -73,7 +73,19 @@ it("writes whiteboard subtitles over the natural voice and excludes silent scene
   expect(subtitleSrt([
     {line:"First line", board_timing:first}, {line:"No voice", board_timing:silent}, {line:"Second line", board_timing:second},
   ], [first.duration, silent.duration, second.duration])).toBe(
-    "1\n00:00:00,000 --> 00:00:10,160\nFirst line\n\n2\n00:00:14,067 --> 00:00:23,987\nSecond line\n");
+    "1\n00:00:00,000 --> 00:00:10,160\nFirst line\n\n2\n00:00:11,100 --> 00:00:21,020\nSecond line\n");
+});
+
+it.skipIf(!hasFfmpeg)("blocks an overlong encoded Whiteboard file using its measured duration", () => {
+  const dir = mkdtempSync(join(tmpdir(),"whiteboard-duration-gate-"));
+  try {
+    const file = join(dir,"overlong.mp4");
+    execFileSync("ffmpeg",["-v","error","-y","-f","lavfi","-i","color=white:s=32x32:r=30:d=12",
+      "-c:v","libx264","-pix_fmt","yuv420p",file]);
+    const seconds = Number(execFileSync("ffprobe",["-v","error","-show_entries","format=duration","-of","csv=p=0",file]));
+    const gate = whiteboardDurationError({selected_duration_seconds:10,narration_seconds:10,final_duration_seconds:seconds},1);
+    expect(gate).toMatch(/selected 10\.00s, narration 10\.00s, final 12\.00s/);
+  } finally { rmSync(dir,{recursive:true,force:true}); }
 });
 
 it.skipIf(!hasFfmpeg)("keeps narration at the intended times across AAC clip boundaries", async () => {

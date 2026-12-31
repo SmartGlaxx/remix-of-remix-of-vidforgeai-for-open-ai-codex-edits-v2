@@ -1,7 +1,7 @@
 import { expect, it } from "vitest";
 import { arrangeScenes, boardDescription } from "../components/explainer/sceneEditing.mjs";
 import { planWhiteboardHeadings } from "../components/explainer/whiteboardLettering.mjs";
-import { minimumBoardDrawingSeconds, planBoard } from "../components/explainer/boardTimeline";
+import { planBoard } from "../components/explainer/boardTimeline";
 import type { BoardStroke } from "../components/explainer/boardGeometry";
 import { whiteboardOptions, whiteboardFloatOffset } from "../components/explainer/whiteboardMotion";
 import { whiteboardSceneTiming } from "../components/explainer/whiteboardTiming.mjs";
@@ -44,24 +44,17 @@ it("respects a manual same-board choice and a manual fresh-board choice", () => 
   ]);
 });
 
-it("preserves all earlier ink, including text, and gives every disconnected path its own export frames", () => {
+it("keeps legacy partition ordering and uses only narration plus a short transition for new exports", () => {
   const strokes = [stroke(1,22),stroke(2,75),stroke(3,105),stroke(4,210),stroke(5,26,.5)];
   const range = { from:.5, to:1 };
   const plan = planBoard(strokes,{duration:2,speechDuration:1,speechStart:0,range,traceOnly:true});
   expect(plan.initial.map(mark=>mark.stroke.component)).toEqual([1,2,3]);
   expect(plan.marks.map(mark=>mark.stroke.component)).toEqual([5,4]);
 
-  const many = Array.from({length:90},(_,i)=>stroke(i,i*3+3));
-  const drawing = minimumBoardDrawingSeconds(many);
-  const timing = whiteboardSceneTiming(1,{edit:{effect:"slide_up",seconds:13/30}},true,false,drawing);
-  const long = planBoard(many,{duration:timing.duration,speechDuration:1,speechStart:timing.audioOffset,transition:timing.audioOffset,traceOnly:true});
+  const timing = whiteboardSceneTiming(1,{edit:{effect:"slide_up",seconds:13/30}},true);
   expect(timing.narrationSeconds).toBe(1);
-  expect(timing.audioOffset).toBe(13/30);
-  expect(long.marks).toHaveLength(90);
-  for(const [i,mark] of long.marks.entries()){
-    expect(mark.end-mark.start).toBeGreaterThanOrEqual(2/30-1e-8);
-    if(i)expect(mark.liftStart).toBeGreaterThanOrEqual(long.marks[i-1].end);
-  }
+  expect(timing.audioOffset).toBe(7/30);
+  expect(timing.duration).toBeLessThanOrEqual(1.5);
 });
 
 it("normalizes malformed saved options and returns floating artwork to its anchor", () => {

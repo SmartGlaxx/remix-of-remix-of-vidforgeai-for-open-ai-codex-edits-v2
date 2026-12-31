@@ -68,7 +68,7 @@ export function wrapBoardLettering(text: string, width: number, measure: (value:
 
 export type BoardLetteringArtwork = {
   heading: BoardHeading; x:number; y:number; angle:number; bitmap:HTMLCanvasElement;
-  lines: { top:number; height:number; centerY:number }[];
+  lines: { top:number; height:number; centerY:number; text:string }[];
 };
 
 function letteringCanvas(width:number, height:number) {
@@ -182,10 +182,10 @@ export function prepareBoardLettering(
     if (styleGuide.shadow) layer.restore();
   }
   // Divide the whole bitmap into line bands, including the decoration padding.
-  const lines = rows.map((_, i) => {
+  const lines = rows.map((text, i) => {
     const bandTop = i === 0 ? 0 : top+i*rowHeight;
     const bandBottom = i === rows.length-1 ? layer.canvas.height : top+(i+1)*rowHeight;
-    return {top:bandTop,height:bandBottom-bandTop,centerY:top+(i+.49)*rowHeight-layer.canvas.height/2};
+    return {top:bandTop,height:bandBottom-bandTop,centerY:top+(i+.49)*rowHeight-layer.canvas.height/2,text};
   });
   // The pen and crop edge share the bitmap's left-center origin and angle.
   const offset = left-inset;

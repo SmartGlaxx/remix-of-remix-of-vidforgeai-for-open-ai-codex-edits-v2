@@ -18,6 +18,7 @@ import { prepareSceneAssets, speechRequest, sceneVoice, retakeNarrationScene } f
 import { formatArt, sceneArtPrompt, referenceOptions, usesArtReference } from "../src/components/explainer/formatArt.mjs";
 import { getWhiteboardStyle } from "../src/components/explainer/whiteboardStyles.mjs";
 import { whiteboardTransitionMode } from "../src/components/explainer/whiteboardTransitions.mjs";
+import { whiteboardDurationError } from "../src/components/explainer/whiteboardTiming.mjs";
 import { chromium } from "playwright";
 import { mkdtemp, writeFile, readFile, rename, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -72,9 +73,6 @@ async function renderClip(browser,scene,job,local,dir,length,savedVoice){
   if (scene.passage_audio && scene.audio_start > 0 && (!whiteboard || job.whiteboard_transition == null)) {
     // Preserve the boundary timing of already-queued passage exports.
     renderScene.previousPlate = undefined;
-  }
-  if (whiteboard && !scene.passage_audio && !job.edit_request && !scene.timelineSeconds && job.scenes.some(saved => saved.saved && !saved.timelineSeconds)) {
-    renderScene.legacyDrawingHold = true;
   }
   if (!whiteboard && scene.timelineSeconds && scene.direction?.sound !== "silence" && savedVoice && !usesDataChart(job, scene)) {
     const fitted = join(dir, "voice-fitted.wav");
@@ -278,6 +276,40 @@ async function work(job,token){
     console.warn("Export poster unavailable for", job.id);
     return null;
   }
+  async function verifyWhiteboard(output) {
+    if (job.format !== "whiteboard") return;
+    let totalNarration = 0;
+    const timing = [];
+    for (const [scene_index,scene] of scenes.entries()) {
+      let narration = scene.direction?.sound === "silence" ? 0 : scene.board_timing?.narrationSeconds ?? scene.narration_seconds;
+      if (!Number.isFinite(narration)) {
+        // Resumed clips can predate board_timing. Measure their saved source
+        // audio, since the rendered track can contain arbitrary old padding.
+        if (scene.passage_audio && Number.isFinite(scene.audio_end)) narration = scene.audio_end-(scene.audio_start ?? 0);
+        else {
+          const sources = scene.voiceParts?.length ? scene.voiceParts : [{audio:scene.passage_audio ?? scene.audio}];
+          narration = 0;
+          for (const source of sources) {
+            if (!source.audio) { narration = NaN; break; }
+            const voice = await downloadNarration(source,join(dir,"timing-voice"));
+            narration += voice.duration;
+          }
+          if (scene.passage_audio) narration -= scene.audio_start ?? 0;
+        }
+      }
+      totalNarration += narration;
+      timing.push({
+        scene_index, narration_ms:Number.isFinite(narration) ? Math.round(narration*1000) : null,
+        reveal_ms:null, scene_ms:Math.round(mediaSeconds(join(dir,scene_index+".mp4"))*1000), line_count:null,
+        ...scene.board_timing?.reveal,
+      });
+    }
+    const totals = {selected_duration_seconds:job.seconds,narration_seconds:Number.isFinite(totalNarration) ? totalNarration : null,
+      final_duration_seconds:mediaSeconds(output)};
+    await save({whiteboard_export_timing:{...totals,scenes:timing}});
+    const failure = whiteboardDurationError(totals,scenes.length);
+    if (failure) throw new Error(failure);
+  }
   // Saves are merges, so a blip is retried instead of losing a finished item.
   let lastSave=Date.now();
   async function save(patch){
@@ -450,8 +482,9 @@ async function work(job,token){
     }
     if(edit.kind!=="assemble")throw new Error("Unknown edit request.");
     await save({progress:"Reassembling the approved scenes"});
-    await saveSubtitles();
     const output=join(dir,"final.mp4");await deliver(output);
+    await verifyWhiteboard(output);
+    await saveSubtitles();
     const path=`${job.owner_id}/${job.id}/final-${edit.request_id}.mp4`;
     const uploaded=await bucket.upload(path,await readFile(output),{contentType:"video/mp4"});if(uploaded.error)throw uploaded.error;
     await save({output_path:path,thumbnail_path:await savePoster(output,path),output_history:[...(job.output_history??[]),job.output_path].filter(Boolean).slice(-100),edit_request:null,state:"done",progress:"Ready",error:""});
@@ -585,7 +618,7 @@ async function work(job,token){
         () => decodeClip(local),
       );
       if (timing && (job.format === "whiteboard" || s.passage_audio)) {
-        const resumeLegacy = !s.passage_audio && !s.timelineSeconds && scenes.some(saved => saved.saved && !saved.timelineSeconds);
+        const resumeLegacy = job.format !== "whiteboard" && !s.passage_audio && !s.timelineSeconds && scenes.some(saved => saved.saved && !saved.timelineSeconds);
         const key = job.format === "whiteboard" ? "board_timing" : "passage_timing";
         s[key] = timing;
         s.narration_seconds = timing.narrationSeconds;
@@ -601,9 +634,10 @@ async function work(job,token){
       remember(s,local);
     }
     await save({progress:"Saving final MP4"});
-    await saveSubtitles();
     const out=join(dir,"final.mp4");
     await deliver(out);
+    await verifyWhiteboard(out);
+    await saveSubtitles();
     const path=job.owner_id+"/"+job.id+"/final.mp4";
     const {error}=await bucket.upload(path,await readFile(out),{contentType:"video/mp4",upsert:true});if(error)throw error;
     await save({state:"done",progress:"Ready",output_path:path,thumbnail_path:await savePoster(out,path)});

@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import ts from "typescript";
 import { z } from "zod";
 import { expect, it, vi } from "vitest";
-import { chapterBudget, chapterProblems, lockedVoicePrefix, maxChapterCharacters, maxChapterWords, narrationFromScenes, narrationMaxCharacters, targetNarrationWords, sceneSlices, storyWarnings, type StoryOutline } from "../../supabase/functions/_shared/explainerPlan";
+import { chapterBudget, chapterProblems, conceptLines, lockedVoicePrefix, maxChapterCharacters, maxChapterWords, narrationFromScenes, narrationMaxCharacters, targetNarrationWords, sceneSlices, storyWarnings, type StoryOutline } from "../../supabase/functions/_shared/explainerPlan";
 import { draftExplainer, type ExplainerDraft } from "../../supabase/functions/_shared/explainerDraft";
 
 const outline: StoryOutline = {
@@ -28,9 +28,9 @@ const writerSource = readFileSync("supabase/functions/generate-script/explainerW
   .replace(/^import .*;\n/gm, "").replace("export async function", "async function");
 const writerCode = ts.transpile(writerSource, { target: ts.ScriptTarget.ES2022 });
 const createWriter = (fetch: typeof globalThis.fetch, timeout = (_ms: number) => new AbortController().signal) =>
-  new Function("z", "chapterBudget", "lockedVoicePrefix", "sceneSlices", "narrationMaxCharacters", "maxChapterCharacters",
+  new Function("z", "chapterBudget", "conceptLines", "lockedVoicePrefix", "sceneSlices", "narrationMaxCharacters", "maxChapterCharacters",
     "targetNarrationWords", "fetch", "AbortSignal", "firstBeatRules", "hookCriteria", "hookLabels", "hookStrategies", "const {candidateSchema,hookGeneration,hookReview,retentionLimits,retentionSchema,retentionWire,writeHooks}=(()=>{"+hookWriterCode+";return {candidateSchema,hookGeneration,hookReview,retentionLimits,retentionSchema,retentionWire,writeHooks};})();\n"+writerCode+"\nreturn writeExplainer;")(
-    z, chapterBudget, lockedVoicePrefix, sceneSlices, narrationMaxCharacters, maxChapterCharacters, targetNarrationWords, fetch, {timeout}, firstBeatRules, hookCriteria, hookLabels, hookStrategies,
+    z, chapterBudget, conceptLines, lockedVoicePrefix, sceneSlices, narrationMaxCharacters, maxChapterCharacters, targetNarrationWords, fetch, {timeout}, firstBeatRules, hookCriteria, hookLabels, hookStrategies,
   );
 
 it("balances chapter budgets around the tunable word limit", () => {
@@ -251,7 +251,7 @@ it("maps an existing saved 30-minute narration verbatim without asking for more 
     return { scenes: (body.visualLines as string[]).map((_,i)=>({ line:"Attempted rewrite.", label:`Scene ${i+1}`, prompt:"Draw the point." })) };
   });
   const run = (narrationOnly:boolean) => draftExplainer({
-    current:structuredClone(saved), count:180, seconds:1800, brief:{format:"whiteboard"}, narrationOnly,
+    current:structuredClone(saved), count:180, seconds:1800, brief:{format:"illustrated"}, narrationOnly,
     request, checkpoint:value=>{saved=structuredClone(value);}, context:()=>({}), progress:vi.fn(), isScene:()=>true,
   });
   await run(true);
@@ -261,6 +261,49 @@ it("maps an existing saved 30-minute narration verbatim without asking for more 
   expect(saved.scenes).toHaveLength(180);
   expect(narrationFromScenes(saved.scenes)).toBe(longNarration);
   expect(request.mock.calls.filter(([body])=>body.action)).toHaveLength(0);
+});
+
+it("groups a 423-word Whiteboard script into eight concepts and resumes the saved grouping", async () => {
+  const spans = Array.from({length:24},(_,i)=>Array.from({length:i<15 ? 18 : 17},(_,j)=>`Word${i}x${j}`).join(" ")+".");
+  const narration = spans.join(" ");
+  const conceptEnds = Array.from({length:8},(_,i)=>(i+1)*3);
+  let saved:ExplainerDraft = {scenes:[],story:{narration}};
+  let interrupted = true;
+  const request = vi.fn(async (body:Record<string,unknown>)=>{
+    if (body.action === "story_concepts") {
+      expect(body.conceptCount).toBe(8);
+      expect((body.sentences as string[]).join("")).toBe(narration);
+      return {conceptEnds};
+    }
+    if (interrupted && saved.scenes.length) throw new Error("Visual pass paused");
+    return {scenes:(body.visualLines as string[]).map((_,i)=>({line:"Wrong",label:`Concept ${i+1}`,prompt:"Show the cause and result."}))};
+  });
+  const run = () => draftExplainer({current:structuredClone(saved),count:18,seconds:180,brief:{format:"whiteboard"},
+    request,checkpoint:value=>{saved=structuredClone(value);},context:()=>({}),progress:vi.fn(),isScene:()=>true});
+  await expect(run()).rejects.toThrow("Visual pass paused");
+  expect(saved.scenes).toHaveLength(6);
+  expect(saved.story?.conceptEnds).toEqual([conceptEnds]);
+  expect(saved.story?.sceneCount).toBe(8);
+  interrupted = false;
+  await run();
+  expect(saved.scenes).toHaveLength(8);
+  expect(narrationFromScenes(saved.scenes)).toBe(narration);
+  expect(request.mock.calls.filter(([body])=>body.action === "story_concepts")).toHaveLength(1);
+});
+
+it("asks the model for semantic boundaries and validates them before using them", async () => {
+  const spans=["We save cash. ","The bank pays interest. ","Prices rise. ","The balance buys less."];
+  const fetch = vi.fn().mockResolvedValueOnce(new Response(JSON.stringify({
+    choices:[{message:{content:JSON.stringify({conceptEnds:[1,4]})}}],
+  }))).mockResolvedValueOnce(new Response(JSON.stringify({
+    choices:[{message:{content:JSON.stringify({conceptEnds:[2,4]})}}],
+  })));
+  const result = await createWriter(fetch)({action:"story_concepts",format:"whiteboard",sentences:spans,conceptCount:2},()=>"test-key");
+  expect(result).toEqual({status:200,data:{conceptEnds:[2,4]}});
+  const request = JSON.parse(fetch.mock.calls[0][1].body);
+  expect(request.response_format.json_schema.strict).toBe(true);
+  expect(request.messages[0].content).toContain("complete mechanism, comparison or outcome");
+  expect(JSON.parse(fetch.mock.calls[1][1].body).messages[1].content).toContain("Check the end numbers");
 });
 
 it("drafts short videos in one call at the word limit", async () => {
