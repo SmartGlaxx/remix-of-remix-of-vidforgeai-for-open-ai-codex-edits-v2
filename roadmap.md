@@ -1,3 +1,10 @@
+# PR #154 adaptive Whiteboard timing rollout
+
+- [x] Confirmed PR #154 is already merged and this project is at merged commit 5dfb65fbf7933490d09ae31edda9e268118bc3c8; all six changed files are renderer/timing code or tests, with no migrations or Edge Function changes.
+- [x] Passed 122 focused offline Whiteboard tests, compilation, and the renderer bundling command used by the worker Dockerfile. No paid requests, saved-export changes or configuration changes.
+- [ ] Independent requested review is running; report any blocking findings when it completes.
+- [ ] Rebuild and redeploy the existing external CPU explainer-worker from 5dfb65fbf7933490d09ae31edda9e268118bc3c8 using explainer-worker/Dockerfile. Blocked: no external-host connection, Railway credentials or Docker access here. Muse must preserve service configuration, saved progress and live lease handoff, then report deployed revision and health. Local renderer bundling does not verify the container or running worker.
+
 # PR #152 narration-clock timing review
 
 - [x] Reviewed timing migrations (identical additive JSON column + schema reload), generate-script, explainer-bridge and worker flow; 266 focused offline checks pass, including real FFmpeg timing tests; current compilation is green.
