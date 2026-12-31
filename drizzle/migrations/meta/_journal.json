@@ -442,6 +442,13 @@
       "when": 1798662600000,
       "tag": "0062_whiteboard_export_timing",
       "breakpoints": true
+    },
+    {
+      "idx": 63,
+      "version": "7",
+      "when": 1798738645877,
+      "tag": "0063_apply_whiteboard_export_timing_and_refresh_schema",
+      "breakpoints": true
     }
   ]
 }

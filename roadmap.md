@@ -593,3 +593,4 @@
 - [x] Closed captions for Story pictures and classic Character Animation (player track + SRT); other explainer types keep their existing caption settings, now saved with the project.
 - [x] Signed-in browser checks with sample data and stubbed clip status (no paid generation): create, type choice, reload, resume without resubmitting, captions in player, phone-size Director project, delete.
 - [ ] Link finished videos of the other explainer types to their project (waits on the owner: needs a change to the paid export records).
+- [x] Owner-requested rollout (Dec 31): timing column applied and confirmed in the database; generate-script and explainer-bridge deployed. Worker rebuild (Muse) and the legacy-reassembly fix remain open.
