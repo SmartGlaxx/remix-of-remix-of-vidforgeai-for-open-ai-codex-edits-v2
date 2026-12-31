@@ -1,3 +1,10 @@
+# PR #152 narration-clock timing review
+
+- [x] Reviewed timing migrations (identical additive JSON column + schema reload), generate-script, explainer-bridge and worker flow; 266 focused offline checks pass, including real FFmpeg timing tests; current compilation is green.
+- [ ] Independent PR #152 review is running; report any confirmed findings before owner rollout.
+- [ ] Report confirmed findings and owner rollout steps. Deployment remains owner-only; do not apply migrations or deploy functions, worker or frontend for this request.
+- [ ] After confirmed owner deployment and explicit paid-test approval: regenerate “Why Your Savings Account Is Losing You Money” exactly once, preserving its saved script and 180-second target; measure MP4 duration and report scene count and per-scene timings. Blocked on deployment and approval. Saved source export e544ee9a-0fdb-4188-a2a4-1d0830317cf3 has 18 scenes, 2,388 narration characters and a 180-second target; script MD5 92826223eda8e9e47fd5ec91fe21e0ec. Timing column is currently absent. No regenerated MP4 or new timing table exists yet.
+
 # PR #150 saved Character Animation pictures
 
 - [x] Confirm PR #150 is already merged; independent review found no blocking issues.
