@@ -8,7 +8,7 @@ import { drawCaption, defaultCaptions, type CaptionConfig } from "./captions";
 import { drawChart, drawOperations, type DataOperation, type DataBeat, type Chart } from "./drawChart";
 import { boardStrokes, drawBoard, drawComic, type StoryFormat } from "./sceneStyles";
 import { handForVoice, loadDrawingHand } from "./drawingHand";
-import { boardCueWindows, minimumBoardDrawingSeconds, planBoardLettering } from "./boardTimeline";
+import { boardCueWindows, planBoardLettering } from "./boardTimeline";
 import { whiteboardOptions, withWhiteboardCamera } from "./whiteboardMotion";
 import { prepareBoardLettering } from "./boardLettering";
 import { planWhiteboardHeadings } from "./whiteboardLettering.mjs";
@@ -206,13 +206,7 @@ export async function renderFilm(scenes: FilmScene[], progress: (seconds: number
       const scene = scenes[i];
       // Saved browser timelines and resumed legacy drawings keep their authored length.
       const natural = !scene.legacyDrawingHold && (writeBoardFrame || scene.timelineSeconds === undefined);
-      if (natural) {
-        const drawing = asset.traceOnly ? minimumBoardDrawingSeconds(asset.strokes, scene.boardRange, scene.openingHook) : 0;
-        const title = asset.title?.heading.from;
-        const drawsTitle = title !== undefined && title >= (scene.boardRange?.from ?? 0) && title < (scene.boardRange?.to ?? 1);
-        return whiteboardSceneTiming(asset.audio.duration, scene, !!asset.prior, scene.direction?.sound === "silence",
-          drawing && drawsTitle ? drawing + 1.1 : drawing);
-      }
+      if (natural) return whiteboardSceneTiming(asset.audio.duration, scene, !!asset.prior, scene.direction?.sound === "silence");
       const duration = scene.timelineSeconds ?? asset.audio.duration * (scene.legacyDrawingHold && asset.strokes.length ? 2 : 1);
       return { audioOffset: 0, narrationSeconds: scene.direction?.sound === "silence" ? 0 : asset.audio.duration,
         duration: writeBoardFrame ? Math.ceil(duration * whiteboardFps) / whiteboardFps : duration };
@@ -231,10 +225,15 @@ export async function renderFilm(scenes: FilmScene[], progress: (seconds: number
         ? Math.min(scene.edit?.seconds ?? 0, timing.duration / 3, firstCue ?? timing.duration) : 0;
       // A frame at exactly duration is outside the fixed-rate scene export.
       const lastFrame = (Math.round(timing.duration * whiteboardFps) - 1) / whiteboardFps;
-      const end = writeBoardFrame ? lastFrame : timing.duration;
-      const letterTiming = asset.title && planBoardLettering(asset.title.heading.from,scene.boardRange,transition,end,asset.title.lines.length);
-      const timeline = planBoard(asset.strokes, { lettering:letterTiming, traceOnly: asset.traceOnly, openingHero:scene.openingHook, duration: timing.duration, speechDuration: asset.audio.duration, transition,
-        drawingEnd: writeBoardFrame ? lastFrame : undefined,
+      const frameEnd = writeBoardFrame ? lastFrame : timing.duration;
+      const speechDuration = timing.narrationSeconds || asset.audio.duration;
+      const drawingEnd = natural ? Math.min(frameEnd, transition + speechDuration) : frameEnd;
+      // Lettering can use the last part of a short read, leaving an earlier
+      // drawing window even when its preferred sweep would fill the scene.
+      const letteringStart = natural && asset.strokes.length ? transition + (drawingEnd - transition) * .65 : transition;
+      const letterTiming = asset.title && planBoardLettering(asset.title.heading.from,scene.boardRange,letteringStart,drawingEnd,asset.title.lines.length);
+      const timeline = planBoard(asset.strokes, { lettering:letterTiming, traceOnly: asset.traceOnly, openingHero:scene.openingHook, duration: timing.duration, speechDuration, transition,
+        drawingEnd,
         range: scene.boardRange, cues: scene.boardCues, words: asset.words, srt: scene.srt,
         ...(natural ? { speechStart: timing.audioOffset } : { timingScale: scene.wordTimingScale }) });
       const revealEnd = Math.max(timeline.marks.at(-1)?.end ?? transition, letterTiming?.sweeps?.at(-1)?.end ?? transition);
@@ -243,7 +242,7 @@ export async function renderFilm(scenes: FilmScene[], progress: (seconds: number
         reveal_ms: Math.round(Math.max(0, revealEnd - transition) * 1000),
         scene_ms: Math.round(timing.duration * 1000),
         line_count: letterTiming?.sweeps?.length ?? 0,
-        compressed_reveal: false,
+        compressed_reveal: timeline.compressed ?? false,
         alignment_fallback: !asset.words?.length && !scene.srt,
       };
       let previous;
@@ -251,9 +250,8 @@ export async function renderFilm(scenes: FilmScene[], progress: (seconds: number
         const prior = scene.previousPlate;
         const priorArtwork = asset.priorArtwork;
         const priorStrokes = priorArtwork?.strokes ?? boardStrokes(asset.prior, scene.whiteboardStyle);
-        const stillSeconds=asset.traceOnly ? Math.max(1,minimumBoardDrawingSeconds(priorStrokes,prior?.boardRange)) : 1;
         previous = finishedBoard(priorArtwork?.art ?? asset.prior, planBoard(priorStrokes, {
-          duration: stillSeconds, speechDuration: stillSeconds, range: prior?.boardRange, traceOnly: asset.traceOnly,
+          duration: 1, speechDuration: 1, range: prior?.boardRange, traceOnly: asset.traceOnly,
           lettering: asset.priorTitle && asset.priorTitle.heading.from < (prior?.boardRange?.to ?? 1) ? {initial:true} : undefined,
         }), canvas.width, canvas.height, scene.whiteboardStyle, asset.boardOptions.camera, prior?.boardRange?.to ?? 1, asset.traceOnly, prior?.motionInset, asset.priorTitle);
       }

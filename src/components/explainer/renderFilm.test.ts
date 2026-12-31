@@ -199,7 +199,8 @@ it("skips loading and drawing the hand for a strict handless export", async () =
 });
 
 it("renders four separate lines without sampling the lettering as artwork", async () => {
-  vi.stubGlobal("OfflineAudioContext", class { decodeAudioData = async () => ({ duration: 10 }); });
+  let duration = 10;
+  vi.stubGlobal("OfflineAudioContext", class { decodeAudioData = async () => ({ duration }); });
   vi.stubGlobal("Image", class { naturalWidth=1280; naturalHeight=720; decode = async () => {}; });
   vi.stubGlobal("fetch", vi.fn(async () => ({ ok: true, arrayBuffer: async () => new ArrayBuffer(1) })));
   vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockImplementation(function(this:HTMLCanvasElement) {
@@ -227,32 +228,53 @@ it("renders four separate lines without sampling the lettering as artwork", asyn
   await renderFilm([{...scene,whiteboardOptions:{showHand:false}}],vi.fn(),signal,"whiteboard",60,undefined,undefined,withoutText,vi.fn(async()=>{}));
   expect(withoutText.mock.calls[0][1][0].duration).toBe(withText.mock.calls[0][1][0].duration);
   expect(withText.mock.calls[0][1][0].reveal).toEqual({
-    narration_ms:10000,reveal_ms:9567,scene_ms:10200,line_count:4,compressed_reveal:false,alignment_fallback:false,
+    narration_ms:10000,reveal_ms:9400,scene_ms:10200,line_count:4,compressed_reveal:false,alignment_fallback:false,
   });
   expect(rendered?.timeline.marks).toEqual([]);
   expect(frames).toHaveBeenCalledTimes(306);
+
+  duration = .6;
+  const strokes = Array.from({ length: 90 }, (_, i) => ({ points: [i * 2, i * 2 + 1], color: "black" }));
+  vi.mocked(boardStrokes).mockReturnValueOnce(strokes);
+  vi.mocked(drawBoard).mockClear();
+  const short = vi.fn();
+  await renderFilm([{ ...scene, whiteboardOptions: { showHand: false, lettering: "marker" } }],
+    vi.fn(), signal, "whiteboard", 60, undefined, undefined, short, vi.fn(async () => {}));
+  const timeline = vi.mocked(drawBoard).mock.calls[0][5]!.timeline;
+  const sweeps = timeline.lettering!.sweeps!;
+  expect(timeline.marks).toHaveLength(strokes.length);
+  expect(timeline.marks.at(-1)!.end).toBe(sweeps[0].liftStart);
+  expect(sweeps).toHaveLength(4);
+  expect(sweeps.at(-1)!.end).toBeLessThanOrEqual(duration);
+  expect(short.mock.calls[0][1][0].reveal).toMatchObject({
+    narration_ms: 600, reveal_ms: 600, scene_ms: 800, line_count: 4, compressed_reveal: true,
+  });
 });
 
 
-it("keeps individual marks when the paragraph is shorter than the artwork's measured drawing time", async () => {
+it.each([45, 900])("fits all %i detailed marks inside the recorded narration without adding frames", async (count) => {
   vi.stubGlobal("OfflineAudioContext", class { decodeAudioData = async () => ({ duration: 2 }); });
   vi.stubGlobal("Image", class { naturalWidth=1280; naturalHeight=720; decode = async () => {}; });
   vi.stubGlobal("fetch", vi.fn(async () => ({ ok: true, arrayBuffer: async () => new ArrayBuffer(1) })));
   vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({} as CanvasRenderingContext2D);
   vi.spyOn(HTMLCanvasElement.prototype, "toDataURL").mockReturnValue("data:image/png;base64,frame");
-  const strokes = Array.from({ length: 45 }, (_, component) => ({
+  const strokes = Array.from({ length: count }, (_, component) => ({
     component, points: [component * 2, component * 2 + 1], color: "black",
   }));
   vi.mocked(boardStrokes).mockReturnValueOnce(strokes);
   const timing = vi.fn();
+  const frames = vi.fn(async () => {});
   const signal = new AbortController().signal;
   Object.defineProperty(signal,"throwIfAborted",{value:()=>{}});
   await renderFilm([{
     line:"Narration",prompt:"Drawing",label:"Scene",image:"image",audio:"audio",whiteboardOptions:{showHand:false},
-  }],vi.fn(),signal,"whiteboard",30,undefined,undefined,timing,vi.fn(async()=>{}));
+  }],vi.fn(),signal,"whiteboard",30,undefined,undefined,timing,frames);
   const board = vi.mocked(drawBoard).mock.calls[0][5]?.timeline;
   expect(board?.artworkSweeps).toBeUndefined();
   expect(board?.marks).toHaveLength(strokes.length);
-  expect(board?.marks.at(-1)?.end).toBeCloseTo(3);
-  expect(timing.mock.calls[0][1][0].reveal).toMatchObject({narration_ms:2000,reveal_ms:3000,scene_ms:3233});
+  expect(board?.marks.at(-1)?.end).toBe(2);
+  expect(frames).toHaveBeenCalledTimes(66);
+  expect(timing.mock.calls[0][1][0].reveal).toMatchObject({
+    narration_ms:2000,reveal_ms:2000,scene_ms:2200,compressed_reveal:true,
+  });
 });
