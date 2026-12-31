@@ -217,7 +217,7 @@ export async function renderFilm(scenes: FilmScene[], progress: (seconds: number
       // A frame at exactly duration is outside the fixed-rate scene export.
       const lastFrame = (Math.round(timing.duration * whiteboardFps) - 1) / whiteboardFps;
       const end = writeBoardFrame ? lastFrame : timing.duration;
-      const letterTiming = asset.title && planBoardLettering(asset.title.heading.from,scene.boardRange,transition,end);
+      const letterTiming = asset.title && planBoardLettering(asset.title.heading.from,scene.boardRange,transition,end,asset.title.lines.length);
       const timeline = planBoard(asset.strokes, { lettering:letterTiming, traceOnly: asset.traceOnly, openingHero:scene.openingHook, duration: timing.duration, speechDuration: asset.audio.duration, transition,
         drawingEnd: writeBoardFrame ? lastFrame : undefined,
         range: scene.boardRange, cues: scene.boardCues, words: scene.wordTimings, srt: scene.srt,

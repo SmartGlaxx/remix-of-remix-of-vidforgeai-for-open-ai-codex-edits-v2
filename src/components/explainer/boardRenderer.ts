@@ -1,6 +1,6 @@
 import { boardHeight, boardWidth, type BoardPoint } from "./boardGeometry";
 import { placeLetteringPoint, type BoardLetteringArtwork } from "./boardLettering";
-import { boardPointAt, penArc, type BoardLetteringTiming, type BoardMark, type BoardMotion, type BoardTimeline } from "./boardTimeline";
+import { boardPointAt, penArc, type BoardLetteringSweep, type BoardLetteringTiming, type BoardMark, type BoardMotion, type BoardTimeline } from "./boardTimeline";
 import { drawHand, drawEraser, type HandModel } from "./drawingHand";
 import { getWhiteboardStyle } from "./whiteboardStyles.mjs";
 import { whiteboardFloatOffset, withWhiteboardCamera, type WhiteboardCamera } from "./whiteboardMotion";
@@ -52,42 +52,62 @@ function trace(ctx: CanvasRenderingContext2D, motion: BoardMotion, progress: num
   ctx.stroke();
 }
 
-function letteringProgress(sweep: NonNullable<BoardLetteringTiming["sweep"]>, time:number) {
+function letteringProgress(sweep: BoardLetteringSweep, time:number) {
   return Math.max(0,Math.min(1,(time-sweep.start)/(sweep.end-sweep.start)));
 }
 
 function paintLettering(
   ctx:CanvasRenderingContext2D, art:BoardLetteringArtwork, timing:BoardLetteringTiming, time:number,
 ) {
-  const progress = timing.initial ? 1 : letteringProgress(timing.sweep,time);
-  if (progress <= 0) return;
   const { bitmap } = art;
-  const width = bitmap.width*progress;
+  const index = timing.sweeps?.findIndex(sweep => time < sweep.end) ?? -1;
+  const row = art.lines[index];
+  const sweep = timing.sweeps?.[index];
+  const progress = sweep ? letteringProgress(sweep,time) : 1;
+  if (index === 0 && progress <= 0) return;
+  const top = -bitmap.height/2;
   ctx.save();
   ctx.translate(art.x,art.y);
   if (art.angle) ctx.rotate(art.angle);
-  ctx.drawImage(bitmap,0,0,width,bitmap.height,0,-bitmap.height/2,width,bitmap.height);
+  if (row) {
+    ctx.beginPath();
+    if (row.top > 0) ctx.rect(0,top,bitmap.width,row.top);
+    if (progress > 0) ctx.rect(0,top+row.top,bitmap.width*progress,row.height);
+    ctx.clip();
+  }
+  ctx.drawImage(bitmap,0,top);
   ctx.restore();
 }
 
 function letteringHand(
-  art:BoardLetteringArtwork, sweep:NonNullable<BoardLetteringTiming["sweep"]>, time:number,
+  art:BoardLetteringArtwork, sweeps:BoardLetteringSweep[], time:number,
   origin:BoardPoint | undefined, exit:BoardPoint | undefined, duration:number,
 ) {
   const x = art.bitmap.width;
-  if (time < sweep.start) {
-    const target = placeLetteringPoint(art,{x:0,y:0});
-    const previous = origin ?? {x:target.x-18,y:target.y+14};
+  const index = sweeps.findIndex(sweep => time < sweep.end);
+  if (index >= 0) {
+    const sweep = sweeps[index], y = art.lines[index].centerY;
+    if (time >= sweep.start) {
+      return {point:placeLetteringPoint(art,{x:x*letteringProgress(sweep,time),y}),tangent:art.angle,lift:0};
+    }
+    const target = placeLetteringPoint(art,{x:0,y});
     const phase = (time-sweep.liftStart)/(sweep.start-sweep.liftStart);
-    return {point:penArc(previous,target,phase),tangent:Math.atan2(target.y-previous.y,target.x-previous.x),lift:Math.sin(Math.PI*phase)};
+    const lift = Math.sin(Math.PI*phase);
+    if (index === 0) {
+      const previous = origin ?? {x:target.x-18,y:target.y+14};
+      return {point:penArc(previous,target,phase),tangent:Math.atan2(target.y-previous.y,target.x-previous.x),lift};
+    }
+    // Return to the left edge of the next line with the pen lifted.
+    const progress = phase*phase*(3-2*phase);
+    const previousY = art.lines[index-1].centerY;
+    const point = placeLetteringPoint(art,{x:x*(1-progress),y:previousY+(y-previousY)*progress});
+    return {point,tangent:art.angle,lift};
   }
-  if (time < sweep.end) {
-    return {point:placeLetteringPoint(art,{x:x*letteringProgress(sweep,time),y:0}),tangent:art.angle,lift:0};
-  }
-  const last = placeLetteringPoint(art,{x,y:0});
-  const span = Math.min(.22,duration-sweep.end);
-  if (exit && span>0 && time<sweep.end+span) {
-    const phase = (time-sweep.end)/span;
+  const last = placeLetteringPoint(art,{x,y:art.lines.at(-1)!.centerY});
+  const end = sweeps.at(-1)!.end;
+  const span = Math.min(.22,duration-end);
+  if (exit && span>0 && time<end+span) {
+    const phase = (time-end)/span;
     return {point:penArc(last,exit,phase),tangent:.6,lift:Math.min(1,phase*4)};
   }
   return exit ? undefined : {point:last,tangent:art.angle,lift:.65};
@@ -211,10 +231,10 @@ export function createBoardRenderer(image: HTMLImageElement | HTMLCanvasElement,
     if (lettering?.heading.layer === "front" && letteringTiming) paintLettering(ctx,lettering,letteringTiming,time);
     if (!hand) return;
     const last = marks[completed - 1];
-    const sweep = letteringTiming?.sweep;
-    if (lettering && sweep && time>=sweep.liftStart) {
+    const sweeps = letteringTiming?.sweeps;
+    if (lettering && sweeps && time>=sweeps[0].liftStart) {
       const previous=last?.path.at(-1) ?? timeline.initial.at(-1)?.path.at(-1);
-      const motion=letteringHand(lettering,sweep,time,previous && toScreen(previous),
+      const motion=letteringHand(lettering,sweeps,time,previous && toScreen(previous),
         timeline.exit ? {x:drawWidth+96,y:height+65} : undefined,timeline.duration);
       if (motion) drawHand(ctx,motion.point.x,motion.point.y,hand.model,hand.art,{tangent:motion.tangent,lift:motion.lift});
       return;
@@ -237,7 +257,7 @@ export function createBoardRenderer(image: HTMLImageElement | HTMLCanvasElement,
       const rest = Math.sin(Math.PI * Math.min(1, (time - last.end) / (active.liftStart - last.end)));
       pose = { x: at.x + rest * 2.4, y: at.y + rest * 3.2 };
       lift = .62 * rest;
-    } else if (last && timeline.exit && !sweep) {
+    } else if (last && timeline.exit && !sweeps) {
       const span = Math.min(.42, timeline.duration - last.end);
       if (span > 0 && time < last.end + span) {
         const t = (time - last.end) / span;

@@ -85,7 +85,7 @@ it("keeps all twenty words and wraps the block into four balanced lines",()=>{
 });
 
 it.each([["Seed"],["Seed shoot"],["Seed shoot petal"],["Seed shoot petal green"]] as const)(
-  "builds one bitmap and one one-second sweep for %s, with or without decoration", (text)=>{
+  "gives each line of %s its own sweep within one second, including decoration", (text)=>{
     const fillText = vi.fn();
     const stroke = vi.fn();
     const fake = vi.spyOn(HTMLCanvasElement.prototype,"getContext").mockImplementation(function(this:HTMLCanvasElement) {
@@ -102,11 +102,23 @@ it.each([["Seed"],["Seed shoot"],["Seed shoot petal"],["Seed shoot petal green"]
         stroke.mockClear();
         const block=prepareBoardLettering(source,heading,"classic-clipart",whiteboardOptions({lettering:decoration}),"sans-serif");
         expect(block?.bitmap).toBeInstanceOf(HTMLCanvasElement);
-        expect(fillText).toHaveBeenCalledTimes(text.split(" ").length);
+        const lineCount=text.split(" ").length;
+        expect(block?.lines).toHaveLength(lineCount);
+        expect(fillText).toHaveBeenCalledTimes(lineCount);
         expect(stroke).toHaveBeenCalledTimes(decoration==="marker" ? 0 : 1);
-        expect(planBoardLettering(heading.from,undefined,0,3)).toEqual({
-          initial:false,sweep:{liftStart:expect.any(Number),start:expect.closeTo(1.6,12),end:expect.closeTo(2.6,12)},
-        });
+        const sweeps=planBoardLettering(heading.from,undefined,0,3,lineCount)?.sweeps;
+        expect(sweeps).toHaveLength(lineCount);
+        expect(sweeps![0].start).toBeCloseTo(1.6,12);
+        expect(sweeps!.at(-1)?.end).toBeCloseTo(2.6,12);
+        for (const [index,sweep] of sweeps!.entries()) {
+          expect(sweep.end).toBeGreaterThan(sweep.start);
+          if (index === 0) continue;
+          expect(sweep.liftStart).toBeCloseTo(sweeps![index-1].end,12);
+          expect(sweep.start-sweep.liftStart).toBeCloseTo(.045,12);
+        }
+        expect(block!.lines[0].top).toBe(0);
+        const last = block!.lines.at(-1)!;
+        expect(last.top+last.height).toBe(block!.bitmap.height);
       }
     } finally { fake.mockRestore(); }
   },
@@ -116,13 +128,17 @@ it("uses the artwork-only segment duration, retaining shared lettering and fitti
   const art:BoardStroke[]=Array.from({length:38},(_,i)=>({points:[i,i+1],color:"#282828"}));
   const timing=whiteboardSceneTiming(3,{},false,false,minimumBoardDrawingSeconds(art));
   const lastFrame=timing.duration-1/30;
-  const lettering=planBoardLettering(0,undefined,0,lastFrame)!;
+  const lettering=planBoardLettering(0,undefined,0,lastFrame,4)!;
   const plan=planBoard(art,{...timing,speechStart:0,speechDuration:3,traceOnly:true,drawingEnd:lastFrame,lettering});
   expect(plan.duration).toBe(timing.duration);
   expect(plan.marks).toHaveLength(art.length);
-  expect(plan.marks.at(-1)!.end).toBeLessThanOrEqual(lettering.sweep!.liftStart+1e-8);
-  expect(lettering.sweep!.end-lettering.sweep!.start).toBeCloseTo(1,12);
-  expect(planBoardLettering(0,undefined,0,.5)).toEqual({initial:false,sweep:{liftStart:0,start:0,end:.5}});
-  expect(planBoardLettering(.5,{from:0,to:.5},0,lastFrame)).toBeUndefined();
-  expect(planBoardLettering(0,{from:.5,to:1},0,lastFrame)).toEqual({initial:true});
+  expect(plan.marks.at(-1)!.end).toBeLessThanOrEqual(lettering.sweeps![0].liftStart+1e-8);
+  expect(lettering.sweeps!.at(-1)!.end-lettering.sweeps![0].start).toBeCloseTo(1,12);
+  expect(planBoardLettering(0,undefined,0,.5,1)).toEqual({initial:false,sweeps:[{liftStart:0,start:0,end:.5}]});
+  const short=planBoardLettering(0,undefined,0,.5,4)!.sweeps!;
+  expect(short).toHaveLength(4);
+  expect(short.every(sweep=>sweep.end>sweep.start)).toBe(true);
+  expect(short.at(-1)?.end).toBe(.5);
+  expect(planBoardLettering(.5,{from:0,to:.5},0,lastFrame,4)).toBeUndefined();
+  expect(planBoardLettering(0,{from:.5,to:1},0,lastFrame,4)).toEqual({initial:true});
 });
