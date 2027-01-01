@@ -1,1 +1,4 @@
 project_id = "tsujvxpnpthjzkgpxmdv"
+
+[functions.refresh-monetization-policy]
+verify_jwt = false

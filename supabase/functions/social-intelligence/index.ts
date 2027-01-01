@@ -1,3 +1,4 @@
+import { initialMonetizationGuide } from "../_shared/monetizationGuide.ts";
 import { createClient } from "npm:@supabase/supabase-js@2";
 import { corsHeaders } from "npm:@supabase/supabase-js@2/cors";
 import { z } from "npm:zod@3";
@@ -12,6 +13,7 @@ const admin = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { ...corsHeaders, "Content-Type": "application/json" } });
 const platform = z.enum(platformIds);
 const requestSchema = z.discriminatedUnion("action", [
+  z.object({ action: z.literal("monetization_policy"), platform }),
   z.object({ action: z.literal("monetization_check"), platform, title: z.string().trim().min(1).max(250),
     script: z.string().trim().max(30000), duration: z.number().positive().finite().optional(),
     aspect: z.enum(aspectRatios).optional(), synthetic: z.boolean().optional() }),
@@ -83,6 +85,13 @@ Deno.serve(async request => {
   const input = requestSchema.safeParse(await request.json().catch(() => null));
   if (!input.success) return json({ error: "Enter a valid title, niche or search keyword." }, 400);
   const action = input.data;
+  if (action.action === "monetization_policy") {
+    const { data, error } = await admin.from("monetization_policy_guides")
+      .select("confirmed_at,disqualifiers,steps").eq("platform", action.platform).maybeSingle();
+    if (error) return json({ error: "Confirmed policy guide is temporarily unavailable." }, 503);
+    return json(data ? { confirmedAt: data.confirmed_at, disqualifiers: data.disqualifiers, steps: data.steps }
+      : initialMonetizationGuide(action.platform));
+  }
   const caller = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_ANON_KEY")!, {
     global: { headers: { Authorization: `Bearer ${token}` } },
     auth: { persistSession: false },
