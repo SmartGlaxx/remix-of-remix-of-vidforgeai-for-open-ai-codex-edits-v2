@@ -39,10 +39,12 @@ export function chapterBudget(sceneCount: number, seconds: number) {
   }));
 }
 
+const Segmenter = (Intl as typeof Intl & { Segmenter?: new (locale: undefined, options: { granularity: "sentence" | "word" }) => {
+  segment: (value: string) => Iterable<{ segment: string }>;
+} }).Segmenter;
+const wordSegmenter = Segmenter && new Segmenter(undefined, { granularity: "word" });
+
 export function sentences(text: string) {
-  const Segmenter = (Intl as typeof Intl & { Segmenter?: new (locale: undefined, options: { granularity: "sentence" }) => {
-    segment: (value: string) => Iterable<{ segment: string }>;
-  } }).Segmenter;
   const masked = maskPerformanceTags(text);
   const segments = Segmenter
     ? Array.from(new Segmenter(undefined, { granularity: "sentence" }).segment(masked), span => span.segment)
@@ -106,7 +108,11 @@ export function conceptLines(spans:string[], ends:number[], expected:number) {
   return lines;
 }
 
-const words = (text: string) => stripPerformanceTags(text).toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
+function words(text: string) {
+  const spoken = stripPerformanceTags(text).normalize("NFC").toLowerCase();
+  const segments = wordSegmenter ? Array.from(wordSegmenter.segment(spoken), span => span.segment) : [spoken];
+  return segments.flatMap(segment => segment.match(/[\p{L}\p{N}][\p{L}\p{N}\p{M}]*/gu) ?? []);
+}
 const opening = (text: string) => words(text).slice(0, 6).join(" ");
 
 export function chapterContinuity(previous: SpokenChapter[]) {
@@ -164,30 +170,50 @@ export function sceneSlices(text: string, count: number): string[] {
   return lines;
 }
 
-export function chapterProblems(chapter: SpokenChapter, prior: SpokenChapter[], slots?: number) {
-  const problems: string[] = [];
+export const chapterFeedbackKinds = ["repeated_opening", "repeated_sentence", "repeated_passage_opening"] as const;
+export type ChapterFeedback = { kind: typeof chapterFeedbackKinds[number]; examples: string[] };
+type ChapterIssue = { severity: "hard"; message: string } | (ChapterFeedback & { severity: "soft"; message: string });
+
+export function chapterIssues(chapter: SpokenChapter | undefined, prior: SpokenChapter[], slots?: number): ChapterIssue[] {
+  if (!chapter?.text || !countSpokenWords(chapter.text)) {
+    return [{ severity: "hard", message: "The writer returned an incomplete chapter." }];
+  }
+
+  const issues: ChapterIssue[] = [];
   let lines: string[] = [];
   try { if (slots !== undefined) lines = sceneSlices(chapter.text, slots); }
-  catch (error) { problems.push((error as Error).message); }
+  catch (error) { issues.push({ severity: "hard", message: (error as Error).message }); }
   const intro = opening(chapter.text);
   if (intro.split(" ").length === 6 && prior.some(earlier => opening(earlier.text) === intro)) {
-    problems.push("The chapter repeats an earlier opening.");
+    issues.push({ severity: "soft", kind: "repeated_opening", message: "The chapter repeats an earlier opening.",
+      examples: [sentences(chapter.text)[0].trim()] });
   }
   const seen = new Set(prior.flatMap(earlier => sentences(earlier.text)).map(sentence => words(sentence).join(" ")));
+  const repeats: string[] = [];
   for (const sentence of sentences(chapter.text)) {
     const normalized = words(sentence);
     if (normalized.length < 9) continue;
     const key = normalized.join(" ");
-    if (seen.has(key)) {
-      problems.push("The chapter repeats an explanation already present in the manuscript.");
-      break;
-    }
+    if (seen.has(key)) repeats.push(sentence.trim());
     seen.add(key);
   }
-  if (lines.some((line, i) => i > 0 && opening(line).split(" ").length === 6 && opening(line) === opening(lines[i - 1]))) {
-    problems.push("Consecutive passages start with the same phrasing.");
+  if (repeats.length) {
+    issues.push({ severity: "soft", kind: "repeated_sentence",
+      message: "The chapter repeats an explanation already present in the manuscript.", examples: repeats });
   }
-  return problems;
+  const passageOpenings = lines.slice(1).flatMap((line, i) => {
+    const phrase = opening(line);
+    return phrase.split(" ").length === 6 && phrase === opening(lines[i]) ? [sentences(line)[0].trim()] : [];
+  });
+  if (passageOpenings.length) {
+    issues.push({ severity: "soft", kind: "repeated_passage_opening",
+      message: "Consecutive passages start with the same phrasing.", examples: passageOpenings });
+  }
+  return issues;
+}
+
+export function chapterProblems(chapter: SpokenChapter, prior: SpokenChapter[], slots?: number) {
+  return chapterIssues(chapter, prior, slots).map(issue => issue.message);
 }
 
 export function storyWarnings(outline: StoryOutline, chapters: SpokenChapter[]) {

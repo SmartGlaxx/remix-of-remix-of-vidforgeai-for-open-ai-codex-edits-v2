@@ -114,16 +114,21 @@ describe("Explainer direction reconciliation through the actual planner", () => 
     const withoutPeople = batch(count);
     Object.assign(withoutPeople.production, { whiteboardLead: lead });
     withoutPeople.scenes.forEach(scene => Object.assign(scene, { whiteboardAction: null }));
+    withoutPeople.scenes[1].prompt = withoutPeople.scenes[0].prompt;
     const repaired = batch(count);
     Object.assign(repaired.production, { whiteboardLead: { name: "Sam", appearance: "a bald man in a black jacket" } });
     repaired.scenes.forEach((scene, i) => Object.assign(scene, {
-      whiteboardAction: used[i] ? `Repositions a wedge at notch ${i + 1} and leans to test the beam` : null,
+      whiteboardAction: used[i] ? null : "The lead checks the lever",
     }));
     const context = { recent: [], states: {}, start, total, seconds: 100, production: { ...fixture().production, whiteboardLead: lead } };
     const lines = repaired.scenes.map(scene => scene.line);
     const { response, body, fetchMock } = await runPlanner([withoutPeople, repaired], count, "whiteboard", undefined, lines, undefined, context);
     expect(response.status).toBe(200);
     expect(fetchMock).toHaveBeenCalledTimes(2);
+    const repairPrompt = JSON.parse(String(fetchMock.mock.calls[1][1]?.body)).messages.at(-1).content;
+    expect(repairPrompt).toContain("Duplicated composition");
+    expect(repairPrompt).toContain(`scenes ${used.flatMap((person, i) => person ? [i + 1] : []).join(", ")} require a distinct human action`);
+    expect(repairPrompt).toContain(`Object-only scenes ${used.flatMap((person, i) => person ? [] : [i + 1]).join(", ")} must have whiteboardAction: null`);
     expect(body.production.whiteboardLead).toEqual(lead);
     body.scenes.forEach((scene: { prompt: string; line: string; whiteboardAction: string | null }, i: number) => {
       expect(scene.line).toBe(lines[i]);
@@ -135,13 +140,52 @@ describe("Explainer direction reconciliation through the actual planner", () => 
     });
   });
 
-  it("rejects a Whiteboard batch that still omits the lead's action after one repair", async () => {
-    const plan = fixture();
-    Object.assign(plan.production, { whiteboardLead: lead });
-    Object.assign(plan.scenes[0], { whiteboardAction: null });
-    const { response, body, fetchMock } = await runPlanner([plan, structuredClone(plan)], 1, "whiteboard", undefined, ["One fixed line."]);
+  it("accepts all 39 scenes across stateless Whiteboard batches with missing, duplicate and cutaway actions", async () => {
+    const total = 39;
+    const all = [];
+    for (let start = 0; start < total; start += 6) {
+      const count = Math.min(6, total - start);
+      const used = whiteboardPeopleSlots(start, count, total);
+      const plan = batch(count);
+      Object.assign(plan.production, { whiteboardLead: lead });
+      const acceptedAction = "梁を押して荷物を持ち上げる";
+      let human = 0;
+      plan.scenes.forEach((scene, i) => {
+        scene.transitionText = ("てこの力で箱を引き上げる").repeat(23);
+        scene.direction.after = `箱を支点の反対側に置く場面 ${start + i + 1}`;
+        scene.line = `てこの仕組みを使う場面 ${start + i + 1} です。`;
+        Object.assign(scene, {
+          whiteboardAction: used[i] ? [acceptedAction, `  ${acceptedAction}  `, " ", null][human++ % 4] : acceptedAction,
+        });
+      });
+      const lines = plan.scenes.map(scene => scene.line);
+      const context = { recent: [], states: {}, start, total, seconds: 900, production: plan.production };
+      const { response, body, fetchMock } = await runPlanner([plan], count, "whiteboard", undefined, lines, undefined, context);
+      expect(response.status).toBe(200);
+      expect(fetchMock).toHaveBeenCalledOnce();
+      expect(body.scenes.map((scene: { line: string }) => scene.line)).toEqual(lines);
+      const actions = body.scenes.map((scene: { whiteboardAction: string | null }) => scene.whiteboardAction);
+      const humanActions = actions.filter(Boolean);
+      expect(new Set(humanActions).size).toBe(humanActions.length);
+      expect(humanActions[0]).toBe(acceptedAction);
+      actions.forEach((action: string | null, i: number) => {
+        if (!used[i]) expect(action).toBeNull();
+        else {
+          expect(action?.length).toBeGreaterThanOrEqual(8);
+          expect(action?.length).toBeLessThanOrEqual(240);
+          expect(action).toMatch(/梁を押す|梁を押して|てこの力|箱を支点/);
+        }
+      });
+      all.push(...actions);
+    }
+    expect(all).toHaveLength(total);
+  });
+
+  it("still rejects missing production data after reconciling an invalid Whiteboard action", async () => {
+    const plan = { scenes: fixture().scenes.map(scene => ({ ...scene, whiteboardAction: null })) };
+    const { response, body, fetchMock } = await runPlanner([plan, plan], 1, "whiteboard", undefined, ["One fixed line."]);
     expect(response.status).toBe(502);
-    expect(body.error).toContain("whiteboardAction");
+    expect(body.error).toContain("production bible required");
     expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 
