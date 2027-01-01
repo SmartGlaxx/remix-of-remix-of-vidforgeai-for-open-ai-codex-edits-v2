@@ -76,7 +76,7 @@ export type HookReport = {
 
 export const firstBeatRules: Record<string, string> = {
   director:"Open on a cinematic action, visible consequence, or revealing detail. Motivate all camera movement and preserve the cut’s dialogue and continuity.",
-  whiteboard:"Open on a partly drawn or immediately revealed hero drawing. Reveal a meaningful clue within the first second.",
+  whiteboard:"Open on a partly drawn or immediately revealed human lead taking a concrete action. Show a clue to a real choice or consequence within the first second. A prop can support the action.",
   character:"Start on a readable, expressive pose in the middle of a purposeful action.",
   "stick-figure":"Open mid-action with a distinctive silhouette and use facial expression or props to show the stakes.",
   illustrated:"Open on a decisive storybook moment with a readable gesture and a visible consequence.",

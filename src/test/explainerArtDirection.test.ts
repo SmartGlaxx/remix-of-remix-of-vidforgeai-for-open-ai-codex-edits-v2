@@ -15,7 +15,7 @@ it("holds each hand-drawn pose for its scheduled exposure including the last fra
   expect([0,3,4,5,8].map(frame=>sheet.celAt(frame/24))).toEqual(["anticipation","anticipation","contact","recovery","recovery"]);
 });
 
-import { referenceOptions } from "../components/explainer/formatArt.mjs";
+import { referenceOptions, usesArtReference } from "../components/explainer/formatArt.mjs";
 import { shadowInterior } from "../components/explainer/silhouettePlate";
 it("uses the same first picture on cuts and retakes; comic panels forbid even blank balloons",()=>{
   const scenes = [{image:"anchor"}, {image:"later"}];
@@ -70,4 +70,18 @@ it("keeps the shared whiteboard wording neutral for a photo preset", () => {
   expect(prompt).toContain("Studio cutout editorial photography");
   expect(prompt).toContain("Preserve the requested medium");
   expect(prompt).not.toMatch(/whiteboard illustration|every drawing|separate drawings|closed dark outlines/i);
+});
+
+
+it("anchors recurring Whiteboard leads while leaving object-only shots and saved drafts independent", () => {
+  const scenes = [
+    { image: "lead-picture", whiteboardAction: "Lifts one end of the beam" },
+    { whiteboardAction: null },
+    { whiteboardAction: "Moves the fulcrum closer to the load" },
+  ];
+  expect(usesArtReference("whiteboard", scenes)).toBe(true);
+  expect(referenceOptions("whiteboard", scenes, 0)).toEqual({});
+  expect(referenceOptions("whiteboard", scenes, 1)).toEqual({});
+  expect(referenceOptions("whiteboard", scenes, 2)).toEqual({ reference_image_url: "lead-picture" });
+  expect(usesArtReference("whiteboard", [{ image: "saved-legacy" }])).toBe(false);
 });

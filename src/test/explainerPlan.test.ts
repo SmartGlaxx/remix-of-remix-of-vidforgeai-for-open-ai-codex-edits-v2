@@ -1,3 +1,4 @@
+import { whiteboardNarrationDirection } from "../../supabase/functions/_shared/whiteboardEditorial";
 import { firstBeatRules, hookCriteria, hookLabels, hookStrategies } from "../../supabase/functions/_shared/hookIntelligence";
 import { readFileSync } from "node:fs";
 import ts from "typescript";
@@ -29,8 +30,8 @@ const writerSource = readFileSync("supabase/functions/generate-script/explainerW
 const writerCode = ts.transpile(writerSource, { target: ts.ScriptTarget.ES2022 });
 const createWriter = (fetch: typeof globalThis.fetch, timeout = (_ms: number) => new AbortController().signal) =>
   new Function("z", "chapterBudget", "conceptLines", "lockedVoicePrefix", "sceneSlices", "narrationMaxCharacters", "maxChapterCharacters",
-    "targetNarrationWords", "fetch", "AbortSignal", "firstBeatRules", "hookCriteria", "hookLabels", "hookStrategies", "const {candidateSchema,hookGeneration,hookReview,retentionLimits,retentionSchema,retentionWire,writeHooks}=(()=>{"+hookWriterCode+";return {candidateSchema,hookGeneration,hookReview,retentionLimits,retentionSchema,retentionWire,writeHooks};})();\n"+writerCode+"\nreturn writeExplainer;")(
-    z, chapterBudget, conceptLines, lockedVoicePrefix, sceneSlices, narrationMaxCharacters, maxChapterCharacters, targetNarrationWords, fetch, {timeout}, firstBeatRules, hookCriteria, hookLabels, hookStrategies,
+    "targetNarrationWords", "fetch", "AbortSignal", "firstBeatRules", "hookCriteria", "hookLabels", "hookStrategies", "whiteboardNarrationDirection", "const {candidateSchema,hookGeneration,hookReview,retentionLimits,retentionSchema,retentionWire,writeHooks}=(()=>{"+hookWriterCode+";return {candidateSchema,hookGeneration,hookReview,retentionLimits,retentionSchema,retentionWire,writeHooks};})();\n"+writerCode+"\nreturn writeExplainer;")(
+    z, chapterBudget, conceptLines, lockedVoicePrefix, sceneSlices, narrationMaxCharacters, maxChapterCharacters, targetNarrationWords, fetch, {timeout}, firstBeatRules, hookCriteria, hookLabels, hookStrategies, whiteboardNarrationDirection,
   );
 
 it("balances chapter budgets around the tunable word limit", () => {
@@ -238,6 +239,7 @@ it.each([false, true])("gets short narration in one plain response, ignores Clau
   expect(payload.reasoning_effort).toBe("low");
   expect(timeout).toHaveBeenCalledWith(135_000);
   expect(payload.messages.at(-1).content).toContain("about 999 words");
+  expect(payload.messages.at(-1).content).toContain(whiteboardNarrationDirection);
   expect(payload.response_format).toBeUndefined();
   expect(await writer(body,env)).toMatchObject({status:502,data:{error:expect.stringContaining("did not finish")}});
   expect(fetch).toHaveBeenCalledTimes(2);
