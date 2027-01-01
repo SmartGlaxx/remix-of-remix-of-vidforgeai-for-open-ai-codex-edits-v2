@@ -1,4 +1,5 @@
 import { candidateSchema, hookGeneration, hookReview, retentionLimits, retentionSchema, retentionWire, writeHooks } from "../_shared/hookWriter.ts";
+import { whiteboardNarrationDirection } from "../_shared/whiteboardEditorial.ts";
 import { z } from "npm:zod@3";
 import { chapterBudget, conceptLines, lockedVoicePrefix, maxChapterCharacters, narrationMaxCharacters, sceneSlices, targetNarrationWords } from "../_shared/explainerPlan.ts";
 
@@ -196,6 +197,7 @@ export async function writeExplainer(body: unknown, env: (name: string) => strin
           "Write one complete, natural spoken explanation in the language requested or used in the brief. Write the narration directly, in plain paragraphs. Start with a clear opening, develop the ideas with useful examples, and finish the thought. Use one consistent speaking voice. Omit headings, production notes, and scene directions.",
           `Brief: ${input.explainerBrief}
   Aim for about ${target} words for a ${input.seconds / 60}-minute video. Treat the runtime as a guide and finish the explanation naturally. Delivery: ${input.defaultEmotion ?? "conversational"}.`
+          + (input.format === "whiteboard" ? " " + whiteboardNarrationDirection : "")
           + (input.format === "data" ? " Speak the relevant values in context, and distinguish examples from documented data." : "")
           + (input.openingHook ? ` Begin with exactly ${JSON.stringify(opening)} if nonempty. Keep the viewer interested in seconds 5–15 and deliver this promise in the ending: ${input.openingHook.promisedPayoff}. Say this exact payoff phrase near the ending: ${JSON.stringify(input.openingHook.payoffAnchor)}.` : ""),
         );
@@ -224,6 +226,7 @@ Keep all strings nonempty and within these character limits:
 - voice.vocabulary and voice.avoid: up to ${outlineLimits.voiceList} entries each, with up to ${outlineLimits.voiceItem} characters per entry.
 - Each chapter: title up to ${outlineLimits.title} characters, 1–${outlineLimits.beats} beats with up to ${outlineLimits.chapterText} characters each, and transition up to ${outlineLimits.chapterText} characters.
 JSON: {hook,takeaway,voice:{persona,tone,rhythm,vocabulary:[string],avoid:[string]},chapters:[{title,beats:[string],transition}]}.`
+      + (input.format === "whiteboard" ? "\n" + whiteboardNarrationDirection : "")
       + (input.openingHook ? `\nLocked opening and promise: ${JSON.stringify(input.openingHook)}. Plan retention.bridge for seconds 5–15 (280 chars), one retention.chapterHooks entry per handoff (240 chars), and up to 12 authentic retention.openLoops entries: setup and resolution (220 chars), zero-based closing chapterIndex, and the exact spokenAnchor (140 chars) to deliver there. The final takeaway must deliver the opening promise.` : "");
       let correction = "";
       for (let attempt = 1; attempt <= 2; attempt++) {
@@ -258,9 +261,10 @@ Return {text,summary,openingStrategy}. text is the verbatim performable chapter 
 Brief: ${input.explainerBrief}\nFormat: ${input.format}
 Full locked outline: ${JSON.stringify(chapterArc)}
 Handoff: ${JSON.stringify(continuity)}`;
+    const editorial = input.format === "whiteboard" ? "\n" + whiteboardNarrationDirection : "";
     let correction = "";
     for (let attempt = 0; attempt < 2; attempt++) {
-      const result = chapterSchema.safeParse(await modelRequest(prefix, instructions + correction + (opening
+      const result = chapterSchema.safeParse(await modelRequest(prefix, instructions + editorial + correction + (opening
           ? `\nBegin with exactly ${JSON.stringify(opening.openingNarration)} if nonempty. Bridge: ${retention?.bridge ?? ""}.` : "")
           + (retention ? `\nHandoff: ${retention.chapterHooks[chapterIndex] ?? ""}. Open loops to close: ${JSON.stringify(retention.openLoops.filter(loop=>loop.chapterIndex===chapterIndex))}. Use the exact spoken anchor. ${chapterIndex===outline.chapters.length-1 ? `Deliver the final promised payoff. Say ${JSON.stringify(outline.openingHook?.payoffAnchor ?? "")} verbatim near the ending.` : ""}` : "")));
       if (result.success) {
