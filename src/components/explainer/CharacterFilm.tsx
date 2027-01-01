@@ -1,3 +1,6 @@
+import { MonetizationReminder } from "@/components/social/MonetizationCheck";
+import { preferredPlatform } from "@/components/social/monetizationPreference";
+import type { MonetizationPlatform } from "../../../supabase/functions/_shared/monetizationPlatforms";
 import HookQualityReport from "./HookQualityReport";
 import HookCheck from "./HookCheck";
 import { useProductionHooks, type ProductionHookDraft } from "./useProductionHooks";
@@ -60,12 +63,14 @@ async function call(body: object) {
   return data as View;
 }
 
-export default function CharacterFilm({simple=false}:{simple?:boolean}={}) {
+export default function CharacterFilm({simple=false, initialPlatform}:{simple?:boolean; initialPlatform?:MonetizationPlatform}={}) {
   const { user } = useAuth();
-  return user ? <Builder simple={simple} key={user.id} owner={user.id} /> : null;
+  return user ? <Builder simple={simple} initialPlatform={initialPlatform} key={user.id} owner={user.id} /> : null;
 }
 
-function Builder({ owner,simple }: { owner: string; simple:boolean }) {
+function Builder({ owner,simple,initialPlatform }: { owner: string; simple:boolean; initialPlatform?: MonetizationPlatform }) {
+  const [platform, setPlatform] = useState(() => initialPlatform ?? (!simple ? preferredPlatform(owner) : undefined));
+  const publishingTarget = platform ? {monetizationPlatform: platform} : {};
   const [view, setView] = useState<View>();
   const preference = `film-host-${owner}`;
   const [host, setHost] = useState(() => hosts.find(h => h.id === localStorage.getItem(preference)) ?? hosts[0]);
@@ -108,7 +113,7 @@ function Builder({ owner,simple }: { owner: string; simple:boolean }) {
     ? checkWrittenPayoff(view.film.hook_plan,activeText) : undefined;
   const hooks = useProductionHooks({
     draft:hookDraft ?? (savedPlan ? {plan:savedPlan} : undefined),save:setHookDraft,
-    brief,format:"character",seconds,text:activeText,
+    brief,format:"character",seconds,platform,text:activeText,
     hasAssets:!!view?.shots.some(shot=>shot.board_start_path || shot.video_url),
     replace:(plan,prior)=>setScript(lockOpening([{text:activeText}],plan.selected.openingNarration,prior?.selected.openingNarration)[0].text),
   });
@@ -258,7 +263,7 @@ function Builder({ owner,simple }: { owner: string; simple:boolean }) {
     setBusy("Writing"); setError("");
     try {
       const opening = await hooks.prepare(controller.signal);
-      const { data, error: failed } = await supabase.functions.invoke("generate-script", { body: { ...(opening ? {openingHook:candidateFromSpec(opening.selected)} : {}), characterScript:true, title: [topic.trim(),prompt.trim()].filter(Boolean).join("\nCreative direction: "), duration: `${seconds} seconds`, tone: "Warm and clear", hook: "Plain opening", language: "English" }, signal: controller.signal });
+      const { data, error: failed } = await supabase.functions.invoke("generate-script", { body: { ...(opening ? {openingHook:candidateFromSpec(opening.selected)} : {}), characterScript:true, ...publishingTarget, title: [topic.trim(),prompt.trim()].filter(Boolean).join("\nCreative direction: "), duration: `${seconds} seconds`, tone: "Warm and clear", hook: "Plain opening", language: "English" }, signal: controller.signal });
       if (failed || data?.error) throw new Error(data?.error ?? failed?.message ?? "The writer is unavailable.");
       if (controller.signal.aborted) return;
       const text = assembleScript(data.sections);
@@ -283,7 +288,7 @@ function Builder({ owner,simple }: { owner: string; simple:boolean }) {
       for(const chapter of Array.from(new Set(next.shots.map(item=>item.chapter)))){
         const group=next.shots.filter(item=>item.chapter===chapter);
         setBusy("Directing chapter "+(chapter+1));
-        const result=await supabase.functions.invoke("generate-script",{body:{shotLines:group.map(item=>item.line),previousBeat,...(chapter === 0 && opening ? {openingHook:{...candidateFromSpec(opening.selected),openingNarration:opening.selected.openingNarration.slice(0,220)}} : {})}});
+        const result=await supabase.functions.invoke("generate-script",{body:{...publishingTarget, shotLines:group.map(item=>item.line),previousBeat,...(chapter === 0 && opening ? {openingHook:{...candidateFromSpec(opening.selected),openingNarration:opening.selected.openingNarration.slice(0,220)}} : {})}});
         if(result.error || result.data?.shots?.length!==group.length)throw new Error("Your draft is saved. Chapter "+(chapter+1)+" could not be directed.");
         for(const [index,item] of group.entries()){
           const direction=result.data.shots[index];
@@ -347,7 +352,7 @@ function Builder({ owner,simple }: { owner: string; simple:boolean }) {
     const key=`film-create-${owner}`;
     try {
       const opening = await hooks.prepare(undefined,!!script.trim());
-      const input={action:"create",...(opening ? {hook_plan:opening} : {}),script:script.trim(),topic:topic.trim(),prompt:prompt.trim(),seconds,image_path:simple ? path : await referencePath(),audio_mode:audioMode,prepare_only:prepareOnly,...(simple ? {
+      const input={action:"create",...publishingTarget,...(opening ? {hook_plan:opening} : {}),script:script.trim(),topic:topic.trim(),prompt:prompt.trim(),seconds,image_path:simple ? path : await referencePath(),audio_mode:audioMode,prepare_only:prepareOnly,...(simple ? {
         style, ...(style !== "talking" && {
           maxParallelShots:parallel ? Number(parallel) : undefined, cap_cents:capCents,
         }), ...(emotion !== "neutral" && {voice_emotion:emotion}), ...(narrator !== defaultVoice && {narrator_voice:narrator}), image_prompt:imagePrompt.trim(), image_style:selectedImageStyle, animation_density:style==="mixed" ? density : undefined, asset_paths:assets.map(a=>a.path),
@@ -482,6 +487,7 @@ function Builder({ owner,simple }: { owner: string; simple:boolean }) {
       <p className="text-xs text-muted-foreground">New films stop starting work when estimated charges reach this limit. Provider bills vary with usage. Parallel clips are capped by available workers.</p>
       {invalidLimits && <p role="alert">Enter a positive whole number of clips and a budget between $0.04 and $10,000.</p>}
     </fieldset>}
+    <MonetizationReminder value={platform} disabled={running||!!busy} onChange={setPlatform} />
     <VoiceSettings value={narrator} onChange={setNarrator} emotion={emotion} onEmotionChange={setEmotion} disabled={running||!!busy} />
     <details><summary>Use your own script</summary><Label htmlFor="simple-film-script">Script</Label><Textarea id="simple-film-script" value={script} disabled={running||!!busy} maxLength={20000} onChange={e=>{setScript(e.target.value);setTopic("");setPrompt("");}} /></details>
     {hookQuality}

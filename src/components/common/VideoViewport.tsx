@@ -14,8 +14,8 @@ export function applyPlaybackSpeed(video: HTMLVideoElement, speed: number) {
 }
 
 /** Keeps the same media element mounted, including captions and custom controls. */
-export function VideoViewport({ children, label = "Video", active = true, playbackControls }: {
-  children: ReactNode; label?: string; active?: boolean; playbackControls?: ReactNode;
+export function VideoViewport({ children, label = "Video", active = true, playbackControls, showViewModes = true }: {
+  children: ReactNode; label?: string; active?: boolean; playbackControls?: ReactNode; showViewModes?: boolean;
 }) {
   const id = useId();
   const anchor = useRef<HTMLDivElement>(null);
@@ -35,7 +35,7 @@ export function VideoViewport({ children, label = "Video", active = true, playba
   useEffect(() => () => { portalHost.remove(); }, [portalHost]);
 
   useEffect(() => {
-    if (!anchor.current || typeof IntersectionObserver === "undefined") return;
+    if (!showViewModes || !anchor.current || typeof IntersectionObserver === "undefined") return;
     const observer = new IntersectionObserver(([entry]) => {
       const above = entry.boundingClientRect.bottom <= 0 && entry.boundingClientRect.height > 0;
       setPast(above);
@@ -43,7 +43,7 @@ export function VideoViewport({ children, label = "Video", active = true, playba
     });
     observer.observe(anchor.current);
     return () => observer.disconnect();
-  }, []);
+  }, [showViewModes]);
   useEffect(() => {
     if (mode !== "normal" || !surface.current) return;
     const measure = () => setHeight(surface.current?.getBoundingClientRect().height || 0);
@@ -61,12 +61,12 @@ export function VideoViewport({ children, label = "Video", active = true, playba
     return () => window.removeEventListener(claimEvent, release);
   }, [id]);
   useEffect(() => {
-    if (!active) { setMode("normal"); return; }
+    if (!active || !showViewModes) { setMode("normal"); return; }
     if (past && playing && !suppressed && mode === "normal") {
       window.dispatchEvent(new CustomEvent(claimEvent, { detail: id }));
       setMode("popout");
     } else if (!past && mode === "popout" && !suppressed) setMode("normal");
-  }, [active, past, playing, suppressed, mode, id]);
+  }, [active, past, playing, suppressed, mode, id, showViewModes]);
   const choose = (next: Mode) => {
     setSuppressed(true);
     if (next !== "normal") window.dispatchEvent(new CustomEvent(claimEvent, { detail: id }));
@@ -88,11 +88,11 @@ export function VideoViewport({ children, label = "Video", active = true, playba
       {children}
       <div className="flex flex-wrap items-center justify-end gap-1 py-2">
         {playbackControls}
-        <div className="flex min-w-0 flex-wrap justify-end gap-1" role="group" aria-label="Video size">
+        {showViewModes && <div className="flex min-w-0 flex-wrap justify-end gap-1" role="group" aria-label="Video size">
           <Button size="sm" variant={mode === "normal" ? "secondary" : "ghost"} aria-pressed={mode === "normal"} onClick={() => choose("normal")}>Normal size</Button>
           <Button size="sm" variant={mode === "wide" ? "secondary" : "ghost"} aria-pressed={mode === "wide"} onClick={() => choose("wide")}>Widescreen</Button>
           <Button size="sm" variant={mode === "popout" ? "secondary" : "ghost"} aria-pressed={mode === "popout"} onClick={() => choose("popout")}>Pop-out</Button>
-        </div>
+        </div>}
       </div>
     </div>, portalHost)}
   </div>;
@@ -116,13 +116,13 @@ export function VideoSpeedSelect({ rate, onChange }: { rate: number; onChange: (
   </label>;
 }
 
-type AdaptiveVideoProps = VideoHTMLAttributes<HTMLVideoElement> & { speedExport?: VideoSpeedExport };
-const AdaptiveVideo = forwardRef<HTMLVideoElement, AdaptiveVideoProps>(function AdaptiveVideo({ speedExport, ...props }, ref) {
+type AdaptiveVideoProps = VideoHTMLAttributes<HTMLVideoElement> & { speedExport?: VideoSpeedExport; showViewModes?: boolean };
+const AdaptiveVideo = forwardRef<HTMLVideoElement, AdaptiveVideoProps>(function AdaptiveVideo({ speedExport, showViewModes, ...props }, ref) {
   const video = useRef<HTMLVideoElement>(null);
   const [speed, setSpeed] = useVideoSpeed(video, props.src);
   useImperativeHandle(ref, () => video.current!, []);
 
-  return <VideoViewport label={props["aria-label"] || "Video"} playbackControls={<>
+  return <VideoViewport showViewModes={showViewModes} label={props["aria-label"] || "Video"} playbackControls={<>
     <VideoSpeedSelect rate={speed} onChange={setSpeed} />
     {speedExport && <VideoSpeedDownload key={speedExport.id} source={speedExport} rate={speed} />}
   </>}>

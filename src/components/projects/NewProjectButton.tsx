@@ -1,3 +1,7 @@
+import { useContext } from "react";
+import { AuthContext } from "@/contexts/authState";
+import { preferredPlatform } from "@/components/social/monetizationPreference";
+import { platformId } from "../../../supabase/functions/_shared/monetizationPlatforms";
 import { useId, useState, type ReactNode } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { Clapperboard, Film, FolderPlus, Loader2 } from "lucide-react";
@@ -38,6 +42,8 @@ export default function NewProjectButton({
   const director = useDirectorProjects();
   const navigate = useNavigate();
   const [params] = useSearchParams();
+  const user = useContext(AuthContext)?.user?.id;
+  const target = platformId(params.get("platform")) ?? preferredPlatform(user);
   const chosenTitle = (params.get("title") ?? "").trim().slice(0, 200);
   const rendering = studioBusy || sequenceBusy;
   const name = title.replace(/\s+/g, " ").trim();
@@ -51,7 +57,9 @@ export default function NewProjectButton({
     setCreating(true);
     setError("");
     try {
-      const project = await createProject({ title: name, ...choice });
+      const project = await createProject({ title: name, ...choice, ...(target ? {
+        state: choice.category === "director" ? { scriptDraft: { monetizationPlatform: target } } : { form: { monetizationPlatform: target } },
+      } : {}) });
       setOpen(false);
       setTitle("");
       navigate(projectPath(project));

@@ -1,3 +1,4 @@
+import { monetizationPrompt } from "../_shared/monetizationPlatforms.ts";
 import { lockOpening, plannedOpening } from "../_shared/productionHooks.ts";
 import { candidateSchema, retentionSchema } from "../_shared/hookWriter.ts";
 import { openingDirection } from "../_shared/hookIntelligence.ts";
@@ -112,8 +113,9 @@ Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
   try {
     const body = await req.json().catch(() => ({}));
+    const publishingGuidance = body?.monetizationPlatform ? monetizationPrompt(body.monetizationPlatform) : "";
     if (body?.action === "story_narration" || body?.action === "story_outline" || body?.action === "story_chapter" || body?.action === "story_concepts" || body?.action === "story_hooks" || body?.action === "story_hook_review") {
-      const result = await writeExplainer(body, name => Deno.env.get(name));
+      const result = await writeExplainer(body, name => Deno.env.get(name), publishingGuidance);
       return json(result.data, result.status);
     }
     const LOVABLE_API_KEY = Deno.env.get("OPENAI_API_KEY");
@@ -390,7 +392,8 @@ Chapter context: ${JSON.stringify(visualContext?.success ? visualContext.data : 
       body: JSON.stringify({
         model: narrationModel ?? "gpt-4.1-mini",
         ...(solNarration ? { reasoning_effort: "low", max_completion_tokens: 24_000 } : {}),
-        messages: options.messages ?? (stage && chainMode ? spatialMessages(stage, sceneRecords[0], slots, chainMode, defaultEmotion) : messages),
+        messages: (options.messages ?? (stage && chainMode ? spatialMessages(stage, sceneRecords[0], slots, chainMode, defaultEmotion) : messages))
+          .map((message, index) => index === 0 && publishingGuidance ? { ...message, content: message.content + publishingGuidance } : message),
         response_format: automatic ? { type: "json_schema", json_schema: {
           name: "character_shot_plan", strict: true, schema: options.schema ?? (stage && chainMode ? spatialWire(slots.length, !stage.master_components, chainMode, stage.master_components) : plannerOutput),
         } } : shortFilm && !directing ? { type: "json_schema", json_schema: {

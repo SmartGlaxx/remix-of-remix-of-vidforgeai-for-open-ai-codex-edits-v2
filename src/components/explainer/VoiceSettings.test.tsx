@@ -10,9 +10,12 @@ it("offers five female and five male voices returned by ElevenLabs, with their a
   invoke.mockResolvedValueOnce({data:{voices}});
   const onChange=vi.fn(),onCatalog=vi.fn();
   render(<VoiceSettings value={voices[0].id} onChange={onChange} onCatalog={onCatalog}/>);
-  await waitFor(()=>expect(screen.getAllByRole("option")).toHaveLength(11));
   expect(invoke).toHaveBeenCalledWith("generate-speech",{body:{action:"list_voices"}});
   await waitFor(()=>expect(onCatalog).toHaveBeenCalledWith(voices));
-  fireEvent.change(screen.getByLabelText("Narrator voice"),{target:{value:voices[7].id}});
+  fireEvent.click(screen.getByRole("button", { name: "Narrator voice" }));
+  expect(screen.getByText("Male voices").compareDocumentPosition(screen.getByText("Female voices")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect(screen.getAllByText("United States")).toHaveLength(2);
+  fireEvent.change(screen.getByLabelText("Search voices by name or accent"), {target:{value:"United States"}});
+  fireEvent.click(screen.getByRole("button", { name: "Voice 8" }));
   expect(onChange).toHaveBeenCalledWith(voices[7].id);
 });

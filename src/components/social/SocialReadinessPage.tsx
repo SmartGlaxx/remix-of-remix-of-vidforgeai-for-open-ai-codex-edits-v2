@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { useContext, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Bookmark, BookmarkCheck, Clapperboard, Copy, FlaskConical, Lock, Star, Trash2 } from "lucide-react";
@@ -15,10 +15,13 @@ import { supabase } from "@/integrations/supabase/client";
 import { titleKey, type BrainstormResult, type CompetitorSnapshot, type ResearchRecency } from "../../../supabase/functions/_shared/socialIntelligence";
 import { listSavedTitles, removeTitle, removeTitles, saveTitle, setFavorite, setFavorites } from "./titleIdeas";
 import { BrainstormActionGuide, BrainstormResearchResults, CompetitorTable } from "./ResearchResults";
+import { AuthContext } from "@/contexts/authState";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import MonetizationCheck from "./MonetizationCheck";
+import { createVideoFromTitle, preferredPlatform, savePreferredPlatform } from "./monetizationPreference";
+import { platformId, type MonetizationPlatform } from "../../../supabase/functions/_shared/monetizationPlatforms";
 import TitleField, { savedTitlesKey as savedKey } from "./TitleField";
 
-/** Where a chosen title becomes a new video: the Create page fills it into the new-video dialog. */
-const createPath = (title: string) => `/dashboard/create?title=${encodeURIComponent(title)}`;
 type OpenLab = (title: string, niche?: string) => void;
 
 type TitleReview = {
@@ -37,7 +40,7 @@ async function research<T>(body: Record<string, unknown>): Promise<T> {
   throw new Error(detail?.error || data?.error || error?.message || "Research could not be completed.");
 }
 
-function TitleTester({ initialTitle = "", initialTopic = "", autoRun = false }: { initialTitle?: string; initialTopic?: string; autoRun?: boolean }) {
+function TitleTester({ initialTitle = "", initialTopic = "", autoRun = false, platform }: { initialTitle?: string; initialTopic?: string; autoRun?: boolean; platform?: MonetizationPlatform }) {
   const [title, setTitle] = useState(initialTitle);
   const [topic, setTopic] = useState(initialTopic);
   const [review, setReview] = useState<TitleReview>();
@@ -48,7 +51,7 @@ function TitleTester({ initialTitle = "", initialTopic = "", autoRun = false }: 
     event?.preventDefault();
     if (busy || !title.trim()) return;
     setBusy(true); setError(""); setCopied(""); setReview(undefined);
-    try { setReview(await research<TitleReview>({ action: "analyze_title", title: title.trim(), topic: topic.trim() })); }
+    try { setReview(await research<TitleReview>({ action: "analyze_title", title: title.trim(), topic: topic.trim(), ...(platform ? {platform} : {}) })); }
     catch (error) { setError((error as Error).message); }
     finally { setBusy(false); }
   }
@@ -134,12 +137,12 @@ function useSavedTitleActions() {
   };
 }
 
-function TitleBrainstorm({ onTest }: { onTest: OpenLab }) {
+function TitleBrainstorm({ onTest, platform }: { onTest: OpenLab; platform?: MonetizationPlatform }) {
   const [niche, setNiche] = useState("");
   const [audience, setAudience] = useState("");
   const [recency,setRecency] = useState<ResearchRecency>("30d");
   const [batch,setBatch] = useState<{key:string; result:BrainstormResult}>();
-  const queryKey = JSON.stringify([niche.trim(),audience.trim(),recency]);
+  const queryKey = JSON.stringify([niche.trim(),audience.trim(),recency,platform]);
   const current = batch?.key === queryKey ? batch.result : undefined;
   const ideas = current?.ideas ?? [];
   const [saved, setSaved] = useState<string[]>([]);
@@ -153,7 +156,7 @@ function TitleBrainstorm({ onTest }: { onTest: OpenLab }) {
     try {
       // Titles already on screen are sent back so "More ideas" never repeats them.
       const result = await research<BrainstormResult>({
-        action:"brainstorm_titles", niche:niche.trim(), audience:audience.trim(), count:10,
+        action:"brainstorm_titles", ...(platform ? {platform} : {}), niche:niche.trim(), audience:audience.trim(), count:10,
         avoid:ideas.map(idea=>idea.title), ...(recency === "30d" ? {} : {recency}), ...(refresh ? {force_refresh:true} : {}),
       });
       const shown = new Set(ideas.map(idea=>titleKey(idea.title)));
@@ -201,7 +204,7 @@ function TitleBrainstorm({ onTest }: { onTest: OpenLab }) {
           <Button type="button" size="sm" variant="outline" aria-label={`Test “${idea.title}”`} onClick={() => onTest(idea.title, niche.trim())}><FlaskConical className="size-4" />Test</Button>
           <Button type="button" size="sm" variant={kept ? "secondary" : "outline"} disabled={kept || save.isPending} aria-label={`${kept ? "Saved" : "Save"} “${idea.title}”`} onClick={() => keep(idea)}>
             {kept ? <BookmarkCheck className="size-4" /> : <Bookmark className="size-4" />}{kept ? "Saved" : "Save"}</Button>
-          <Button asChild size="sm" variant="ghost"><Link to={createPath(idea.title)} aria-label={`Make a video titled “${idea.title}”`}><Clapperboard className="size-4" />Make video</Link></Button>
+          <Button asChild size="sm" variant="ghost"><Link to={createVideoFromTitle(idea.title, platform)} aria-label={`Make a video titled “${idea.title}”`}><Clapperboard className="size-4" />Make video</Link></Button>
         </div>
       </li>;
     })}</ul>}
@@ -211,7 +214,7 @@ function TitleBrainstorm({ onTest }: { onTest: OpenLab }) {
   </div>;
 }
 
-function SavedTitles({ onTest }: { onTest: OpenLab }) {
+function SavedTitles({ onTest, platform }: { onTest: OpenLab; platform?: MonetizationPlatform }) {
   const [params, setParams] = useSearchParams();
   const search = params.get("titles") ?? "";
   const [limit, setLimit] = useState(SAVED_PAGE);
@@ -329,7 +332,7 @@ function SavedTitles({ onTest }: { onTest: OpenLab }) {
         <p className="text-xs text-muted-foreground">{[item.style, item.niche, new Date(item.created_at).toLocaleDateString()].filter(Boolean).join(" · ")}</p></div></div>
       <div className="title-row-actions">
         <Button type="button" size="sm" variant="outline" aria-label={`Test “${item.title}”`} onClick={() => onTest(item.title, item.niche)}><FlaskConical className="size-4" />Test</Button>
-        <Button asChild size="sm" variant="ghost"><Link to={createPath(item.title)} aria-label={`Make a video titled “${item.title}”`}><Clapperboard className="size-4" />Make video</Link></Button>
+        <Button asChild size="sm" variant="ghost"><Link to={createVideoFromTitle(item.title, platform)} aria-label={`Make a video titled “${item.title}”`}><Clapperboard className="size-4" />Make video</Link></Button>
         <Button type="button" size="sm" variant="ghost" aria-pressed={item.favorite} disabled={bulkBusy} aria-label={`${item.favorite ? "Unstar" : "Star"} “${item.title}”`} onClick={() => star.mutate({ id: item.id, favorite: !item.favorite })}>
           <Star className={`size-4 ${item.favorite ? "fill-primary text-primary" : ""}`} /></Button>
         <Button type="button" size="sm" variant="ghost" aria-label={`Copy “${item.title}”`} onClick={() => void copy(item.title, "Title copied.")}><Copy className="size-4" /></Button>
@@ -340,13 +343,13 @@ function SavedTitles({ onTest }: { onTest: OpenLab }) {
   </div>;
 }
 
-export function ViralTitleDrawer({ title, topic }: { title: string; topic?: string }) {
+export function ViralTitleDrawer({ title, topic, platform }: { title: string; topic?: string; platform?: MonetizationPlatform }) {
   return <FeatureGate feature="social_viral_analyzer">
     <Sheet>
       <SheetTrigger asChild><Button type="button" variant="outline" size="sm">Viral Title Check</Button></SheetTrigger>
       <SheetContent className="overflow-y-auto">
         <SheetHeader className="mb-5"><SheetTitle>Viral Title Check</SheetTitle><SheetDescription>Review your hook and compare five title variations.</SheetDescription></SheetHeader>
-        <TitleTester initialTitle={title} initialTopic={topic} />
+        <TitleTester initialTitle={title} initialTopic={topic} platform={platform} />
       </SheetContent>
     </Sheet>
   </FeatureGate>;
@@ -358,7 +361,7 @@ function Locked({ children }: { children: ReactNode }) {
 }
 
 /** Tests one chosen title: its hook score, then how videos in its niche are performing. */
-function TitleLab({ lab, onClose }: { lab: { title: string; niche: string; run: number } | null; onClose: () => void }) {
+function TitleLab({ lab, onClose, platform }: { platform?: MonetizationPlatform; lab: { title: string; niche: string; run: number } | null; onClose: () => void }) {
   const { save } = useSavedTitleActions();
   return <Sheet open={!!lab} onOpenChange={open => { if (!open) onClose(); }}>
     <SheetContent className="w-full overflow-y-auto sm:max-w-4xl">
@@ -366,13 +369,13 @@ function TitleLab({ lab, onClose }: { lab: { title: string; niche: string; run: 
         <SheetHeader><p className="ws-mono text-xs text-primary">TITLE LAB</p><SheetTitle className="text-left">{lab.title}</SheetTitle>
           <SheetDescription className="text-left">{lab.niche ? `Tested for the niche “${lab.niche}”.` : "Tested on its own. Add a niche in Title Brainstorm to compare it with a specific audience."}</SheetDescription></SheetHeader>
         <div className="flex flex-wrap gap-2">
-          <Button asChild size="sm"><Link to={createPath(lab.title)}><Clapperboard className="size-4" />Make a video with this title</Link></Button>
+          <Button asChild size="sm"><Link to={createVideoFromTitle(lab.title, platform)}><Clapperboard className="size-4" />Make a video with this title</Link></Button>
           <Button type="button" size="sm" variant="outline" disabled={save.isPending || save.isSuccess} onClick={() => save.mutate({ title: lab.title, niche: lab.niche })}>
             {save.isSuccess ? <BookmarkCheck className="size-4" /> : <Bookmark className="size-4" />}{save.isSuccess ? "Saved" : "Save title"}</Button>
         </div>
         <section className="space-y-3" aria-labelledby="lab-score"><h4 id="lab-score" className="text-sm font-semibold">1 · Hook and viral potential</h4>
           <FeatureGate feature="social_viral_analyzer" fallback={<Locked>Title scoring is included from the Starter plan. Your title is still saved and ready to use.</Locked>}>
-            <TitleTester initialTitle={lab.title} initialTopic={lab.niche} autoRun />
+            <TitleTester initialTitle={lab.title} initialTopic={lab.niche} autoRun platform={platform} />
           </FeatureGate></section>
         <section className="space-y-3" aria-labelledby="lab-niche"><h4 id="lab-niche" className="text-sm font-semibold">2 · What is working in this niche</h4>
           <p className="text-xs text-muted-foreground">Recent videos on the same subject, with views, likes and outliers, so you can see what your title competes with.</p>
@@ -385,19 +388,39 @@ function TitleLab({ lab, onClose }: { lab: { title: string; niche: string; run: 
 }
 
 export default function SocialReadinessPage() {
+  const user = useContext(AuthContext)?.user?.id;
+  const [setting, setSetting] = useState<{ user: string; platform?: MonetizationPlatform }>();
+  const platform = setting?.user === user && setting ? setting.platform : preferredPlatform(user);
+  const [params, setParams] = useSearchParams();
+  const tab = params.get("tab") === "monetization" ? "monetization" : "titles";
+  const chooseTab = (value: string) => setParams(previous => {
+    const next = new URLSearchParams(previous);
+    if (value === "monetization") next.set("tab", value); else next.delete("tab");
+    return next;
+  }, { replace: true });
   const [lab, setLab] = useState<{ title: string; niche: string; run: number } | null>(null);
   const runs = useRef(0);
   // A brainstormed or saved title opens in the lab, which tests it against its niche.
   const openLab: OpenLab = (title, niche = "") => setLab({ title, niche, run: ++runs.current });
   return <section className="space-y-5">
     <div className="workspace-page-head social-heading"><div><p className="text-xs font-semibold uppercase tracking-widest text-primary">Optional publishing tools</p><h2>Social Readiness Lab</h2><p>Brainstorm and keep title ideas, test one against its niche, then start a video from it. These checks are optional and never hold up your video.</p></div><span className="rounded-md border border-border bg-card px-3 py-2 text-xs text-muted-foreground">Access depends on your plan</span></div>
+    <Tabs value={tab} onValueChange={chooseTab}>
+      <TabsList className="max-w-full"><TabsTrigger value="titles">Titles &amp; Research</TabsTrigger><TabsTrigger value="monetization">Monetization Check</TabsTrigger></TabsList>
+      <TabsContent value="titles" forceMount className="data-[state=inactive]:hidden">
     <div className="grid items-start gap-5 xl:grid-cols-2">
-      <section className="workspace-card min-w-0 space-y-3 xl:col-span-2"><h3 className="font-semibold">Title Brainstorm</h3><p className="text-sm text-muted-foreground">Available on every plan. Describe your niche and get a batch of title ideas. Test one, save it, or start a video from it.</p><TitleBrainstorm onTest={openLab} /></section>
-      <section className="workspace-card space-y-3"><h3 className="font-semibold">Saved titles</h3><SavedTitles onTest={openLab} /></section>
-      <section id="title-tester" className="workspace-card space-y-3"><h3 className="font-semibold">Title &amp; Hook Tester</h3><FeatureGate feature="social_viral_analyzer"><TitleTester /></FeatureGate></section>
+      <section className="workspace-card min-w-0 space-y-3 xl:col-span-2"><h3 className="font-semibold">Title Brainstorm</h3><p className="text-sm text-muted-foreground">Available on every plan. Describe your niche and get a batch of title ideas. Test one, save it, or start a video from it.</p><TitleBrainstorm onTest={openLab} platform={platform} /></section>
+      <section className="workspace-card space-y-3"><h3 className="font-semibold">Saved titles</h3><SavedTitles onTest={openLab} platform={platform} /></section>
+      <section id="title-tester" className="workspace-card space-y-3"><h3 className="font-semibold">Title &amp; Hook Tester</h3><FeatureGate feature="social_viral_analyzer"><TitleTester key={platform ?? "no-platform"} platform={platform} /></FeatureGate></section>
       <section className="workspace-card min-w-0 space-y-3 xl:col-span-2"><h3 className="font-semibold">Video Benchmarking</h3><FeatureGate feature="social_competitor_intel"><Benchmarks /></FeatureGate></section>
     </div>
+      </TabsContent>
+      <TabsContent value="monetization">
+        <MonetizationCheck key={user ?? "guest"} owner={user} defaultPlatform={platformId(params.get("platform"))} preference={platform} onPreference={value => {
+          if (user) { savePreferredPlatform(user, value); setSetting({ user, platform: value }); }
+        }} />
+      </TabsContent>
+    </Tabs>
     {/* Each tested title gets fresh save state, rather than inheriting the previous title's success. */}
-    <TitleLab key={lab?.run ?? "closed"} lab={lab} onClose={() => setLab(null)} />
+    <TitleLab key={lab?.run ?? "closed"} lab={lab} platform={platform} onClose={() => setLab(null)} />
   </section>;
 }

@@ -1,3 +1,4 @@
+import { platformId } from "../../../../supabase/functions/_shared/monetizationPlatforms";
 import { candidateFromSpec } from "../../../../supabase/functions/_shared/hookPlanning";
 import { assessProductionOpening, productionHookRequest } from "@/components/explainer/useProductionHooks";
 import { readFunctionError } from "@/lib/functionError";
@@ -298,13 +299,14 @@ const VisualsStep = () => {
       if (!opening || (opening.selected.openingNarration && !scriptText.trimStart().startsWith(opening.selected.openingNarration))) {
         try {
           opening = await assessProductionOpening(scriptText,visualScenes[0]?.imagePrompt,opening,
-            productionHookRequest(selectedTitle || scriptText,"director",Math.max(1,Math.round((scriptMeta?.minutes ?? 8)*60))));
+            productionHookRequest(selectedTitle || scriptText,"director",Math.max(1,Math.round((scriptMeta?.minutes ?? 8)*60)),undefined,platformId(scriptDraft?.monetizationPlatform)));
           setScriptDraft?.(value=>({...value,productionHook:{...current,plan:opening}}));
         } catch { opening = undefined; }
       }
       const { data, error: invokeError } = await supabase.functions.invoke("plan-storyboard", {
         body: {
           scriptText,
+          monetizationPlatform: platformId(scriptDraft?.monetizationPlatform),
           count: targetCount,
           title: selectedTitle || "",
           style: visualStyle,

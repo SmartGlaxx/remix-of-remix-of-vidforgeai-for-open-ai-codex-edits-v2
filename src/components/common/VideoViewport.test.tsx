@@ -96,3 +96,12 @@ describe("playback speed", () => {
     expect(onLoadedMetadata).toHaveBeenCalledOnce();
   });
 });
+
+it("keeps playback controls without offering view modes on a compact player", () => {
+  render(<AdaptiveVideo showViewModes={false} controls aria-label="Scene clip" src="/clip.mp4" />);
+  expect(screen.queryByRole("group", { name: "Video size" })).toBeNull();
+  expect(screen.getByRole("combobox", { name: "Playback speed" })).toBeInTheDocument();
+  fireEvent.play(screen.getByLabelText("Scene clip"));
+  expect(screen.getByRole("region")).toHaveAttribute("data-view-mode", "normal");
+  expect(screen.getByLabelText("Scene clip")).not.toHaveAttribute("showViewModes");
+});

@@ -30,16 +30,17 @@ vi.mock("@/integrations/supabase/client", () => {
 import { removeTitles, setFavorites } from "@/components/social/titleIdeas";
 import SocialReadinessPage from "@/components/social/SocialReadinessPage";
 
-function show(plan: string) {
-  const user = { app_metadata: { plan_tier: plan } } as never;
+function show(plan: string, entry = "/dashboard/social-readiness") {
+  const user = { id: "research-test-owner", app_metadata: { plan_tier: plan } } as never;
   return render(<AuthContext.Provider value={{ user, session: null, loading: false, isAdmin: false, planTier: plan as never, signOut: async () => {} }}>
     <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
-      <MemoryRouter><SocialReadinessPage /></MemoryRouter>
+      <MemoryRouter initialEntries={[entry]}><SocialReadinessPage /></MemoryRouter>
     </QueryClientProvider>
   </AuthContext.Provider>);
 }
 
 beforeEach(() => {
+  localStorage.removeItem("genvast:monetization-platform:research-test-owner");
   backend.rows = [];
   backend.invoke.mockReset().mockResolvedValue({ data: { ideas: [
     { title: "Why Your First Salary Disappears", style: "Curiosity", angle: "Names a familiar pain.", mobile_character_safe: true },
@@ -336,4 +337,23 @@ it("deduplicates bulk helper IDs and skips empty requests", async () => {
   await removeTitles(["b","b"]);
   expect(backend.update).toHaveBeenCalledExactlyOnceWith({favorite:true},"id",["a","b"]);
   expect(backend.remove).toHaveBeenCalledExactlyOnceWith("id",["b"]);
+});
+
+
+it("uses the opted-in platform in title research and carries it into Create", async () => {
+  localStorage.setItem("genvast:monetization-platform:research-test-owner", "linkedin");
+  show("starter");
+  fireEvent.change(screen.getByLabelText("Niche or video idea"), { target: { value: "Local businesses" } });
+  fireEvent.click(screen.getByRole("button", { name: "Brainstorm titles" }));
+  const ideas = await screen.findByRole("list", { name: "Title ideas" });
+  expect(backend.invoke).toHaveBeenCalledWith("social-intelligence", {
+    body: expect.objectContaining({ action: "brainstorm_titles", platform: "linkedin" }),
+  });
+  expect(within(ideas).getByRole("link", {name: /Make a video titled “Why/})).toHaveAttribute("href",
+    "/dashboard/create?title=Why%20Your%20First%20Salary%20Disappears&platform=linkedin");
+  backend.invoke.mockResolvedValueOnce({ data: { viral_score: 81, curiosity_gap: { rating: 70, explanation: "Specific." }, emotional_valence: 60, mobile_character_safe: true, power_words: [], alternative_titles: [] } });
+  fireEvent.click(within(ideas).getByRole("button", { name: "Test “Why Your First Salary Disappears”" }));
+  await waitFor(() => expect(backend.invoke).toHaveBeenCalledWith("social-intelligence", {
+    body: expect.objectContaining({ action: "analyze_title", platform: "linkedin" }),
+  }));
 });

@@ -1,3 +1,6 @@
+import { MonetizationReminder } from "@/components/social/MonetizationCheck";
+import { preferredPlatform } from "@/components/social/monetizationPreference";
+import { platformId } from "../../../supabase/functions/_shared/monetizationPlatforms";
 import { toast } from "sonner";
 import HookQualityReport from "./HookQualityReport";
 import HookCheck from "./HookCheck";
@@ -65,7 +68,7 @@ type Job = EditableExport & VideoRecord;
 type CleanDraft = { form: Record<string, any>; captions: typeof defaultCaptions };
 type VideoLink = { ids:string[]; signature:string; baseline?: CleanDraft };
 const draftValues = ({form,captions}:CleanDraft) => ({
-  ...form, alternates:undefined,
+  ...form, alternates:undefined, monetizationPlatform:undefined,
   whiteboardStyle: getWhiteboardStyle(form.whiteboardStyle).id === defaultWhiteboardStyle ? undefined : form.whiteboardStyle,
   whiteboardOptions: savedWhiteboardDraftOptions(form.whiteboardOptions),
   whiteboardTransition: whiteboardTransitionMode(form.whiteboardTransition) === "auto" ? undefined : form.whiteboardTransition,
@@ -240,7 +243,7 @@ function Studio({project,onType,typeError,status}:{project?:{id:string;title:str
               </footer>;
             }} />
         </section>
-        {format === "character" && <details hidden={stage.id !== "generate"} className="ws-panel p-4"><summary className="cursor-pointer font-medium">Classic Character Animation</summary><CharacterFilm simple /></details>}
+        {format === "character" && <details hidden={stage.id !== "generate"} className="ws-panel p-4"><summary className="cursor-pointer font-medium">Classic Character Animation</summary><CharacterFilm simple initialPlatform={platformId(project?.slot.state?.story?.monetizationPlatform ?? project?.slot.state?.form?.monetizationPlatform)} /></details>}
       </div> : user && <ExportForm key={user.id+format} owner={user.id} format={format} project={project?.slot} projectTitle={project?.title} stage={stage.id} sending={sending} setSending={setSending}/>}
   </section>;
 }
@@ -258,6 +261,7 @@ function ExportForm({owner,format,project,projectTitle,stage,sending,setSending}
   const [board,setBoard]=useState(whiteboardOptions(savedSettings.whiteboardOptions));
   const [uploadingBoardClip,setUploadingBoardClip]=useState(false);
   const [voice,setVoice]=useState<string>(typeof savedSettings.voice==="string"&&savedSettings.voice?savedSettings.voice:defaultVoice);
+  const [platform,setPlatform]=useState(() => platformId(project?.state?.form?.monetizationPlatform) ?? (!project ? preferredPlatform(owner) : undefined));
   const [topic,setTopic]=useState<string>(project?.state?.form?.topic ?? (projectTitle && projectTitle !== "Untitled project" ? projectTitle : ""));
   const [prompt,setPrompt]=useState<string>(project?.state?.form?.prompt ?? "");
   const [ideas,setIdeas]=useState<string[]>([]);
@@ -298,8 +302,8 @@ function ExportForm({owner,format,project,projectTitle,stage,sending,setSending}
   const video=project?jobs[0]:undefined;
   const hookCheckFor = (item:Job) => !item.hook_report?.outputPath || item.hook_report.outputPath === item.output_path ? item.hook_report : null;
   const progressLabel=video?(video.state==="done"&&video.output_path?"Video finished":video.state==="attention"?"Video paused":"Video in production"):topic.trim()||prompt.trim()?"Draft in progress":"Not started";
-  const formValue={topic,prompt,manuscript,alternates,pacing,seconds,emotion,watermark,resolution,voice,mode,host,music,...(format==="whiteboard"?{hand,whiteboardStyle,whiteboardTransition,whiteboardOptions:board}:{}),...(format==="data"?{look}:{})};
-  const formSnapshot=JSON.stringify([topic,prompt,captions,look,manuscript,pacing,seconds,emotion,watermark,resolution,voice,mode,host,hand,music,alternates,whiteboardStyle,whiteboardTransition,board]);
+  const formValue={topic,prompt,monetizationPlatform:platform ?? null,manuscript,alternates,pacing,seconds,emotion,watermark,resolution,voice,mode,host,music,...(format==="whiteboard"?{hand,whiteboardStyle,whiteboardTransition,whiteboardOptions:board}:{}),...(format==="data"?{look}:{})};
+  const formSnapshot=JSON.stringify([topic,prompt,platform,captions,look,manuscript,pacing,seconds,emotion,watermark,resolution,voice,mode,host,hand,music,alternates,whiteboardStyle,whiteboardTransition,board]);
   // What the video is made from. A project asks before a changed draft replaces the video it already has.
   const draftBoardOptions = format==="whiteboard" ? savedWhiteboardDraftOptions(board) : undefined;
   const fingerprint=draftFingerprint([...(manuscript?.story?.hookPlan ? [manuscript.story.hookPlan.selected] : []),topic.trim(),prompt.trim(),seconds,pacing,emotion,format==="data"?look:null,voice,mode,host,format==="whiteboard"?hand:null,music,captions,watermark,resolution,manuscript?.scenes.map(scene=>[scene.line,scene.prompt,scene.label,...(format==="whiteboard" && (scene.typography || scene.boardContinue !== undefined) ? [scene.typography,scene.boardContinue] : []),...(format==="whiteboard" && scene.boardLetteringLayer ? [scene.boardLetteringLayer] : [])])??null,
@@ -480,7 +484,7 @@ function ExportForm({owner,format,project,projectTitle,stage,sending,setSending}
       const title = topic.trim() || titleFromPrompt();
       const signature = planSignature(title);
       const brief = {
-        explainerBrief: [topic.trim(), prompt.trim()].filter(Boolean).join("\n"), format, pacing,
+        explainerBrief: [topic.trim(), prompt.trim()].filter(Boolean).join("\n"), format, pacing, ...(platform ? {monetizationPlatform: platform} : {}),
         defaultEmotion: emotion, ...(format === "data" ? { dataLook: look } : {}),
       };
       const invokePlanner = async (body: Record<string, unknown>) => {
@@ -523,7 +527,7 @@ function ExportForm({owner,format,project,projectTitle,stage,sending,setSending}
         setDraftProgress(`Writing scenes ${scenes.length + 1}–${scenes.length + sceneCount} of ${count}…`);
         const context = planContext(scenes, count, seconds);
         const { data, error } = await supabase.functions.invoke("generate-script", { body: {
-          explainerBrief: [title, prompt.trim()].filter(Boolean).join("\n"), format, pacing, sceneCount,
+          explainerBrief: [title, prompt.trim()].filter(Boolean).join("\n"), format, pacing, sceneCount, ...(platform ? {monetizationPlatform: platform} : {}),
           productionContext: context, defaultEmotion: emotion, ...(format === "data" ? { dataLook: look } : {}),
         }, signal: controller.signal });
         if (controller.signal.aborted) break;
@@ -591,7 +595,7 @@ function ExportForm({owner,format,project,projectTitle,stage,sending,setSending}
 
   async function hookRequest(body: Record<string,unknown>) {
     const {data,error} = await supabase.functions.invoke("generate-script",{body:{
-      explainerBrief:[topic.trim(),prompt.trim()].filter(Boolean).join("\n"),format,seconds,...body,
+      explainerBrief:[topic.trim(),prompt.trim()].filter(Boolean).join("\n"),format,seconds,...(platform ? {monetizationPlatform: platform} : {}),...body,
     }});
     if (error || data?.error) throw new Error(data?.error || error?.message || "The hook request could not finish.");
     return data;
@@ -644,11 +648,12 @@ function ExportForm({owner,format,project,projectTitle,stage,sending,setSending}
         const reviewedStory = submittedStory;
         setManuscript(current=>current && {...current,story:reviewedStory});
       }
-      const draftedInput = manuscript ? {
-        scenes: manuscript.scenes.map(scene => ({ ...scene, line: scene.line.trim() })) as TablesInsert<"explainer_exports">["scenes"],
+      if (platform) submittedStory = { ...submittedStory, monetizationPlatform: platform };
+      const draftedInput = {
+        ...(manuscript ? { scenes: manuscript.scenes.map(scene => ({ ...scene, line: scene.line.trim() })) as TablesInsert<"explainer_exports">["scenes"] } : {}),
         ...(submittedStory ? { story_draft: submittedStory as unknown as TablesInsert<"explainer_exports">["scenes"] } : {}),
-        ...(manuscript.musicBrief ? { music_brief: manuscript.musicBrief } : {}),
-      } : {};
+        ...(manuscript?.musicBrief ? { music_brief: manuscript.musicBrief } : {}),
+      };
       const captionOptions=captions.enabled?{caption_config:{...captions}}:{};
       const brandingInput = {
         ...(tier !== "free" ? { watermark_config: { ...resolveWatermark(tier, watermark) } } : {}),
@@ -728,6 +733,7 @@ function ExportForm({owner,format,project,projectTitle,stage,sending,setSending}
   }
   function restoreDraft(saved:CleanDraft){
     const draft=saved.form;
+    setPlatform(platformId(draft.monetizationPlatform));
     setTopic(draft.topic);setPrompt(draft.prompt);setSeconds(draft.seconds);setPacing(draft.pacing);setEmotion(draft.emotion);
     setVoice(draft.voice||defaultVoice);setMode(format==="whiteboard"?"voice_only":draft.mode);setHost(draft.host);setMusic(draft.music);
     setHand(handTones.some(tone=>tone.id===draft.hand)?draft.hand:"white");setLook(dataLookId(draft.look)??"mixed");
@@ -787,6 +793,7 @@ function ExportForm({owner,format,project,projectTitle,stage,sending,setSending}
   function loadIntoEditor(job:Job){
     const saved=formFromVideo(job,format);
     const draft=saved.form;
+    setPlatform(platformId(draft.monetizationPlatform));
     setTopic(draft.topic);setPrompt(draft.prompt);setSeconds(draft.seconds);setPacing(draft.pacing);setEmotion(draft.emotion as NarrationEmotion);
     if(draft.voice)setVoice(draft.voice);
     setMode(format==="whiteboard"?"voice_only":draft.mode);setHost(draft.host);setMusic(draft.music);
@@ -844,7 +851,8 @@ function ExportForm({owner,format,project,projectTitle,stage,sending,setSending}
           <CardHead step={1} title="Video brief" action={<Pill tone="iris">{formats[format][1]}</Pill>}>Name your video and describe what it should cover, or start from one of your saved titles.</CardHead>
           <div className="space-y-4 rounded-xl border border-border p-4">
             <TitleField disabled={!!readiness.busy} label="Title" value={topic} maxLength={300} onChange={setTopic} placeholder="Give your video a title (optional)"/>
-            <fieldset disabled={!!readiness.busy}><ViralTitleDrawer title={topic} topic={prompt}/></fieldset>
+            <fieldset disabled={!!readiness.busy}><ViralTitleDrawer title={topic} topic={prompt} platform={platform}/></fieldset>
+            <MonetizationReminder value={platform} onChange={setPlatform} disabled={!!readiness.busy} />
             <label className="ws-field">Prompt<textarea disabled={!!readiness.busy} className={field} rows={5} maxLength={4500} value={prompt} onChange={e=>setPrompt(e.target.value)} placeholder="Describe the story, audience, scenes, style and what viewers should learn…"/></label>
             <div className="flex flex-wrap items-start gap-3">
               <div className="ws-field min-w-44 flex-1"><VideoDurationPicker label="Length" presets={[30,60,180,300,600,900,1800]} duration={duration} disabled={!!readiness.busy} selectClassName={field}/></div>
@@ -931,7 +939,7 @@ function ExportForm({owner,format,project,projectTitle,stage,sending,setSending}
       <section className="workspace-card space-y-4">
         <fieldset className="space-y-3 rounded-xl border border-border p-4" disabled={sending}>
           <legend className="px-1 text-sm font-semibold">Audio</legend>
-          <div className="space-y-3 rounded-lg bg-muted/40 p-3"><VoiceSettings value={voice} onChange={setVoice} onCatalog={setVoiceCatalog} emotion={emotion} onEmotionChange={setEmotion} disabled={sending} /></div>
+          <VoiceSettings value={voice} onChange={setVoice} onCatalog={setVoiceCatalog} emotion={emotion} onEmotionChange={setEmotion} disabled={sending} />
           <p className="text-xs text-muted-foreground">The narrator reads your manuscript. Add pauses, sighs and other cues on each scene.</p>
         </fieldset>
         <fieldset disabled={!!readiness.busy}><CaptionSettings value={captions} onChange={setCaptions}/></fieldset>

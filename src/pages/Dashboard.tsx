@@ -1,3 +1,5 @@
+import { preferredPlatform } from "@/components/social/monetizationPreference";
+import { AuthContext } from "@/contexts/authState";
 import HookCheck from "@/components/explainer/HookCheck";
 import WatermarkSettings, { useWatermarkPreview } from "@/components/common/WatermarkSettings";
 import { activeTake } from "@/components/dashboard/studioClipUtils";
@@ -9,7 +11,7 @@ import StudioClipPlayer from "@/components/dashboard/StudioClipPlayer";
 import "@/components/dashboard/workspace.css";
 import { ThemeProvider, useTheme } from "next-themes";
 import { WorkspaceAppearanceProvider, useWorkspaceAppearance } from "@/contexts/WorkspaceAppearance";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useContext, useEffect, useMemo, useRef, useState } from "react";
 import { Link, NavLink, Navigate, useLocation, useNavigate } from "react-router-dom";
 import { Sparkles, FolderKanban, BookOpen, GitBranch, Images, Clapperboard, Check, Beaker, Film, Download, Boxes, Activity, Settings, MoreHorizontal, X, ArrowRight, Sun, Moon, Music2, PanelLeftClose, PanelLeftOpen, ChevronRight, Plus, Image as ImageIcon } from "lucide-react";
 import { stages, stageOf, stagePath, nextStage } from "@/components/dashboard/workflow";
@@ -51,6 +53,7 @@ export const supportingPages = [
 ];
 
 function DashboardInner() {
+  const user = useContext(AuthContext)?.user?.id;
   const { accent, fontFamily } = useWorkspaceAppearance();
   const { resolvedTheme, setTheme } = useTheme();
   const { pathname, search } = useLocation();
@@ -100,7 +103,11 @@ function DashboardInner() {
       // Work already on this device moves into the newly named film without interrupting it.
       const project = await createProject({ title: name, category: "director", state: film, progress: directorProgress(film) });
       director.adopt(project.id);
-    } else director.open(await createProject({ title: name, category: "director" }));
+    } else {
+      const monetizationPlatform = preferredPlatform(user);
+      director.open(await createProject({ title: name, category: "director",
+        ...(monetizationPlatform ? {state:{scriptDraft:{monetizationPlatform}}} : {}) }));
+    }
   };
   const explainerParams = new URLSearchParams(search);
   const stage = isExplainer ? stages.find(item => item.id === explainerParams.get("stage")) || stages[0] : stageOf(page.id);

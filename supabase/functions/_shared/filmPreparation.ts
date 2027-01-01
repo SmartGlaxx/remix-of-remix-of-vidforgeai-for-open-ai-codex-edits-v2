@@ -1,3 +1,4 @@
+import type { MonetizationPlatform } from "./monetizationPlatforms.ts";
 import { candidateFromSpec } from "./hookPlanning.ts";
 import type { HookCandidate, RetentionPlan } from "./hookIntelligence.ts";
 import { prepareSpatialBoards } from "./spatialBoards.ts";
@@ -22,13 +23,13 @@ export interface PreparationServices {
   load(): Promise<{ film: Film; shots: Shot[] }>;
   film(values: Partial<Film>): Promise<void>;
   shot(id: string, values: Partial<Shot>): Promise<void>;
-  script(topic: string, seconds: number, opening?:HookCandidate): Promise<{script:string;adjustedSeconds:number;retention?:RetentionPlan;chapterAnchors?:string[]}>;
+  script(topic: string, seconds: number, opening?:HookCandidate, platform?: MonetizationPlatform): Promise<{script:string;adjustedSeconds:number;retention?:RetentionPlan;chapterAnchors?:string[]}>;
   narrate?(text: string, path: string, recoverOnly: boolean, emotion?: NarrationEmotion, silentSeconds?: number, voice?: string): Promise<number>;
   narrationSegment?(source: string, target: string, start: number, end: number): Promise<number>;
   generateReference?(path: string, prompt: string): Promise<void>;
   illustrate?(source: string, target: string, prompt: string, quality: "low" | "medium"): Promise<void>;
   observe(path: string, script: string, spatial?: boolean): Promise<SceneRecord>;
-  plan(lines: string[], seconds: number, scenes: SceneRecord[], previous?: Shot, maxShots?: number, adaptiveAction?:boolean, cameraMode?:CameraMode, parallelShots?:boolean, mixed?:boolean, defaultEmotion?:NarrationEmotion, independentVisualBrief?: string, clipSeconds?: 10, opening?:HookCandidate): Promise<DirectedChapter>;
+  plan(lines: string[], seconds: number, scenes: SceneRecord[], previous?: Shot, maxShots?: number, adaptiveAction?:boolean, cameraMode?:CameraMode, parallelShots?:boolean, mixed?:boolean, defaultEmotion?:NarrationEmotion, independentVisualBrief?: string, clipSeconds?: 10, opening?:HookCandidate, platform?: MonetizationPlatform): Promise<DirectedChapter>;
   replan(shots: Shot[], scene: SceneRecord, check: FrameCheck): Promise<DirectedChapter>;
   install(chapter: number, plan: DirectedChapter): Promise<void>;
   draw(source: string, target: string, prompt: string, region?: FrameCheck["edit_region"], spatial?: boolean): Promise<void | FrameEditReceipt>;
@@ -94,8 +95,9 @@ export async function prepareFilm(s: PreparationServices) {
     await persist({ ...p, task: "script" });
     const brief = [p.topic,p.prompt].filter(Boolean).join("\nCreative direction: ");
     const scriptBrief = brief + (p.style === "talking" ? "\nWrite spoken lines for one on-camera speaker. Follow the requested news, microphone or podium format." : "");
-    const written = film.hook_plan && !film.hook_plan.selected.userAuthored
-      ? await s.script(scriptBrief,film.seconds,candidateFromSpec(film.hook_plan.selected)) : await s.script(scriptBrief,film.seconds);
+    const opening = film.hook_plan && !film.hook_plan.selected.userAuthored ? candidateFromSpec(film.hook_plan.selected) : undefined;
+    const written = p.monetizationPlatform ? await s.script(scriptBrief, film.seconds, opening, p.monetizationPlatform)
+      : opening ? await s.script(scriptBrief, film.seconds, opening) : await s.script(scriptBrief, film.seconds);
     const update = runtimeScriptUpdate(film, shots, written);
     if (update.directions) {
       if (!s.commitScript) throw new Error("Runtime resizing is unavailable. The written script has not been installed.");
@@ -196,7 +198,7 @@ export async function prepareFilm(s: PreparationServices) {
     }
     const opening = p.chapter === 0 && film.hook_plan?.selected;
     const openingArgs = opening ? [{...candidateFromSpec(opening),openingNarration:opening.openingNarration.slice(0,220)}] as const : [];
-    const directed = await s.plan(lines, directionTarget, film.scenes ?? [], previous, economy || p.camera_mode || independentMixed ? maxShots : undefined, p.shot_style==="adaptive", p.camera_mode, p.parallel_shots, p.style === "mixed", p.voice_emotion, undefined, p.clip_seconds,...openingArgs);
+    const directed = await s.plan(lines, directionTarget, film.scenes ?? [], previous, economy || p.camera_mode || independentMixed ? maxShots : undefined, p.shot_style==="adaptive", p.camera_mode, p.parallel_shots, p.style === "mixed", p.voice_emotion, undefined, p.clip_seconds,...(p.monetizationPlatform ? [openingArgs[0],p.monetizationPlatform] as const : openingArgs));
     if (p.clip_seconds && (directed.shots.length !== group.length || directed.shots.some(shot=>shot.duration !== p.clip_seconds)))
       throw new Error("The director must return one planned shot per 10-second clip.");
     const selected = p.style === "mixed" && !p.expressive_narration

@@ -1,3 +1,4 @@
+import { monetizationPrompt, platformIds, type MonetizationPlatform } from "../_shared/monetizationPlatforms.ts";
 import { candidateSchema } from "../_shared/hookWriter.ts";
 import { type HookCandidate } from "../_shared/hookIntelligence.ts";
 import { spokenBeats } from "../_shared/narratedCuts.ts";
@@ -73,9 +74,9 @@ const StickFiguresInput = z.object({
   })).max(stickCastIds.length).refine(cast => new Set(cast.map(person => person.id)).size === cast.length, "Character IDs must be distinct."),
 });
 const Body = z.discriminatedUnion("action", [
-  z.object({ action: z.literal("plan"), hook:candidateSchema.optional(), narration: z.string().trim().min(1).max(250_000), opening_only: z.literal(true).optional(), paired_10s: z.literal(true).optional(), style: z.string().max(400).optional(), stick_figures: StickFiguresInput.optional(), audio_mode: z.enum(["narration", "in_video", "mixed"]).default("narration") }),
-  z.object({ action: z.literal("plan_batch"), hook:candidateSchema.optional(), beats: z.array(z.string().trim().min(1).max(2000)).min(1).max(24), batch_index: z.number().int().min(0).max(500), batch_count: z.number().int().min(1).max(500), previous_context: PlanBatchContextInput.optional(), opening_only: z.literal(true).optional(), paired_10s: z.literal(true).optional(), style: z.string().max(400).optional(), stick_figures: StickFiguresInput.optional(), audio_mode: z.enum(["narration", "in_video", "mixed"]).default("narration") }),
-  z.object({ action: z.literal("write_narration"), prompt: z.string().trim().min(1).max(4000), target: NarrationTargetWire, hook:candidateSchema.optional() }),
+  z.object({ action: z.literal("plan"), monetizationPlatform: z.enum(platformIds).optional(), hook:candidateSchema.optional(), narration: z.string().trim().min(1).max(250_000), opening_only: z.literal(true).optional(), paired_10s: z.literal(true).optional(), style: z.string().max(400).optional(), stick_figures: StickFiguresInput.optional(), audio_mode: z.enum(["narration", "in_video", "mixed"]).default("narration") }),
+  z.object({ action: z.literal("plan_batch"), monetizationPlatform: z.enum(platformIds).optional(), hook:candidateSchema.optional(), beats: z.array(z.string().trim().min(1).max(2000)).min(1).max(24), batch_index: z.number().int().min(0).max(500), batch_count: z.number().int().min(1).max(500), previous_context: PlanBatchContextInput.optional(), opening_only: z.literal(true).optional(), paired_10s: z.literal(true).optional(), style: z.string().max(400).optional(), stick_figures: StickFiguresInput.optional(), audio_mode: z.enum(["narration", "in_video", "mixed"]).default("narration") }),
+  z.object({ action: z.literal("write_narration"), monetizationPlatform: z.enum(platformIds).optional(), prompt: z.string().trim().min(1).max(4000), target: NarrationTargetWire, hook:candidateSchema.optional() }),
   z.object({ action: z.literal("render_step"), plan: z.any(), shot: z.number().int().min(1).max(5000), source_path: z.string().max(250).optional(), aspectRatio: z.enum(["16:9", "9:16", "1:1"]).default("16:9") }),
   z.object({ action: z.literal("revise_image"), plan: z.any(), shot: z.number().int().min(1).max(5000), source_path: z.string().min(1).max(250), changes: z.string().trim().min(1).max(2000), region: Region.optional(), aspectRatio: z.enum(["16:9", "9:16", "1:1"]).default("16:9") }),
 ]);
@@ -144,13 +145,13 @@ Closing visual state: ${prev.last_image_prompt}${ledger}
 Start shot 1 of this batch with generation_mode "new_canvas" as a deliberate cut (new location, reverse angle, or time cut). Keep the same character appearances, clothing, and visual style as the previous batch.`;
 }
 
-async function planLines(key: string, lines: string[], audioMode: StoryAudioMode, style?: string, stickFigures?: StickFigures, openingOnly = false, paired = false, batch?: { index: number; count: number; previous?: PlanBatchContext }, hook?: HookCandidate) {
+async function planLines(key: string, lines: string[], audioMode: StoryAudioMode, style?: string, stickFigures?: StickFigures, openingOnly = false, paired = false, batch?: { index: number; count: number; previous?: PlanBatchContext }, hook?: HookCandidate, platform?: MonetizationPlatform) {
   const timed = openingOnly || paired;
   if (timed) audioMode = "narration";
   const castIds = stickFigures?.cast.map(person => person.id) ?? [];
   const continuity = batchContinuityPrompt(batch);
   const messages: { role: string; content: string }[] = [
-    { role: "system", content: [visualDirectorSystem(timed, hook, stickFigures ? "stick-figure" : "character"), paired && "For an uninterrupted take, the next opening is also the current clip's ending: show the exact pose and state reached after the current beat's action. Use new_canvas for a deliberate cut. Each guide's motion_direction describes what will happen after that guide.", castDirection(stickFigures)].filter(Boolean).join("\n") },
+    { role: "system", content: [visualDirectorSystem(timed, hook, stickFigures ? "stick-figure" : "character"), paired && "For an uninterrupted take, the next opening is also the current clip's ending: show the exact pose and state reached after the current beat's action. Use new_canvas for a deliberate cut. Each guide's motion_direction describes what will happen after that guide.", castDirection(stickFigures), platform ? monetizationPrompt(platform) : ""].filter(Boolean).join("\n") },
     { role: "user", content: [`Visual style: ${stickFigures ? stickPictureDirection(stickFigures) : style ?? "Flat 2D cartoon illustration, clean line art, warm light"}`, audioDirection(audioMode), continuity, `Narration lines:\n${lines.map((l, i) => `${i + 1}. ${l}`).join("\n")}`].filter(Boolean).join("\n") },
   ];
   let last: string[] = [];
@@ -210,23 +211,23 @@ async function planLines(key: string, lines: string[], audioMode: StoryAudioMode
   return { error: "The director plan failed continuity checks.", issues: last, status: 422 };
 }
 
-async function plan(key: string, narration: string, audioMode: StoryAudioMode, style?: string, stickFigures?: StickFigures, openingOnly = false, paired = false, hook?: HookCandidate) {
+async function plan(key: string, narration: string, audioMode: StoryAudioMode, style?: string, stickFigures?: StickFigures, openingOnly = false, paired = false, hook?: HookCandidate, platform?: MonetizationPlatform) {
   const timed = openingOnly || paired;
   const lines = timed
     ? spokenBeats(narration, Math.max(1, Math.ceil(countSpokenWords(narration) / (CHARACTER_CLIP_SECONDS * 2.5))))
     : narrationLines(narration);
   if (timed && lines.length > 96) return { error: "This script is too long for a single-request plan. Refresh the page to use batched picture planning.", status: 400 };
-  return planLines(key, lines, audioMode, style, stickFigures, openingOnly, paired, undefined, hook);
+  return planLines(key, lines, audioMode, style, stickFigures, openingOnly, paired, undefined, hook, platform);
 }
 
-async function writeNarration(key: string, prompt: string, target: NarrationTarget, hook?: HookCandidate) {
+async function writeNarration(key: string, prompt: string, target: NarrationTarget, hook?: HookCandidate, platform?: MonetizationPlatform) {
   const words = targetWordCount(target);
   const { min, max } = narrationWordBounds(words);
   const lengthRequest = target.mode === "words"
     ? `Write about ${words} spoken words; anywhere from ${min} to ${max} is acceptable.`
     : `Write about ${words} spoken words, which is approximately ${target.value} seconds at 140 words per minute; anywhere from ${min} to ${max} is acceptable.`;
   const messages: { role: string; content: string }[] = [
-    { role: "system", content: `You write engaging, natural narration for an animated explainer. Turn the user's idea into a complete spoken script with a clear beginning, development and ending. Use concrete visual events and plain spoken sentences. Return only JSON with one narration string. Do not include a title, headings, speaker labels, production notes, performance tags or image directions. ${lengthRequest} Count every word carefully.` },
+    { role: "system", content: `You write engaging, natural narration for an animated explainer. Turn the user's idea into a complete spoken script with a clear beginning, development and ending. Use concrete visual events and plain spoken sentences. Return only JSON with one narration string. Do not include a title, headings, speaker labels, production notes, performance tags or image directions. ${lengthRequest} Count every word carefully.` + (platform ? monetizationPrompt(platform) : "") },
     { role:"user", content:prompt + (hook ? `\nStart with exactly ${JSON.stringify(hook.openingNarration)} if nonempty. Bridge into the explanation: ${hook.transition}. Deliver ${hook.promisedPayoff} and say ${JSON.stringify(hook.payoffAnchor)} near the ending.` : "") },
   ];
   for (let attempt = 0; attempt < 2; attempt++) {
@@ -260,7 +261,7 @@ Deno.serve(async (req) => {
     const body = parsed.data;
 
     if (body.action === "plan") {
-      const { status, ...result } = await plan(key, body.narration, body.audio_mode, body.style, body.stick_figures, body.opening_only, body.paired_10s, body.hook) as any;
+      const { status, ...result } = await plan(key, body.narration, body.audio_mode, body.style, body.stick_figures, body.opening_only, body.paired_10s, body.hook, body.monetizationPlatform) as any;
       return json(result, status ?? 200);
     }
     if (body.action === "plan_batch") {
@@ -273,12 +274,12 @@ Deno.serve(async (req) => {
         body.opening_only,
         body.paired_10s,
         { index: body.batch_index, count: body.batch_count, previous: body.previous_context },
-        body.batch_index === 0 ? body.hook : undefined,
+        body.batch_index === 0 ? body.hook : undefined, body.monetizationPlatform,
       ) as any;
       return json(result, status ?? 200);
     }
     if (body.action === "write_narration") {
-      const { status, ...result } = await writeNarration(key, body.prompt, body.target, body.hook) as any;
+      const { status, ...result } = await writeNarration(key, body.prompt, body.target, body.hook, body.monetizationPlatform) as any;
       return json(result, status ?? 200);
     }
 

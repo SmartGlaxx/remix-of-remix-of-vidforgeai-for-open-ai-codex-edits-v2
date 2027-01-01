@@ -128,7 +128,12 @@ async function elevenLabsSpeech(body: Record<string, unknown>, privateChapter: b
 }
 
 async function listElevenLabsVoices() {
-  if (voiceCatalog && voiceCatalog.expires > Date.now()) return json({ voices: voiceCatalog.voices });
+  function catalogResponse(voices: CatalogVoice[]) {
+    const configured = Deno.env.get("ELEVENLABS_VOICE_ID");
+    const defaultPreviewUrl = configured && voices.find(voice => voice.id === `eleven_${configured}`)?.previewUrl;
+    return json({ voices, ...(defaultPreviewUrl ? { defaultPreviewUrl } : {}) });
+  }
+  if (voiceCatalog && voiceCatalog.expires > Date.now()) return catalogResponse(voiceCatalog.voices);
   const key = Deno.env.get("ELEVENLABS_API_KEY");
   if (!key) return errJson("ElevenLabs voices are not configured yet.");
   const voices: CatalogVoice[] = [];
@@ -151,28 +156,19 @@ async function listElevenLabsVoices() {
     for (const item of Array.isArray(data.voices) ? data.voices : []) {
       const id = `eleven_${item.voice_id ?? ""}`;
       if (!elevenVoicePattern.test(id) || voices.some(voice => voice.id === id)) continue;
-      const gender = item.labels?.gender;
+      const gender = typeof item.labels?.gender === "string" ? item.labels.gender.toLowerCase().trim() : undefined;
       voices.push({
         id, name: String(item.name || "Voice").slice(0, 80),
         gender: gender === "male" || gender === "female" ? gender : undefined,
-        accent: String(item.labels?.accent ?? "").slice(0, 60),
+        accent: String(item.labels?.accent || item.labels?.country || "").slice(0, 60),
         previewUrl: typeof item.preview_url === "string" && item.preview_url.startsWith("https://") ? item.preview_url : undefined,
       });
     }
     if (!data.has_more || typeof data.next_page_token !== "string") break;
     token = data.next_page_token;
   }
-  // Keep every small catalog; larger catalogs share slots across both genders.
-  const selected = voices.length <= 30 ? voices : [
-    ...voices.filter(voice => voice.gender === "female").slice(0, 15),
-    ...voices.filter(voice => voice.gender === "male").slice(0, 15),
-  ];
-  if (voices.length > 30) {
-    const selectedIds = new Set(selected.map(voice => voice.id));
-    selected.push(...voices.filter(voice => !selectedIds.has(voice.id)).slice(0, 30 - selected.length));
-  }
-  voiceCatalog = { expires: Date.now() + 5 * 60_000, voices: selected };
-  return json({ voices: selected });
+  voiceCatalog = { expires: Date.now() + 5 * 60_000, voices };
+  return catalogResponse(voices);
 }
 
 function json(data: unknown, status = 200) {

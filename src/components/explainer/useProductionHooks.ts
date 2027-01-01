@@ -1,3 +1,4 @@
+import type { MonetizationPlatform } from "../../../supabase/functions/_shared/monetizationPlatforms";
 import { useState } from "react";
 import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
@@ -12,11 +13,11 @@ function checkCancelled(signal?:AbortSignal) {
   if (signal?.aborted) throw signal.reason ?? new DOMException("The request was cancelled.","AbortError");
 }
 
-export function productionHookRequest(brief:string, format:string, seconds:number, signal?:AbortSignal) {
+export function productionHookRequest(brief:string, format:string, seconds:number, signal?:AbortSignal, platform?: MonetizationPlatform) {
   return async (body:Record<string,unknown>) => {
     checkCancelled(signal);
     const {data,error} = await supabase.functions.invoke("generate-script",{
-      body:{explainerBrief:brief.trim().slice(0,5000),format,seconds:Math.min(1800,Math.max(1,Math.round(seconds))),...body},
+      body:{explainerBrief:brief.trim().slice(0,5000),format,seconds:Math.min(1800,Math.max(1,Math.round(seconds))),...(platform ? {monetizationPlatform: platform} : {}),...body},
       ...(signal ? {signal} : {}),
     });
     checkCancelled(signal);
@@ -36,16 +37,16 @@ export async function assessProductionOpening(text:string, picture:string | unde
 }
 
 export function useProductionHooks({
-  draft, save, brief, format, seconds, text, picture, replace, hasAssets,
+  draft, save, brief, format, seconds, text, picture, replace, hasAssets, platform,
 }:{
   draft?:ProductionHookDraft; save:(next:ProductionHookDraft)=>void; brief:string; format:string; seconds:number;
-  text:string; picture?:string; replace:(plan:HookPlan, previous?:HookPlan)=>void; hasAssets?:boolean;
+  text:string; picture?:string; replace:(plan:HookPlan, previous?:HookPlan)=>void; hasAssets?:boolean; platform?: MonetizationPlatform;
 }) {
   const [busy,setBusy] = useState(false);
   const state = draft ?? {};
-  const key = JSON.stringify([brief,format,seconds]);
+  const key = JSON.stringify([brief,format,seconds,...(platform ? [platform] : [])]);
   const fingerprint = JSON.stringify([spokenOpening(text),picture || ""]);
-  const request = (signal?:AbortSignal)=>productionHookRequest(brief || text,format,seconds,signal);
+  const request = (signal?:AbortSignal)=>productionHookRequest(brief || text,format,seconds,signal,platform);
   async function prepare(signal?:AbortSignal, authored = false):Promise<HookPlan | undefined> {
     const current = state.plan;
     if (authored && current && (state.reviewed === fingerprint || (current.selected.openingNarration && spokenOpening(text) === current.selected.openingNarration && !current.selected.userAuthored && !picture))) return current;
