@@ -143,8 +143,8 @@ it("persists narrator and highlighted caption settings on the export", async () 
   db.range.mockResolvedValue({data:[],count:0});db.insert.mockResolvedValue({error:null});db.invoke.mockResolvedValue({data:{voices:[{id:"eleven_Alternate123",name:"Alternate",gender:"female",accent:"US"}]}});
   render(<MemoryRouter initialEntries={["/?format=data&stage=generate"]}><TestWorkflow/><FormatStudio/></MemoryRouter>);
   expect(screen.queryByText("Kokoro")).toBeNull();
-  await screen.findByRole("option",{name:"Alternate · US female",hidden:true});
-  fireEvent.change(screen.getByLabelText("Narrator voice"),{target:{value:"eleven_Alternate123"}});
+  fireEvent.click(screen.getByLabelText("Narrator voice"));
+  fireEvent.click(await screen.findByRole("button",{name:"Alternate"}));
   fireEvent.click(screen.getByLabelText("Enable captions"));
   fireEvent.click(screen.getByLabelText("Burn captions into video"));
   fireEvent.click(screen.getByLabelText("Highlight spoken word"));
@@ -160,8 +160,8 @@ it("switches the whiteboard hand artwork when a male narrator is selected", asyn
   render(<MemoryRouter initialEntries={["/?format=whiteboard&stage=generate"]}><TestWorkflow/><FormatStudio/></MemoryRouter>);
   expect(screen.getByText("Female hand follows the selected narrator voice.")).toBeInTheDocument();
   expect(screen.queryByText("Kokoro")).toBeNull();
-  await screen.findByText("Test · US male");
-  fireEvent.change(screen.getByLabelText("Narrator voice"),{target:{value:"eleven_Test123"}});
+  fireEvent.click(screen.getByLabelText("Narrator voice"));
+  fireEvent.click(await screen.findByRole("button",{name:"Test"}));
   expect(screen.getByText("Male hand follows the selected narrator voice.")).toBeInTheDocument();
 });
 it("offers three ideas for a title before submitting",async()=>{
@@ -303,6 +303,8 @@ it("gates actions and stage links from the brief through narration and scene pla
   fireEvent.change(screen.getByLabelText("Full narration"), { target: { value: narration } });
   fireEvent.click(action("Approve narration and plan scenes"));
   await screen.findByRole("link", { name: "Continue to Visuals" });
+  fireEvent.change(screen.getByLabelText("Target platform"), { target: { value: "youtube_shorts" } });
+  expect(screen.getByRole("link", { name: "Review active monetization guidance" })).toHaveAttribute("href", "/dashboard/social-readiness?tab=monetization&platform=youtube_shorts");
   go("Continue to Visuals");
   go("Continue to Generate");
   expect(action("Generate Video with Manuscript")).toBeEnabled();

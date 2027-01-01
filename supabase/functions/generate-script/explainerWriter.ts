@@ -128,7 +128,7 @@ const exactOpening = (script: string, line: string) => {
   return spoken.startsWith(line) && (!spoken[line.length] || /[.!?。！？\s]/u.test(spoken[line.length]));
 };
 
-export async function writeExplainer(body: unknown, env: (name: string) => string | undefined) {
+export async function writeExplainer(body: unknown, env: (name: string) => string | undefined, publishingGuidance = "") {
   const parsed = requestSchema.safeParse(body);
   if (!parsed.success) return { status: 400, data: { error: "The whole-story writing request is incomplete." } };
   const input = parsed.data;
@@ -152,7 +152,7 @@ export async function writeExplainer(body: unknown, env: (name: string) => strin
           max_completion_tokens: plain ? 24_000 : input.action === "story_hooks" ? 4500 : input.action === "story_hook_review" ? 3000 : 12_000,
           reasoning_effort: "low",
           ...(!plain ? { response_format: responseFormat ?? { type: "json_object" } } : {}),
-          messages: [{ role: "system", content: system }, { role: "user", content: request }],
+          messages: [{ role: "system", content: system + publishingGuidance }, { role: "user", content: request }],
         }),
       });
       if (response.status === 408 || response.status === 504) throw new ManuscriptTimeout();

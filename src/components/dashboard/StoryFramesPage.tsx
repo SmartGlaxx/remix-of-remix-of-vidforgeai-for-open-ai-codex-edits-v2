@@ -1,3 +1,5 @@
+import { MonetizationReminder } from "@/components/social/MonetizationCheck";
+import { platformId, type MonetizationPlatform } from "../../../supabase/functions/_shared/monetizationPlatforms";
 import { productionChapterAnchors } from "../../../supabase/functions/_shared/productionHooks";
 import { assessProductionOpening, productionHookRequest } from "@/components/explainer/useProductionHooks";
 import HookQualityReport from "@/components/explainer/HookQualityReport";
@@ -42,7 +44,7 @@ type Frame = { path: string; url: string };
 type Clip = { start: number; end: number; prompt: string; state: string; video?: string; error?: string; jobId?: string; requestId?: string };
 type SavedPlanBatches = { signature: string; batches: VisualDirectorPlan[] };
 type JoinedHookJob = {id:string;stitchId:string;phase:"stitching"|"reviewing"};
-type SavedStory = { joinedHookJob?:JoinedHookJob; hookPlan?:HookPlan; hookProgress?:HookProgress; hookReport?:HookReport; hookBrief?:string; narrationWords?:{word:string;start:number;end:number}[]; narration: string; storyPrompt: string; inputMode: "write" | "paste"; targetMode: "words" | "seconds"; targetValue: number; imageStyle: CharacterImageStyleId;
+type SavedStory = { monetizationPlatform?: MonetizationPlatform | null; joinedHookJob?:JoinedHookJob; hookPlan?:HookPlan; hookProgress?:HookProgress; hookReport?:HookReport; hookBrief?:string; narrationWords?:{word:string;start:number;end:number}[]; narration: string; storyPrompt: string; inputMode: "write" | "paste"; targetMode: "words" | "seconds"; targetValue: number; imageStyle: CharacterImageStyleId;
   stickFigures?: StickFigures; soundtrackUrl?: string; voice?: string; voiceEmotion?: NarrationEmotion; voiceoverUrl: string; plan: VisualDirectorPlan | null; planBatches?: SavedPlanBatches | null; frames: Record<number, Frame>; clips: Clip[]; film: string };
 const WRITING_NARRATION = "Writing your narration…";
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -66,6 +68,9 @@ export default function StoryFramesPage({ project, stickMode = false, videoTitle
   // The page starts from what its project saved; inside a Director film a new story starts from the film's script.
   const storySlot = stickMode ? "stickStory" : "story";
   const [saved] = useState<Partial<SavedStory>>(() => project?.state?.[storySlot] ?? {});
+  const [platform, setPlatform] = useState(() => platformId(saved.monetizationPlatform !== undefined ? saved.monetizationPlatform
+    : project?.state?.form?.monetizationPlatform ?? (standaloneHooks ? scriptDraft?.monetizationPlatform : undefined)));
+  const publishingTarget = platform ? {monetizationPlatform: platform} : {};
   const hooksEnabled = !!workspaceStage || standaloneHooks;
   const inheritedHook = standaloneHooks && seedScript ? scriptDraft?.productionHook?.plan : undefined;
   const [hookPlan,setHookPlan] = useState(saved.hookPlan ?? (!saved.narration && !saved.plan ? inheritedHook : undefined));
@@ -211,7 +216,7 @@ export default function StoryFramesPage({ project, stickMode = false, videoTitle
   const castNeedsPlan = !!(stickMode && plan && stickSettingsSignature(plan.stick_figures) !== stickSettingsSignature(stickFigures));
   const namedCast = stickFigures.cast.map(person => person.name.trim().toLowerCase());
   const invalidCast = stickMode && (namedCast.some(name => !name) || new Set(namedCast).size !== namedCast.length);
-  const planSignature = JSON.stringify([narration.trim(), stickMode ? stickSettingsSignature(stickFigures) : imageStyle]);
+  const planSignature = JSON.stringify([narration.trim(), stickMode ? stickSettingsSignature(stickFigures) : imageStyle, ...(platform ? [platform] : [])]);
   const plannedBeats = narration.trim()
     ? spokenBeats(narration.trim(), Math.max(1, Math.ceil(countSpokenWords(narration.trim()) / (CHARACTER_CLIP_SECONDS * 2.5))))
     : [];
@@ -222,13 +227,13 @@ export default function StoryFramesPage({ project, stickMode = false, videoTitle
   const hookFormat = standaloneHooks ? "director" : stickMode ? "stick-figure" : "character";
   const requestHook = (body:Record<string,unknown>,_label:string,signal?:AbortSignal) => call("generate-script",{
     explainerBrief:(storyPrompt.trim() || narration.trim()).slice(0,5000),format:hookFormat,
-    seconds:Math.min(1800,Math.max(1,Math.round(estimatedNarrationSeconds(targetWordCount({mode:targetMode,value:targetValue}))))),...body,
+    seconds:Math.min(1800,Math.max(1,Math.round(estimatedNarrationSeconds(targetWordCount({mode:targetMode,value:targetValue}))))),...publishingTarget,...body,
   },signal);
   const editedOpening = !!hookPlan?.selected.openingNarration && !narration.trimStart().startsWith(hookPlan.selected.openingNarration);
   async function reviewEditedHook() {
     if (!hookPlan) {
       const next = await assessProductionOpening(narration,plan?.shots[0]?.image_prompt,undefined,
-        productionHookRequest(storyPrompt || narration,hookFormat,estimatedNarrationSeconds(countSpokenWords(narration))));
+        productionHookRequest(storyPrompt || narration,hookFormat,estimatedNarrationSeconds(countSpokenWords(narration)),undefined,platform));
       setHookPlan(next);
       return next;
     }
@@ -269,7 +274,7 @@ export default function StoryFramesPage({ project, stickMode = false, videoTitle
     const controller = new AbortController();
     narrationController.current = controller;
     return run(WRITING_NARRATION, async () => {
-      const briefKey = JSON.stringify([storyPrompt,hookFormat,targetMode,targetValue]);
+      const briefKey = JSON.stringify([storyPrompt,hookFormat,targetMode,targetValue,...(platform ? [platform] : [])]);
       let nextHook: HookPlan | undefined;
       try {
         nextHook = hooksEnabled ? hookBrief===briefKey && hookPlan ? hookPlan
@@ -277,7 +282,7 @@ export default function StoryFramesPage({ project, stickMode = false, videoTitle
           async (progress,reviewed)=>{setHookBrief(briefKey);setHookProgress(reviewed ? undefined : progress);setHookPlan(reviewed);},
           hookPlan ? [hookPlan.selected.strategy] : []) : undefined;
       } catch { if (controller.signal.aborted) return; toast.warning("The opening could not be reviewed. Writing will continue."); }
-      const data = await call("visual-director", { action: "write_narration", prompt: storyPrompt, target: { mode: targetMode, value: targetValue },
+      const data = await call("visual-director", { action: "write_narration", ...publishingTarget, prompt: storyPrompt, target: { mode: targetMode, value: targetValue },
         ...(nextHook ? {hook:candidateFromSpec(nextHook.selected)} : {}) }, controller.signal);
       if (controller.signal.aborted) return;
       setNarration(data.narration);
@@ -303,7 +308,7 @@ export default function StoryFramesPage({ project, stickMode = false, videoTitle
       ? {...candidateFromSpec(activeHook.selected),openingNarration:activeHook.selected.openingNarration.slice(0,220)} : undefined;
     const styleFields = stickMode ? { stick_figures: stickFigures } : { style };
     if (plannedChunks.length < 2) {
-      const data = await call("visual-director", { action: "plan", narration, paired_10s: true, audio_mode: "narration", ...(hook ? {hook} : {}), ...styleFields });
+      const data = await call("visual-director", { action: "plan", ...publishingTarget, narration, paired_10s: true, audio_mode: "narration", ...(hook ? {hook} : {}), ...styleFields });
       setPlan(data.plan); setPlanBatches(null); setFrames({}); setClips([]); clearJoinedFilm();
       return;
     }
@@ -312,7 +317,7 @@ export default function StoryFramesPage({ project, stickMode = false, videoTitle
       setBusy(`Planning pictures batch ${i + 1} of ${plannedChunks.length}…`);
       const previous_context = i > 0 ? planBatchContext(completed[i - 1], i - 1, plannedChunks.length) : undefined;
       const data = await call("visual-director", {
-        action: "plan_batch",
+        action: "plan_batch", ...publishingTarget,
         beats: plannedChunks[i],
         batch_index: i,
         batch_count: plannedChunks.length,
@@ -449,7 +454,7 @@ export default function StoryFramesPage({ project, stickMode = false, videoTitle
   const drawn = Object.keys(frames).length;
   const hasClipPreviews = plannedClips.length > 0 && drawn > 0;
   const progress = film ? "Film ready" : readyClips ? `${readyClips} clips animated` : plan ? `${drawn} of ${plan.shots.length} pictures drawn` : narration.trim() ? "Narration written" : "Not started";
-  const story: SavedStory = { joinedHookJob,hookPlan,hookProgress,hookBrief,hookReport,narrationWords, narration, storyPrompt, inputMode, targetMode, targetValue, imageStyle, ...(stickMode ? { stickFigures } : {}), soundtrackUrl, ...(ownsVoice ? { voice, voiceEmotion } : {}), voiceoverUrl, plan, ...(planBatches ? { planBatches } : {}), frames, clips, film };
+  const story: SavedStory = { monetizationPlatform:platform ?? (saved.monetizationPlatform !== undefined || project?.state?.form?.monetizationPlatform || scriptDraft?.monetizationPlatform ? null : undefined), joinedHookJob,hookPlan,hookProgress,hookBrief,hookReport,narrationWords, narration, storyPrompt, inputMode, targetMode, targetValue, imageStyle, ...(stickMode ? { stickFigures } : {}), soundtrackUrl, ...(ownsVoice ? { voice, voiceEmotion } : {}), voiceoverUrl, plan, ...(planBatches ? { planBatches } : {}), frames, clips, film };
   const snapshot = JSON.stringify([story, captions, progress]);
   const loadedSnapshot = useRef(snapshot);
   useEffect(() => {
@@ -463,9 +468,10 @@ export default function StoryFramesPage({ project, stickMode = false, videoTitle
     : targetValue >= MIN_NARRATION_SECONDS && targetValue <= MAX_NARRATION_SECONDS;
   return (
     <div className="story-workspace space-y-5" data-active-stage={workspaceStage}>
-      <div hidden={!!workspaceStage} className="workspace-page-head"><div><h2>{stickMode ? "Stick Figures" : "Story Frames"}</h2><p>Plan the opening and ending images for each clip, review the motion, then join the clips with narration and optional music.</p></div><div className="flex flex-wrap items-center gap-2"><ViralTitleDrawer title={videoTitle} topic={storyPrompt || narration} /><Button asChild variant="outline" size="sm"><Link to="/dashboard/social-readiness">Social Readiness Lab</Link></Button></div></div>
+      <div hidden={!!workspaceStage} className="workspace-page-head"><div><h2>{stickMode ? "Stick Figures" : "Story Frames"}</h2><p>Plan the opening and ending images for each clip, review the motion, then join the clips with narration and optional music.</p></div><div className="flex flex-wrap items-center gap-2"><ViralTitleDrawer title={videoTitle} topic={storyPrompt || narration} platform={platform} /><Button asChild variant="outline" size="sm"><Link to="/dashboard/social-readiness">Social Readiness Lab</Link></Button></div></div>
       <section data-story-stage="script" className="workspace-card space-y-4">
         <div data-video-stage="script"><h3 className="font-bold">1 · Narration</h3><p className="text-sm text-muted-foreground">Start with a short idea, or paste narration you have already written.</p></div>
+        <MonetizationReminder value={platform} disabled={!!busy} onChange={setPlatform} />
         {hooksEnabled && hookPlan && <HookQualityReport plan={hookPlan} busy={!!busy} needsReview={editedOpening}
           onStyle={strategy=>changeStoryHook(strategy)} onRewrite={()=>changeStoryHook(hookPlan.selected.strategy,true)}
           onEdit={()=>{setInputMode("paste");window.setTimeout(()=>document.querySelector<HTMLTextAreaElement>('textarea[aria-label="Narration"]')?.focus(),0);}}

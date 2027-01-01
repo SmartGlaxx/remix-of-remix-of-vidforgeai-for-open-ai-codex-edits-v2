@@ -1,3 +1,4 @@
+import { monetizationPrompt } from "../_shared/monetizationPlatforms.ts";
 import { candidateSchema } from "../_shared/hookWriter.ts";
 import { plannedOpening } from "../_shared/productionHooks.ts";
 import { corsHeaders } from "npm:@supabase/supabase-js@2/cors";
@@ -142,7 +143,7 @@ Plan the Visual Bible and segment the script by IDEA SHIFTS. Return STRICT JSON 
       body: JSON.stringify({
         model: "gpt-4.1-mini",
         messages: [
-          { role: "system", content: sys },
+          { role: "system", content: sys + (body.monetizationPlatform ? monetizationPrompt(body.monetizationPlatform) : "") },
           { role: "user", content: user },
         ],
         response_format: { type: "json_object" },

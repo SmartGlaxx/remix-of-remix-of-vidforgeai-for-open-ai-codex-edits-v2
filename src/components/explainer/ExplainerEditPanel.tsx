@@ -34,8 +34,8 @@ function PictureDownload({ available, replacement, onClick }: { available: boole
 }
 
 export default function ExplainerEditPanel({job,onChanged,owner,initialScene}:{job:EditableExport;onChanged:()=>void;owner?:string;initialScene?:number}){
-  const [selected,setSelected]=useState(initialScene ?? 0);
-  useEffect(()=>{if(initialScene!==undefined)setSelected(initialScene);},[initialScene]);
+  const [selectedIndex,setSelected]=useState(initialScene ?? 0);
+  useEffect(()=>{setSelected(initialScene ?? 0);},[initialScene,job.id]);
   const [delivery,setDelivery]=useState<{index:number;emotion:NarrationEmotion}>();
   const [script,setScript]=useState<{index:number;original:string;line:string}>();
   const [music,setMusic]=useState<File|null>(null);
@@ -50,6 +50,7 @@ export default function ExplainerEditPanel({job,onChanged,owner,initialScene}:{j
   const [busy,setBusy]=useState(false);
   const [error,setError]=useState("");
   const scenes=job.scenes??[];
+  const selected = Math.max(0, Math.min(selectedIndex, scenes.length - 1));
   const archiveThumbnails = useProjectThumbnails(owner, "export", [], (job.output_history ?? []).map(path => ({
     kind: "export", id: path, scene: null, scene_bucket: null, poster: path.replace(/\.mp4$/, "-poster.jpg"), video: path,
   })));
@@ -161,33 +162,32 @@ export default function ExplainerEditPanel({job,onChanged,owner,initialScene}:{j
   return <section className="space-y-5" aria-label="Edit video scenes">
     <div className="flex flex-wrap items-center justify-between gap-3"><div><h4 className="text-lg font-semibold">Edit scenes</h4><p className="text-sm text-muted-foreground">Select a scene. Your current film stays available while a replacement renders.</p></div>
       <div role="status" className="flex items-center gap-2 text-sm"><Pill tone={job.state==="attention"?"warn":ready&&!edit?"ok":"iris"}>{status}</Pill>{!ready&&job.progress&&<span className="text-muted-foreground">{job.progress}</span>}</div></div>
-    <div className="grid gap-4 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
       <div className="space-y-2">
         <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">Current film · {scenes.length} scenes · {clock(job.seconds)}</p>
-        {film?<AdaptiveVideo ref={filmPlayer} src={film} controls aria-label="Current film" className="aspect-video w-full rounded-xl bg-black"/>:<p className="grid aspect-video place-items-center rounded-xl bg-muted text-sm text-muted-foreground">Loading your film…</p>}
+        {film?<AdaptiveVideo ref={filmPlayer} src={film} controls aria-label="Current film" className="aspect-video w-full rounded-xl bg-muted"/>:<p className="grid aspect-video place-items-center rounded-xl bg-muted text-sm text-muted-foreground">Loading your film…</p>}
         <div className="flex flex-wrap gap-2"><Button size="sm" variant="outline" disabled={!film} onClick={playFromScene}><Play size={14}/>Play film from scene {selected+1}</Button>{job.output_path&&<Button size="sm" variant="outline" onClick={()=>open(job.output_path!)}><Download size={14}/>Download film</Button>}</div>
+      </div>
+    {scene&&<div className="space-y-3 rounded-xl border p-4">
+      <div className="grid items-start gap-4 sm:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
+      <div className="grid gap-3 grid-cols-1">
+        <div><p className="mb-1 text-xs font-medium uppercase tracking-wide text-muted-foreground">In the film</p>{urls.active?<AdaptiveVideo key={current} src={urls.active} aria-label="In the film" controls showViewModes={false} className="aspect-video w-full rounded-lg bg-muted"/>:<p className="grid aspect-video place-items-center rounded-lg bg-muted text-sm">Earlier clips recover on your first edit.</p>}
+          <PictureDownload available={!!pictureFor(scene)} onClick={() => void downloadPicture(false)}/></div>
+        {candidate&&<div><p className="mb-1 text-xs font-medium uppercase tracking-wide text-primary">Replacement to review</p>{urls.candidate&&<AdaptiveVideo key={candidate} src={urls.candidate} aria-label="Replacement to review" controls showViewModes={false} className="aspect-video w-full rounded-lg bg-muted"/>}
+          <PictureDownload replacement available={!!pictureFor(edit ?? undefined)} onClick={() => void downloadPicture(true)}/></div>}
       </div>
       <div className="flex min-h-0 flex-col gap-2 rounded-xl border bg-muted/20 p-3">
         <div className="flex gap-2"><label className="relative flex-1"><span className="sr-only">Search scenes</span><Search size={14} className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-muted-foreground" aria-hidden/><Input className="pl-8" type="search" value={search} onChange={e=>setSearch(e.target.value)} placeholder="Search scenes"/></label>
           <select aria-label="Show scenes" className="rounded-md border bg-background px-2 text-sm" value={filter} onChange={e=>setFilter(e.target.value as SceneFilter)}><option value="all">All</option><option value="edited">Edited</option><option value="spoken">Narrated</option><option value="silent">Silent</option></select></div>
-        <div className="grid max-h-80 grid-cols-1 gap-2 overflow-y-auto pr-1 sm:grid-cols-2 lg:grid-cols-1" role="group" aria-label="Scenes">
-          {visible.map(({item,i})=><button type="button" key={i} aria-pressed={selected===i} onClick={()=>setSelected(i)} className="rounded-lg border bg-background p-2 text-left text-sm transition hover:border-primary/60 aria-pressed:border-primary aria-pressed:bg-primary/10">
-            <span className="flex items-center justify-between gap-2"><span className="font-medium"><span className="ws-mono text-primary">{pad2(i+1)}</span> Scene {i+1}</span><span className="ws-mono text-xs text-muted-foreground">{clock(starts[i])} · ~{Math.round(lengths[i])}s · {wordsOf(item)}w</span></span>
-            <span className="line-clamp-1 text-xs text-muted-foreground">{item.label||item.line||"Visual scene"}</span>
-            {(!!item.previous_clips?.length||edit?.kind==="retake"&&edit.index===i)&&<span className="mt-1 flex flex-wrap gap-1">{edit?.kind==="retake"&&edit.index===i&&<Pill tone="iris">{edit.stage==="ready"?"Review replacement":"Rendering"}</Pill>}{!!item.previous_clips?.length&&<Pill>{item.previous_clips.length} earlier {item.previous_clips.length===1?"take":"takes"}</Pill>}</span>}
-          </button>)}
-          {!visible.length&&<p className="p-3 text-sm text-muted-foreground">No scenes match. Clear the search or filter.</p>}
-        </div>
+        <label className="grid gap-1 text-sm">Scene
+          <select className="min-w-0 rounded-md border border-input bg-background p-2" value={selected} onChange={e => setSelected(Number(e.target.value))}>
+            {!visible.some(({i}) => i === selected) && <option value={selected} disabled>{scene ? `Scene ${selected + 1} (filtered out)` : "Choose a scene"}</option>}
+            {visible.map(({item,i}) => <option key={i} value={i}>Scene {i+1} · {item.label || item.line || "Visual scene"} · {clock(starts[i])}</option>)}
+          </select>
+        </label>
+        {!visible.length && <p className="text-xs text-muted-foreground">No scenes match. Clear the search or filter.</p>}
       </div>
-    </div>
-    {scene&&<div className="space-y-3 rounded-xl border p-4">
+      </div>
       <h5 className="font-semibold"><span className="ws-mono text-primary">{pad2(selected+1)}</span> {scene.label||`Scene ${selected+1}`} <span className="text-sm font-normal text-muted-foreground">· starts at {clock(starts[selected])} · ~{Math.round(lengths[selected])}s · {wordsOf(scene)} words</span></h5>
-      <div className="grid gap-3 sm:grid-cols-2">
-        <div><p className="mb-1 text-xs font-medium uppercase tracking-wide text-muted-foreground">In the film</p>{urls.active?<AdaptiveVideo key={current} src={urls.active} controls className="aspect-video w-full rounded-lg bg-black"/>:<p className="grid aspect-video place-items-center rounded-lg bg-muted text-sm">Earlier clips recover on your first edit.</p>}
-          <PictureDownload available={!!pictureFor(scene)} onClick={() => void downloadPicture(false)}/></div>
-        {candidate&&<div><p className="mb-1 text-xs font-medium uppercase tracking-wide text-primary">Replacement to review</p>{urls.candidate&&<AdaptiveVideo key={candidate} src={urls.candidate} controls className="aspect-video w-full rounded-lg bg-black"/>}
-          <PictureDownload replacement available={!!pictureFor(edit ?? undefined)} onClick={() => void downloadPicture(true)}/></div>}
-      </div>
       {edit?.kind==="retake"&&job.state==="attention"?<Button onClick={()=>action("discard")}>Discard failed replacement</Button>:edit?.kind==="retake"&&edit.stage!=="ready"?<p role="status" className="text-sm">Creating the replacement{edit.index!==undefined?` for scene ${edit.index+1}`:""}. The original remains in the film.</p>:candidate?<div className="flex flex-wrap gap-2"><Button disabled={busy} onClick={()=>action("accept",{request_id:crypto.randomUUID()})}>Use replacement in film</Button><Button variant="outline" disabled={busy} onClick={()=>action("discard")}>Discard replacement</Button></div>:<div className="grid gap-4 md:grid-cols-2">
         <ExplainerPictureRetake key={`${job.id}-${selected}`} allowReferences={supportsPictureReferences(scene, job.format)}
           scenes={scenes.map(item => ({ label: item.label || "Visual scene", picture: pictureFor(item) }))}

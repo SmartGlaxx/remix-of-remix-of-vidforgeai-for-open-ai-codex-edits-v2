@@ -134,3 +134,19 @@ it("downloads the selected current and replacement pictures and explains when th
   expect(mocks.invoke).toHaveBeenNthCalledWith(1, "explainer-edit", { body: { action: "download_picture", export_id: id, index: 0, candidate: false } });
   expect(mocks.invoke).toHaveBeenNthCalledWith(2, "explainer-edit", { body: { action: "download_picture", export_id: id, index: 0, candidate: true } });
 });
+
+it("keeps the film above compact previews and updates the metadata from the scene dropdown", async () => {
+  const job = { ...base, scenes: [
+    { ...base.scenes[0], label: "Opening", clip_path: "owner/job/first.mp4" },
+    { ...base.scenes[0], label: "Next chapter", line: "This is the second scene.", clip_path: "owner/job/second.mp4" },
+  ] };
+  render(<ExplainerEditPanel job={job} onChanged={vi.fn()} />);
+  const film = await screen.findByLabelText("Current film");
+  const clip = await screen.findByLabelText("In the film");
+  expect(film.compareDocumentPosition(clip) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect(screen.getAllByRole("button", { name: "Pop-out" })).toHaveLength(1);
+  fireEvent.change(screen.getByLabelText(/^Scene$/), { target: { value: "1" } });
+  await waitFor(() => expect(screen.getByLabelText("In the film")).toHaveAttribute("src", "https://example.test/owner/job/second.mp4"));
+  expect(screen.getByText(/Next chapter/, { selector: "h5" })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Play film from scene 2" })).toBeInTheDocument();
+});

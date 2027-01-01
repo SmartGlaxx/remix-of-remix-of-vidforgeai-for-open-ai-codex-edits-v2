@@ -1,10 +1,11 @@
+import type { MonetizationPlatform } from "../../supabase/functions/_shared/monetizationPlatforms";
 import type { ProductionHookDraft } from "@/components/explainer/useProductionHooks";
 
 export const DEFAULT_STUDIO_DRAFT = {
   startFrame: "", endFrame: "", prompt: "", dialogue: "", duration: 10,
   resolution: "720p" as "720p" | "1080p", aspect: "16:9" as "16:9" | "9:16", camera: "static",
 };
-export const DEFAULT_SCRIPT_DRAFT = { selectedTone: 0, duration: "8-10 min", hook: "Shocking Fact", language: "English", productionHook: undefined as ProductionHookDraft | undefined };
+export const DEFAULT_SCRIPT_DRAFT = { selectedTone: 0, duration: "8-10 min", hook: "Shocking Fact", language: "English", monetizationPlatform: undefined as MonetizationPlatform | undefined, productionHook: undefined as ProductionHookDraft | undefined };
 export type MusicSegment = { label: string; mood: string; intensity: number; duration: number };
 export const DEFAULT_MUSIC_DRAFT = {
   genreIdx: 0, bpmIdx: 0, mixIdx: 0, prompt: "", promptDuration: 30,

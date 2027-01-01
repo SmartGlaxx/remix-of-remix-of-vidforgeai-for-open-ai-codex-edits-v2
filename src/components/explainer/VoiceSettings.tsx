@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { narrationEmotions, normalizeNarrationEmotion, type NarrationEmotion } from "../../../supabase/functions/_shared/narrationEmotion";
 import { supabase } from "@/integrations/supabase/client";
+import { NarratorPicker } from "./NarratorPicker";
 import { VoiceAudition } from "./VoiceAudition";
 
 import { defaultVoice, narrationVoice, elevenVoicePattern } from "../../../supabase/functions/_shared/narrationVoice";
@@ -11,6 +12,7 @@ const defaultOption: NarratorVoice = { id: defaultVoice, name: "Default ElevenLa
 
 export function useNarratorCatalog() {
   const [catalog, setCatalog] = useState<NarratorVoice[]>([]);
+  const [defaultPreview, setDefaultPreview] = useState<string>();
   const [catalogError, setCatalogError] = useState("");
   useEffect(() => {
     let active = true;
@@ -20,13 +22,14 @@ export function useNarratorCatalog() {
         setCatalogError(data?.error ?? "The ElevenLabs voice catalog is temporarily unavailable.");
         return;
       }
+      if (typeof data.defaultPreviewUrl === "string" && data.defaultPreviewUrl.startsWith("https://")) setDefaultPreview(data.defaultPreviewUrl);
       setCatalog(data.voices.filter((voice: NarratorVoice) => voice.id !== defaultVoice && elevenVoicePattern.test(voice.id)));
     }).catch(() => {
       if (active) setCatalogError("The ElevenLabs voice catalog is temporarily unavailable.");
     });
     return () => { active = false; };
   }, []);
-  return { catalog, catalogError };
+  return { catalog, catalogError, defaultPreview };
 }
 
 export const narratorVoices = [defaultOption];
@@ -47,22 +50,14 @@ export function VoiceSettings({value,onChange,disabled=false,onCatalog,emotion,o
   emotion?:NarrationEmotion;onEmotionChange?:(emotion:NarrationEmotion)=>void;
 }){
   value=narrationVoice(value);
-  const { catalog, catalogError } = useNarratorCatalog();
+  const { catalog, catalogError, defaultPreview } = useNarratorCatalog();
   useEffect(() => { if (catalog.length) onCatalog?.(catalog); }, [catalog]);
-  const list = [...narratorVoices, ...catalog];
+  const list = [{ ...defaultOption, previewUrl: defaultPreview }, ...catalog];
   return <div className="space-y-4">
     <p className="text-xs text-muted-foreground">ElevenLabs narration</p>
-    <label className="block space-y-2 text-sm font-medium">Narrator voice
-      <select className={field} value={value} disabled={disabled} onChange={e=>onChange(e.target.value)}>
-        {!list.some(voice => voice.id === value) && <option value={value}>Saved ElevenLabs voice</option>}
-        {list.map(voice=><option key={voice.id} value={voice.id}>{[voice.name, [voice.accent, voice.gender].filter(Boolean).join(" ")].filter(Boolean).join(" · ")}</option>)}
-      </select>
-    </label>
+    <NarratorPicker voices={list} value={value} onChange={onChange} disabled={disabled} />
+    {emotion && onEmotionChange && <EmotionSelect label="Mood" value={emotion} onChange={onEmotionChange} disabled={disabled} />}
     <VoiceAudition voice={value} voiceName={list.find(voice => voice.id === value)?.name ?? "Saved ElevenLabs voice"} previewUrl={list.find(voice => voice.id === value)?.previewUrl} emotion={emotion} disabled={disabled} />
-    {emotion && onEmotionChange && <div className="space-y-1">
-      <EmotionSelect label="Default vocal delivery" value={emotion} onChange={onEmotionChange} disabled={disabled} />
-
-    </div>}
     {catalogError && <p role="status" className="text-xs text-muted-foreground">{catalogError}</p>}
   </div>;
 }

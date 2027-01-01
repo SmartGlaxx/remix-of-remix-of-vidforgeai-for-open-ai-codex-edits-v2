@@ -1,3 +1,5 @@
+import { MonetizationReminder } from "@/components/social/MonetizationCheck";
+import { platformId } from "../../../../supabase/functions/_shared/monetizationPlatforms";
 import HookQualityReport from "@/components/explainer/HookQualityReport";
 import { useProductionHooks } from "@/components/explainer/useProductionHooks";
 import { candidateFromSpec } from "../../../../supabase/functions/_shared/hookPlanning";
@@ -33,6 +35,7 @@ const ScriptStep = () => {
   const [selectedTone, setSelectedTone] = useDraftField(scriptDraft, setScriptDraft, "selectedTone");
   const [duration, setDuration] = useDraftField(scriptDraft, setScriptDraft, "duration");
   const [hook] = useDraftField(scriptDraft, setScriptDraft, "hook");
+  const platform = platformId(scriptDraft.monetizationPlatform);
   const [language, setLanguage] = useDraftField(scriptDraft, setScriptDraft, "language");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -42,7 +45,7 @@ const ScriptStep = () => {
   const firstPlan = scriptDraft.productionHook?.plan?.selected.firstFrame;
   const currentPicture = visualScenes?.[0]?.imagePrompt;
   const hooks = useProductionHooks({
-    draft:scriptDraft.productionHook,save:productionHook=>setScriptDraft(current=>({...current,productionHook})),
+    draft:scriptDraft.productionHook, platform,save:productionHook=>setScriptDraft(current=>({...current,productionHook})),
     brief:[title,tones[selectedTone].label,language].filter(Boolean).join("\n"),format:"director",
     seconds:(Number(duration.match(/^(\d+)/)?.[1]) || 8)*60,text:scriptText,
     picture:currentPicture && !(firstPlan && currentPicture.startsWith(firstPlan)) ? currentPicture : undefined,
@@ -67,7 +70,7 @@ const ScriptStep = () => {
     try {
       const opening = await hooks.prepare(controller.signal);
       const { data, error } = await supabase.functions.invoke("generate-script", {
-        body: { title, tone: tones[selectedTone].label, duration, hook, language, ...(opening ? {openingHook:candidateFromSpec(opening.selected)} : {}) }, signal: controller.signal,
+        body: { title, tone: tones[selectedTone].label, duration, hook, language, ...(platform ? {monetizationPlatform: platform} : {}), ...(opening ? {openingHook:candidateFromSpec(opening.selected)} : {}) }, signal: controller.signal,
       });
       if (error) throw new Error(await readFunctionError(error));
       if (data?.error) throw new Error(data.error);
@@ -172,7 +175,8 @@ const ScriptStep = () => {
 
         <label htmlFor="project-topic" className="text-xs text-muted-foreground block mb-2">Title / topic</label>
         <Input id="project-topic" value={topic || selectedTitle || ""} onChange={(e) => { setTopic(e.target.value); setSelectedTitle(e.target.value || null); }} placeholder="Your film title or story idea" className="mb-5" />
-        <ViralTitleDrawer title={title} topic={topic} />
+        <ViralTitleDrawer title={title} topic={topic} platform={platform} />
+        <MonetizationReminder value={platform} disabled={loading} onChange={monetizationPlatform => setScriptDraft(current => ({ ...current, monetizationPlatform }))} />
 
         {/* Tone selector */}
         <label className="text-xs text-muted-foreground mb-2 block font-medium">Writing Tone</label>

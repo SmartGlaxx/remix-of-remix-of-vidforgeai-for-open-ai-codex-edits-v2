@@ -120,9 +120,9 @@ export function preparationServices(id: string, owner: string, signal?: AbortSig
   const reserve = (kind: Parameters<typeof reserveCost>[2]) => token ? reserveCost(id,owner,kind) : Promise.resolve();
   return {
     load: () => loadFilm(id), film: persisted.film, shot: persisted.shot,
-    async script(topic, seconds, openingHook) {
+    async script(topic, seconds, openingHook, monetizationPlatform) {
       await reserve("plan");
-      const data = await planner({ characterScript:true, title: topic, duration: `${seconds} seconds`, tone: "Warm and clear", hook: "Plain opening", language: "English", ...(openingHook ? {openingHook} : {}) },()=>reserve("plan"));
+      const data = await planner({ characterScript:true, ...(monetizationPlatform ? {monetizationPlatform} : {}), title: topic, duration: `${seconds} seconds`, tone: "Warm and clear", hook: "Plain opening", language: "English", ...(openingHook ? {openingHook} : {}) },()=>reserve("plan"));
       const text = assembleScript(data.sections);
       if (!text || text.length > 20000) throw new Error("The writer returned an invalid script.");
       const adjustedSeconds = data.adjustedSeconds === undefined ? seconds : data.adjustedSeconds;
@@ -235,9 +235,9 @@ export function preparationServices(id: string, owner: string, signal?: AbortSig
       return spatialResultSchema.parse(await planner({ automatic: true, cameraMode, parallelShots: true,
         defaultEmotion, shotLines, chapterSeconds, sceneRecords: [scene], spatialContext }, () => reserve("plan")));
     },
-    async plan(lines, seconds, scenes, previous, maxShots, adaptiveAction, cameraMode, parallelShots, mixed, defaultEmotion, independentVisualBrief, clipSeconds, openingHook) {
+    async plan(lines, seconds, scenes, previous, maxShots, adaptiveAction, cameraMode, parallelShots, mixed, defaultEmotion, independentVisualBrief, clipSeconds, openingHook, monetizationPlatform) {
       await reserve("plan");
-      return directedChapterSchema.parse(await planner({ automatic: true, adaptiveAction, cameraMode, parallelShots, mixed, defaultEmotion, independentVisualBrief, clipSeconds, ...(openingHook ? {openingHook} : {}), shotLines: lines, chapterSeconds: seconds, sceneRecords: scenes, previousBeat: previous?.direction ?? null, ...(maxShots ? { maxShots } : {}) },()=>reserve("plan")));
+      return directedChapterSchema.parse(await planner({ automatic: true, adaptiveAction, cameraMode, parallelShots, mixed, defaultEmotion, independentVisualBrief, clipSeconds, ...(monetizationPlatform ? {monetizationPlatform} : {}), ...(openingHook ? {openingHook} : {}), shotLines: lines, chapterSeconds: seconds, sceneRecords: scenes, previousBeat: previous?.direction ?? null, ...(maxShots ? { maxShots } : {}) },()=>reserve("plan")));
     },
     async replan(shots, scene, check) {
       const first = shots[0];

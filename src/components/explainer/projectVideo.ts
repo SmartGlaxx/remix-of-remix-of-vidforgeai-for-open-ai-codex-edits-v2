@@ -1,3 +1,4 @@
+import { platformId } from "../../../supabase/functions/_shared/monetizationPlatforms";
 import type { HookReport } from "../../../supabase/functions/_shared/hookIntelligence";
 import { whiteboardFingerprintOptions, whiteboardOptions } from "./whiteboardMotion";
 import { getWhiteboardStyle } from "./whiteboardStyles.mjs";
@@ -60,13 +61,14 @@ export function formFromVideo(video: VideoRecord, format: string) {
   const scenes = (video.scenes ?? []).map(planScene);
   const prompt = video.prompt ?? "";
   const savedStory = video.story_draft;
+  const monetizationPlatform = platformId(savedStory?.monetizationPlatform);
   const story = savedStory?.narration !== undefined && scenes.length && scenes.length === savedStory.sceneCount
     ? { ...savedStory, narration: narrationFromScenes(scenes.map(scene => ({ line: scene.line, narrationLead: scene.narrationLead }))) }
     : savedStory;
   return {
     captions: video.caption_config ?? null,
     form: {
-      topic: video.topic, prompt, seconds: video.seconds, pacing, emotion,
+      topic: video.topic, prompt, monetizationPlatform, seconds: video.seconds, pacing, emotion,
       voice: video.voice || undefined, mode: video.presenter_mode === "illustrated_host" ? "illustrated_host" : "voice_only",
       host: video.presenter_mode === "illustrated_host" && video.host ? video.host : "auto", music: video.music_config?.enabled !== false,
       ...(format === "whiteboard" ? {
