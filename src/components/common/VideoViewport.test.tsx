@@ -1,3 +1,4 @@
+import { createRef } from "react";
 import { cleanup, fireEvent, render, screen, act } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import AdaptiveVideo from "./VideoViewport";
@@ -47,5 +48,51 @@ describe("video viewing modes", () => {
     expect(second).toHaveAttribute("data-view-mode", "wide");
     fireEvent.keyDown(window, { key: "Escape" });
     expect(second).toHaveAttribute("data-view-mode", "normal");
+  });
+});
+
+describe("playback speed", () => {
+  it("defaults to 1.0× and preserves pitch when switching to a slower or faster speed", () => {
+    render(<AdaptiveVideo aria-label="Film" src="/first.mp4" controls />);
+    const video = screen.getByLabelText<HTMLVideoElement>("Film");
+    const speed = screen.getByRole("combobox", { name: "Playback speed" });
+    expect(speed).toHaveDisplayValue("1.0×");
+    expect(video.playbackRate).toBe(1);
+
+    fireEvent.change(speed, { target: { value: "0.65" } });
+    expect(video.playbackRate).toBe(.65);
+    expect(video.defaultPlaybackRate).toBe(.65);
+    expect(video.preservesPitch).toBe(true);
+
+    fireEvent.change(speed, { target: { value: "1.5" } });
+    expect(video.playbackRate).toBe(1.5);
+  });
+
+  it("keeps the selected speed and video ref through view modes, source changes and metadata reloads", () => {
+    const ref = createRef<HTMLVideoElement>();
+    const onLoadedMetadata = vi.fn();
+    const { rerender } = render(<AdaptiveVideo ref={ref} aria-label="Film" src="/first.mp4" onLoadedMetadata={onLoadedMetadata} />);
+    const video = screen.getByLabelText<HTMLVideoElement>("Film");
+    const speed = screen.getByRole("combobox", { name: "Playback speed" });
+    fireEvent.change(speed, { target: { value: "0.8" } });
+
+    for (const [button, mode] of [["Widescreen", "wide"], ["Pop-out", "popout"], ["Normal size", "normal"]]) {
+      fireEvent.click(screen.getByRole("button", { name: button }));
+      expect(screen.getByRole("region")).toHaveAttribute("data-view-mode", mode);
+      expect(screen.getByLabelText("Film")).toBe(video);
+      expect(speed).toHaveDisplayValue("0.80×");
+      expect(video.playbackRate).toBe(.8);
+    }
+
+    video.playbackRate = 1;
+    rerender(<AdaptiveVideo ref={ref} aria-label="Film" src="/replacement.mp4" onLoadedMetadata={onLoadedMetadata} />);
+    expect(ref.current).toBe(video);
+    expect(video).toHaveAttribute("src", "/replacement.mp4");
+    expect(video.playbackRate).toBe(.8);
+
+    video.playbackRate = 1;
+    fireEvent.loadedMetadata(video);
+    expect(video.playbackRate).toBe(.8);
+    expect(onLoadedMetadata).toHaveBeenCalledOnce();
   });
 });
