@@ -1,3 +1,11 @@
+# PR #159 release
+
+- [x] Fixed one deployment-blocking shared argument type mismatch; backend typecheck, 53 focused offline tests and build pass. Independent review clean.
+- [x] Deployed generate-speech, social-intelligence, generate-script, visual-director, plan-storyboard, character-film and character-film-worker; all seven OPTIONS checks return 200.
+- [x] Signed-in preview checks pass for Audio controls, Monetization Check and full-film-above-compact-scene layout. No paid generation or saved-data writes. Voice catalog unavailable during check; free sample disabled. Playback itself not verified.
+- [x] Requested frontend publication including the fix. Public confirmation is pending; the first fetch returned 403.
+- [ ] Muse must rebuild and roll out external CPU explainer-worker from the current main commit using explainer-worker/Dockerfile, preserving configuration and progress, then report revision and health. No external-host credentials are available here.
+
 # PR #156 / #157 playback speed and speed export rollout
 
 - [x] Both PRs already merged (project at 58e1483); independent review clean (0 critical, 0 high); 11 frontend and 4 gateway tests pass.
