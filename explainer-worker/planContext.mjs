@@ -5,7 +5,7 @@ export function planContext(scenes,total,seconds) {
   let span=0, first=directions.length;
   while(first>0 && span<300 && directions.length-first<60)span+=directions[--first].seconds;
   const voices=Object.fromEntries(directions.filter(d=>d.speaker && d.voice).map(d=>[d.speaker,d.voice]));
-  return {voices,production:scenes.find(s=>s.production)?.production,states:Object.fromEntries(Object.entries(states).slice(-48)),recent:directions.slice(first),start:scenes.length,total,seconds};
+  return {voices,production:(scenes.find(s=>s.production?.whiteboardLead) ?? scenes.find(s=>s.production))?.production,states:Object.fromEntries(Object.entries(states).slice(-48)),recent:directions.slice(first),start:scenes.length,total,seconds};
 }
 
 export function plannedSceneCount(format, seconds) {

@@ -1,3 +1,4 @@
+import { whiteboardNarrationDirection, whiteboardPeopleSlots } from "../../supabase/functions/_shared/whiteboardEditorial";
 import { maxChapterCharacters } from "../../supabase/functions/_shared/explainerPlan";
 import { whiteboardTransitionModes } from "../../supabase/functions/_shared/whiteboardTransitions.mjs";
 import { defaultVoice, elevenVoicePattern } from "../../supabase/functions/_shared/narrationVoice";
@@ -22,24 +23,44 @@ function fixture() {
       direction: { purpose: "Explain leverage", subject: "lever", location: "desk", before: "Lever resting", after: "Block lifted", treatment: "trace_across", focus: [0.2, 0.5], destination: [0.8, 0.5], seconds: 10, sound: "speech", emotion:"neutral" } }],
   };
 }
-async function runPlanner(plans: unknown[], sceneCount = 1, format = "illustrated", provider?: string, visualLines?: string[], chapterContext?: unknown) {
+async function runPlanner(plans: unknown[], sceneCount = 1, format = "illustrated", provider?: string, visualLines?: string[], chapterContext?: unknown, productionContext?: unknown) {
   let handler: ((request: Request) => Promise<Response>) | undefined;
   const fetchMock = vi.fn();
   for (const plan of plans) fetchMock.mockResolvedValueOnce(new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify(plan) } }] })));
-  new Function("countSpokenWords", "narrationTokens", "performanceTagBrief", "narrationEmotions", "normalizeNarrationEmotion", "emotionDirection", "defaultDeliveryBrief", "Deno", "z", "corsHeaders", "directingBrief", "performanceBrief", "paceBeats", "treatments", "resolveTreatment", "reconcileSceneDirection", "pacingBrief", "whiteboardTransitionModes", "maxChapterCharacters", "fetch", plannerCode)(
+  new Function("countSpokenWords", "narrationTokens", "performanceTagBrief", "narrationEmotions", "normalizeNarrationEmotion", "emotionDirection", "defaultDeliveryBrief", "Deno", "z", "corsHeaders", "directingBrief", "performanceBrief", "paceBeats", "treatments", "resolveTreatment", "reconcileSceneDirection", "pacingBrief", "whiteboardTransitionModes", "maxChapterCharacters", "whiteboardNarrationDirection", "whiteboardPeopleSlots", "fetch", plannerCode)(
     countSpokenWords, narrationTokens, performanceTagBrief, narrationEmotions, normalizeNarrationEmotion, emotionDirection, defaultDeliveryBrief, { env: { get: (name: string) => name === "OPENAI_API_KEY" ? "test-only-not-a-key" : undefined }, serve: (fn: typeof handler) => { handler = fn; } },
-    z, {}, directingBrief, performanceBrief, paceBeats, treatments, resolveTreatment, reconcileSceneDirection, pacingBrief, whiteboardTransitionModes, maxChapterCharacters, fetchMock,
+    z, {}, directingBrief, performanceBrief, paceBeats, treatments, resolveTreatment, reconcileSceneDirection, pacingBrief, whiteboardTransitionModes, maxChapterCharacters, whiteboardNarrationDirection, whiteboardPeopleSlots, fetchMock,
   );
   if (!handler) throw new Error("Planner handler not installed");
-  const response = await handler(new Request("https://test.invalid", { method: "POST", body: JSON.stringify({ explainerBrief: "Explain a lever", sceneCount, format, provider, visualLines, chapterContext }) }));
+  const response = await handler(new Request("https://test.invalid", { method: "POST", body: JSON.stringify({ explainerBrief: "Explain a lever", sceneCount, format, provider, visualLines, chapterContext, productionContext }) }));
   return { response, body: await response.json(), fetchMock };
 }
+
+const lead = { name: "Ada", appearance: "a middle-aged woman with short curls and an amber cardigan" };
+
+it("schedules 70–90% human scenes across batches, with the lead in both the opening and ending", () => {
+  for (let total = 1; total <= 180; total++) {
+    const exact = whiteboardPeopleSlots(0, total, total);
+    const batches = Array.from({ length: Math.ceil(total / 6) }, (_, i) =>
+      whiteboardPeopleSlots(i * 6, Math.min(6, total - i * 6), total)).flat();
+    expect(batches).toEqual(exact);
+    expect(exact[0] && exact.at(-1)).toBe(true);
+    const humans = exact.filter(Boolean).length;
+    if (total < 4) expect(humans).toBe(total);
+    else {
+      expect(humans).toBeGreaterThanOrEqual(Math.ceil(total * .7));
+      expect(humans).toBeLessThanOrEqual(Math.floor(total * .9));
+    }
+  }
+});
 
 describe("Explainer direction reconciliation through the actual planner", () => {
   beforeEach(() => vi.stubGlobal("AbortSignal", { timeout: () => new AbortController().signal }));
   afterEach(() => vi.unstubAllGlobals());
   it("asks the whiteboard writer for artwork alone, never the production drawing hand", async () => {
     const plan = fixture();
+    Object.assign(plan.production, { whiteboardLead: lead });
+    Object.assign(plan.scenes[0], { whiteboardAction: "Leans her weight against the beam to lift the load" });
     plan.scenes[0].line = "A lever lifts the load with less effort when the pivot sits closer to the heavy block being lifted today.";
     const { response, fetchMock } = await runPlanner([plan], 1, "whiteboard");
     expect(response.status).toBe(200);
@@ -87,6 +108,43 @@ describe("Explainer direction reconciliation through the actual planner", () => 
   const batch = (count: number) => ({ ...fixture(), scenes: Array.from({ length: count }, (_, i) => ({
     ...fixture().scenes[0], line: `Narration for beat ${i + 1}.`, prompt: `Distinct lever composition ${i + 1}`,
   })) });
+  it("repairs an object-only batch and keeps the same lead even if the model proposes a new identity", async () => {
+    const count = 6, total = 10, start = 4;
+    const used = whiteboardPeopleSlots(start, count, total);
+    const withoutPeople = batch(count);
+    Object.assign(withoutPeople.production, { whiteboardLead: lead });
+    withoutPeople.scenes.forEach(scene => Object.assign(scene, { whiteboardAction: null }));
+    const repaired = batch(count);
+    Object.assign(repaired.production, { whiteboardLead: { name: "Sam", appearance: "a bald man in a black jacket" } });
+    repaired.scenes.forEach((scene, i) => Object.assign(scene, {
+      whiteboardAction: used[i] ? `Repositions a wedge at notch ${i + 1} and leans to test the beam` : null,
+    }));
+    const context = { recent: [], states: {}, start, total, seconds: 100, production: { ...fixture().production, whiteboardLead: lead } };
+    const lines = repaired.scenes.map(scene => scene.line);
+    const { response, body, fetchMock } = await runPlanner([withoutPeople, repaired], count, "whiteboard", undefined, lines, undefined, context);
+    expect(response.status).toBe(200);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(body.production.whiteboardLead).toEqual(lead);
+    body.scenes.forEach((scene: { prompt: string; line: string; whiteboardAction: string | null }, i: number) => {
+      expect(scene.line).toBe(lines[i]);
+      if (used[i]) {
+        expect(scene.prompt).toContain(lead.appearance);
+        expect(scene.prompt).toContain(scene.whiteboardAction);
+        expect(scene.prompt).not.toContain("black jacket");
+      } else expect(scene.prompt).toMatch(/^An object-only cutaway/);
+    });
+  });
+
+  it("rejects a Whiteboard batch that still omits the lead's action after one repair", async () => {
+    const plan = fixture();
+    Object.assign(plan.production, { whiteboardLead: lead });
+    Object.assign(plan.scenes[0], { whiteboardAction: null });
+    const { response, body, fetchMock } = await runPlanner([plan, structuredClone(plan)], 1, "whiteboard", undefined, ["One fixed line."]);
+    expect(response.status).toBe(502);
+    expect(body.error).toContain("whiteboardAction");
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
   it.each([1, 4, 6])("enforces exactly %i scenes in the provider schema", async count => {
     const { response, fetchMock } = await runPlanner([batch(count)], count, "silhouette");
     expect(response.status).toBe(200);

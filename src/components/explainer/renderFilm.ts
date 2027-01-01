@@ -23,6 +23,7 @@ export interface FilmScene {
   timelineSeconds?: number;
   chartFoley?: boolean;
   boardCues?: BoardCue[];
+  whiteboardAction?: string | null;
   boardTransition?: WhiteboardTransitionMode;
   whiteboardStyle?: string;
   openingHook?: boolean;

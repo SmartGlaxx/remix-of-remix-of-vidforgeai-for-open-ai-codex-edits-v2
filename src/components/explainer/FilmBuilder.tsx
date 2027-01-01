@@ -25,6 +25,7 @@ const wordTimingSchema = z.array(z.object({ word:z.string(), start:z.number().no
 const sceneSchema = z.object({
   boardCues:z.array(z.object({ phrase:z.string(), subject:z.string(), focus:z.tuple([z.number(),z.number()]) })).max(5).optional(),
   boardTransition:z.enum(whiteboardTransitionModes).optional(),
+  whiteboardAction:z.string().nullable().optional(),
   wordTimings:wordTimingSchema.optional(),
   srt:z.string().optional(),
   direction:z.object({boundary:z.enum(["same_shot","camera_cut","new_scene","time_passage"]).optional(),purpose:z.string(),subject:z.string(),location:z.string(),before:z.string(),after:z.string(),treatment:z.string(),focus:z.tuple([z.number(),z.number()]),destination:z.tuple([z.number(),z.number()]),seconds:z.number().positive(),voice:z.string().optional(),sound:z.enum(["speech","silence"]),emotion:z.enum(narrationEmotions).optional()}).optional(),
@@ -44,7 +45,7 @@ const sceneSchema = z.object({
 });
 const draftSchema = z.object({brief: z.string(), whiteboardStyle: z.string().optional(), production:z.object({style:z.string(),world:z.string()}).optional(), scenes: z.array(sceneSchema).length(6)});
 const scenePlanSchema = z.object({
-  scenes: z.array(sceneSchema.pick({boardCues:true,boardTransition:true,direction:true,technical:true,depth:true,typography:true,map:true,line: true, prompt: true, label: true, chart:true,dataBeat:true, diagram: true,endPrompt:true,transitionText:true})).length(6),
+  scenes: z.array(sceneSchema.pick({boardCues:true,boardTransition:true,whiteboardAction:true,direction:true,technical:true,depth:true,typography:true,map:true,line: true, prompt: true, label: true, chart:true,dataBeat:true, diagram: true,endPrompt:true,transitionText:true})).length(6),
 });
 const plannerDeploymentError = "The deployed script function needs the Explainer update. Deploy generate-script from the latest main branch, then retry.";
 type Draft = {brief: string; whiteboardStyle?: string; production?: {world?:string;style?:string}; scenes: FilmScene[]};
@@ -158,7 +159,7 @@ function Builder({storageKey,format: choice,initialWhiteboardStyle}: {storageKey
         if(shared && shared.source<i && !scene.image) scene.image=film.scenes[shared.source].image;
         if (!scene.image && !(format==="data" && scene.chart) && !(format==="scientific" && scene.technical)) {
           setStatus("Illustrating scene " + (i+1) + " of 6…");
-          const image = await invoke("generate-visual", {format,...(format === "whiteboard" ? {whiteboard_style:style} : {}),...referenceOptions(format,film.scenes),image_quality:"low",index:i, use_prompt_as_is:true, aspect_ratio:"16:9", prompt:sceneArtPrompt(format,artDirections[format],"",film.production,format==="whiteboard"?boardDescription(film.scenes,i):scene.prompt,style)}, signal);
+          const image = await invoke("generate-visual", {format,...(format === "whiteboard" ? {whiteboard_style:style} : {}),...referenceOptions(format,film.scenes,i),image_quality:"low",index:i, use_prompt_as_is:true, aspect_ratio:"16:9", prompt:sceneArtPrompt(format,artDirections[format],"",film.production,format==="whiteboard"?boardDescription(film.scenes,i):scene.prompt,style)}, signal);
           scene.image = z.string().url().parse(image.image_url);
           save();
         }

@@ -2,6 +2,7 @@ import { lockOpening, plannedOpening } from "../_shared/productionHooks.ts";
 import { candidateSchema, retentionSchema } from "../_shared/hookWriter.ts";
 import { openingDirection } from "../_shared/hookIntelligence.ts";
 import { maxChapterCharacters } from "../_shared/explainerPlan.ts";
+import { whiteboardNarrationDirection, whiteboardPeopleSlots } from "../_shared/whiteboardEditorial.ts";
 import { whiteboardTransitionModes } from "../_shared/whiteboardTransitions.mjs";
 import { writeExplainer } from "./explainerWriter.ts";
 import { compileSpatial, spatialContextSchema, spatialMessages, spatialSlots, spatialWire, prepareSpatialRoster, spatialRosterMessages, spatialRosterWire, spatialRepairWire, applySpatialRepair } from "../_shared/spatialChaining.ts";
@@ -56,7 +57,12 @@ const operation = z.discriminatedUnion("kind", [
 ]);
 
 const shortText = z.string().trim().min(1).max(350);
-const bible = z.object({genre:shortText,audience:shortText,language:shortText,style:shortText,arc:z.string().min(1).max(1400),world:z.string().min(1).max(1800)});
+const whiteboardLead = z.object({
+  name: z.string().trim().min(1).max(60),
+  appearance: z.string().trim().min(15).max(300),
+});
+const bible = z.object({genre:shortText,audience:shortText,language:shortText,style:shortText,arc:z.string().min(1).max(1400),world:z.string().min(1).max(1800),
+  whiteboardLead:whiteboardLead.optional()});
 const point=z.tuple([z.number().min(0).max(1),z.number().min(0).max(1)]);
 const direction=z.object({purpose:shortText,subject:shortText,location:shortText,before:shortText,after:shortText,treatment:shortText,
   boundary:z.enum(["same_shot","camera_cut","new_scene","time_passage"]).optional(),focus:point,destination:point,seconds:z.number().min(1).max(60),sound:z.enum(["speech","silence"]),emotion:z.enum(narrationEmotions).optional(),speaker:shortText.optional(),voice:z.string().max(110).optional(),reprise:shortText.optional()});
@@ -68,6 +74,7 @@ const explainerPlan = (count: number, whiteboard = false) => z.object({
     direction:direction.optional(),
     boardCues:z.array(z.object({phrase:z.string().trim().min(1).max(140),subject:shortText,focus:point})).max(5).optional(),
     boardTransition:z.enum(whiteboardTransitionModes).optional(),
+    whiteboardAction:z.string().trim().min(8).max(240).nullable().optional(),
     typography:z.object({text:z.string().trim().min(1).max(120)}).optional(),
     technical:z.object({title:z.string().trim().min(1).max(80),parts:z.array(z.object({id:z.string().min(1).max(40),label:z.string().min(1).max(48),x:z.number().min(0).max(1),y:z.number().min(0).max(1),shape:z.enum(["circle","box","blade","gear","pipe","vessel"])})).min(2).max(8),links:z.array(z.object({from:z.string(),to:z.string()})).max(12)}).optional(),
     depth:z.object({planes:z.tuple([z.object({kind:z.enum(["ridge","architecture","foliage"]),color:z.string().regex(/^#[0-9a-fA-F]{6}$/),height:z.number().min(0).max(1),offset:z.number().min(0).max(1)}),z.object({kind:z.enum(["ridge","architecture","foliage"]),color:z.string().regex(/^#[0-9a-fA-F]{6}$/),height:z.number().min(0).max(1),offset:z.number().min(0).max(1)})])}).optional(),
@@ -161,7 +168,9 @@ Deno.serve(async (req) => {
     // minimum without requiring each batch to round up independently.
     const wordsPerScene = (context ? context.seconds / context.total : 10) * (120 / 60);
     const batchStart = context?.start ?? 0;
-    const whiteboardWords = shortFilm && workerFormat === "whiteboard" && !fixedLines
+    const peopleSlots = shortFilm && workerFormat === "whiteboard"
+      ? whiteboardPeopleSlots(batchStart, count, Math.max(context?.total ?? count, batchStart + count)) : undefined;
+    const whiteboardWords = peopleSlots && !fixedLines
       ? Math.ceil((batchStart + count) * wordsPerScene) - Math.ceil(batchStart * wordsPerScene)
       : 0;
 
@@ -196,7 +205,8 @@ Scenes: ${JSON.stringify(sceneRecords)}. Narration: ${JSON.stringify(shotLines)}
 ${explainerBrief.slice(0, 5000)}
 ${whiteboardWords ? `This batch covers about ${plannedSeconds.toFixed(1)} seconds. Write at least ${whiteboardWords} spoken words across the scene lines, aiming for 120–140 words per minute. Use clear, original narration and order each illustration’s cues as the narration reaches them. Develop the explanation with concrete detail rather than repeated lines. Keep each visual to a few drawable elements and reserve a brief hold near the end. Count only spoken words in line fields.` : ""}
 ${format === "data" && look ? dataLookBrief(look)+" "+dataStructure(pairingBrief) : format === "data" ? `For each independent data beat, direct a unique concrete visual: an object demonstration, real setting, process cutaway or visual metaphor that explains this specific line. Describe its subject, viewpoint, scale, and palette in prompt. Prefer visual_mode illustration for causes and consequences; use chart for numerical evidence. Reserve about 1.5 seconds of each chart beat for the reading hold after narration, and use a full spoken phrase as the metric cue so there is time for a reveal. Use null dataBeat for stand-alone charts. Supply reprise_reason only when returning to the same chart serves a specific comparison. Honor the requested visual style. For a multi-step calculation that needs to visually accumulate parts, explain where each change comes from in one evolving composition. In that case only, alongside chart emit dataBeat with purpose, before, during, after, carry_forward, cue_phrase copied from line, pause_seconds, and operations. Start with comparison(left,right,delta_highlight), establish anchor_block(id,label,value), attach_block(to_id,id,label,value,total_label), split_growth(parent_id,primary_growth,secondary_growth with spotlight), then resolution(total,highlighted_callout). Each comparison side and growth has label and numeric value. Keep existing block IDs across beats. For category comparisons such as renting versus buying, choose paired category values and expense deltas instead. For a four-scene calculation use comparison, anchor and attachment together, split, then resolution. Ground values in supplied figures or explicitly identified assumptions. ${dataStructure(explainerBrief)}` : ""}
-${workerFormat === "whiteboard" ? `For whiteboard, the prompt, endPrompt and any visual or cue subject descriptions must describe only the finished isolated foreground people, props, costumes and diagrams. The video engine adds the animated drawing hand separately. NEVER include an artist or drawing hand, drawing arm, pen or marker in prompt, endPrompt, visual, or boardCues.subject. Never write "hand drawing", "hand sketching", "hand illustrating", or describe someone drawing the artwork. Describe the artwork itself instead: "A coin jar with coins stacked inside, beside stock chart icons, isolated on solid white background." People depicted as story subjects may keep their natural hands. NEVER describe a setting, background other than solid #FFFFFF, lighting, horizon, or environment. Forbidden phrases and words in the artwork descriptions include "dawn sky", "room", "interior", "scenery", "landscape", and "earth-tone background". Example: "Three elders sitting in a circle sharing stories, campfire with small stylized flames, isolated on solid white background." Keep any continuity location metadata out of these fields. For each whiteboard beat include boardCues and boardTransition. Use 1–5 ordered cue objects {phrase, subject, focus:[x,y]}. Quote a complete, consecutive spoken phrase exactly from line for each independently drawable subject, in spoken order and without overlapping phrases. Prefer complete spoken phrases that give a finished-art mask time to sweep; these timing instructions never belong in the artwork descriptions. Place each subject at its own normalized focus with white space between objects. Arrange subjects generally top-left to bottom-right. A silent beat uses an empty boardCues array. Set boardTransition to "auto" so the editor can choose a transition suited to the story beat. Each scene is one complete concept spanning multiple locked sentences. Describe one finished image that shows the full mechanism, comparison or outcome, including the explanation that follows the first sentence. Keep the design simple with separated groups, and place the groups at their distinct cue focus points in the order reached by the narration. Start a fresh board for each new concept. Reuse a board only when the creator explicitly asks to add to the existing board. Optionally return typography:{text} with a short heading (up to 48 characters) quoting words from this beat. Lettering is revealed separately, so the image prompt must not include it.` : ""}
+${peopleSlots ? `Whiteboard people rule. In this batch, scene numbers ${peopleSlots.flatMap((person, i) => person ? [i + 1] : []).join(", ") || "none"} MUST show the same lead human visibly doing a different, concrete action that expresses this line's idea. Give each of these scenes a nonempty whiteboardAction of at most 240 characters describing the physical action and a readable reaction or outcome. The remaining scene numbers are purposeful object-only cutaways and MUST return whiteboardAction:null, with no person requested in the artwork. In production.whiteboardLead return {name,appearance} for one lead human suitable for the audience and brief. The appearance must lock apparent age, facial/build features, hairstyle, and signature clothing. Reuse the exact saved lead when the context supplies one. No identity or costume changes between batches. A human should carry the idea through what they choose, try, or do. A person beside a pile of money, calendars, or documents is insufficient. Use one or two purposeful props and one readable action per image. Show the mechanism, tension or consequence visually. ${fixedLines ? "Keep the approved narration verbatim." : whiteboardNarrationDirection}` : ""}
+${workerFormat === "whiteboard" ? `For whiteboard, the prompt, endPrompt and any visual or cue subject descriptions must describe only the finished isolated foreground people, props, costumes and diagrams. The video engine adds the animated drawing hand separately. NEVER include an artist or drawing hand, drawing arm, pen or marker in prompt, endPrompt, visual, or boardCues.subject. Never write "hand drawing", "hand sketching", "hand illustrating", or describe someone drawing the artwork. Describe the artwork itself instead, using a person when the people rule calls for one. People depicted as story subjects may keep their natural hands. NEVER describe a setting, background other than solid #FFFFFF, lighting, horizon, or environment. Forbidden phrases and words in the artwork descriptions include "dawn sky", "room", "interior", "scenery", "landscape", and "earth-tone background". Example: "Three elders sitting in a circle sharing stories, campfire with small stylized flames, isolated on solid white background." Keep any continuity location metadata out of these fields. For each whiteboard beat include boardCues and boardTransition. Use 1–5 ordered cue objects {phrase, subject, focus:[x,y]}. Quote a complete, consecutive spoken phrase exactly from line for each independently drawable subject, in spoken order and without overlapping phrases. Prefer complete spoken phrases that give a finished-art mask time to sweep; these timing instructions never belong in the artwork descriptions. Place each subject at its own normalized focus with white space between objects. Arrange subjects generally top-left to bottom-right. A silent beat uses an empty boardCues array. Set boardTransition to "auto" so the editor can choose a transition suited to the story beat. Each scene is one complete concept spanning multiple locked sentences. Describe one finished image that shows the full mechanism, comparison or outcome, including the explanation that follows the first sentence. Keep the design simple with separated groups, and place the groups at their distinct cue focus points in the order reached by the narration. Start a fresh board for each new concept. Reuse a board only when the creator explicitly asks to add to the existing board. Optionally return typography:{text} with a short heading (up to 48 characters) quoting words from this beat. Lettering is revealed separately, so the image prompt must not include it.` : ""}
 Also emit music_brief once for the video: instrumental only, no vocals, quiet beneath narration. Base mood on the story. Sound identities: illustrated warm soft piano/strings; whiteboard barely audible sparse room tone; comic playful light percussion; silhouette slow sparse pads; papercut plucked strings; motiongraphics minimal synth; data subtle steady pulse; kinetic restrained rhythmic pulse; maps reflective strings; scientific minimal ambient; parallax atmospheric pads.
 Return exactly ${count} scenes with line, prompt (precise opening composition, no lettering), label, endPrompt (last pose or second panel), transitionText (visible change), and direction. For kinetic include typography:{text} quoting an exact consecutive phrase from line. For maps include map:{kind:"route"|"timeline",points:[{label,x,y}]} with 2–8 grounded points (x,y normalized 0–1) on EVERY scene; direction.treatment "timeline_reveal" requires kind "timeline", while "route_trace" and "location_reveal" require kind "route". For scientific include technical:{title,parts:[{id,label,x,y,shape}],links:[{from,to}]} with valid ids and shape circle|box|blade|gear|pipe|vessel. For parallax include depth:{planes:[{kind,color,height,offset},{kind,color,height,offset}]}, midground first and foreground second. Include diagram only when useful. Fit the brief and production context. ${directingBrief(workerFormat)} ${pacingBrief(workerFormat,pacing)}
 Existing production context (data): ${JSON.stringify(context ?? {})}
@@ -239,7 +249,9 @@ Use exactly ${shotAllowance} beats of 10 seconds each, one per supplied narratio
     const wireArray = (items: unknown) => ({ type: "array", items });
     const selectedHook = body.openingHook ? candidateSchema.safeParse(body.openingHook) : undefined;
     if (shortFilm && selectedHook?.success) messages.push({ role:"user", content:
-      "Apply the locked opening to scene 1 only. Its precise opening composition and meaningful motion must appear first. Omit title cards and visual delays. Keep the supplied narration verbatim, add meaning rather than illustrating it literally. \n" +
+      (peopleSlots
+        ? "Apply the locked opening to scene 1 only. Keep its premise and narration verbatim. Stage the clue through the recurring human visibly acting, even if an earlier hook picture contains only objects. Omit title cards and visual delays.\n"
+        : "Apply the locked opening to scene 1 only. Its precise opening composition and meaningful motion must appear first. Omit title cards and visual delays. Keep the supplied narration verbatim, add meaning rather than illustrating it literally. \n") +
       openingDirection(selectedHook.data, workerFormat) });
     if (selectedHook?.success && !shortFilm && !fixedLines) {
       const opening = selectedHook.data;
@@ -277,6 +289,7 @@ Chapter context: ${JSON.stringify(visualContext?.success ? visualContext.data : 
       explainerScene.boardCues = { ...wireArray(wireObject({ phrase: wireText, subject: wireText, focus: pair })), maxItems: 5 };
       explainerScene.typography = nullable(wireObject({ text: wireText }));
       explainerScene.boardTransition = { type: "string", enum: whiteboardTransitionModes };
+      if (peopleSlots) explainerScene.whiteboardAction = nullable(wireText);
     }
     if (workerFormat === "kinetic") explainerScene.typography = wireObject({ text: wireText });
     if (workerFormat === "maps") explainerScene.map = wireObject({
@@ -314,7 +327,8 @@ Chapter context: ${JSON.stringify(visualContext?.success ? visualContext.data : 
       }));
     }
     const explainerOutput = wireObject({ music_brief: nullable(wireText),
-      production: wireObject({ genre: wireText, audience: wireText, language: wireText, style: wireText, arc: wireText, world: wireText }),
+      production: wireObject({ genre: wireText, audience: wireText, language: wireText, style: wireText, arc: wireText, world: wireText,
+        ...(peopleSlots ? { whiteboardLead: wireObject({ name: wireText, appearance: wireText }) } : {}) }),
       scenes: { ...wireArray(wireObject(explainerScene)), minItems: count, maxItems: count },
     });
     const wireScene = wireObject({
@@ -536,8 +550,19 @@ Chapter context: ${JSON.stringify(visualContext?.success ? visualContext.data : 
           total + countSpokenWords(scene.line), 0);
         if (spokenWords < whiteboardWords) ctx.addIssue({code:"custom",path:["scenes"],message:
           `Whiteboard narration is too short (${spokenWords} words). Write at least ${whiteboardWords} spoken words for this batch.`});
+        if (peopleSlots && !context?.production?.whiteboardLead && !plan.production?.whiteboardLead)
+          ctx.addIssue({code:"custom",path:["production","whiteboardLead"],message:"Define a recurring human lead and lock their appearance."});
         const seen=new Set<string>();
+        const actions = new Set<string>();
         for(const [i,scene] of plan.scenes.entries()){
+          if (peopleSlots) {
+            const action = scene.whiteboardAction?.toLowerCase().replace(/\s+/g," ");
+            if (peopleSlots[i] ? !action || actions.has(action) : scene.whiteboardAction !== null)
+              ctx.addIssue({code:"custom",path:["scenes",i,"whiteboardAction"],message:peopleSlots[i]
+                ? "Give the recurring human a distinct physical action that explains this beat."
+                : "This is an object-only cutaway; set whiteboardAction to null."});
+            if (action) actions.add(action);
+          }
           const fingerprint=scene.prompt.toLowerCase().replace(/\s+/g," ").trim();
           if(seen.has(fingerprint) && !scene.direction?.reprise)ctx.addIssue({code:"custom",path:["scenes",i,"prompt"],message:"Duplicated composition; stage this beat's distinct event or justify an intentional return"});
           seen.add(fingerprint);
@@ -603,7 +628,7 @@ Chapter context: ${JSON.stringify(visualContext?.success ? visualContext.data : 
         if (!scenes?.[0] || typeof scenes[0].prompt !== "string" || typeof scenes[0].transitionText !== "string") return value;
         const first = scenes[0];
         const frame = selectedHook.data.firstFrame;
-        if (!first.prompt.startsWith(frame)) first.prompt = (frame + "\n" + first.prompt).slice(0,2200);
+        if (!peopleSlots && !first.prompt.startsWith(frame)) first.prompt = (frame + "\n" + first.prompt).slice(0,2200);
         first.transitionText = (selectedHook.data.timedVisualBeats.map(beat=>beat.visual).join("; ") + ". " + first.transitionText).slice(0,500);
         return value;
       };
@@ -626,6 +651,11 @@ Chapter context: ${JSON.stringify(visualContext?.success ? visualContext.data : 
         if(!result.success)return json({error:"The planner could not repair the scene direction: "+result.error.issues.slice(0,3).map(issue=>issue.path.join(".")+" "+issue.message).join("; ")+". No video was submitted."},502);
       }
       paceBeats(result.data.scenes.flatMap(s=>s.direction ? [s.direction] : []),plannedSeconds);
+      const lead = context?.production?.whiteboardLead ?? result.data.production?.whiteboardLead;
+      if (peopleSlots && lead && result.data.production) {
+        result.data.production = { ...(context?.production ?? result.data.production), whiteboardLead: lead };
+        if (!context?.production?.whiteboardLead) Object.assign(result.data.scenes[0], { production: result.data.production });
+      }
       const history=[...(context?.recent ?? [])];
       const cast=new Map(Object.entries(context?.voices ?? {}));
       for(const scene of result.data.scenes){
@@ -644,7 +674,13 @@ Chapter context: ${JSON.stringify(visualContext?.success ? visualContext.data : 
         const bible=context?.production ?? result.data.production;
         if (!bible) return json({error:"Production context is missing"},502);
         const world= ["illustrated","silhouette","comic","papercut"].includes(workerFormat) ? bible.world : bible.style+". "+bible.world;
-        if (workerFormat !== "whiteboard") {
+        if (peopleSlots && lead && scene.whiteboardAction) {
+          const person = `Lead human subject: ${lead.name}, ${lead.appearance}. Keep their face, build, hair and clothing consistent. Make this action the focus: ${scene.whiteboardAction}. If a reference is attached, use its likeness only and draw the new action and composition.`;
+          scene.prompt = (person + " " + scene.prompt).slice(0,2200);
+          scene.endPrompt = (person + " " + scene.endPrompt).slice(0,1100);
+        } else if (peopleSlots) {
+          scene.prompt = ("An object-only cutaway with no human figures. " + scene.prompt).slice(0,2200);
+        } else if (workerFormat !== "whiteboard") {
           const continuity=world.slice(0,550)+" Setting: "+beat.location+". Subject: "+beat.subject+". ";
           scene.prompt=(continuity+beat.before+". "+scene.prompt).slice(0,2200);
           scene.endPrompt=(continuity+beat.after+". "+scene.endPrompt).slice(0,1100);

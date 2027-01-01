@@ -14,12 +14,14 @@ export const formatArt = {
 };
 
 // The first saved illustration doubles as the film's visual reference. No extra generation.
-export function usesArtReference(format) {
+export function usesArtReference(format, scenes = []) {
+  if (format === "whiteboard") return !!scenes[0]?.whiteboardAction;
   return ["illustrated", "comic", "silhouette", "papercut"].includes(format);
 }
 
-export function referenceOptions(format, scenes) {
-  if (!usesArtReference(format)) return {};
+export function referenceOptions(format, scenes, index = 0) {
+  if (!usesArtReference(format, scenes)) return {};
+  if (format === "whiteboard" && (index === 0 || !scenes[index]?.whiteboardAction)) return {};
   const reference = scenes[0]?.image ?? scenes[0]?.image_url;
   return reference ? { reference_image_url: reference } : {};
 }

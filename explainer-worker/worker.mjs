@@ -443,7 +443,7 @@ async function work(job,token){
         return;
       }
       const pictures = pictureRetakeRequest(job, edit);
-      const artworkReferences = pictures.picture_retake ? pictures : referenceOptions(job.format, scenes);
+      const artworkReferences = pictures.picture_retake ? pictures : referenceOptions(job.format, scenes, i);
       const candidate={...original,
         prompt:`Replacement direction: ${normalizePictureMentions(edit.prompt)}. Original scene: ${original.prompt ?? ""}`.slice(0,2200)};
 
@@ -537,11 +537,11 @@ async function work(job,token){
     if (!assemblyOnly && motionClip && !scenes[motionIndex]?.saved) await loadMotionClip();
     if (!assemblyOnly) await prepareMusic(job,{save,invoke,wait,operation});
     if (!assemblyOnly) await prepareSceneAssets({
-      scenes, lockArtwork: usesArtReference(job.format), data: job.format === "data", comic: job.format === "comic", saveScene, operation, wait,
+      scenes, lockArtwork: usesArtReference(job.format, scenes), data: job.format === "data", comic: job.format === "comic", saveScene, operation, wait,
       imageConcurrency: process.env.EXPLAINER_IMAGE_CONCURRENCY,
       speechConcurrency: process.env.EXPLAINER_SPEECH_CONCURRENCY,
       image: (scene, secondPanel) => invoke("generate-visual", {
-        ...referenceOptions(job.format,scenes), ...(job.format==="whiteboard"?{format:"whiteboard"}:{}), image_quality: "low", use_prompt_as_is: true,
+        ...referenceOptions(job.format,scenes,scenes.indexOf(scene)), ...(job.format==="whiteboard"?{format:"whiteboard"}:{}), image_quality: "low", use_prompt_as_is: true,
         prompt: artPrompt(secondPanel ? scene.endPrompt || scene.prompt : job.format==="whiteboard" ? boardDescription(scenes,scenes.indexOf(scene),whiteboard) : scene.prompt),
       }),
       speech: sceneSpeech,
