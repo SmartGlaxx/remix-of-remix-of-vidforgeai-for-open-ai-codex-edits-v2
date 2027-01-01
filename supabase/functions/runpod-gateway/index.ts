@@ -1,5 +1,7 @@
 import { corsHeaders } from "npm:@supabase/supabase-js@2/cors";
 
+import { speedExportRoute } from "../_shared/videoExportSpeed.ts";
+
 const RUNPOD_BASE = "https://api.runpod.ai/v2";
 
 Deno.serve(async (req) => {
@@ -27,6 +29,8 @@ Deno.serve(async (req) => {
     if (!route || typeof route !== "string") {
       return json({ error: "route is required" }, 400);
     }
+
+    if (route.trim().toLowerCase() === speedExportRoute) return json({ error: "Use the finished video export controls." }, 403);
 
     // The deployed legacy workflows submit speech internally, even with a stock ID.
     if (["workflow/full-video","workflow/generate-tts","voxai/generate-tts"].includes(route.trim().toLowerCase())) {

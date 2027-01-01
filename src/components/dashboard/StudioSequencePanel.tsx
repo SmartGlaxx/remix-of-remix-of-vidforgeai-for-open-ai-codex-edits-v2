@@ -19,7 +19,7 @@ const POLL_MS = 5000;
 const usd = (n: number) => `$${n.toFixed(4)}`;
 type CutShot = { shot: StudioShot; take: StudioTake };
 
-export default function StudioSequencePanel({onReviewShot,onCheckpoint}:{onReviewShot?:(id:string)=>void;onCheckpoint?:(pending:PendingStudioSequence)=>Promise<void>} = {}) {
+export default function StudioSequencePanel({onReviewShot,onCheckpoint,exportProjectId}:{exportProjectId?:string;onReviewShot?:(id:string)=>void;onCheckpoint?:(pending:PendingStudioSequence)=>Promise<void>} = {}) {
   const { voiceoverTracks, sequenceVoiceover, setSequenceVoiceover, soundtrackTracks, studioClips: shots, studioSequence, setStudioSequence,
     pendingStudioSequence,setPendingStudioSequence,scriptDraft,scriptSections,
     sequenceSoundtrack: soundtrack, setSequenceSoundtrack: setSoundtrack,
@@ -246,7 +246,7 @@ export default function StudioSequencePanel({onReviewShot,onCheckpoint}:{onRevie
         {studioSequence && <div className="space-y-3 border-t border-border pt-5">
           <div className="flex flex-wrap items-center justify-between gap-2"><h4 className="font-semibold">Finished video</h4>
             {studioSequence.jobId && <p className="max-w-full break-all rounded-md bg-background px-2.5 py-1.5 font-mono text-[11px] text-muted-foreground">Stitch job · {studioSequence.jobId}</p>}</div>
-          <StudioClipPlayer key={studioSequence.videoUrl} label="Finished video" videoUrl={studioSequence.videoUrl} saved={studioSequence.saved} />
+          <StudioClipPlayer key={studioSequence.videoUrl} exportProjectId={exportProjectId} label="Finished video" videoUrl={studioSequence.videoUrl} saved={studioSequence.saved} />
           <HookCheck report={studioSequence.hookReport} planned={!!hookId} onScene={onReviewShot && studioSequence.shotIds
             ? index=>{const shotId=studioSequence.shotIds?.[index]; if (shotId) onReviewShot(shotId);} : undefined}/>
         </div>}

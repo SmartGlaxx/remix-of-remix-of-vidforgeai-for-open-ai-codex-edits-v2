@@ -1,6 +1,7 @@
 import { useEffect, useId, useState } from "react";
 import { Check, Minus, PencilLine } from "lucide-react";
 import AdaptiveVideo from "@/components/common/VideoViewport";
+import type { VideoSpeedExport } from "@/components/common/VideoSpeedDownload";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Kv, Pill, pad2 } from "@/components/dashboard/WorkspaceUI";
@@ -22,8 +23,8 @@ const hostNames: Record<string, string> = { studio: "Studio presenter", finance:
 const Mark = ({ done, label }: { done: boolean; label: string }) => <span className={`relative inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs ${done ? "bg-primary/15 text-primary" : "bg-muted text-muted-foreground"}`}>{done ? <Check size={11} aria-hidden /> : <Minus size={11} aria-hidden />}{label}<span className="sr-only">{done ? " saved" : " not saved yet"}</span></span>;
 
 /** Everything saved for one project video: the film (or a placeholder), its manuscript, scene guides, settings and what a retry keeps. */
-export default function ProjectVideoDetails({ video, format, formatName, expected, voiceName, previews, open, onOpenChange, onOpenInEditor, onRetry, managing, busyReason }: {
-  video: VideoRecord; previews?: PreviewCandidate[]; format: string; formatName: string; expected: number; voiceName?: string; open: boolean;
+export default function ProjectVideoDetails({ video, format, formatName, expected, voiceName, previews, speedExport, open, onOpenChange, onOpenInEditor, onRetry, managing, busyReason }: {
+  video: VideoRecord; previews?: PreviewCandidate[]; speedExport?: VideoSpeedExport; format: string; formatName: string; expected: number; voiceName?: string; open: boolean;
   onOpenChange: (open: boolean) => void; onOpenInEditor: () => void; onRetry?: () => void; managing?: boolean; busyReason?: string;
 }) {
   const hint = useId();
@@ -46,7 +47,7 @@ export default function ProjectVideoDetails({ video, format, formatName, expecte
     <DialogContent className="max-h-[90vh] max-w-4xl overflow-y-auto">
       <DialogHeader><DialogTitle>Video details</DialogTitle><DialogDescription>{video.topic} · started {timeAgo(video.created_at)}</DialogDescription></DialogHeader>
       <div className="space-y-5">
-        {finished && film ? <AdaptiveVideo src={film} poster={previews?.find(item=>item.kind==="image")?.url ?? fallback} controls aria-label="Finished video" className="aspect-video w-full rounded-xl bg-black" />
+        {finished && film ? <AdaptiveVideo speedExport={speedExport} src={film} poster={previews?.find(item=>item.kind==="image")?.url ?? fallback} controls aria-label="Finished video" className="aspect-video w-full rounded-xl bg-black" />
           : <div className="explainer-monitor" role="img" aria-label="Video placeholder"><ProjectThumbnail className="mb-2 aspect-video w-48 rounded-md" fallback={fallback} candidates={previews} /><h4>{finished ? "Loading your video…" : video.state === "attention" ? "This video is paused" : "This video is still being made"}</h4><p>{finished ? "" : "The finished film appears here. Everything saved so far is listed below."}</p></div>}
         <div className="flex flex-wrap items-center gap-2"><Pill tone={finished ? "ok" : video.state === "attention" ? "warn" : "iris"}>{videoStateLabel(video)}</Pill>
           <Button disabled={!!busyReason} aria-describedby={busyReason ? hint : undefined} onClick={onOpenInEditor}><PencilLine size={15} />Open in editor</Button>

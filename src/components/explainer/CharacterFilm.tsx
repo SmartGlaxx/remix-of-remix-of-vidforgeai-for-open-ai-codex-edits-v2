@@ -14,15 +14,15 @@ import { assembleScript } from "../../../supabase/functions/_shared/spokenScript
 import { NARRATION_FPS } from "../../../supabase/functions/_shared/narratedCuts";
 import CharacterVideoHistory from "./CharacterVideoHistory";
 import CharacterFilmEditor, { type EditableTake } from "./CharacterFilmEditor";
-import { CaptionDownload, CaptionTrack, ClosedCaptionToggle } from "./ClosedCaptions";
-import { timedCues } from "./closedCaptions";
+import { CaptionTrack, ClosedCaptionToggle } from "./ClosedCaptions";
+import { timedCues, toSrt } from "./closedCaptions";
 import CharacterImageStylePicker from "./CharacterImageStylePicker";
 import { characterImageStyle, type CharacterImageStyleId } from "../../../supabase/functions/_shared/characterImageStyles";
 import FallbackNotice from "./FallbackNotice";
 import ShotBoard from "./ShotBoard";
 import { referencePng } from "./referencePng";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Check, Download, Film, Loader2, Pause, Play, RefreshCw, Upload, Wand2 } from "lucide-react";
+import { Check, Film, Loader2, Pause, Play, RefreshCw, Upload, Wand2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -38,7 +38,7 @@ import { clipProductionProgress } from "./productionProgress";
 
 type Shot = { fallback?:string; direction?:EventDirection;frame_check?:FrameCheck;board_start_path?:string;board_end_path?:string; id: string; index: number; chapter: number; duration: number; line: string; purpose: string; visual: string; action: string; transition: "cut" | "continue"; state: string; error: string | null; video_path: string | null; video_url?: string | null };
 type Chapter = { key: string; indices: number[]; state: string; error?: string };
-type Film = { hook_plan?:HookPlan; cap_cents?:number; reserved_cents?:number; asset_paths?:FilmImage[]; planned_seconds?:number; preparation?:Preparation;scenes?:SceneRecord[]; id: string; state: string; seconds: number; script: string; audio_mode: string; image_path: string; estimated_usd: number; final_video_url: string | null; music_path?: string | null; error: string | null; mismatch: boolean; spoken_seconds: number; narration: { chapter: number; path: string; seconds: number }[]; chapters: Chapter[] };
+type Film = { hook_plan?:HookPlan; cap_cents?:number; reserved_cents?:number; asset_paths?:FilmImage[]; planned_seconds?:number; preparation?:Preparation;scenes?:SceneRecord[]; id: string; state: string; seconds: number; script: string; audio_mode: string; image_path: string; estimated_usd: number; final_video_url: string | null; final_video_path?: string | null; music_path?: string | null; error: string | null; mismatch: boolean; spoken_seconds: number; narration: { chapter: number; path: string; seconds: number }[]; chapters: Chapter[] };
 type View = { hook_check?:{state:string;report?:HookReport}; film: Film; shots: Shot[]; takes?: EditableTake[]; progress: { running?:number; queued?:number; completed?:number; clips?:number; eta?:number|null; ceiling?:number; saved: number; total: number; chapter: number; chapters: number; phase: string } };
 
 const hosts = [
@@ -442,7 +442,14 @@ function Builder({ owner,simple }: { owner: string; simple:boolean }) {
     planned={!!view.film.hook_plan} onScene={view.film.preparation?.style === "talking" ? undefined : index=>{
       const shot = view.shots[index]; if (shot) {setHookEditShot(shot.id);setEditing(true);}
     }}/>;
-  const captionControls=view?.film.final_video_url?<div className="space-y-2"><ClosedCaptionToggle checked={captions} onChange={setCaptions} note="Show this film's spoken lines as captions viewers can switch on or off, and download them as an SRT file."/>{captions&&captionCues.length>0&&<CaptionDownload cues={captionCues}/>}</div>:null;
+  const captionControls=view?.film.final_video_url?<div className="space-y-2"><ClosedCaptionToggle checked={captions} onChange={setCaptions} note="Show this film's spoken lines as captions viewers can switch on or off, and download them as an SRT file."/></div>:null;
+  const speedExport = view?.film.final_video_url ? {
+    kind: "character" as const, id: view.film.id, downloadOriginal: () => void download(), originalDisabled: downloading,
+    subtitlesAtRate: captions && captionCues.length ? (rate: number) => {
+      const cues = captionCues.map(cue => ({ ...cue, start: cue.start / rate, end: cue.end / rate }));
+      return "data:text/plain;charset=utf-8," + encodeURIComponent(toSrt(cues));
+    } : undefined,
+  } : undefined;
   const plannedAnimation=animatedShots.reduce((total,shot)=>total+timelineSeconds(shot),0);
   const plannedIllustrated=(view?.shots ?? []).filter(item=>item.direction?.still_motion).reduce((total,shot)=>total+timelineSeconds(shot),0);
   const displaySeconds=(value:number)=>Number(value.toFixed(1));
@@ -516,7 +523,7 @@ function Builder({ owner,simple }: { owner: string; simple:boolean }) {
       detail={`${view.progress.completed ?? view.progress.saved} of ${view.progress.clips ?? view.progress.total} clips saved · Chapter ${view.progress.chapter} of ${view.progress.chapters}`}
       status={view.film.error ? "Paused — saved clips are kept." : busy || view.progress.phase} />}
     <p role="status">{busy||view?.film.error||view?.progress.phase}</p>{view?.film.preparation?.phase==="ready" && <p className="text-sm text-muted-foreground">Planned runtime · {view.film.planned_seconds ?? view.shots.reduce((total, shot) => total + shot.duration, 0)} seconds</p>}{error&&<p role="alert">{error}</p>}
-    {view?.film.final_video_url&&<><AdaptiveVideo controls src={view.film.final_video_url} className="w-full">{captionCues.length>0&&<CaptionTrack cues={captionCues}/>}</AdaptiveVideo><div className="flex flex-wrap gap-2"><Button onClick={download}>Download MP4</Button>{editToggle}</div>{captionControls}{finishedHook}</>}
+    {view?.film.final_video_url&&<><AdaptiveVideo key={view.film.final_video_path ?? view.film.id} speedExport={speedExport} controls src={view.film.final_video_url} className="w-full">{captionCues.length>0&&<CaptionTrack cues={captionCues}/>}</AdaptiveVideo><div className="flex flex-wrap gap-2">{editToggle}</div>{captionControls}{finishedHook}</>}
     {!view?.film.final_video_url && editToggle}{editor}
     {view?.film.preparation?.style === "mixed" && view.film.preparation.phase === "ready" && <p className="text-sm text-muted-foreground">Planned mix · {displaySeconds(plannedAnimation)}s animated · {displaySeconds(plannedIllustrated)}s illustrated</p>}
     {view?.film.preparation?.master_components && <details className="rounded-xl border p-3 text-sm">
@@ -628,8 +635,8 @@ function Builder({ owner,simple }: { owner: string; simple:boolean }) {
 
         {view?.film.final_video_url
           ? <div className="space-y-2">
-            <AdaptiveVideo key={view.film.final_video_url} controls playsInline preload="metadata" src={view.film.final_video_url} className="max-h-96 w-full rounded-lg bg-muted object-contain" aria-label="Finished film" onError={() => setError("The finished film could not play. Try downloading it.")}>{captionCues.length>0&&<CaptionTrack cues={captionCues}/>}</AdaptiveVideo>
-            <div className="flex flex-wrap items-center gap-3"><Button variant="outline" disabled={downloading} onClick={download}><Download className="mr-2 h-4 w-4" />{downloading ? "Downloading…" : "Download film"}</Button>{editToggle}<span className="text-xs text-muted-foreground">{view.film.planned_seconds ?? view.film.seconds}s planned · US${Number(view.film.estimated_usd).toFixed(2)} video generation</span></div>
+            <AdaptiveVideo key={view.film.final_video_path ?? view.film.id} speedExport={speedExport} controls playsInline preload="metadata" src={view.film.final_video_url} className="max-h-96 w-full rounded-lg bg-muted object-contain" aria-label="Finished film" onError={() => setError("The finished film could not play. Try downloading it.")}>{captionCues.length>0&&<CaptionTrack cues={captionCues}/>}</AdaptiveVideo>
+            <div className="flex flex-wrap items-center gap-3">{editToggle}<span className="text-xs text-muted-foreground">{view.film.planned_seconds ?? view.film.seconds}s planned · US${Number(view.film.estimated_usd).toFixed(2)} video generation</span></div>
             {captionControls}{finishedHook}
           </div>
           : <div className="grid aspect-video place-items-center overflow-hidden rounded-xl border bg-muted text-muted-foreground">{image?<img src={image} alt="Film reference preview" className="h-full w-full object-contain"/>:<span className="flex items-center gap-2 text-sm"><Film className="h-5 w-5"/>Film preview</span>}</div>}
