@@ -1,9 +1,9 @@
 # PR #155 human-led Whiteboard rollout
 
 - [x] Confirmed PR is open at head 6963e227d96a639940561f3d043f0623931f2254; applied its exact changed files locally without migrations. GitHub merge is blocked: no authenticated GitHub connection or merge tool.
-- [x] 193 offline tests pass, compilation is green, exact PR file match and worker renderer bundling pass; signed-in Generate loads and reloads with generation and writes blocked. Independent review is running.
+- [x] 193 offline tests pass, compilation is green, exact PR file match and worker renderer bundling pass; signed-in Generate loads and reloads with generation and writes blocked. Independent review completed clean (0 critical, 0 high); the completion notice reported this result, but its referenced findings file was unavailable.
 - [x] Deployed generate-script; submitted source SHA-256 48fc0eecc11b3b6dfc3457bda1c19e8e63434545bf21c90d8b7521ef20c4a06e. Local preview build is green.
-- [ ] Publish refreshed frontend; request follows source commit.
+- [ ] Publish refreshed frontend. Publish request was declined; local preview is refreshed and checked, but the published site is not updated by this request.
 - [ ] Rebuild and redeploy external CPU explainer-worker. Blocked: no Railway connection, host credentials or Docker here; Muse must deploy the final merged commit with current configuration and progress preserved.
 
 # PR #154 adaptive Whiteboard timing rollout
