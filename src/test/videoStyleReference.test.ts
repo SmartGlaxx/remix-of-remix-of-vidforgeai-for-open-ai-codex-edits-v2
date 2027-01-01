@@ -6,6 +6,7 @@ import { characterImageStyles } from "../../supabase/functions/_shared/character
 import { videoStyleReference, storyStyleReference } from "../../supabase/functions/_shared/videoStyleReference";
 import { characterStyleSample } from "../../supabase/functions/_shared/characterImageStyleSamples";
 import { addImageReferences, imageStyleInstructions } from "../../supabase/functions/_shared/imageStyleReference";
+import { sanitizeScenePrompt, sceneNegativePrompt, sceneTextRule } from "../../supabase/functions/_shared/whiteboardLabels";
 
 afterEach(() => vi.unstubAllGlobals());
 function bytes(blob: Blob): Promise<ArrayBuffer> {
@@ -45,7 +46,7 @@ it("forwards style references through the actual image handler for scenes and ed
   vi.stubGlobal("fetch", vi.fn(async()=>new Response("saved scene",{status:200})));
   const source = readFileSync("supabase/functions/generate-visual/index.ts","utf8").replace(/^import .*;\n/gm, "");
   const code = ts.transpile(source, {target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.None});
-  new Function("corsHeaders", "generateAndStore", "videoStyleReference", code)({},gen,videoStyleReference);
+  new Function("corsHeaders", "generateAndStore", "videoStyleReference", "sanitizeScenePrompt", "sceneNegativePrompt", "sceneTextRule", code)({},gen,videoStyleReference,sanitizeScenePrompt,sceneNegativePrompt,sceneTextRule);
   for (const format of ["whiteboard", "illustrated", "comic", "director"]) {
     const result = await handler!(new Request("https://example.com", {method:"POST", body:JSON.stringify({prompt:"A new scene", format, whiteboard_style:"hyper-realistic", use_prompt_as_is:true})}));
     expect(result.status).toBe(200);
@@ -118,7 +119,7 @@ it("authorizes the worker before resolving private retake pictures and keeps its
   });
   const source = readFileSync("supabase/functions/generate-visual/index.ts","utf8").replace(/^import .*;\n/gm, "");
   const code = ts.transpile(source, { target:ts.ScriptTarget.ES2022, module:ts.ModuleKind.None });
-  const dependencies = { corsHeaders: {}, generateAndStore: gen, videoStyleReference, createClient, pictureUuid, loadPictureRetake };
+  const dependencies = { corsHeaders: {}, generateAndStore: gen, videoStyleReference, createClient, pictureUuid, loadPictureRetake, sanitizeScenePrompt, sceneNegativePrompt, sceneTextRule };
   new Function(...Object.keys(dependencies), code)(...Object.values(dependencies));
   const request = (key:string) => new Request("https://project.test", { method:"POST", headers:{ Authorization:"Bearer "+key },
     body: JSON.stringify({ prompt:"Reuse @picture2 with the uploaded prop", format:"whiteboard", whiteboard_style:"bw-photo",

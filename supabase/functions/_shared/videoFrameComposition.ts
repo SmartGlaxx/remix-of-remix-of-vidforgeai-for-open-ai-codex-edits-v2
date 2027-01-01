@@ -25,7 +25,7 @@ export const whiteboardFrameRule = [
   "Show each requested subject once. Preserve the requested medium, lighting on the subjects, and surface textures. Keep visual details within each subject's silhouette and leave the white space between subjects blank.",
 ].join(" ");
 
-export const whiteboardFrameReminder = "One borderless whiteboard sheet: isolated subjects on shared white paper, no frame, no boxes, no divider lines, no text.";
+export const whiteboardFrameReminder = "One borderless whiteboard sheet: isolated subjects on shared white paper, no frame, no boxes, no divider lines. Short quoted labels may be written legibly; no sentences or paragraphs.";
 
 export function singleFramePrompt(shot: string, whiteboard = false) {
   // Keep the constraint at both ends so a long shot description cannot bury it.

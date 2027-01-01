@@ -6,6 +6,7 @@ import { corsHeaders } from "npm:@supabase/supabase-js@2/cors";
 import { videoStyleReference } from "../_shared/videoStyleReference.ts";
 
 import { generateAndStore } from "../_shared/openai-image.ts";
+import { sanitizeScenePrompt, sceneNegativePrompt, sceneTextRule } from "../_shared/whiteboardLabels.ts";
 
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
@@ -34,7 +35,8 @@ Deno.serve(async (req) => {
       : aspectRatio === "1:1" ? { width: 1024, height: 1024 }
       : { width: 1344, height: 768 };
 
-    const cleanPrompt = sanitizePrompt(prompt);
+    const whiteboard = body.format === "whiteboard";
+    const cleanPrompt = sanitizeScenePrompt(prompt, whiteboard);
     const stylePreset = PRESET_STYLE[style] ?? PRESET_STYLE["Cinematic"];
     const ambiancePreset = AMBIANCE[ambiance] ?? AMBIANCE["Neutral & Realistic"];
     const cameraPreset = CAMERA[camera] ?? CAMERA["Epic Wide Shot (Scale)"];
@@ -71,7 +73,7 @@ Deno.serve(async (req) => {
     const bibleNegatives = bible && Array.isArray(bible.avoid) && bible.avoid.length
       ? bible.avoid.join(", ")
       : "";
-    const negativePrompt = [UNIVERSAL_NEGATIVE, bibleNegatives, extraNegative].filter(Boolean).join(", ");
+    const negativePrompt = [sceneNegativePrompt(whiteboard), bibleNegatives, extraNegative].filter(Boolean).join(", ");
 
     // Accept only public artwork written by this function. Never fetch caller-supplied hosts.
     let reference: Blob | undefined;
@@ -109,7 +111,7 @@ Deno.serve(async (req) => {
     }
     const imageStyle = videoStyleReference(body.format, body.whiteboard_style, style);
     const format = body.format === "data" || body.format === "diagram" || body.format === "whiteboard" ? body.format : undefined;
-    const gen = await generateAndStore(`${finalPrompt}\nAbsolutely no text, letters, words, logos or watermarks. Avoid: ${negativePrompt}`, aspectRatio, "visuals", "generated", body.image_quality === "low" ? "low" : "medium", reference, undefined, imageStyle, { format, subjects });
+    const gen = await generateAndStore(`${finalPrompt}\n${sceneTextRule(whiteboard)} Avoid: ${negativePrompt}`, aspectRatio, "visuals", "generated", body.image_quality === "low" ? "low" : "medium", reference, undefined, imageStyle, { format, subjects });
     if (!gen.ok) return json({ error: gen.error }, gen.status === 402 || gen.status === 403 || gen.status === 422 || gen.status === 429 ? gen.status : 502);
     const imageUrl = gen.url;
 
@@ -170,22 +172,6 @@ const PALETTE: Record<string, string> = {
   "Earthy Pastel": "Muted sage greens, warm terracottas, soft beige, desaturated pastel tones, organic earth-inspired color harmony",
 };
 
-const UNIVERSAL_NEGATIVE = "text, typography, words, letters, alphabet, script, logo, watermark, signature, banner, UI, stamps, titles, blurred background elements, distorted anatomy, extra limbs, fused fingers, duplicate objects, static pose, deformed face, mirrored image";
-
-function sanitizePrompt(raw: string): string {
-  let s = raw;
-  // strip section labels like "HOOK (0:00 - 0:30)" or "RISING ACTION (2:00 - 5:00)"
-  s = s.replace(/\b(HOOK|CONTEXT|RISING\s+ACTION|CLIMAX|RESOLUTION|INTRO|OUTRO|CONCLUSION)\s*\([^)]*\)/gi, "");
-  // strip standalone section labels
-  s = s.replace(/\b(HOOK|CONTEXT|RISING\s+ACTION|CLIMAX|RESOLUTION|INTRO|OUTRO|CONCLUSION)\b/gi, "");
-  // strip timestamps like (0:00 - 0:30)
-  s = s.replace(/\(\d+:\d+\s*-\s*\d+:\d+\)/g, "");
-  s = s.replace(/\b(video\s+title|title|overlay|caption|headline|subtitle|label|text)\s*:\s*[^.]*\.?/gi, "");
-  s = s.replace(/["""„‟"'''`][^"""„‟"'''`]{1,120}["""„‟"'''`]/g, "");
-  s = s.replace(/\b([A-Z]{2,}(?:\s+[A-Z]{2,}){1,})\b/g, "");
-  s = s.replace(/\b(text|letters?|words?|captions?|subtitles?|titles?|headlines?|typography|logos?|watermarks?)\b/gi, "");
-  return s.replace(/\s{2,}/g, " ").replace(/\s+([.,;:!?])/g, "$1").trim();
-}
 
 function json(data: unknown, status = 200) {
   return new Response(JSON.stringify(data), {
