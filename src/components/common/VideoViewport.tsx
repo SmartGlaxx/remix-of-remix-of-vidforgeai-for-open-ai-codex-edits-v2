@@ -1,13 +1,22 @@
-import { forwardRef, useEffect, useLayoutEffect, useId, useRef, useState, type ReactNode, type VideoHTMLAttributes } from "react";
+import { forwardRef, useEffect, useImperativeHandle, useLayoutEffect, useId, useRef, useState, type ReactNode, type VideoHTMLAttributes } from "react";
 import { createPortal } from "react-dom";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 
 type Mode = "normal" | "wide" | "popout";
 const claimEvent = "video-viewport-claim";
+const playbackSpeeds = ["0.65", "0.70", "0.75", "0.80", "0.85", "0.90", "0.95", "1.0", "1.10", "1.25", "1.5"];
+
+function applyPlaybackSpeed(video: HTMLVideoElement, speed: number) {
+  video.preservesPitch = true;
+  video.defaultPlaybackRate = speed;
+  video.playbackRate = speed;
+}
 
 /** Keeps the same media element mounted, including captions and custom controls. */
-export function VideoViewport({ children, label = "Video", active = true }: { children: ReactNode; label?: string; active?: boolean }) {
+export function VideoViewport({ children, label = "Video", active = true, playbackControls }: {
+  children: ReactNode; label?: string; active?: boolean; playbackControls?: ReactNode;
+}) {
   const id = useId();
   const anchor = useRef<HTMLDivElement>(null);
   const surface = useRef<HTMLDivElement>(null);
@@ -77,16 +86,40 @@ export function VideoViewport({ children, label = "Video", active = true }: { ch
         mode === "popout" && "bottom-4 right-4 w-[min(360px,calc(100vw-2rem))] max-h-[calc(100dvh-2rem)]",
         mode === "wide" && "left-1/2 top-1/2 w-[min(1200px,calc(100vw-2rem))] max-h-[calc(100dvh-2rem)] -translate-x-1/2 -translate-y-1/2")}>
       {children}
-      <div className="flex flex-wrap justify-end gap-1 py-2" role="group" aria-label="Video size">
-        <Button size="sm" variant={mode === "normal" ? "secondary" : "ghost"} aria-pressed={mode === "normal"} onClick={() => choose("normal")}>Normal size</Button>
-        <Button size="sm" variant={mode === "wide" ? "secondary" : "ghost"} aria-pressed={mode === "wide"} onClick={() => choose("wide")}>Widescreen</Button>
-        <Button size="sm" variant={mode === "popout" ? "secondary" : "ghost"} aria-pressed={mode === "popout"} onClick={() => choose("popout")}>Pop-out</Button>
+      <div className="flex flex-wrap items-center justify-end gap-1 py-2">
+        {playbackControls}
+        <div className="flex min-w-0 flex-wrap justify-end gap-1" role="group" aria-label="Video size">
+          <Button size="sm" variant={mode === "normal" ? "secondary" : "ghost"} aria-pressed={mode === "normal"} onClick={() => choose("normal")}>Normal size</Button>
+          <Button size="sm" variant={mode === "wide" ? "secondary" : "ghost"} aria-pressed={mode === "wide"} onClick={() => choose("wide")}>Widescreen</Button>
+          <Button size="sm" variant={mode === "popout" ? "secondary" : "ghost"} aria-pressed={mode === "popout"} onClick={() => choose("popout")}>Pop-out</Button>
+        </div>
       </div>
     </div>, portalHost)}
   </div>;
 }
 
 const AdaptiveVideo = forwardRef<HTMLVideoElement, VideoHTMLAttributes<HTMLVideoElement>>(function AdaptiveVideo(props, ref) {
-  return <VideoViewport label={props["aria-label"] || "Video"}><video {...props} ref={ref} /></VideoViewport>;
+  const video = useRef<HTMLVideoElement>(null);
+  const [speed, setSpeed] = useState(1);
+  useImperativeHandle(ref, () => video.current!, []);
+
+  useLayoutEffect(() => {
+    if (video.current) applyPlaybackSpeed(video.current, speed);
+  }, [speed, props.src]);
+
+  const playbackControls = <label className="inline-flex items-center gap-2 px-2 text-sm font-medium">
+    Speed
+    <select aria-label="Playback speed" value={speed} onChange={event => setSpeed(Number(event.currentTarget.value))}
+      className="h-9 rounded-md border border-input bg-background px-2 text-sm text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+      {playbackSpeeds.map(rate => <option key={rate} value={Number(rate)}>{rate}×</option>)}
+    </select>
+  </label>;
+
+  return <VideoViewport label={props["aria-label"] || "Video"} playbackControls={playbackControls}>
+    <video {...props} ref={video} onLoadedMetadata={event => {
+      applyPlaybackSpeed(event.currentTarget, speed);
+      props.onLoadedMetadata?.(event);
+    }} />
+  </VideoViewport>;
 });
 export default AdaptiveVideo;
