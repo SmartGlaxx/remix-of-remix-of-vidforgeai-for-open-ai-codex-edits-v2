@@ -1,13 +1,13 @@
-import { forwardRef, useEffect, useImperativeHandle, useLayoutEffect, useId, useRef, useState, type ReactNode, type VideoHTMLAttributes } from "react";
+import { forwardRef, useEffect, useImperativeHandle, useLayoutEffect, useId, useRef, useState, type ReactNode, type RefObject, type VideoHTMLAttributes } from "react";
 import { createPortal } from "react-dom";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
+import { videoExportSpeeds } from "../../../supabase/functions/_shared/videoExportSpeed";
+import { VideoSpeedDownload, type VideoSpeedExport } from "./VideoSpeedDownload";
 
 type Mode = "normal" | "wide" | "popout";
 const claimEvent = "video-viewport-claim";
-const playbackSpeeds = ["0.65", "0.70", "0.75", "0.80", "0.85", "0.90", "0.95", "1.0", "1.10", "1.25", "1.5"];
-
-function applyPlaybackSpeed(video: HTMLVideoElement, speed: number) {
+export function applyPlaybackSpeed(video: HTMLVideoElement, speed: number) {
   video.preservesPitch = true;
   video.defaultPlaybackRate = speed;
   video.playbackRate = speed;
@@ -98,28 +98,39 @@ export function VideoViewport({ children, label = "Video", active = true, playba
   </div>;
 }
 
-const AdaptiveVideo = forwardRef<HTMLVideoElement, VideoHTMLAttributes<HTMLVideoElement>>(function AdaptiveVideo(props, ref) {
-  const video = useRef<HTMLVideoElement>(null);
+export function useVideoSpeed(video: RefObject<HTMLVideoElement>, source?: string) {
   const [speed, setSpeed] = useState(1);
-  useImperativeHandle(ref, () => video.current!, []);
-
   useLayoutEffect(() => {
     if (video.current) applyPlaybackSpeed(video.current, speed);
-  }, [speed, props.src]);
+  }, [video, speed, source]);
+  return [speed, setSpeed] as const;
+}
 
-  const playbackControls = <label className="inline-flex items-center gap-2 px-2 text-sm font-medium">
+export function VideoSpeedSelect({ rate, onChange }: { rate: number; onChange: (rate: number) => void }) {
+  return <label className="inline-flex items-center gap-2 px-2 text-sm font-medium">
     Speed
-    <select aria-label="Playback speed" value={speed} onChange={event => setSpeed(Number(event.currentTarget.value))}
+    <select aria-label="Playback speed" value={rate} onChange={event => onChange(Number(event.currentTarget.value))}
       className="h-9 rounded-md border border-input bg-background px-2 text-sm text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
-      {playbackSpeeds.map(rate => <option key={rate} value={Number(rate)}>{rate}×</option>)}
+      {videoExportSpeeds.map(value => <option key={value} value={Number(value)}>{value}×</option>)}
     </select>
   </label>;
+}
 
-  return <VideoViewport label={props["aria-label"] || "Video"} playbackControls={playbackControls}>
+type AdaptiveVideoProps = VideoHTMLAttributes<HTMLVideoElement> & { speedExport?: VideoSpeedExport };
+const AdaptiveVideo = forwardRef<HTMLVideoElement, AdaptiveVideoProps>(function AdaptiveVideo({ speedExport, ...props }, ref) {
+  const video = useRef<HTMLVideoElement>(null);
+  const [speed, setSpeed] = useVideoSpeed(video, props.src);
+  useImperativeHandle(ref, () => video.current!, []);
+
+  return <VideoViewport label={props["aria-label"] || "Video"} playbackControls={<>
+    <VideoSpeedSelect rate={speed} onChange={setSpeed} />
+    {speedExport && <VideoSpeedDownload key={speedExport.id} source={speedExport} rate={speed} />}
+  </>}>
     <video {...props} ref={video} onLoadedMetadata={event => {
       applyPlaybackSpeed(event.currentTarget, speed);
       props.onLoadedMetadata?.(event);
     }} />
   </VideoViewport>;
 });
+
 export default AdaptiveVideo;

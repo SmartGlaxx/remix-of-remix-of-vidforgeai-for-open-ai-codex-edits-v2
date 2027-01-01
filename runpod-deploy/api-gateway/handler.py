@@ -14,6 +14,7 @@ import boto3
 import requests
 import runpod
 from botocore.config import Config
+from video_speed import export_video_speed
 
 # endpoint ids
 ENDPOINTS = {
@@ -1057,6 +1058,7 @@ ROUTES = {
     "capscify/generate-video": capscify_generate_video,
     "capscify/extract-frame": capscify_extract_frame,
     "capscify/stitch-final": capscify_stitch_final,
+    "capscify/export-speed": export_video_speed,
 }
 
 

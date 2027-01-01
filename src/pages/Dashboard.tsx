@@ -177,16 +177,16 @@ function DashboardInner() {
             {!needsName && page.id === "shot-lab" && <ShotLabPage />}
             {shown("music") && <div hidden={page.id !== "music"}><MusicStudioPage /></div>}
             {(shown("final-cut") || !isExplainer && page.id === "export" && (pendingStudioSequence || studioSequence?.hookCheckId && !studioSequence.hookReport)) && <div hidden={page.id !== "final-cut"}>
-              <StudioSequencePanel onCheckpoint={pending=>director.activeId ? director.checkpoint(director.activeId,{pendingStudioSequence:pending}) : Promise.resolve()} onReviewShot={id=>navigate(`/dashboard/director?shot=${encodeURIComponent(id)}`)} />
+              <StudioSequencePanel exportProjectId={director.activeId ?? undefined} onCheckpoint={pending=>director.activeId ? director.checkpoint(director.activeId,{pendingStudioSequence:pending}) : Promise.resolve()} onReviewShot={id=>navigate(`/dashboard/director?shot=${encodeURIComponent(id)}`)} />
             </div>}
             {shown("export") && <div hidden={page.id !== "export"} className="space-y-5">
-              <div className="workspace-page-head"><div><h2>Export</h2><p>The stitched sequence, ready for delivery. Your export is exactly the Final cut — the same takes, order and stitch job.</p></div></div>
+              <div className="workspace-page-head"><div><h2>Export</h2><p>The stitched sequence, ready for delivery. Download the final cut at its original speed or choose a different speed in the player.</p></div></div>
               <div className="ws-twocol">
-                <Panel title="Output preview" action={<Pill tone={studioSequence ? "ok" : "warn"}>{studioSequence ? "Ready" : "Missing input"}</Pill>}><div className="ws-pad">{studioSequence ? <StudioClipPlayer label="Export preview" videoUrl={studioSequence.videoUrl} saved={studioSequence.saved} /> : <div className="draft-viewport"><div className="preview-placeholder"><Film className="mx-auto mb-4" size={32} /><h3>Your finished film will appear here</h3><p>Stitch your approved shots in Final cut to prepare your download.</p></div></div>}</div></Panel>
+                <Panel title="Output preview" action={<Pill tone={studioSequence ? "ok" : "warn"}>{studioSequence ? "Ready" : "Missing input"}</Pill>}><div className="ws-pad">{studioSequence ? <StudioClipPlayer label="Export preview" exportProjectId={director.activeId ?? undefined} videoUrl={studioSequence.videoUrl} saved={studioSequence.saved} /> : <div className="draft-viewport"><div className="preview-placeholder"><Film className="mx-auto mb-4" size={32} /><h3>Your finished film will appear here</h3><p>Stitch your approved shots in Final cut to prepare your download.</p></div></div>}</div></Panel>
                 <Panel title="Delivery settings"><div className="ws-pad ws-stack">
                   <div><Kv label="Video">{title}</Kv><Kv label="Output">Original stitched video</Kv><Kv label="Resolution">{exportResolution}</Kv><Kv label="Approved shots">{approvedShots}</Kv>{studioSequence?.durationSeconds ? <Kv label="Sequence duration">{clock(studioSequence.durationSeconds)}</Kv> : null}</div>
                   {!studioSequence && <div className="ws-note" data-tone="warn">Approve takes in Director, then stitch them in Final cut to create an export.</div>}
-                  {studioSequence ? <Button asChild className="w-full"><a href={studioSequence.videoUrl} download><Download className="h-4 w-4" />Download finished film</a></Button> : <Button asChild className="w-full"><NavLink to="/dashboard/final-cut">Open Final cut</NavLink></Button>}
+                  {studioSequence ? null : <Button asChild className="w-full"><NavLink to="/dashboard/final-cut">Open Final cut</NavLink></Button>}
                 </div></Panel>
               </div>
               {studioSequence && <HookCheck report={studioSequence.hookReport} planned={!!studioSequence.hookCheckId}

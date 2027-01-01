@@ -28,7 +28,7 @@ export default function CharacterVideoHistory({ owner, currentFilm, onChanged, o
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [listError, setListError] = useState("");
-  const [media, setMedia] = useState<{ id: string; url: string; title: string }>();
+  const [media, setMedia] = useState<{ film: SavedFilm; url: string }>();
   const [refresh, setRefresh] = useState(0);
   const [manageTarget, setManageTarget] = useState<{ action: "retry" | "delete"; film: SavedFilm }>();
   const [retryCap,setRetryCap] = useState<string|null>(null);
@@ -71,7 +71,7 @@ export default function CharacterVideoHistory({ owner, currentFilm, onChanged, o
         .createSignedUrl(film.final_video_path, 3600, download ? { download: `film-${film.id}.mp4` } : undefined);
       if (error || !data?.signedUrl) throw new Error(error?.message ?? "The video is unavailable.");
       if (download) window.location.assign(data.signedUrl);
-      else setMedia({ id: film.id, url: data.signedUrl, title: film.title });
+      else setMedia({ film, url: data.signedUrl });
     } catch (error) {
       setError(error instanceof Error ? error.message : "Could not open this film.");
     } finally { setOpening(false); }
@@ -95,7 +95,7 @@ export default function CharacterVideoHistory({ owner, currentFilm, onChanged, o
         }
         throw new Error(detail?.error ?? data?.error ?? error?.message ?? "Could not manage this video.");
       }
-      if (action === "delete") setMedia(current => current?.id === film.id ? undefined : current);
+      if (action === "delete") setMedia(current => current?.film.id === film.id ? undefined : current);
       setManageTarget(undefined);
       setRefresh(value => value + 1);
       onChanged(film.id, action);
@@ -114,7 +114,7 @@ export default function CharacterVideoHistory({ owner, currentFilm, onChanged, o
         </select>
       </label>
     </div>
-    {media && <AdaptiveVideo key={media.url} src={media.url} aria-label={media.title} controls playsInline className="aspect-video w-full rounded-xl bg-black" />}
+    {media && <AdaptiveVideo key={media.url} src={media.url} aria-label={media.film.title} speedExport={{ kind: "character", id: media.film.id, downloadOriginal: () => void open(media.film, true), originalDisabled: opening }} controls playsInline className="aspect-video w-full rounded-xl bg-black" />}
     {listError && <p role="alert">{listError}</p>}
     {error && !manageTarget && <p role="alert">{error}</p>}
     {loading ? <p role="status" className="text-sm text-muted-foreground">Loading saved films…</p> :

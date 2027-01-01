@@ -7,6 +7,6 @@ RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg fonts-de
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
-COPY handler.py .
+COPY handler.py video_speed.py ./
 
 CMD ["python3", "-u", "handler.py"]
