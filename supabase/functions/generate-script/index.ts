@@ -610,7 +610,7 @@ Chapter context: ${JSON.stringify(visualContext?.success ? visualContext.data : 
       };
       function applyLockedLines(value: unknown) {
         if (!fixedLines || typeof value !== "object" || !value) return value;
-        const result = value as { scenes?: { line?: string }[] };
+        const result = value as { scenes?: { line?: string; direction?: { boundary?: string } }[] };
         if (Array.isArray(result.scenes) && result.scenes.length === count) {
           result.scenes.forEach((scene, i) => {
             if (!scene || typeof scene !== "object") return;
@@ -626,7 +626,7 @@ Chapter context: ${JSON.stringify(visualContext?.success ? visualContext.data : 
         if (!selectedHook?.success || !value || typeof value !== "object") return value;
         const scenes = (value as { scenes?: { prompt?:string; transitionText?:string }[] }).scenes;
         if (!scenes?.[0] || typeof scenes[0].prompt !== "string" || typeof scenes[0].transitionText !== "string") return value;
-        const first = scenes[0];
+        const first = scenes[0] as { prompt:string; transitionText:string };
         const frame = selectedHook.data.firstFrame;
         if (!peopleSlots && !first.prompt.startsWith(frame)) first.prompt = (frame + "\n" + first.prompt).slice(0,2200);
         first.transitionText = (selectedHook.data.timedVisualBeats.map(beat=>beat.visual).join("; ") + ". " + first.transitionText).slice(0,500);
@@ -718,14 +718,15 @@ Chapter context: ${JSON.stringify(visualContext?.success ? visualContext.data : 
       const neededSeconds = result.success && wordCount <= characterWordLimit ? characterSeconds! : Math.ceil(wordCount / 2 / 5) * 5;
       if (characters > 20000 || neededSeconds > 1800) return json({error:"The written story exceeds the 30-minute or 20,000-character limit. Shorten the brief. No video was submitted."},502);
       const adjustedSeconds = Math.max(characterSeconds!, neededSeconds);
-      const retention = selectedHook?.success ? retentionSchema.safeParse(candidate.retention) : undefined;
+      const retention = selectedHook?.success ? retentionSchema.safeParse((candidate as {retention?:unknown}).retention) : undefined;
       return json({sections,adjustedSeconds,wordCount,autoAdjusted:adjustedSeconds > characterSeconds!,
         ...(retention?.success ? {retention:retention.data} : {})});
     }
     if (selectedHook?.success && !directing && !shortFilm) {
-      const retention = retentionSchema.safeParse(parsed.retention);
-      if (retention.success) parsed.retention = retention.data;
-      else delete parsed.retention;
+      const draft = parsed as {retention?:unknown};
+      const retention = retentionSchema.safeParse(draft.retention);
+      if (retention.success) draft.retention = retention.data;
+      else delete draft.retention;
     }
     return json(parsed);
   } catch (e) {

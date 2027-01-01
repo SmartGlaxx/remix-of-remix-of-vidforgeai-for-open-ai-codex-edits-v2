@@ -1,3 +1,11 @@
+# PR #156 / #157 playback speed and speed export rollout
+
+- [x] Both PRs already merged (project at 58e1483); independent review clean (0 critical, 0 high); 11 frontend and 4 gateway tests pass.
+- [x] Deployed runpod-gateway, pinned stitch template gjh21jjecq from gateway:bc14695 to ghcr.io/smartglaxx/gateway:58e14831f75fe0353ebf6f70e01c47b338205108 (all six settings and other fields read back unchanged), then deployed video-speed-export.
+- [x] Live exports on saved videos: captioned Whiteboard b439c0a0 (51.667s → 68.900s at 0.75×, 36.905s at 1.4×; pitch within 1.4%; 3/3 SRT cues within 0.4 ms) and Character film 9eaf774c (42.353s → 56.471s / 30.252s; pitch unchanged). 1× downloads the original. Signed-in browser check of the selector, export and downloads passed.
+- [x] Fixed 13 older type errors in generate-script, explainer-bridge and the shared draft helper (type annotations only; not redeployed).
+- [ ] Publish the frontend. Director final-sequence export not tested live.
+
 # Whiteboard human-led manuscript validation
 
 - [x] Allow the optional `whiteboardAction` scene field (text up to 240 characters or null) in the live manuscript safety check; all other scene rules remain unchanged.

@@ -109,7 +109,7 @@ export async function draftExplainer<T extends Scene>(options: {
     for (const [index,section] of sections.entries()) {
       const spans = sentences(section.text);
       const target = conceptTarget(section.text,section.scenes);
-      let ends = boundaries[index];
+      let ends: number[] | undefined = boundaries[index];
       if (!ends) {
         if (target === 1) ends = [spans.length];
         else ({conceptEnds:ends} = await request({

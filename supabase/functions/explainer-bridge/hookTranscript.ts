@@ -15,7 +15,7 @@ export async function transcriptWords(signedUrl:string,key:string,send = fetch) 
   });
   if (!response.ok) throw new Error("Hook transcription did not finish.");
   const result = await response.json();
-  return (Array.isArray(result.words) ? result.words : []).slice(0,50000)
+  return ((Array.isArray(result.words) ? result.words : []) as {word:string;start:number;end:number}[]).slice(0,50000)
     .filter(word=>typeof word?.word === "string" && Number.isFinite(word.start) && Number.isFinite(word.end) && word.end >= word.start && word.start >= 0)
     .map(({word,start,end})=>({word:word.trim().slice(0,100),start,end}));
 }
