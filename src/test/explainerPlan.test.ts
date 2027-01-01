@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import ts from "typescript";
 import { z } from "zod";
 import { expect, it, vi } from "vitest";
-import { chapterBudget, chapterProblems, conceptLines, lockedVoicePrefix, maxChapterCharacters, maxChapterWords, narrationFromScenes, narrationMaxCharacters, targetNarrationWords, sceneSlices, storyWarnings, type StoryOutline } from "../../supabase/functions/_shared/explainerPlan";
+import { chapterBudget, chapterFeedbackKinds, chapterIssues, chapterProblems, conceptLines, lockedVoicePrefix, maxChapterCharacters, maxChapterWords, narrationFromScenes, narrationMaxCharacters, targetNarrationWords, sceneSlices, storyWarnings, type StoryOutline } from "../../supabase/functions/_shared/explainerPlan";
 import { draftExplainer, type ExplainerDraft } from "../../supabase/functions/_shared/explainerDraft";
 
 const outline: StoryOutline = {
@@ -29,9 +29,9 @@ const writerSource = readFileSync("supabase/functions/generate-script/explainerW
   .replace(/^import .*;\n/gm, "").replace("export async function", "async function");
 const writerCode = ts.transpile(writerSource, { target: ts.ScriptTarget.ES2022 });
 const createWriter = (fetch: typeof globalThis.fetch, timeout = (_ms: number) => new AbortController().signal) =>
-  new Function("z", "chapterBudget", "conceptLines", "lockedVoicePrefix", "sceneSlices", "narrationMaxCharacters", "maxChapterCharacters",
+  new Function("z", "chapterBudget", "chapterFeedbackKinds", "conceptLines", "lockedVoicePrefix", "sceneSlices", "narrationMaxCharacters", "maxChapterCharacters",
     "targetNarrationWords", "fetch", "AbortSignal", "firstBeatRules", "hookCriteria", "hookLabels", "hookStrategies", "whiteboardNarrationDirection", "const {candidateSchema,hookGeneration,hookReview,retentionLimits,retentionSchema,retentionWire,writeHooks}=(()=>{"+hookWriterCode+";return {candidateSchema,hookGeneration,hookReview,retentionLimits,retentionSchema,retentionWire,writeHooks};})();\n"+writerCode+"\nreturn writeExplainer;")(
-    z, chapterBudget, conceptLines, lockedVoicePrefix, sceneSlices, narrationMaxCharacters, maxChapterCharacters, targetNarrationWords, fetch, {timeout}, firstBeatRules, hookCriteria, hookLabels, hookStrategies, whiteboardNarrationDirection,
+    z, chapterBudget, chapterFeedbackKinds, conceptLines, lockedVoicePrefix, sceneSlices, narrationMaxCharacters, maxChapterCharacters, targetNarrationWords, fetch, {timeout}, firstBeatRules, hookCriteria, hookLabels, hookStrategies, whiteboardNarrationDirection,
   );
 
 it("balances chapter budgets around the tunable word limit", () => {
@@ -83,6 +83,101 @@ it("keeps a locked outline and chapter memory through a stopped and resumed draf
   expect(saved.scenes.map(scene => scene.line)).toEqual(chapters.flatMap(chapter=>sceneSlices(chapter.text,2)));
   expect(saved.scenes[1]).toMatchObject({ chapterIndex:0, passageIndex:0, narrationLead:"\n\n" });
   expect(saved.scenes[2]).toMatchObject({ chapterIndex:1, passageIndex:0 });
+});
+
+it.each([
+  "Mañana, cada familia del barrio compara cuidadosamente los precios antes de comprar la fruta fresca.",
+  "毎朝、家族は市場で野菜や果物を選び、予算を丁寧に記録します。",
+  "في كل صباح تقارن العائلة أسعار الفواكه في السوق قبل شراء وجبة الإفطار.",
+])("reports the exact repeated sentence and colliding opening in %s", sentence => {
+  const chapter = { ...chapters[0], text: sentence };
+  expect(chapterIssues(chapter, [chapter])).toMatchObject([
+    { severity: "soft", kind: "repeated_opening", examples: [sentence] },
+    { severity: "soft", kind: "repeated_sentence", examples: [sentence] },
+  ]);
+});
+
+it("reports the original opening line when adjacent passages share their first words", () => {
+  const repeatedOpening = "Across the valley there was a";
+  const second = `${repeatedOpening} different route used for keeping supplies dry.`;
+  const chapter = { ...chapters[0], text: `${repeatedOpening} bridge people used to reach their homes. ${second}` };
+  expect(chapterIssues(chapter, [], 2)).toMatchObject([
+    { severity: "soft", kind: "repeated_passage_opening", examples: [second] },
+  ]);
+});
+
+it.each([["whiteboard", 900], ["illustrated", 1800]])(
+  "resumes a %s draft, checkpoints the best of three soft failures, and can plan its scenes",
+  async (format, seconds) => {
+    const repeated = "Local families formerly walked across the entire village to reach the shared telephone.";
+    const prior = [{ ...chapters[0], text: `${repeated} The journey took ten minutes.` }, chapters[1]];
+    const candidates = [
+      { ...chapters[1], text: `${repeated} ${repeated}` },
+      { ...chapters[1], text: `Now consider how the new service changed work. ${repeated}` },
+      { ...chapters[1], text: `${repeated} Even so, calls became easier to make.` },
+    ];
+    const savedOutline = { ...outline, chapters: [...outline.chapters, { ...outline.chapters[1], title: "The follow-up" }] };
+    const warning = "Review the first chapter's factual timeline.";
+    let saved: ExplainerDraft = { story: { outline: savedOutline, chapters: prior, warnings: [warning] }, scenes: [] };
+    let attempts = 0;
+    const request = vi.fn(async (body: Record<string, unknown>) => {
+      if (body.action === "story_chapter") return { chapter: candidates[attempts++] };
+      return { scenes: (body.visualLines as string[]).map((line, i) => ({ line, label: `Scene ${i + 1}`, prompt: "Draw the local phone" })) };
+    });
+    await draftExplainer({
+      current: structuredClone(saved), count: 6, seconds, brief: { format },
+      progress: vi.fn(), request, checkpoint: value => { saved = structuredClone(value); }, context: () => ({}),
+      isScene: scene => typeof scene === "object" && scene !== null,
+    });
+    const writing = request.mock.calls.map(([body]) => body).filter(body => body.action === "story_chapter");
+    expect(writing).toHaveLength(3);
+    expect(writing.every(body => body.chapterIndex === 2)).toBe(true);
+    expect(writing[0]).not.toHaveProperty("feedback");
+    expect(writing[1].feedback).toEqual([
+      { kind: "repeated_opening", examples: [repeated] },
+      { kind: "repeated_sentence", examples: [repeated] },
+      ...(format === "whiteboard" ? [] : [{ kind: "repeated_passage_opening", examples: [repeated] }]),
+    ]);
+    expect(writing[2].feedback).toEqual([{ kind: "repeated_sentence", examples: [repeated] }]);
+    expect(saved.story?.chapters).toEqual([...prior, candidates[1]]);
+    expect(saved.story?.warnings).toEqual(expect.arrayContaining([
+      warning, expect.stringMatching(/Review chapter 3.*repeats an explanation/),
+    ]));
+    expect(saved.scenes).toHaveLength(format === "whiteboard" ? 3 : 6);
+  },
+);
+
+it.each([
+  ["", "The writer returned an incomplete chapter."],
+  ["[sighs]", "The writer returned an incomplete chapter."],
+  ["The service replaced older routes and changed how people reached the city.", "could not be divided at sentence breaks"],
+])("throws a hard chapter error for %j and keeps earlier work", async (text, message) => {
+  const current: ExplainerDraft = { story: { outline, chapters: [chapters[0]] }, scenes: [] };
+  const request = vi.fn().mockResolvedValue({ chapter: { ...chapters[1], text } });
+  const checkpoint = vi.fn();
+  await expect(draftExplainer({
+    current, count: 4, seconds: 900, brief: { format: "illustrated" }, narrationOnly: true,
+    progress: vi.fn(), request, checkpoint, context: () => ({}), isScene: () => true,
+  })).rejects.toThrow(message);
+  expect(request).toHaveBeenCalledOnce();
+  expect(checkpoint).not.toHaveBeenCalled();
+  expect(current.story?.chapters).toEqual([chapters[0]]);
+});
+
+it("passes validated repetition feedback and the original language to the prose provider", async () => {
+  const fetch = vi.fn().mockResolvedValueOnce(outlineResponse(chapters[1]));
+  const example = "En el barrio cada familia compara los precios antes de comprar fruta.";
+  const feedback = [{ kind: "repeated_sentence", examples: [example] }];
+  const response = await createWriter(fetch)({
+    action: "story_chapter", format: "whiteboard", explainerBrief: "Escribe la narración en español.", outline, chapterIndex: 1,
+    continuity: { previousEnding: example, covered: "El mercado del barrio.", openings: [{ strategy: "Example", words: "en el barrio cada familia compara" }] },
+    feedback,
+  }, outlineEnv);
+  expect(response.status).toBe(200);
+  const prompt = JSON.parse(String(fetch.mock.calls[0][1].body)).messages.at(-1).content;
+  expect(prompt).toContain("Escribe la narración en español.");
+  expect(prompt).toContain(`Feedback: ${JSON.stringify(feedback)}`);
+  expect(prompt).toContain("Change the repeated sentence or its supporting example");
 });
 
 it.each([false, true])("uses the configured chapter prose provider, ignores Claude configuration: %s", async anthropic => {

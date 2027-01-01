@@ -57,6 +57,8 @@ const operation = z.discriminatedUnion("kind", [
 ]);
 
 const shortText = z.string().trim().min(1).max(350);
+const whiteboardActionLimit = 240;
+const whiteboardActionMinimum = 8;
 const whiteboardLead = z.object({
   name: z.string().trim().min(1).max(60),
   appearance: z.string().trim().min(15).max(300),
@@ -74,7 +76,7 @@ const explainerPlan = (count: number, whiteboard = false) => z.object({
     direction:direction.optional(),
     boardCues:z.array(z.object({phrase:z.string().trim().min(1).max(140),subject:shortText,focus:point})).max(5).optional(),
     boardTransition:z.enum(whiteboardTransitionModes).optional(),
-    whiteboardAction:z.string().trim().min(8).max(240).nullable().optional(),
+    whiteboardAction:z.string().trim().min(whiteboardActionMinimum).max(whiteboardActionLimit).nullable().optional(),
     typography:z.object({text:z.string().trim().min(1).max(120)}).optional(),
     technical:z.object({title:z.string().trim().min(1).max(80),parts:z.array(z.object({id:z.string().min(1).max(40),label:z.string().min(1).max(48),x:z.number().min(0).max(1),y:z.number().min(0).max(1),shape:z.enum(["circle","box","blade","gear","pipe","vessel"])})).min(2).max(8),links:z.array(z.object({from:z.string(),to:z.string()})).max(12)}).optional(),
     depth:z.object({planes:z.tuple([z.object({kind:z.enum(["ridge","architecture","foliage"]),color:z.string().regex(/^#[0-9a-fA-F]{6}$/),height:z.number().min(0).max(1),offset:z.number().min(0).max(1)}),z.object({kind:z.enum(["ridge","architecture","foliage"]),color:z.string().regex(/^#[0-9a-fA-F]{6}$/),height:z.number().min(0).max(1),offset:z.number().min(0).max(1)})])}).optional(),
@@ -556,7 +558,7 @@ Chapter context: ${JSON.stringify(visualContext?.success ? visualContext.data : 
         const actions = new Set<string>();
         for(const [i,scene] of plan.scenes.entries()){
           if (peopleSlots) {
-            const action = scene.whiteboardAction?.toLowerCase().replace(/\s+/g," ");
+            const action = scene.whiteboardAction && whiteboardActionKey(scene.whiteboardAction);
             if (peopleSlots[i] ? !action || actions.has(action) : scene.whiteboardAction !== null)
               ctx.addIssue({code:"custom",path:["scenes",i,"whiteboardAction"],message:peopleSlots[i]
                 ? "Give the recurring human a distinct physical action that explains this beat."
@@ -632,22 +634,25 @@ Chapter context: ${JSON.stringify(visualContext?.success ? visualContext.data : 
         first.transitionText = (selectedHook.data.timedVisualBeats.map(beat=>beat.visual).join("; ") + ". " + first.transitionText).slice(0,500);
         return value;
       };
-      const normalized = bindOpening(applyLockedLines(normalizeOptional(parsed)));
-      reconcileSceneDirection(normalized);
-      if(format==="maps")reconcileMaps(normalized);
-        if(workerFormat==="whiteboard")reconcileWhiteboardCues(normalized);
-      let result=schema.safeParse(normalized);
-      if(!result.success){
+      const normalizeDirections = (value: unknown) => {
+        const plan = bindOpening(applyLockedLines(normalizeOptional(value)));
+        reconcileSceneDirection(plan);
+        if (format === "maps") reconcileMaps(plan);
+        if (workerFormat === "whiteboard") reconcileWhiteboardCues(plan);
+        if (peopleSlots) reconcileWhiteboardActions(plan, peopleSlots);
+        return plan;
+      };
+      let result = schema.safeParse(normalizeDirections(parsed));
+      if (!result.success) {
         // One planning repair only. No generated media or provider job is replayed.
+        const slotReminder = peopleSlots
+          ? ` Whiteboard action slots in this batch (1-based): scenes ${peopleSlots.flatMap((person, i) => person ? [i + 1] : []).join(", ") || "none"} require a distinct human action. Object-only scenes ${peopleSlots.flatMap((person, i) => person ? [] : [i + 1]).join(", ") || "none"} must have whiteboardAction: null.`
+          : "";
         messages.push({role:"assistant",content:JSON.stringify(parsed).slice(0,32000)},
-          {role:"user",content:`Return the entire corrected plan with exactly ${count} scenes, indexed 1 through ${count}. Preserve the story, facts and narration; re-plan the beats rather than dropping content or duplicating scenes. Repair these fields: `+JSON.stringify(result.error.issues.slice(0,12))});
+          {role:"user",content:`Return the entire corrected plan with exactly ${count} scenes, indexed 1 through ${count}. Preserve the story, facts and narration; re-plan the beats rather than dropping content or duplicating scenes.${slotReminder} Repair these fields: `+JSON.stringify(result.error.issues.slice(0,12))});
         response=await completion();
         if(response instanceof Response)return response;
-        const repaired = bindOpening(applyLockedLines(normalizeOptional(response.parsed)));
-        reconcileSceneDirection(repaired);
-        if(format==="maps")reconcileMaps(repaired);
-        if(workerFormat==="whiteboard")reconcileWhiteboardCues(repaired);
-        result=schema.safeParse(repaired);
+        result = schema.safeParse(normalizeDirections(response.parsed));
         if(!result.success)return json({error:"The planner could not repair the scene direction: "+result.error.issues.slice(0,3).map(issue=>issue.path.join(".")+" "+issue.message).join("; ")+". No video was submitted."},502);
       }
       paceBeats(result.data.scenes.flatMap(s=>s.direction ? [s.direction] : []),plannedSeconds);
@@ -733,6 +738,54 @@ Chapter context: ${JSON.stringify(visualContext?.success ? visualContext.data : 
     return json({ error: String((e as Error).message) }, 500);
   }
 });
+
+function whiteboardActionKey(value: string) {
+  return value.normalize("NFKC").toLowerCase().replace(/\s+/g, " ").trim();
+}
+
+function fitWhiteboardAction(value: unknown) {
+  if (typeof value !== "string") return "";
+  const text = value.replace(/\s+/g, " ").trim();
+  if (text.length <= whiteboardActionLimit) return text;
+  const head = text.slice(0, whiteboardActionLimit).replace(/[\uD800-\uDBFF]$/u, "");
+  const boundary = head.lastIndexOf(" ");
+  // A distant space can precede the entire clue in scripts without word spacing.
+  return !/\s/u.test(text.charAt(whiteboardActionLimit)) && boundary >= head.length - 24
+    ? head.slice(0, boundary)
+    : head.trimEnd();
+}
+
+function reconcileWhiteboardActions(plan: unknown, peopleSlots: boolean[]) {
+  if (!plan || typeof plan !== "object" || !("scenes" in plan) || !Array.isArray(plan.scenes)) return;
+  const used = new Set<string>();
+  const unused = (action: string) => action.length >= whiteboardActionMinimum && !used.has(whiteboardActionKey(action));
+  for (const [i, scene] of plan.scenes.entries()) {
+    if (!scene || typeof scene !== "object" || peopleSlots[i] === undefined) continue;
+    if (!peopleSlots[i]) {
+      scene.whiteboardAction = null;
+      continue;
+    }
+
+    let action = fitWhiteboardAction(scene.whiteboardAction);
+    if (!unused(action)) {
+      const clues = [scene.transitionText, scene.direction?.after, scene.line, scene.prompt].map(fitWhiteboardAction).filter(Boolean);
+      const contextual = clues.map(clue => fitWhiteboardAction(`Show the lead physically demonstrate this beat: ${clue}`));
+      action = contextual.find(unused) ?? "";
+      // Keep the scene's clue when descriptions collide, and vary how the lead acts it out.
+      const gestures = ["point to the key detail", "inspect the result up close", "compare the options side by side",
+        "move a relevant item into place", "show the outcome with an open-hand gesture", "turn to examine what changed"];
+      for (let variant = 0; !unused(action); variant++) {
+        const gesture = gestures[variant % gestures.length];
+        const variation = variant < gestures.length ? "" : `Variation ${variant + 1}: `;
+        action = fitWhiteboardAction(variation + (clues.length
+          ? `Have the lead ${gesture} while illustrating: ${clues[0]}`
+          : `In scene ${i + 1}, have the lead ${gesture} to make the beat clear.`));
+      }
+    }
+    scene.whiteboardAction = action;
+    used.add(whiteboardActionKey(action));
+  }
+}
 
 // Repair whiteboard drawing cues locally so a paraphrased, reordered or tagged cue never blocks a plan.
 function reconcileWhiteboardCues(plan: any) {

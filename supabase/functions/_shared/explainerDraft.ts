@@ -1,6 +1,6 @@
 import { checkWrittenPayoff, type HookPlan, type HookProgress, type HookCandidate, type HookRatings, type HookStrategy } from "./hookIntelligence.ts";
 import { candidateFromSpec, planHooks } from "./hookPlanning.ts";
-import { chapterContinuity, chapterProblems, conceptLines, conceptTarget, explainerPassageLimit, maxChapterWords, targetNarrationWords, narrationMaxCharacters, narrationSceneCount, savedNarrationSceneCount, sceneSlices, sentences, storyWarnings, type SpokenChapter, type StoryDraft, type StoryOutline } from "./explainerPlan.ts";
+import { chapterContinuity, chapterIssues, conceptLines, conceptTarget, explainerPassageLimit, maxChapterWords, targetNarrationWords, narrationMaxCharacters, narrationSceneCount, savedNarrationSceneCount, sceneSlices, sentences, storyWarnings, type ChapterFeedback, type SpokenChapter, type StoryDraft, type StoryOutline } from "./explainerPlan.ts";
 import { countSpokenWords } from "./narrationPerformance.ts";
 
 type Scene = { line: string; prompt: string; label: string; chapterIndex?: number; passageIndex?: number; narrationLead?: string; production?: unknown };
@@ -73,6 +73,8 @@ export async function draftExplainer<T extends Scene>(options: {
   } else if (story.outline && story.chapters) {
     // Resume from the last chapter that passed validation and was saved.
     let { outline, chapters } = story;
+    const { narration: _narration, ...savedChapterDraft } = story;
+    const warnings = [...(story.warnings ?? [])];
     if (!chapters.length) {
       outline = { ...outline, chapters: outline.chapters.map(chapter => ({
         ...chapter, beats: chapter.beats.map(beat => beat.trim()).filter(Boolean),
@@ -84,16 +86,34 @@ export async function draftExplainer<T extends Scene>(options: {
     while (chapters.length < outline.chapters.length) {
       const chapterIndex = chapters.length;
       const completed = chapterIndex ? ` · ${outline.chapters[chapterIndex - 1].title} complete` : "";
-      const { chapter } = await request({
-        action: "story_chapter", outline, chapterIndex, continuity: chapterContinuity(chapters),
-      }, `Drafting chapter ${chapterIndex + 1} of ${outline.chapters.length}${completed}`);
-      if (!chapter?.text) throw new Error("The writer returned an incomplete chapter.");
-      const problems = chapterProblems(chapter, chapters, whiteboard ? undefined : outline.chapters[chapterIndex].scenes);
-      if (problems.length) throw new Error(problems[0]);
+      const chapterRequest = { action: "story_chapter", outline, chapterIndex, continuity: chapterContinuity(chapters) };
+      const label = `Drafting chapter ${chapterIndex + 1} of ${outline.chapters.length}${completed}`;
+      const slots = whiteboard ? undefined : outline.chapters[chapterIndex].scenes;
+      let best: { chapter: SpokenChapter; messages: string[]; score: number } | undefined;
+      let feedback: ChapterFeedback[] | undefined;
+      for (let attempt = 0; attempt < 3; attempt++) {
+        const { chapter } = await request({ ...chapterRequest, ...(feedback ? { feedback } : {}) },
+          attempt ? `${label} · retry ${attempt} of 2` : label);
+        const issues = chapterIssues(chapter, chapters, slots);
+        const hardError = issues.find(issue => issue.severity === "hard");
+        if (!chapter || hardError) throw new Error(hardError?.message ?? "The writer returned an incomplete chapter.");
+        const soft = issues.filter(issue => issue.severity === "soft");
+        const score = soft.reduce((total, issue) => total + issue.examples.length, 0);
+        if (!best || score < best.score) best = { chapter, messages: soft.map(issue => issue.message), score };
+        if (!score) break;
+        feedback = soft.map(({ kind, examples }) => ({ kind, examples: [...new Set(examples)] }));
+      }
+      if (!best) throw new Error("The writer returned an incomplete chapter.");
+      const { chapter } = best;
       chapters = [...chapters, chapter];
-      const verified = story.hookPlan && (chapters.length === outline.chapters.length
-        ? checkWrittenPayoff(story.hookPlan, chapter.text.slice(-4000)) : story.hookPlan);
-      await save({ story: { outline, chapters, ...(verified ? { hookPlan:verified } : {}), ...(chapters.length === outline.chapters.length ? { warnings: storyWarnings(outline, chapters) } : {}) } });
+      const complete = chapters.length === outline.chapters.length;
+      if (best.messages.length) warnings.push(
+        `Review chapter ${chapterIndex + 1} (${outline.chapters[chapterIndex].title}). ${best.messages.join(" ")}`,
+      );
+      if (complete) warnings.push(...storyWarnings(outline, chapters));
+      const hookPlan = story.hookPlan && complete ? checkWrittenPayoff(story.hookPlan, chapter.text.slice(-4000)) : story.hookPlan;
+      await save({ story: { ...savedChapterDraft, outline, chapters, ...(hookPlan ? { hookPlan } : {}),
+        ...(warnings.length || complete ? { warnings: [...new Set(warnings)] } : {}) } });
     }
     if (options.narrationOnly) return current;
     sections = chapters.map((chapter, i) => ({ text: chapter.text, scenes: outline.chapters[i].scenes, outline: outline.chapters[i] }));
