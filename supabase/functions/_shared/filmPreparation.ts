@@ -198,7 +198,7 @@ export async function prepareFilm(s: PreparationServices) {
     }
     const opening = p.chapter === 0 && film.hook_plan?.selected;
     const openingArgs = opening ? [{...candidateFromSpec(opening),openingNarration:opening.openingNarration.slice(0,220)}] as const : [];
-    const directed = await s.plan(lines, directionTarget, film.scenes ?? [], previous, economy || p.camera_mode || independentMixed ? maxShots : undefined, p.shot_style==="adaptive", p.camera_mode, p.parallel_shots, p.style === "mixed", p.voice_emotion, undefined, p.clip_seconds,...(p.monetizationPlatform ? [openingArgs[0],p.monetizationPlatform] as const : openingArgs));
+    const directed = await s.plan(lines, directionTarget, film.scenes ?? [], previous, economy || p.camera_mode || independentMixed ? maxShots : undefined, p.shot_style==="adaptive", p.camera_mode, p.parallel_shots, p.style === "mixed", p.voice_emotion, undefined, p.clip_seconds, openingArgs[0], p.monetizationPlatform);
     if (p.clip_seconds && (directed.shots.length !== group.length || directed.shots.some(shot=>shot.duration !== p.clip_seconds)))
       throw new Error("The director must return one planned shot per 10-second clip.");
     const selected = p.style === "mixed" && !p.expressive_narration
