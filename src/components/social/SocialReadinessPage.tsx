@@ -415,7 +415,7 @@ export default function SocialReadinessPage() {
     </div>
       </TabsContent>
       <TabsContent value="monetization">
-        <MonetizationCheck key={user ?? "guest"} owner={user} defaultPlatform={platformId(params.get("platform"))} preference={platform} onPreference={value => {
+        <MonetizationCheck key={user ?? "guest"} defaultPlatform={platformId(params.get("platform"))} preference={platform} onPreference={value => {
           if (user) { savePreferredPlatform(user, value); setSetting({ user, platform: value }); }
         }} />
       </TabsContent>
