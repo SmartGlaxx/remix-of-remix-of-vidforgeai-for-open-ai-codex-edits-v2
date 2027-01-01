@@ -1,3 +1,9 @@
+# Whiteboard human-led manuscript validation
+
+- [x] Allow the optional `whiteboardAction` scene field (text up to 240 characters or null) in the live manuscript safety check; all other scene rules remain unchanged.
+- [x] Added regression coverage and passed all 4 focused manuscript checks. Applied `20270101020000_allow_whiteboard_action.sql` and `0064_allow_whiteboard_action.sql`; live function readback confirms the new field is accepted.
+- [x] No paid generation, video submission, or saved-project changes were made.
+
 # PR #155 human-led Whiteboard rollout
 
 - [x] Confirmed PR is open at head 6963e227d96a639940561f3d043f0623931f2254; applied its exact changed files locally without migrations. GitHub merge is blocked: no authenticated GitHub connection or merge tool.

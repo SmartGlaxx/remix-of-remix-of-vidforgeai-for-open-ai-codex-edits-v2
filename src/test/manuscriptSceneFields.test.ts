@@ -17,6 +17,12 @@ describe("saved-video manuscript check", () => {
     expect(sql).toContain("scene ? 'boardContinue'");
     expect(sql).toContain("jsonb_typeof(scene->'boardContinue') is distinct from 'boolean'");
   });
+  it("accepts an optional whiteboard action of at most 240 characters", () => {
+    expect(sql).toContain("'whiteboardAction'");
+    expect(sql).toContain("scene ? 'whiteboardAction'");
+    expect(sql).toContain("jsonb_typeof(scene->'whiteboardAction') not in ('string','null')");
+    expect(sql).toContain("char_length(scene->>'whiteboardAction') > 240");
+  });
   it("accepts a story draft with fewer scenes than the runtime budget", () => {
     expect(sql).toContain("story_draft->'sceneCount'");
     expect(sql).toContain("between 1 and budget");
