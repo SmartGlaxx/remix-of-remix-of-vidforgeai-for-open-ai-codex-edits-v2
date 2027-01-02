@@ -117,6 +117,7 @@ function studioReadiness(input: {
     busy,
     draft: busy ?? brief,
     alternative: busy ?? brief ?? stale ?? (input.valid || input.hasNarration ? undefined : "Draft a manuscript or enter narration first."),
+    regenerate: busy ?? loading ?? script,
     plan: busy ?? brief ?? stale ?? (!input.hasNarration ? "Enter narration before planning its scenes." : input.valid ? "Scene planning is complete." : undefined),
     generate: busy ?? loading ?? script ?? visuals ?? (input.hasVideo && !input.changed
       ? "Change the draft to generate a new version, or use the saved video below."
@@ -471,8 +472,8 @@ function ExportForm({owner,format,project,projectTitle,stage,sending,setSending}
     return data.title as string;
   }
 
-  async function draftManuscript(options: { fresh?: boolean; keep?: Manuscript; map?: boolean; recut?: boolean } = {}) {
-    if (options.map ? readiness.plan : options.keep ? readiness.alternative : readiness.draft) return false;
+  async function draftManuscript(options: { fresh?: boolean; keep?: Manuscript; map?: boolean; recut?: boolean; regenerate?: boolean } = {}) {
+    if (options.regenerate ? readiness.regenerate : options.map ? readiness.plan : options.keep ? readiness.alternative : readiness.draft) return false;
     const recutSource = options.recut ? story?.fullScopeNarration : undefined;
     const resume = !recutSource && (!!options.map || (resumeProse && !options.fresh));
     let kept = false;
@@ -520,6 +521,39 @@ function ExportForm({owner,format,project,projectTitle,stage,sending,setSending}
         if (value.story) await project?.checkpoint?.("form", {...formValue,topic:title,manuscript:checkpoint,alternates:retained},
           {caption_config:captions,progress:progressLabel});
       };
+      if (options.regenerate && manuscript) {
+        // Work on a separate plan until every batch succeeds. Use the exact edited
+        // scene lines, which can differ from the original chapter text.
+        const original = manuscript.scenes;
+        const replacement: ManuscriptScene[] = [];
+        while (replacement.length < original.length) {
+          const start = replacement.length;
+          const batch = original.slice(start, start + 6);
+          setDraftProgress(`Regenerating visuals ${start + 1}–${start + batch.length} of ${original.length}…`);
+          const result = await invokePlanner({
+            ...brief, sceneCount: batch.length, visualLines: batch.map(scene => scene.line),
+            productionContext: planContext(replacement, original.length, seconds),
+            previousVisuals: batch.map(scene => scene.prompt.slice(0, 300)),
+            ...(format === "whiteboard" ? { whiteboardConcepts: true } : {}),
+            ...(!start && hook ? { openingHook: candidateFromSpec(hook) } : {}),
+          });
+          if (controller.signal.aborted) return false;
+          if (!Array.isArray(result.scenes) || result.scenes.length !== batch.length || !result.scenes.every(isPlannedScene)) {
+            throw new Error("The new visual plan was incomplete. Your previous guides are unchanged.");
+          }
+          batch.forEach(({line, chapterIndex, passageIndex, narrationLead, boardContinue, boardLetteringLayer, direction}, i) => {
+            const next = result.scenes[i];
+            replacement.push({...next, line, chapterIndex, passageIndex, narrationLead, boardContinue, boardLetteringLayer,
+              direction: {...next.direction, sound:direction?.sound ?? next.direction?.sound,
+                ...Object.fromEntries(Object.entries(direction ?? {}).filter(([key])=>["voice","speaker","emotion"].includes(key)))},
+              ...(!start && !i && result.production ? {production:result.production} : {})});
+          });
+          setDraftedScenes([...replacement]);
+        }
+        await keepAndSave({...manuscript, scenes:replacement});
+        toast.success("Visual guides regenerated. Your narration is unchanged.");
+        return true;
+      }
       // Previously started scene or chapter drafts can finish on their saved path.
       if (!resume || story) {
         const result = await draftExplainer({
@@ -562,7 +596,7 @@ function ExportForm({owner,format,project,projectTitle,stage,sending,setSending}
       if (!controller.signal.aborted) setError((error as Error).message);
       return false;
     } finally {
-      setDraftProgress(controller.signal.aborted ? (options.map
+      setDraftProgress(controller.signal.aborted && options.regenerate ? "Regeneration stopped. Your previous guides are unchanged." : controller.signal.aborted ? (options.map
         ? "Scene planning stopped. Your narration and completed scene guides are saved."
         : (scenes.length || checkpointed) ? "Drafting stopped. Your completed work is kept. Resume drafting to finish the manuscript." : "Drafting cancelled. Your existing manuscript is unchanged.") : "");
       setDrafting(false);
@@ -570,6 +604,16 @@ function ExportForm({owner,format,project,projectTitle,stage,sending,setSending}
       if (draftController.current === controller) draftController.current = null;
     }
   }
+
+  const regenerateVisuals = manuscriptValid && manuscript && (
+    <div className="space-y-1">
+      <GuidedButton size="sm" variant="outline" reason={readiness.regenerate}
+        onClick={()=>void draftManuscript({map:true,regenerate:true,keep:manuscript})}>
+        Regenerate visuals
+      </GuidedButton>
+      <p className="ws-note">Replan the scene guides with the same narration. The previous plan stays in Alternative scripts. No video is rendered.</p>
+    </div>
+  );
 
   function applyHook(next: HookSpec, authored = false) {
     setManuscript(current=>{
@@ -956,6 +1000,7 @@ function ExportForm({owner,format,project,projectTitle,stage,sending,setSending}
             {(fullNarration !== undefined || chaptersReady) && !manuscriptValid && <GuidedButton size="sm" reason={readiness.plan} onClick={()=>void draftManuscript({map:true})}>
               {canResumeDraft && manuscript.scenes.length ? "Resume scene planning" : "Approve narration and plan scenes"}
             </GuidedButton>}
+            {stage==="script" && regenerateVisuals}
             {resumeProse&&!drafting&&<p role="status" className="ws-note">{story?.outline ? `${story.chapters.length} of ${story.outline.chapters.length} chapters written · ` : ""}{manuscript.scenes.length} of {count} visual guides ready. Resume drafting before generating your video.</p>}
             {!draftIsCurrent&&<p role="status" className="ws-note">Your title, prompt, length, pacing or emotion changed since this manuscript was drafted. {project ? "Use Review changes to redraft or restore the earlier settings." : "Redraft the manuscript or restore the earlier settings."}</p>}
             {(manuscript.story?.warnings?.length || manuscript.warnings?.length) ? <ul className="space-y-1 text-xs text-muted-foreground">
@@ -1059,6 +1104,11 @@ function ExportForm({owner,format,project,projectTitle,stage,sending,setSending}
         </fieldset>
       </section>
       <section className="workspace-card space-y-4"><div className="ws-panel-head"><h3>Scene visual guides</h3><span className="ws-mono text-xs text-muted-foreground">{manuscript?`${manuscript.scenes.length} SCENES`:"FROM YOUR MANUSCRIPT"}</span></div>
+        {stage==="visuals" && regenerateVisuals}
+        {stage==="visuals" && planningScenes && drafting && <div className="flex flex-wrap items-center gap-2">
+          <span role="status">{draftProgress}</span>
+          <Button size="sm" variant="outline" onClick={()=>draftController.current?.abort()}>Stop scene planning</Button>
+        </div>}
         <div className="space-y-3">{manuscript?manuscript.scenes.map((scene,index)=><article key={index} className="explainer-manuscript-scene"><h4>{pad2(index+1)} · {scene.label}</h4><p className="text-sm text-muted-foreground">{scene.prompt}</p></article>):<EmptyState icon={<Images size={24}/>} title="Plan the story first">Your scene directions appear here after you draft the manuscript in Script.</EmptyState>}</div>
       </section>
     </div>
