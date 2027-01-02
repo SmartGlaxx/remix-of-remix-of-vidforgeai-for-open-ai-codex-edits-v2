@@ -7,7 +7,7 @@ import { resolveAccountTier } from "../_shared/accountAccess.ts";
 import { mobileTitleSafe, researchRecencies, scoreTitle, titleStyles } from "../_shared/socialIntelligence.ts";
 
 import { aspectRatios, localMonetizationCheck, monetizationGuidance, platformIds, type MonetizationPlatform } from "../_shared/monetizationPlatforms.ts";
-import { brainstormResearch, competitorSnapshot, openAIJson } from "./research.ts";
+import { brainstormResearch, competitorSnapshot, openAIJson, webResearch } from "./research.ts";
 
 const admin = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!);
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { ...corsHeaders, "Content-Type": "application/json" } });
@@ -17,6 +17,7 @@ const requestSchema = z.discriminatedUnion("action", [
   z.object({ action: z.literal("monetization_check"), platform, title: z.string().trim().min(1).max(250),
     script: z.string().trim().max(30000), duration: z.number().positive().finite().optional(),
     aspect: z.enum(aspectRatios).optional(), synthetic: z.boolean().optional() }),
+  z.object({action:z.literal("web_research"),topic:z.string().trim().min(1).max(200),question:z.string().trim().max(500).default(""),recency:z.enum(researchRecencies).default("7d"),force_refresh:z.boolean().default(false)}),
   z.object({ action: z.literal("analyze_title"), title: z.string().trim().min(1).max(250), topic: z.string().trim().max(4500).default(""), platform: platform.optional() }),
   z.object({ action: z.literal("competitor_intel"), keyword: z.string().trim().min(1).max(120), recency:z.enum(researchRecencies).default("any"), force_refresh:z.boolean().default(false) }),
   z.object({
@@ -105,12 +106,18 @@ Deno.serve(async request => {
       return json(await brainstormResearch(admin,key,action.niche,action.audience,action.count,action.avoid,
         action.recency,canAccessSocialAction(tier,"competitor_intel"),action.force_refresh,action.platform));
     }
+    if (action.action === "web_research") {
+      const key = Deno.env.get("OPENAI_API_KEY");
+      if (!key) return json({error:"Live research is unavailable."},503);
+      return json(await webResearch(admin,key,action.topic,action.question,action.recency,action.force_refresh));
+    }
     if (action.action === "analyze_title") return await analyzeTitle(action.title,action.topic,action.platform);
     if (action.action === "monetization_check") return await checkMonetization(action);
     return json(await competitorSnapshot(admin,action.keyword,action.recency,action.force_refresh));
   } catch (error) {
     // The caller sees a generic message; the cause is kept in the function log.
     console.error("social-intelligence", action.action, error instanceof Error ? error.message.slice(0, 600) : "unknown");
+    if (action.action === "web_research" && error instanceof Error && error.message.endsWith("(429).")) return json({error:"Live research is rate-limited. Try again shortly."},429);
     return json({ error: "The research provider is temporarily unavailable." }, 502);
   }
 });

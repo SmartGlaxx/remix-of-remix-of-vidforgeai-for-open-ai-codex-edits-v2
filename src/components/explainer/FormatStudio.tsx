@@ -1,3 +1,7 @@
+import { Textarea } from "@/components/ui/textarea";
+import NarrationLengthMode, { type NarrationMode } from "./NarrationLengthMode";
+import { BriefResearch, BriefResearchNotes } from "./BriefResearch";
+import { researchNotes as parseResearchNotes, type ResearchNote } from "../../../supabase/functions/_shared/briefResearch";
 import { MonetizationReminder } from "@/components/social/MonetizationCheck";
 import { preferredPlatform } from "@/components/social/monetizationPreference";
 import { platformId } from "../../../supabase/functions/_shared/monetizationPlatforms";
@@ -68,11 +72,11 @@ type Job = EditableExport & VideoRecord;
 type CleanDraft = { form: Record<string, any>; captions: typeof defaultCaptions };
 type VideoLink = { ids:string[]; signature:string; baseline?: CleanDraft };
 const draftValues = ({form,captions}:CleanDraft) => ({
-  ...form, alternates:undefined, monetizationPlatform:undefined,
+  ...form, alternates:undefined, monetizationPlatform:undefined, researchNotes:undefined,
   whiteboardStyle: getWhiteboardStyle(form.whiteboardStyle).id === defaultWhiteboardStyle ? undefined : form.whiteboardStyle,
   whiteboardOptions: savedWhiteboardDraftOptions(form.whiteboardOptions),
   whiteboardTransition: whiteboardTransitionMode(form.whiteboardTransition) === "auto" ? undefined : form.whiteboardTransition,
-  manuscript:form.manuscript?{scenes:form.manuscript.scenes,musicBrief:form.manuscript.musicBrief,story:form.manuscript.story}:null,captions,
+  manuscript:form.manuscript?{scenes:form.manuscript.scenes,musicBrief:form.manuscript.musicBrief,story:form.manuscript.story ? {...form.manuscript.story,fullScopeNarration:undefined,fullScopeRemainder:undefined} : undefined}:null,captions,
 });
 type Decision = { go?:string; generate?:boolean };
 type ManuscriptScene = {
@@ -262,7 +266,9 @@ function ExportForm({owner,format,project,projectTitle,stage,sending,setSending}
   const [uploadingBoardClip,setUploadingBoardClip]=useState(false);
   const [voice,setVoice]=useState<string>(typeof savedSettings.voice==="string"&&savedSettings.voice?savedSettings.voice:defaultVoice);
   const [platform,setPlatform]=useState(() => platformId(project?.state?.form?.monetizationPlatform) ?? (!project ? preferredPlatform(owner) : undefined));
+  const [narrationMode,setNarrationMode]=useState<NarrationMode>(savedSettings.narrationMode==="full_scope" ? "full_scope" : "time_bound");
   const [topic,setTopic]=useState<string>(project?.state?.form?.topic ?? (projectTitle && projectTitle !== "Untitled project" ? projectTitle : ""));
+  const [researchNotes,setResearchNotes]=useState<ResearchNote[]>(()=>parseResearchNotes(project?.state?.form?.researchNotes));
   const [prompt,setPrompt]=useState<string>(project?.state?.form?.prompt ?? "");
   const [ideas,setIdeas]=useState<string[]>([]);
   const [music,setMusic]=useState<boolean>(savedSettings.music!==false);
@@ -302,11 +308,11 @@ function ExportForm({owner,format,project,projectTitle,stage,sending,setSending}
   const video=project?jobs[0]:undefined;
   const hookCheckFor = (item:Job) => !item.hook_report?.outputPath || item.hook_report.outputPath === item.output_path ? item.hook_report : null;
   const progressLabel=video?(video.state==="done"&&video.output_path?"Video finished":video.state==="attention"?"Video paused":"Video in production"):topic.trim()||prompt.trim()?"Draft in progress":"Not started";
-  const formValue={topic,prompt,monetizationPlatform:platform ?? null,manuscript,alternates,pacing,seconds,emotion,watermark,resolution,voice,mode,host,music,...(format==="whiteboard"?{hand,whiteboardStyle,whiteboardTransition,whiteboardOptions:board}:{}),...(format==="data"?{look}:{})};
-  const formSnapshot=JSON.stringify([topic,prompt,platform,captions,look,manuscript,pacing,seconds,emotion,watermark,resolution,voice,mode,host,hand,music,alternates,whiteboardStyle,whiteboardTransition,board]);
+  const formValue={topic,prompt,...(narrationMode==="full_scope" ? {narrationMode} : {}),...(researchNotes.length ? { researchNotes } : {}),monetizationPlatform:platform ?? null,manuscript,alternates,pacing,seconds,emotion,watermark,resolution,voice,mode,host,music,...(format==="whiteboard"?{hand,whiteboardStyle,whiteboardTransition,whiteboardOptions:board}:{}),...(format==="data"?{look}:{})};
+  const formSnapshot=JSON.stringify([topic,prompt,narrationMode,researchNotes,platform,captions,look,manuscript,pacing,seconds,emotion,watermark,resolution,voice,mode,host,hand,music,alternates,whiteboardStyle,whiteboardTransition,board]);
   // What the video is made from. A project asks before a changed draft replaces the video it already has.
   const draftBoardOptions = format==="whiteboard" ? savedWhiteboardDraftOptions(board) : undefined;
-  const fingerprint=draftFingerprint([...(manuscript?.story?.hookPlan ? [manuscript.story.hookPlan.selected] : []),topic.trim(),prompt.trim(),seconds,pacing,emotion,format==="data"?look:null,voice,mode,host,format==="whiteboard"?hand:null,music,captions,watermark,resolution,manuscript?.scenes.map(scene=>[scene.line,scene.prompt,scene.label,...(format==="whiteboard" && (scene.typography || scene.boardContinue !== undefined) ? [scene.typography,scene.boardContinue] : []),...(format==="whiteboard" && scene.boardLetteringLayer ? [scene.boardLetteringLayer] : [])])??null,
+  const fingerprint=draftFingerprint([...(manuscript?.story?.hookPlan ? [manuscript.story.hookPlan.selected] : []),topic.trim(),prompt.trim(),seconds,...(narrationMode==="full_scope" ? [narrationMode] : []),pacing,emotion,format==="data"?look:null,voice,mode,host,format==="whiteboard"?hand:null,music,captions,watermark,resolution,manuscript?.scenes.map(scene=>[scene.line,scene.prompt,scene.label,...(format==="whiteboard" && (scene.typography || scene.boardContinue !== undefined) ? [scene.typography,scene.boardContinue] : []),...(format==="whiteboard" && scene.boardLetteringLayer ? [scene.boardLetteringLayer] : [])])??null,
     ...(format==="whiteboard" && (whiteboardStyle!==defaultWhiteboardStyle || whiteboardTransition!=="auto")
       ? [whiteboardStyle,whiteboardTransition] : []),
     ...(draftBoardOptions ? [draftBoardOptions] : [])]);
@@ -407,7 +413,7 @@ function ExportForm({owner,format,project,projectTitle,stage,sending,setSending}
     warningShown.current.add(key);
     toast.warning("This opening failed the hook check after 5 tries and is likely weak.");
   },[hook]);
-  const planSignature = (title: string) => signPlan({ title, prompt, format, seconds, pacing, emotion, look });
+  const planSignature = (title: string) => signPlan({ title, prompt, format, seconds, pacing, emotion, look, narrationMode });
   const draftIsCurrent = samePlanSignature(manuscript?.signature,planSignature(topic.trim()));
   const count = savedNarrationSceneCount(draftIsCurrent ? story?.sceneCount : undefined, plannedCount) ?? plannedCount;
   const chaptersReady = !!story?.outline && story.chapters.length === story.outline.chapters.length;
@@ -445,8 +451,9 @@ function ExportForm({owner,format,project,projectTitle,stage,sending,setSending}
       const existingHook = current.story?.hookPlan;
       const editOpening = index === 0 && sentences(line)[0]?.trim() !== sentences(current.scenes[0].line)[0]?.trim();
       const hookPlan = existingHook && editOpening ? {...existingHook,needsAuthoredReview:true} : existingHook;
+      const {outline:_outline,chapters:_chapters,...narrationMetadata} = current.story ?? {};
       const editedStory: StoryDraft | undefined = current.story?.narration !== undefined
-        ? { sceneCount:current.story.sceneCount, conceptEnds:current.story.conceptEnds, narration:narrationFromScenes(scenes), hookPlan }
+        ? { ...narrationMetadata, narration:narrationFromScenes(scenes), hookPlan }
         : current.story && { ...current.story, hookPlan };
       return { ...current, scenes, story: editedStory };
     });
@@ -464,9 +471,10 @@ function ExportForm({owner,format,project,projectTitle,stage,sending,setSending}
     return data.title as string;
   }
 
-  async function draftManuscript(options: { fresh?: boolean; keep?: Manuscript; map?: boolean } = {}) {
+  async function draftManuscript(options: { fresh?: boolean; keep?: Manuscript; map?: boolean; recut?: boolean } = {}) {
     if (options.map ? readiness.plan : options.keep ? readiness.alternative : readiness.draft) return false;
-    const resume = !!options.map || (resumeProse && !options.fresh);
+    const recutSource = options.recut ? story?.fullScopeNarration : undefined;
+    const resume = !recutSource && (!!options.map || (resumeProse && !options.fresh));
     let kept = false;
     const controller = new AbortController();
     draftController.current = controller;
@@ -485,7 +493,7 @@ function ExportForm({owner,format,project,projectTitle,stage,sending,setSending}
       const title = topic.trim() || titleFromPrompt();
       const signature = planSignature(title);
       const brief = {
-        explainerBrief: [topic.trim(), prompt.trim()].filter(Boolean).join("\n"), format, pacing, ...(platform ? {monetizationPlatform: platform} : {}),
+        explainerBrief: [topic.trim(), prompt.trim()].filter(Boolean).join("\n"), format, pacing, ...(researchNotes.length ? {researchNotes} : {}), ...(platform ? {monetizationPlatform: platform} : {}),
         defaultEmotion: emotion, ...(format === "data" ? { dataLook: look } : {}),
       };
       const invokePlanner = async (body: Record<string, unknown>) => {
@@ -515,7 +523,8 @@ function ExportForm({owner,format,project,projectTitle,stage,sending,setSending}
       // Previously started scene or chapter drafts can finish on their saved path.
       if (!resume || story) {
         const result = await draftExplainer({
-          current: { scenes, musicBrief, story: resume ? story : undefined }, seconds, count: plannedCount, brief,
+          current: { scenes, musicBrief, story: recutSource ? { fullScopeNarration:recutSource,narrationMode:"full_scope",warnings:story?.warnings } : resume ? story : undefined }, seconds, count: plannedCount, brief,
+          ...(narrationMode==="full_scope" ? {narrationMode} : {}),
           signal: controller.signal, narrationOnly: !options.map, request: invokePlanner, enableHooks:true,
           recentStrategies:[manuscript,...alternates].flatMap(item=>item?.story?.hookPlan ? [item.story.hookPlan.selected.strategy] : []).slice(-12),
           progress: setDraftProgress, checkpoint: keepAndSave, context: planContext, isScene: isPlannedScene,
@@ -528,7 +537,7 @@ function ExportForm({owner,format,project,projectTitle,stage,sending,setSending}
         setDraftProgress(`Writing scenes ${scenes.length + 1}–${scenes.length + sceneCount} of ${count}…`);
         const context = planContext(scenes, count, seconds);
         const { data, error } = await supabase.functions.invoke("generate-script", { body: {
-          explainerBrief: [title, prompt.trim()].filter(Boolean).join("\n"), format, pacing, sceneCount, ...(platform ? {monetizationPlatform: platform} : {}),
+          explainerBrief: [title, prompt.trim()].filter(Boolean).join("\n"), format, pacing, sceneCount, ...(researchNotes.length ? {researchNotes} : {}), ...(platform ? {monetizationPlatform: platform} : {}),
           productionContext: context, defaultEmotion: emotion, ...(format === "data" ? { dataLook: look } : {}),
         }, signal: controller.signal });
         if (controller.signal.aborted) break;
@@ -599,7 +608,7 @@ function ExportForm({owner,format,project,projectTitle,stage,sending,setSending}
 
   async function hookRequest(body: Record<string,unknown>) {
     const {data,error} = await supabase.functions.invoke("generate-script",{body:{
-      explainerBrief:[topic.trim(),prompt.trim()].filter(Boolean).join("\n"),format,seconds,...(platform ? {monetizationPlatform: platform} : {}),...body,
+      explainerBrief:[topic.trim(),prompt.trim()].filter(Boolean).join("\n"),format,seconds,...(researchNotes.length ? {researchNotes} : {}),...(platform ? {monetizationPlatform: platform} : {}),...body,
     }});
     if (error || data?.error) throw new Error(data?.error || error?.message || "The hook request could not finish.");
     return data;
@@ -652,6 +661,8 @@ function ExportForm({owner,format,project,projectTitle,stage,sending,setSending}
         const reviewedStory = submittedStory;
         setManuscript(current=>current && {...current,story:reviewedStory});
       }
+      if (narrationMode==="full_scope" && !manuscript?.scenes.length) submittedStory={...submittedStory,narrationMode};
+      if (researchNotes.length && (submittedStory || !manuscript?.scenes.length)) submittedStory = { ...submittedStory, researchNotes };
       if (platform) submittedStory = { ...submittedStory, monetizationPlatform: platform };
       const draftedInput = {
         ...(manuscript ? { scenes: manuscript.scenes.map(scene => ({ ...scene, line: scene.line.trim() })) as TablesInsert<"explainer_exports">["scenes"] } : {}),
@@ -738,6 +749,7 @@ function ExportForm({owner,format,project,projectTitle,stage,sending,setSending}
   function restoreDraft(saved:CleanDraft){
     const draft=saved.form;
     setPlatform(platformId(draft.monetizationPlatform));
+    setNarrationMode(draft.narrationMode==="full_scope" ? "full_scope" : "time_bound");
     setTopic(draft.topic);setPrompt(draft.prompt);setSeconds(draft.seconds);setPacing(draft.pacing);setEmotion(draft.emotion);
     setVoice(draft.voice||defaultVoice);setMode(format==="whiteboard"?"voice_only":draft.mode);setHost(draft.host);setMusic(draft.music);
     setHand(handTones.some(tone=>tone.id===draft.hand)?draft.hand:"white");setLook(dataLookId(draft.look)??"mixed");
@@ -758,7 +770,8 @@ function ExportForm({owner,format,project,projectTitle,stage,sending,setSending}
       }else return;
     }else if(manuscript){
       try{
-        const [title,brief,,length,pace,feeling,chartLook]=JSON.parse(manuscript.signature);
+        const [title,brief,,length,pace,feeling,chartLook,previousMode]=JSON.parse(manuscript.signature);
+        setNarrationMode(previousMode==="full_scope" ? "full_scope" : "time_bound");
         setTopic(title);setPrompt(brief);setSeconds(length);setPacing(pace);setEmotion(feeling);
         if(format==="data")setLook(dataLookId(chartLook)??"mixed");
       }catch{setError("The previous settings could not be restored. Go back to review your draft.");return;}
@@ -774,10 +787,10 @@ function ExportForm({owner,format,project,projectTitle,stage,sending,setSending}
       const replaced=changed?video:undefined;
       if(keep){
         // The earlier version becomes its own project: the video with its saved script, or the manuscript with the brief it was drafted for.
-        const [title,brief,,length,pace,feeling,chartLook]=manuscript?JSON.parse(manuscript.signature) as [string,string,string,number,string,NarrationEmotion,DataLook|null]:[topic,prompt,format,seconds,pacing,emotion,look];
+        const [title,brief,,length,pace,feeling,chartLook,previousMode]=manuscript?JSON.parse(manuscript.signature) as [string,string,string,number,string,NarrationEmotion,DataLook|null,NarrationMode?]:[topic,prompt,format,seconds,pacing,emotion,look,narrationMode];
         const state=replaced
           ?{form:{...formValue,alternates:[],...formFromVideo(replaced,format).form},video:{ids:[replaced.id],signature:""}}
-          :{form:{...formValue,alternates:[],topic:title,prompt:brief,seconds:length,pacing:pace,emotion:feeling,...(format==="data"&&chartLook?{look:chartLook}:{})}};
+          :{form:{...formValue,alternates:[],topic:title,prompt:brief,seconds:length,pacing:pace,emotion:feeling,narrationMode:previousMode,...(format==="data"&&chartLook?{look:chartLook}:{})}};
         const copy=await createVersion({title:projectTitle||"Untitled project",project_type:format,state,caption_config:replaced?.caption_config??captions,progress:replaced?"Earlier version":"Earlier script"});
         setNotice(`Your previous version is kept as “${copy.title}” in Projects.`);
       }else if(replaced){
@@ -798,6 +811,7 @@ function ExportForm({owner,format,project,projectTitle,stage,sending,setSending}
     const saved=formFromVideo(job,format);
     const draft=saved.form;
     setPlatform(platformId(draft.monetizationPlatform));
+    setNarrationMode(draft.narrationMode==="full_scope" ? "full_scope" : "time_bound");
     setTopic(draft.topic);setPrompt(draft.prompt);setSeconds(draft.seconds);setPacing(draft.pacing);setEmotion(draft.emotion as NarrationEmotion);
     if(draft.voice)setVoice(draft.voice);
     setMode(format==="whiteboard"?"voice_only":draft.mode);setHost(draft.host);setMusic(draft.music);
@@ -859,9 +873,12 @@ function ExportForm({owner,format,project,projectTitle,stage,sending,setSending}
             <MonetizationReminder value={platform} onChange={setPlatform} disabled={!!readiness.busy} />
             <label className="ws-field">Prompt<textarea disabled={!!readiness.busy} className={field} rows={5} maxLength={4500} value={prompt} onChange={e=>setPrompt(e.target.value)} placeholder="Describe the story, audience, scenes, style and what viewers should learn…"/></label>
             <div className="flex flex-wrap items-start gap-3">
+              <NarrationLengthMode value={narrationMode} onChange={setNarrationMode} disabled={!!readiness.busy} />
               <div className="ws-field min-w-44 flex-1"><VideoDurationPicker label="Length" presets={[30,60,180,300,600,900,1800]} duration={duration} disabled={!!readiness.busy} selectClassName={field}/></div>
               <GuidedButton variant="outline" reason={readiness.draft} onClick={suggest}>Suggest ideas</GuidedButton>
+              <BriefResearch title={topic} disabled={!!readiness.busy} notes={researchNotes} onChange={setResearchNotes} />
             </div>
+          <BriefResearchNotes disabled={!!readiness.busy} notes={researchNotes} onChange={setResearchNotes} />
           {ideas.map((idea,i)=><button key={i} type="button" disabled={!!readiness.busy} className="explainer-idea disabled:opacity-50" onClick={()=>{setPrompt(idea);setIdeas([]);}}>{idea}</button>)}
           </div>
         </section>
@@ -903,13 +920,28 @@ function ExportForm({owner,format,project,projectTitle,stage,sending,setSending}
           </section>}
           {!!manuscript?.scenes.length && <nav aria-label="Scene outline" className="flex flex-wrap gap-2">{manuscript.scenes.map((scene,index)=><button key={index} type="button" className="stage-chip" onClick={()=>document.getElementById(`manuscript-scene-${index}`)?.scrollIntoView({block:"center"})}><span className="ws-mono text-primary">{pad2(index+1)}</span>{scene.label}</button>)}</nav>}
           {manuscript ? <section aria-label="Manuscript review" className="space-y-3"><p className="text-xs text-muted-foreground">{words.toLocaleString()} spoken words · ~{Math.round(words*60/135)}s of speech at 135 words/min</p>
+            {story?.fullScopeNarration !== undefined && <details className="space-y-2 rounded-md border border-border p-3">
+              <summary className="cursor-pointer font-medium">Full-scope manuscript · {countSpokenWords(story.fullScopeNarration).toLocaleString()} words</summary>
+              <p className="text-xs text-muted-foreground">The video uses the cut below. After editing the manuscript, make a new cut to use your changes.</p>
+              <ManuscriptLine label="Full-scope manuscript" line={story.fullScopeNarration} maxLength={narrationMaxCharacters} rows={14} disabled={sending}
+                onChange={fullScopeNarration=>setManuscript(current=>current?.story ? {...current,story:{...current.story,fullScopeNarration}} : current)} />
+              {narrationMode==="full_scope" && !!countSpokenWords(story.fullScopeNarration) && <GuidedButton size="sm" variant="outline" reason={readiness.draft} onClick={()=>void draftManuscript({recut:true})}>Make a new video cut</GuidedButton>}
+            </details>}
+            {!!story?.fullScopeRemainder && <details className="space-y-2 rounded-md border border-border p-3">
+              <summary className="cursor-pointer font-medium">Saved remainder · Part 2</summary>
+              <Textarea aria-label="Saved remainder" value={story.fullScopeRemainder} rows={8} readOnly />
+            </details>}
             {fullNarration !== undefined && <>
-              <div id="hook-narration-editor"><ManuscriptLine label="Full narration" wordCount={`${words.toLocaleString()} words`} line={fullNarration} maxLength={narrationMaxCharacters} rows={14} disabled={sending}
-                onChange={narration=>setManuscript(current=>current && {...current,story:{narration,hookPlan:current.story?.hookPlan && {
+              <div id="hook-narration-editor"><ManuscriptLine label={story?.fullScopeNarration !== undefined ? "Video narration" : "Full narration"} wordCount={`${words.toLocaleString()} words`} line={fullNarration} maxLength={narrationMaxCharacters} rows={14} disabled={sending}
+                onChange={narration=>setManuscript(current=>{
+                  if (!current) return current;
+                  const {outline:_outline,chapters:_chapters,...metadata}=current.story ?? {};
+                  return {...current,story:{...metadata,narration,sceneCount:undefined,conceptEnds:undefined,hookPlan:current.story?.hookPlan && {
                   ...current.story.hookPlan,needsAuthoredReview:current.story.hookPlan.needsAuthoredReview ||
                     sentences(narration)[0]?.trim()!==sentences(current.story.narration ?? "")[0]?.trim(),
-                }},scenes:[],musicBrief:undefined})}/></div>
-              {manuscriptValid && <p className="text-xs text-muted-foreground">Editing the full narration requires planning its scenes again.</p>}
+                }},scenes:[],musicBrief:undefined};
+                })}/></div>
+              {manuscriptValid && <p className="text-xs text-muted-foreground">Editing the video narration requires planning its scenes again.</p>}
             </>}
             {hookPlan && !manuscript.scenes.length && !!story?.chapters?.[0] && <div id="hook-narration-editor">
               <ManuscriptLine label="Opening narration" line={openingLine} disabled={sending} onChange={line=>setManuscript(current=>{

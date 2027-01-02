@@ -1,3 +1,4 @@
+import type { ResearchNote } from "./briefResearch.ts";
 import type { MonetizationPlatform } from "./monetizationPlatforms.ts";
 import type { HookCandidate, HookPlan, HookProgress, RetentionPlan } from "./hookIntelligence.ts";
 import { countSpokenWords, maskPerformanceTags, stripPerformanceTags } from "./narrationPerformance.ts";
@@ -22,8 +23,12 @@ export type StoryOutline = {
 export type SpokenChapter = { text: string; summary: string; openingStrategy: string };
 export type ChapterDraft = { outline: StoryOutline; chapters: SpokenChapter[]; warnings?: string[]; narration?: never };
 export type NarrationDraft = { narration: string; outline?: never; chapters?: never; warnings?: string[] };
-type PendingStory = { narration?: never; outline?: never; chapters?: never; warnings?: never };
+type PendingStory = { narration?: never; outline?: never; chapters?: never; warnings?: string[] };
 export type StoryDraft = (ChapterDraft | NarrationDraft | PendingStory) & {
+  researchNotes?: ResearchNote[];
+  narrationMode?: "full_scope";
+  fullScopeNarration?: string;
+  fullScopeRemainder?: string;
   hookPlan?: HookPlan; hookProgress?: HookProgress; sceneCount?: number; monetizationPlatform?: MonetizationPlatform; conceptEnds?: number[][];
 };
 
