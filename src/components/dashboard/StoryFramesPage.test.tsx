@@ -492,3 +492,29 @@ it("grades standalone Story Frames narration and keeps authored opening words du
   expect(db.invoke.mock.calls[1]).toMatchObject(["visual-director",{body:{action:"plan",narration:text}}]);
   expect(screen.getByRole("region",{name:"Hook Quality Report"})).toBeInTheDocument();
 });
+
+it.each([false,true])("uses the editable full-depth video cut in the animation brief (stick figures=%s)",async stickMode=>{
+  const source="The first concept starts here. The manuscript covers a second concept in depth.";
+  const remainder="The manuscript covers a second concept in depth.";
+  const narration="The first concept starts here. Next, see why the second idea matters.";
+  db.invoke.mockImplementation(async (name,{body})=>{
+    expect(name).toBe("generate-script");
+    if (body.action==="story_full_scope") return {data:{narration:source}};
+    if (body.action==="story_excerpt") return {data:{narration,remainder}};
+    throw new Error("Unexpected narration request");
+  });
+  const project={id:"full-depth-project",state:{},caption_config:null,save:vi.fn()};
+  render(<StoryFramesPage project={project} stickMode={stickMode} workspaceStage="script" />);
+  fireEvent.click(screen.getByRole("button",{name:"Write from a prompt"}));
+  fireEvent.change(screen.getByLabelText("Story prompt"),{target:{value:"Cover both concepts."}});
+  fireEvent.change(screen.getByLabelText("Narration mode"),{target:{value:"full_scope"}});
+  fireEvent.change(screen.getByLabelText("Video length in seconds"),{target:{value:30}});
+  fireEvent.click(screen.getByRole("button",{name:"Write narration"}));
+  expect(await screen.findByLabelText("Narration")).toHaveValue(narration);
+  expect(screen.getByLabelText("Full-depth manuscript")).toHaveValue(source);
+  expect(screen.getByLabelText("Saved remainder")).toHaveValue(remainder);
+  expect(db.invoke.mock.calls[0][1].body).not.toHaveProperty("seconds");
+  expect(db.invoke.mock.calls[1][1].body).toMatchObject({seconds:30,fullScopeNarration:source});
+  expect(project.save).toHaveBeenLastCalledWith(stickMode?"stickStory":"story",
+    expect.objectContaining({narration,fullScopeNarration:source,fullScopeRemainder:remainder}),expect.anything());
+});

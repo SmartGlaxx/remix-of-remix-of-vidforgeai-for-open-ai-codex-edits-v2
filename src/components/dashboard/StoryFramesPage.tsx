@@ -1,3 +1,6 @@
+import NarrationLengthMode, { type NarrationMode } from "../explainer/NarrationLengthMode";
+import { BriefResearch, BriefResearchNotes } from "../explainer/BriefResearch";
+import { researchNotes as parseResearchNotes, type ResearchNote } from "../../../supabase/functions/_shared/briefResearch";
 import { MonetizationReminder } from "@/components/social/MonetizationCheck";
 import { platformId, type MonetizationPlatform } from "../../../supabase/functions/_shared/monetizationPlatforms";
 import { productionChapterAnchors } from "../../../supabase/functions/_shared/productionHooks";
@@ -6,7 +9,7 @@ import HookQualityReport from "@/components/explainer/HookQualityReport";
 import HookCheck from "@/components/explainer/HookCheck";
 import { checkWrittenPayoff, type HookPlan, type HookProgress, type HookReport, type HookSpec, type HookStrategy } from "../../../supabase/functions/_shared/hookIntelligence";
 import { candidateFromSpec, chooseHookStyle, planHooks, reviewAuthoredHook } from "../../../supabase/functions/_shared/hookPlanning";
-import { sentences } from "../../../supabase/functions/_shared/explainerPlan";
+import { narrationMaxCharacters, sentences } from "../../../supabase/functions/_shared/explainerPlan";
 import { toast } from "sonner";
 import { generateNarration as generateSpeechNarration } from "@/lib/generateNarration";
 import AdaptiveVideo from "@/components/common/VideoViewport";
@@ -44,7 +47,7 @@ type Frame = { path: string; url: string };
 type Clip = { start: number; end: number; prompt: string; state: string; video?: string; error?: string; jobId?: string; requestId?: string };
 type SavedPlanBatches = { signature: string; batches: VisualDirectorPlan[] };
 type JoinedHookJob = {id:string;stitchId:string;phase:"stitching"|"reviewing"};
-type SavedStory = { monetizationPlatform?: MonetizationPlatform | null; joinedHookJob?:JoinedHookJob; hookPlan?:HookPlan; hookProgress?:HookProgress; hookReport?:HookReport; hookBrief?:string; narrationWords?:{word:string;start:number;end:number}[]; narration: string; storyPrompt: string; inputMode: "write" | "paste"; targetMode: "words" | "seconds"; targetValue: number; imageStyle: CharacterImageStyleId;
+type SavedStory = { narrationMode?:NarrationMode; fullScopeNarration?:string; fullScopeRemainder?:string; fullScopeBrief?:string; researchNotes?: ResearchNote[]; monetizationPlatform?: MonetizationPlatform | null; joinedHookJob?:JoinedHookJob; hookPlan?:HookPlan; hookProgress?:HookProgress; hookReport?:HookReport; hookBrief?:string; narrationWords?:{word:string;start:number;end:number}[]; narration: string; storyPrompt: string; inputMode: "write" | "paste"; targetMode: "words" | "seconds"; targetValue: number; imageStyle: CharacterImageStyleId;
   stickFigures?: StickFigures; soundtrackUrl?: string; voice?: string; voiceEmotion?: NarrationEmotion; voiceoverUrl: string; plan: VisualDirectorPlan | null; planBatches?: SavedPlanBatches | null; frames: Record<number, Frame>; clips: Clip[]; film: string };
 const WRITING_NARRATION = "Writing your narration…";
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -70,6 +73,7 @@ export default function StoryFramesPage({ project, stickMode = false, videoTitle
   const [saved] = useState<Partial<SavedStory>>(() => project?.state?.[storySlot] ?? {});
   const [platform, setPlatform] = useState(() => platformId(saved.monetizationPlatform !== undefined ? saved.monetizationPlatform
     : project?.state?.form?.monetizationPlatform ?? (standaloneHooks ? scriptDraft?.monetizationPlatform : undefined)));
+  const [researchNotes,setResearchNotes] = useState(()=>parseResearchNotes(saved.researchNotes));
   const publishingTarget = platform ? {monetizationPlatform: platform} : {};
   const hooksEnabled = !!workspaceStage || standaloneHooks;
   const inheritedHook = standaloneHooks && seedScript ? scriptDraft?.productionHook?.plan : undefined;
@@ -80,6 +84,10 @@ export default function StoryFramesPage({ project, stickMode = false, videoTitle
   const [hookReport,setHookReport] = useState<HookReport | undefined>(saved.hookReport ?? (saved.film && saved.hookPlan && !saved.joinedHookJob
     ? {status:"unavailable",openingScore:saved.hookPlan.selected.score,points:[],summary:"No finished hook check was saved for this video."}
     : undefined));
+  const [narrationMode,setNarrationMode] = useState<NarrationMode>(saved.narrationMode ?? "time_bound");
+  const [fullScopeNarration,setFullScopeNarration] = useState(saved.fullScopeNarration ?? "");
+  const [fullScopeRemainder,setFullScopeRemainder] = useState(saved.fullScopeRemainder ?? "");
+  const [fullScopeBrief,setFullScopeBrief] = useState(saved.fullScopeBrief ?? "");
   const [narrationWords,setNarrationWords] = useState(saved.narrationWords ?? []);
 
   // An explainer project keeps its own narrator; a Director film keeps the film's narrator instead.
@@ -226,6 +234,7 @@ export default function StoryFramesPage({ project, stickMode = false, videoTitle
     : null;
   const hookFormat = standaloneHooks ? "director" : stickMode ? "stick-figure" : "character";
   const requestHook = (body:Record<string,unknown>,_label:string,signal?:AbortSignal) => call("generate-script",{
+    ...(researchNotes.length ? {researchNotes} : {}),
     explainerBrief:(storyPrompt.trim() || narration.trim()).slice(0,5000),format:hookFormat,
     seconds:Math.min(1800,Math.max(1,Math.round(estimatedNarrationSeconds(targetWordCount({mode:targetMode,value:targetValue}))))),...publishingTarget,...body,
   },signal);
@@ -270,10 +279,30 @@ export default function StoryFramesPage({ project, stickMode = false, videoTitle
     if (earlier) { applyStoryHook({...earlier,strategySource:"user"});return; }
     void run("Writing selected hook…",async()=>applyStoryHook(await chooseHookStyle(strategy,requestHook,hookPlan?.selected,rewrite)));
   }
-  const writeNarration = () => {
+  const writeNarration = (reuseFullScope = false) => {
     const controller = new AbortController();
     narrationController.current = controller;
     return run(WRITING_NARRATION, async () => {
+      if (workspaceStage && narrationMode==="full_scope") {
+        const brief = JSON.stringify([storyPrompt,hookFormat,platform,researchNotes]);
+        let source = (reuseFullScope || (!fullScopeRemainder && fullScopeBrief === brief && !narration)) ? fullScopeNarration : "";
+        if (!source.trim()) {
+          const draft = await call("generate-script", {action:"story_full_scope",format:hookFormat,explainerBrief:storyPrompt,
+            ...publishingTarget,...(researchNotes.length ? {researchNotes} : {})},controller.signal);
+          if (controller.signal.aborted) return;
+          source = draft.narration;
+          setFullScopeNarration(source);
+          setFullScopeBrief(brief);
+        }
+        const cut = await call("generate-script", {action:"story_excerpt",format:hookFormat,seconds:targetValue,fullScopeNarration:source},controller.signal);
+        if (controller.signal.aborted) return;
+        setNarration(cut.narration);
+        setFullScopeRemainder(cut.remainder ?? "");
+        setHookPlan(undefined);setHookBrief(undefined);setHookProgress(undefined);
+        setInputMode("paste");
+        clearPlannedWork();setVoiceoverUrl("");setNarrationWords([]);
+        return;
+      }
       const briefKey = JSON.stringify([storyPrompt,hookFormat,targetMode,targetValue,...(platform ? [platform] : [])]);
       let nextHook: HookPlan | undefined;
       try {
@@ -282,7 +311,7 @@ export default function StoryFramesPage({ project, stickMode = false, videoTitle
           async (progress,reviewed)=>{setHookBrief(briefKey);setHookProgress(reviewed ? undefined : progress);setHookPlan(reviewed);},
           hookPlan ? [hookPlan.selected.strategy] : []) : undefined;
       } catch { if (controller.signal.aborted) return; toast.warning("The opening could not be reviewed. Writing will continue."); }
-      const data = await call("visual-director", { action: "write_narration", ...publishingTarget, prompt: storyPrompt, target: { mode: targetMode, value: targetValue },
+      const data = await call("visual-director", { action: "write_narration", ...publishingTarget, ...(researchNotes.length ? {researchNotes} : {}), prompt: storyPrompt, target: { mode: targetMode, value: targetValue },
         ...(nextHook ? {hook:candidateFromSpec(nextHook.selected)} : {}) }, controller.signal);
       if (controller.signal.aborted) return;
       setNarration(data.narration);
@@ -454,7 +483,8 @@ export default function StoryFramesPage({ project, stickMode = false, videoTitle
   const drawn = Object.keys(frames).length;
   const hasClipPreviews = plannedClips.length > 0 && drawn > 0;
   const progress = film ? "Film ready" : readyClips ? `${readyClips} clips animated` : plan ? `${drawn} of ${plan.shots.length} pictures drawn` : narration.trim() ? "Narration written" : "Not started";
-  const story: SavedStory = { monetizationPlatform:platform ?? (saved.monetizationPlatform !== undefined || project?.state?.form?.monetizationPlatform || scriptDraft?.monetizationPlatform ? null : undefined), joinedHookJob,hookPlan,hookProgress,hookBrief,hookReport,narrationWords, narration, storyPrompt, inputMode, targetMode, targetValue, imageStyle, ...(stickMode ? { stickFigures } : {}), soundtrackUrl, ...(ownsVoice ? { voice, voiceEmotion } : {}), voiceoverUrl, plan, ...(planBatches ? { planBatches } : {}), frames, clips, film };
+  const story: SavedStory = { ...(narrationMode==="full_scope" ? {narrationMode} : {}),
+    ...(fullScopeNarration ? {fullScopeNarration,fullScopeRemainder,fullScopeBrief} : {}), ...(researchNotes.length ? {researchNotes} : {}), monetizationPlatform:platform ?? (saved.monetizationPlatform !== undefined || project?.state?.form?.monetizationPlatform || scriptDraft?.monetizationPlatform ? null : undefined), joinedHookJob,hookPlan,hookProgress,hookBrief,hookReport,narrationWords, narration, storyPrompt, inputMode, targetMode, targetValue, imageStyle, ...(stickMode ? { stickFigures } : {}), soundtrackUrl, ...(ownsVoice ? { voice, voiceEmotion } : {}), voiceoverUrl, plan, ...(planBatches ? { planBatches } : {}), frames, clips, film };
   const snapshot = JSON.stringify([story, captions, progress]);
   const loadedSnapshot = useRef(snapshot);
   useEffect(() => {
@@ -489,25 +519,44 @@ export default function StoryFramesPage({ project, stickMode = false, videoTitle
                 const choices = STORY_PROMPT_SUGGESTIONS.filter((s) => s.prompt !== storyPrompt);
                 setStoryPrompt(choices[Math.floor(Math.random() * choices.length)].prompt);
               }}><Shuffle className="mr-2 h-4 w-4" />Surprise me</Button>
+              <BriefResearch title={videoTitle ?? ""} disabled={!!busy} notes={researchNotes} onChange={setResearchNotes} />
             </div>
             <div className="flex flex-wrap gap-2" aria-label="Prompt suggestions">
               {STORY_PROMPT_SUGGESTIONS.map((suggestion) => <Button key={suggestion.label} type="button" size="sm" variant="secondary" className="h-auto whitespace-normal text-left" disabled={!!busy} onClick={() => setStoryPrompt(suggestion.prompt)}>{suggestion.label}</Button>)}
             </div>
           </div>
+          <BriefResearchNotes notes={researchNotes} disabled={!!busy} onChange={setResearchNotes} />
           <Textarea aria-label="Story prompt" rows={4} value={storyPrompt} onChange={(e) => setStoryPrompt(e.target.value)} placeholder="For example: Explain why saving a little money every month builds confidence and freedom." />
           <div className="flex flex-wrap items-end gap-3">
-            <label className="space-y-1 text-sm"><span className="block font-medium">Length by</span>
+            {workspaceStage && <NarrationLengthMode value={narrationMode} disabled={!!busy} onChange={mode=>{
+              setNarrationMode(mode);
+              if (mode==="full_scope" && targetMode==="words") {
+                setTargetMode("seconds");
+                setTargetValue(Math.min(MAX_NARRATION_SECONDS,Math.max(MIN_NARRATION_SECONDS,Math.round(estimatedNarrationSeconds(targetValue)))));
+              }
+            }} />}
+            {(!workspaceStage || narrationMode==="time_bound") && <label className="space-y-1 text-sm"><span className="block font-medium">Length by</span>
               <select aria-label="Narration length type" className="h-10 rounded-md border border-input bg-background px-3" value={targetMode} onChange={(e) => { const mode = e.target.value as "words" | "seconds"; setTargetMode(mode); setTargetValue(mode === "words" ? 90 : 45); }}>
                 <option value="words">Word count</option><option value="seconds">Video length</option>
               </select>
-            </label>
+            </label>}
             <label className="space-y-1 text-sm"><span className="block font-medium">{targetMode === "words" ? "Words" : "Seconds"}</span>
               <Input className="w-32" type="number" aria-label={targetMode === "words" ? "Word count" : "Video length in seconds"} min={targetMode === "words" ? MIN_NARRATION_WORDS : MIN_NARRATION_SECONDS} max={targetMode === "words" ? MAX_NARRATION_WORDS : MAX_NARRATION_SECONDS} value={targetValue} onChange={(e) => setTargetValue(e.target.valueAsNumber)} />
             </label>
-            {validTarget && <p className="pb-2 text-sm text-muted-foreground">About {targetWordCount({ mode: targetMode, value: targetValue })} words · {formatNarrationDuration(estimatedNarrationSeconds(targetWordCount({ mode: targetMode, value: targetValue })))}</p>}
+            {validTarget && (!workspaceStage || narrationMode==="time_bound") && <p className="pb-2 text-sm text-muted-foreground">About {targetWordCount({ mode: targetMode, value: targetValue })} words · {formatNarrationDuration(estimatedNarrationSeconds(targetWordCount({ mode: targetMode, value: targetValue })))}</p>}
           </div>
-          {busy === WRITING_NARRATION ? <Button type="button" variant="outline" onClick={() => narrationController.current?.abort()}>Stop writing</Button> : <Button onClick={writeNarration} disabled={!!busy || !storyPrompt.trim() || !validTarget}>Write narration</Button>}
+          {busy === WRITING_NARRATION ? <Button type="button" variant="outline" onClick={() => narrationController.current?.abort()}>Stop writing</Button> : <Button onClick={()=>void writeNarration()} disabled={!!busy || !storyPrompt.trim() || !validTarget}>Write narration</Button>}
         </div> : <Textarea aria-label="Narration" rows={6} value={narration} onChange={(e) => { setNarration(e.target.value); clearPlannedWork(); setVoiceoverUrl(""); }} placeholder="Paste your finished narration here, or write it in your own words." />}
+        {workspaceStage && !!fullScopeNarration && <details className="space-y-2 rounded-md border border-border p-3">
+          <summary className="cursor-pointer font-medium">Full-depth manuscript</summary>
+          <p className="text-sm text-muted-foreground">Edit the manuscript here, or edit the spoken cut in the Narration field.</p>
+          <Textarea aria-label="Full-depth manuscript" rows={12} maxLength={narrationMaxCharacters} value={fullScopeNarration}
+            disabled={!!busy} onChange={event=>setFullScopeNarration(event.target.value)} />
+          {narrationMode==="full_scope" && <Button type="button" variant="outline" disabled={!!busy || !validTarget || !fullScopeNarration.trim()} onClick={()=>void writeNarration(true)}>Make a new video cut</Button>}
+          {!!fullScopeRemainder && <details className="space-y-2"><summary className="cursor-pointer font-medium">Saved remainder · Part 2</summary>
+            <Textarea aria-label="Saved remainder" rows={8} value={fullScopeRemainder} readOnly />
+          </details>}
+        </details>}
       </section>
       <section data-story-stage="visuals" className="workspace-card space-y-4"><div className="ws-panel-head"><h3>Visual direction</h3><span className="ws-mono text-xs text-muted-foreground">STYLE & CONTINUITY</span></div>
         {stickMode ? <StickFigureSettings value={stickFigures} onChange={setStickFigures} disabled={!!busy} /> :

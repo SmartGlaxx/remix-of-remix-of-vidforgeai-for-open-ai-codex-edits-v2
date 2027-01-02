@@ -1,3 +1,4 @@
+import { groundedResearch } from "../_shared/briefResearch.ts";
 import { EXPLAINER_WRITING_STYLE_V1_PROVISIONAL, isConceptExplainer } from "../_shared/explainerWritingStyle.ts";
 import { explainerWritingChecks, reviseExplainerWriting } from "../_shared/explainerWritingChecks.ts";
 import { monetizationPrompt } from "../_shared/monetizationPlatforms.ts";
@@ -115,8 +116,9 @@ Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
   try {
     const body = await req.json().catch(() => ({}));
-    const publishingGuidance = body?.monetizationPlatform ? monetizationPrompt(body.monetizationPlatform) : "";
-    if (body?.action === "story_narration" || body?.action === "story_outline" || body?.action === "story_chapter" || body?.action === "story_concepts" || body?.action === "story_hooks" || body?.action === "story_hook_review") {
+    const publishingGuidance = (body?.monetizationPlatform ? monetizationPrompt(body.monetizationPlatform) : "")
+      + (body?.researchNotes && !body.visualLines ? groundedResearch(body.researchNotes) : "");
+    if (body?.action === "story_full_scope" || body?.action === "story_excerpt" || body?.action === "story_narration" || body?.action === "story_outline" || body?.action === "story_chapter" || body?.action === "story_concepts" || body?.action === "story_hooks" || body?.action === "story_hook_review") {
       const result = await writeExplainer(body, name => Deno.env.get(name), publishingGuidance);
       return json(result.data, result.status);
     }

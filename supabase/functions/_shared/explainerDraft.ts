@@ -5,7 +5,7 @@ import { countSpokenWords } from "./narrationPerformance.ts";
 
 type Scene = { line: string; prompt: string; label: string; chapterIndex?: number; passageIndex?: number; narrationLead?: string; production?: unknown };
 export type ExplainerDraft<T = Scene> = { story?: StoryDraft; scenes: T[]; musicBrief?: string; warnings?: string[] };
-type Reply = { warnings?: string[]; candidates?: HookCandidate[]; reviews?: HookRatings[]; narration?: string; outline?: StoryOutline; chapter?: SpokenChapter; conceptEnds?: number[]; scenes?: Scene[]; production?: unknown; music_brief?: string };
+type Reply = { remainder?: string; warnings?: string[]; candidates?: HookCandidate[]; reviews?: HookRatings[]; narration?: string; outline?: StoryOutline; chapter?: SpokenChapter; conceptEnds?: number[]; scenes?: Scene[]; production?: unknown; music_brief?: string };
 
 export async function draftExplainer<T extends Scene>(options: {
   current: ExplainerDraft<T>;
@@ -14,6 +14,7 @@ export async function draftExplainer<T extends Scene>(options: {
   brief: Record<string, unknown>;
   signal?: AbortSignal;
   narrationOnly?: boolean;
+  narrationMode?: "full_scope";
   enableHooks?: boolean;
   recentStrategies?: HookStrategy[];
   progress: (label: string) => void;
@@ -37,6 +38,24 @@ export async function draftExplainer<T extends Scene>(options: {
     await checkpoint({ ...current });
   };
   let story = current.story;
+  const fullScope = options.narrationMode === "full_scope" || story?.narrationMode === "full_scope";
+  if (fullScope && story?.narration === undefined && !story?.outline) {
+    if (!story?.fullScopeNarration) {
+      const {narration,warnings} = await request({action:"story_full_scope"}, "Writing the full-scope manuscript…");
+      if (!narration || !countSpokenWords(narration) || narration.length > narrationMaxCharacters) {
+        throw new Error("The writer returned an unusable full-scope manuscript.");
+      }
+      story = {narrationMode:"full_scope",fullScopeNarration:narration,...(warnings?.length ? {warnings} : {})};
+      await save({story});
+    }
+    const {narration,remainder} = await request({action:"story_excerpt",seconds,fullScopeNarration:story.fullScopeNarration}, "Preparing the video cut…");
+    if (!narration || !countSpokenWords(narration) || narration.length > narrationMaxCharacters) {
+      throw new Error("The writer returned an unusable video cut. Your full manuscript is kept.");
+    }
+    const {outline:_outline,chapters:_chapters,...metadata}=story;
+    story = {...metadata,narration,fullScopeRemainder:remainder,narrationMode:"full_scope",...(!whiteboard ? {sceneCount:narrationSceneCount(narration,count)} : {})};
+    await save({story});
+  }
   let hookPlan: HookPlan | undefined = story?.hookPlan;
   if (options.enableHooks && story?.narration === undefined && !story?.outline && !current.scenes.length && !hookPlan) {
     hookPlan = await planHooks((body, label) => request({ ...body, seconds }, label), story?.hookProgress,
@@ -68,7 +87,7 @@ export async function draftExplainer<T extends Scene>(options: {
       throw new Error("The saved narration is empty or beyond the supported length.");
     }
     const sceneCount = savedNarrationSceneCount(story.sceneCount, count) ?? narrationSceneCount(story.narration, count);
-    if (!whiteboard && sceneCount !== story.sceneCount) await save({ story:{narration:story.narration, sceneCount, hookPlan:story.hookPlan, ...(story.warnings?.length ? { warnings: story.warnings } : {})} });
+    if (!whiteboard && sceneCount !== story.sceneCount) await save({ story:{...story, sceneCount} });
     sections = [{ text: story.narration, scenes: sceneCount }];
   } else if (story.outline && story.chapters) {
     // Resume from the last chapter that passed validation and was saved.

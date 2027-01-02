@@ -1,3 +1,4 @@
+import { evidenceTypes, researchSource } from "../../supabase/functions/_shared/briefResearch";
 import { expect, it } from "vitest";
 import { benchmarkVideos, cleanTitleIdeas, likeRatio, mobileTitleSafe, scoreTitle } from "../../supabase/functions/_shared/socialIntelligence";
 
@@ -127,7 +128,7 @@ it("reuses live snapshots for More ideas and drops unsupported links and non-Pro
     ]);
     return response({ideas:[idea,{...idea,title:"Read Your Payslip in Five Steps"}],action_guide:guide});
   });
-  const dependencies = {...social,z,Deno:{env:{get:(key:string)=>key==="YOUTUBE_API_KEY" && youtubeEnabled ? "test-youtube" : undefined}},fetch:fetcher,AbortSignal:{timeout:()=>undefined}};
+  const dependencies = {...social,evidenceTypes,researchSource,z,Deno:{env:{get:(key:string)=>key==="YOUTUBE_API_KEY" && youtubeEnabled ? "test-youtube" : undefined}},fetch:fetcher,AbortSignal:{timeout:()=>undefined}};
   const exports = new Function(...Object.keys(dependencies),code+"\nreturn {brainstormResearch,competitorSnapshot};")(...Object.values(dependencies));
   const first = await exports.brainstormResearch(db,"test-key","  Salaries ","graduates",1,[],"24h",false);
   expect(first.competitors).toMatchObject({source:"youtube",cached:false,summary:{median_duration:240,breakout_count:1}});

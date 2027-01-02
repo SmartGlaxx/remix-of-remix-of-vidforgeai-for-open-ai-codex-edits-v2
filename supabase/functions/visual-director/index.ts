@@ -1,3 +1,4 @@
+import { groundedResearch } from "../_shared/briefResearch.ts";
 import { monetizationPrompt, platformIds, type MonetizationPlatform } from "../_shared/monetizationPlatforms.ts";
 import { candidateSchema } from "../_shared/hookWriter.ts";
 import { type HookCandidate } from "../_shared/hookIntelligence.ts";
@@ -76,7 +77,7 @@ const StickFiguresInput = z.object({
 const Body = z.discriminatedUnion("action", [
   z.object({ action: z.literal("plan"), monetizationPlatform: z.enum(platformIds).optional(), hook:candidateSchema.optional(), narration: z.string().trim().min(1).max(250_000), opening_only: z.literal(true).optional(), paired_10s: z.literal(true).optional(), style: z.string().max(400).optional(), stick_figures: StickFiguresInput.optional(), audio_mode: z.enum(["narration", "in_video", "mixed"]).default("narration") }),
   z.object({ action: z.literal("plan_batch"), monetizationPlatform: z.enum(platformIds).optional(), hook:candidateSchema.optional(), beats: z.array(z.string().trim().min(1).max(2000)).min(1).max(24), batch_index: z.number().int().min(0).max(500), batch_count: z.number().int().min(1).max(500), previous_context: PlanBatchContextInput.optional(), opening_only: z.literal(true).optional(), paired_10s: z.literal(true).optional(), style: z.string().max(400).optional(), stick_figures: StickFiguresInput.optional(), audio_mode: z.enum(["narration", "in_video", "mixed"]).default("narration") }),
-  z.object({ action: z.literal("write_narration"), monetizationPlatform: z.enum(platformIds).optional(), prompt: z.string().trim().min(1).max(4000), target: NarrationTargetWire, hook:candidateSchema.optional() }),
+  z.object({ action: z.literal("write_narration"), researchNotes: z.array(z.unknown()).max(10).optional(), monetizationPlatform: z.enum(platformIds).optional(), prompt: z.string().trim().min(1).max(4000), target: NarrationTargetWire, hook:candidateSchema.optional() }),
   z.object({ action: z.literal("render_step"), plan: z.any(), shot: z.number().int().min(1).max(5000), source_path: z.string().max(250).optional(), aspectRatio: z.enum(["16:9", "9:16", "1:1"]).default("16:9") }),
   z.object({ action: z.literal("revise_image"), plan: z.any(), shot: z.number().int().min(1).max(5000), source_path: z.string().min(1).max(250), changes: z.string().trim().min(1).max(2000), region: Region.optional(), aspectRatio: z.enum(["16:9", "9:16", "1:1"]).default("16:9") }),
 ]);
@@ -220,14 +221,14 @@ async function plan(key: string, narration: string, audioMode: StoryAudioMode, s
   return planLines(key, lines, audioMode, style, stickFigures, openingOnly, paired, undefined, hook, platform);
 }
 
-async function writeNarration(key: string, prompt: string, target: NarrationTarget, hook?: HookCandidate, platform?: MonetizationPlatform) {
+async function writeNarration(key: string, prompt: string, target: NarrationTarget, hook?: HookCandidate, platform?: MonetizationPlatform, notes?: unknown) {
   const words = targetWordCount(target);
   const { min, max } = narrationWordBounds(words);
   const lengthRequest = target.mode === "words"
     ? `Write about ${words} spoken words; anywhere from ${min} to ${max} is acceptable.`
     : `Write about ${words} spoken words, which is approximately ${target.value} seconds at 140 words per minute; anywhere from ${min} to ${max} is acceptable.`;
   const messages: { role: string; content: string }[] = [
-    { role: "system", content: `You write engaging, natural narration for an animated explainer. Turn the user's idea into a complete spoken script with a clear beginning, development and ending. Use concrete visual events and plain spoken sentences. Return only JSON with one narration string. Do not include a title, headings, speaker labels, production notes, performance tags or image directions. ${lengthRequest} Count every word carefully.` + (platform ? monetizationPrompt(platform) : "") },
+    { role: "system", content: `You write engaging, natural narration for an animated explainer. Turn the user's idea into a complete spoken script with a clear beginning, development and ending. Use concrete visual events and plain spoken sentences. Return only JSON with one narration string. Do not include a title, headings, speaker labels, production notes, performance tags or image directions. ${lengthRequest} Count every word carefully.` + (platform ? monetizationPrompt(platform) : "") + (notes ? groundedResearch(notes) : "") },
     { role:"user", content:prompt + (hook ? `\nStart with exactly ${JSON.stringify(hook.openingNarration)} if nonempty. Bridge into the explanation: ${hook.transition}. Deliver ${hook.promisedPayoff} and say ${JSON.stringify(hook.payoffAnchor)} near the ending.` : "") },
   ];
   for (let attempt = 0; attempt < 2; attempt++) {
@@ -279,7 +280,7 @@ Deno.serve(async (req) => {
       return json(result, status ?? 200);
     }
     if (body.action === "write_narration") {
-      const { status, ...result } = await writeNarration(key, body.prompt, body.target, body.hook, body.monetizationPlatform) as any;
+      const { status, ...result } = await writeNarration(key, body.prompt, body.target, body.hook, body.monetizationPlatform, body.researchNotes) as any;
       return json(result, status ?? 200);
     }
 

@@ -501,15 +501,17 @@ async function work(job,token){
     let count = savedNarrationSceneCount(job.story_draft?.sceneCount, sceneBudget) ?? sceneBudget;
     if (scenes.some(scene => !scene?.saved && !isPlannedScene(scene))) throw new Error("The saved manuscript contains an incomplete scene.");
     const monetizationPlatform = job.story_draft?.monetizationPlatform;
+    const researchNotes = job.story_draft?.researchNotes;
     if (scenes.length < count && (job.story_draft || !scenes.length)) {
       await draftExplainer({
         current: { story: job.story_draft ?? undefined, scenes: [...scenes], musicBrief: job.music_brief ?? undefined },
-        count: sceneBudget, seconds: job.seconds, enableHooks:true, context: planContext, isScene: isPlannedScene,
+        count: sceneBudget, seconds: job.seconds, narrationMode: job.story_draft?.narrationMode, enableHooks:true, context: planContext, isScene: isPlannedScene,
         brief: { explainerBrief: [job.topic,job.prompt].filter(Boolean).join("\n"), format: job.format,
-          pacing: job.pacing, ...(monetizationPlatform ? {monetizationPlatform} : {}), defaultEmotion: job.voice_emotion ?? undefined, ...(job.data_look ? {dataLook:job.data_look} : {}) },
+          pacing: job.pacing, ...(researchNotes?.length ? {researchNotes} : {}), ...(monetizationPlatform ? {monetizationPlatform} : {}), defaultEmotion: job.voice_emotion ?? undefined, ...(job.data_look ? {dataLook:job.data_look} : {}) },
         progress: () => {},
         request: (body, label) => operation(label, () => invoke("generate-script", body)),
         checkpoint: async ({ story, scenes: planned, musicBrief }) => {
+          if (researchNotes?.length && story) story = { ...story, researchNotes };
           if (monetizationPlatform && story) story = { ...story, monetizationPlatform };
           await save({ story_draft: story, scenes: planned, ...(musicBrief ? {music_brief:musicBrief} : {}), operation: null });
           scenes.splice(0, scenes.length, ...planned);
@@ -523,7 +525,7 @@ async function work(job,token){
       const sceneCount=Math.min(6,count-scenes.length);
       const context=planContext(scenes,count,job.seconds);
       const plan=await operation("Planning scenes",()=>invoke("generate-script",{
-        explainerBrief:[job.topic,job.prompt].filter(Boolean).join("\n"),format:job.format,pacing:job.pacing,...(monetizationPlatform ? {monetizationPlatform} : {}),sceneCount,productionContext:context,defaultEmotion:job.voice_emotion,...(job.data_look?{dataLook:job.data_look}:{}),
+        explainerBrief:[job.topic,job.prompt].filter(Boolean).join("\n"),format:job.format,pacing:job.pacing,...(researchNotes?.length ? {researchNotes} : {}),...(monetizationPlatform ? {monetizationPlatform} : {}),sceneCount,productionContext:context,defaultEmotion:job.voice_emotion,...(job.data_look?{dataLook:job.data_look}:{}),
       }));
       if(!Array.isArray(plan.scenes)||plan.scenes.length!==sceneCount||!plan.scenes.every(isPlannedScene))throw new Error("Incomplete scene plan");
       if(!context.production && plan.production)plan.scenes[0].production=plan.production;

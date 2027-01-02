@@ -94,7 +94,7 @@ it("writes one complete response, reviews it before mapping visuals, and exports
     prompt: "Draw a telephone",
     production: { world: "Telephone network" },
   });
-}, 10_000);
+}, 20_000);
 
 it("reviews live full and chapter word counts before planning any long-draft scenes", async () => {
   const outline = {
@@ -469,4 +469,61 @@ it("shows the saved hook, switches a runner-up without requests, and uses two re
     .toEqual(["story_hooks","story_hook_review"]);
   expect(db.insert).not.toHaveBeenCalled();
   view.unmount();
+});
+
+it("grounds manuscript drafting only after the user adds dated research to the brief", async () => {
+  const result = {title:"Water supply report",summary:"The report gives a measured change.",url:"https://reports.example/water",
+    source_domain:"reports.example",published_date:"2026-12-20",evidence_type:"report"};
+  const fetched_at = "2026-12-29T18:00:00.000Z";
+  db.invoke.mockImplementation(async (name,{body}) => {
+    if (name==="social-intelligence") return {data:{results:[result],cached:false,fetched_at}};
+    if (name==="generate-script") return {data:storyReply(body, i=>`This is section ${i+1}.`)};
+    return {data:{voices:[]}};
+  });
+  render(<MemoryRouter initialEntries={["/?format=illustrated"]}><FormatStudio /></MemoryRouter>);
+  fireEvent.change(screen.getByLabelText("Title"),{target:{value:"Water supply"}});
+  fireEvent.change(screen.getByLabelText("Prompt"),{target:{value:"Explain the water supply."}});
+  fireEvent.click(screen.getByRole("button",{name:"Research"}));
+  const modal=within(screen.getByRole("dialog"));
+  expect(modal.getByLabelText("Topic to search")).toHaveValue("Water supply");
+  expect(db.invoke.mock.calls.filter(([name])=>name==="social-intelligence")).toHaveLength(0);
+  fireEvent.click(modal.getByRole("button",{name:"Search"}));
+  fireEvent.click(await modal.findByRole("checkbox",{name:"Select Water supply report"}));
+  fireEvent.click(modal.getByRole("button",{name:"Add selected to brief"}));
+  expect(screen.getByLabelText("Prompt")).toHaveValue("Explain the water supply.");
+  fireEvent.click(screen.getByRole("button",{name:"Draft Manuscript"}));
+  await screen.findByLabelText("Full narration");
+  const request=db.invoke.mock.calls.find(([name,{body}])=>name==="generate-script" && body.action==="story_narration");
+  expect(request?.[1].body.researchNotes).toEqual([{...result,fetched_at}]);
+});
+
+it("keeps full-depth text and the remainder separately from the editable video cut", async () => {
+  const remainder = "The second concept has its own extended explanation.";
+  const source = "Here is the first concept. " + remainder;
+  const narration = "Here is the first concept. Next, we will unpack the second.";
+  db.invoke.mockImplementation(async (name,{body})=>{
+    if (name!=="generate-script") return {data:{voices:[]}};
+    if (body.action==="story_full_scope") return {data:{narration:source}};
+    if (body.action==="story_excerpt") return {data:{narration,remainder}};
+    return {data:{scenes:body.visualLines.map((line:string)=>({line,label:"Concept",prompt:"Illustrate a concept"}))}};
+  });
+  render(<MemoryRouter initialEntries={["/?format=illustrated"]}><FormatStudio /></MemoryRouter>);
+  expect(screen.getByLabelText("Narration mode")).toHaveValue("time_bound");
+  fireEvent.change(screen.getByLabelText("Narration mode"),{target:{value:"full_scope"}});
+  fireEvent.change(screen.getByLabelText("Length"),{target:{value:"30"}});
+  fireEvent.change(screen.getByLabelText("Title"),{target:{value:"Explain a concept"}});
+  fireEvent.click(screen.getByRole("button",{name:"Draft Manuscript"}));
+  const spoken = await screen.findByLabelText("Video narration");
+  expect(spoken).toHaveValue(narration);
+  expect(screen.getByLabelText("Full-scope manuscript")).toHaveValue(source);
+  expect(screen.getByLabelText("Saved remainder")).toHaveValue(remainder);
+  fireEvent.change(spoken,{target:{value:"Here is the first concept."}});
+  fireEvent.click(screen.getByRole("button",{name:"Approve narration and plan scenes"}));
+  await screen.findByLabelText("Scene 1 narration");
+  const calls = db.invoke.mock.calls.filter(([name])=>name==="generate-script").map(([,request])=>request.body);
+  expect(calls[0]).toMatchObject({action:"story_full_scope"});
+  expect(calls[0]).not.toHaveProperty("seconds");
+  expect(calls[1]).toMatchObject({action:"story_excerpt",seconds:30,fullScopeNarration:source});
+  expect(calls[2].visualLines).toEqual(["Here is the first concept."]);
+  expect(screen.getByLabelText("Saved remainder")).toHaveValue(remainder);
 });

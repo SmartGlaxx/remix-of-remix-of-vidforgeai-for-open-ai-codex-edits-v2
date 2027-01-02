@@ -27,8 +27,9 @@ export function savedWhiteboardDraftOptions(value: unknown) {
 }
 
 /** The planning signature a manuscript is drafted against; a manuscript is current only while this still matches. */
-export function planSignature(input: { title: string; prompt: string; format: string; seconds: number; pacing: string; emotion: string; look?: string | null }) {
-  return JSON.stringify([input.title.trim(), input.prompt.trim(), input.format, input.seconds, input.pacing, input.emotion, input.format === "data" ? input.look ?? null : null]);
+export function planSignature(input: { title: string; prompt: string; format: string; seconds: number; pacing: string; emotion: string; look?: string | null; narrationMode?: string }) {
+  return JSON.stringify([input.title.trim(), input.prompt.trim(), input.format, input.seconds, input.pacing, input.emotion, input.format === "data" ? input.look ?? null : null,
+    ...(input.narrationMode === "full_scope" ? ["full_scope"] : [])]);
 }
 
 /** Compare meaningful draft values, ignoring surrounding whitespace and JSON key order. */
@@ -68,7 +69,7 @@ export function formFromVideo(video: VideoRecord, format: string) {
   return {
     captions: video.caption_config ?? null,
     form: {
-      topic: video.topic, prompt, monetizationPlatform, seconds: video.seconds, pacing, emotion,
+      topic: video.topic, prompt, monetizationPlatform, narrationMode: story?.narrationMode, seconds: video.seconds, pacing, emotion,
       voice: video.voice || undefined, mode: video.presenter_mode === "illustrated_host" ? "illustrated_host" : "voice_only",
       host: video.presenter_mode === "illustrated_host" && video.host ? video.host : "auto", music: video.music_config?.enabled !== false,
       ...(format === "whiteboard" ? {
@@ -78,7 +79,7 @@ export function formFromVideo(video: VideoRecord, format: string) {
         whiteboardTransition: whiteboardTransitionMode(video.whiteboard_transition),
       } : {}), ...(look ? { look } : {}),
       resolution: video.export_resolution === "4k" ? "4k" : "720p",
-      manuscript: scenes.length || story ? { signature: planSignature({ title: video.topic, prompt, format, seconds: video.seconds, pacing, emotion, look }), scenes, ...(video.music_brief ? { musicBrief: video.music_brief } : {}), ...(story ? { story } : {}) } : null,
+      manuscript: scenes.length || story ? { signature: planSignature({ title: video.topic, prompt, format, seconds: video.seconds, pacing, emotion, look, narrationMode:story?.narrationMode }), scenes, ...(video.music_brief ? { musicBrief: video.music_brief } : {}), ...(story ? { story } : {}) } : null,
     },
   };
 }

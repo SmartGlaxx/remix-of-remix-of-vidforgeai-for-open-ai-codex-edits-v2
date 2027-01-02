@@ -6,7 +6,7 @@ import { readFileSync } from "node:fs";
 import ts from "typescript";
 import { z } from "zod";
 import { expect, it, vi } from "vitest";
-import { chapterBudget, chapterFeedbackKinds, chapterIssues, chapterProblems, conceptLines, lockedVoicePrefix, maxChapterCharacters, maxChapterWords, narrationFromScenes, narrationMaxCharacters, targetNarrationWords, sceneSlices, storyWarnings, type StoryOutline } from "../../supabase/functions/_shared/explainerPlan";
+import { chapterBudget, chapterFeedbackKinds, chapterIssues, chapterProblems, conceptLines, lockedVoicePrefix, maxChapterCharacters, maxChapterWords, narrationFromScenes, narrationMaxCharacters, targetNarrationWords, sceneSlices, sentences, storyWarnings, type StoryOutline } from "../../supabase/functions/_shared/explainerPlan";
 import { draftExplainer, type ExplainerDraft } from "../../supabase/functions/_shared/explainerDraft";
 
 const outline: StoryOutline = {
@@ -32,8 +32,8 @@ const writerSource = readFileSync("supabase/functions/generate-script/explainerW
 const writerCode = ts.transpile(writerSource, { target: ts.ScriptTarget.ES2022 });
 const createWriter = (fetch: typeof globalThis.fetch, timeout = (_ms: number) => new AbortController().signal) =>
   new Function("z", "chapterBudget", "chapterFeedbackKinds", "conceptLines", "lockedVoicePrefix", "sceneSlices", "narrationMaxCharacters", "maxChapterCharacters",
-    "targetNarrationWords", "fetch", "AbortSignal", "firstBeatRules", "hookCriteria", "hookLabels", "hookStrategies", "EXPLAINER_WRITING_STYLE_V1_PROVISIONAL", "isConceptExplainer", "explainerWritingChecks", "reviseExplainerWriting", "writingWarnings", "countSpokenWords",  "const {candidateSchema,hookGeneration,hookReview,retentionLimits,retentionSchema,retentionWire,writeHooks}=(()=>{"+hookWriterCode+";return {candidateSchema,hookGeneration,hookReview,retentionLimits,retentionSchema,retentionWire,writeHooks};})();\n"+writerCode+"\nreturn writeExplainer;")(
-    z, chapterBudget, chapterFeedbackKinds, conceptLines, lockedVoicePrefix, sceneSlices, narrationMaxCharacters, maxChapterCharacters, targetNarrationWords, fetch, {timeout}, firstBeatRules, hookCriteria, hookLabels, hookStrategies, EXPLAINER_WRITING_STYLE_V1_PROVISIONAL, isConceptExplainer, explainerWritingChecks, reviseExplainerWriting, writingWarnings, spokenCount,
+    "targetNarrationWords", "fetch", "AbortSignal", "firstBeatRules", "hookCriteria", "hookLabels", "hookStrategies", "EXPLAINER_WRITING_STYLE_V1_PROVISIONAL", "isConceptExplainer", "explainerWritingChecks", "reviseExplainerWriting", "writingWarnings", "countSpokenWords", "sentences",  "const {candidateSchema,hookGeneration,hookReview,retentionLimits,retentionSchema,retentionWire,writeHooks}=(()=>{"+hookWriterCode+";return {candidateSchema,hookGeneration,hookReview,retentionLimits,retentionSchema,retentionWire,writeHooks};})();\n"+writerCode+"\nreturn writeExplainer;")(
+    z, chapterBudget, chapterFeedbackKinds, conceptLines, lockedVoicePrefix, sceneSlices, narrationMaxCharacters, maxChapterCharacters, targetNarrationWords, fetch, {timeout}, firstBeatRules, hookCriteria, hookLabels, hookStrategies, EXPLAINER_WRITING_STYLE_V1_PROVISIONAL, isConceptExplainer, explainerWritingChecks, reviseExplainerWriting, writingWarnings, spokenCount, sentences,
   );
 
 it("balances chapter budgets around the tunable word limit", () => {
@@ -644,4 +644,56 @@ it("checkpoints the selected chapter's warning with its chapter number", async (
   expect(request).toHaveBeenCalledOnce();
   expect(complete.story?.chapters).toEqual(chapters);
   expect(complete.story?.warnings).toContain(`Chapter 2 · ${warning}`);
+});
+
+it("writes full depth without a video budget and cuts the original at a complete thought", async () => {
+  const first = "A second counter opened, yet people waited longer. The queue grew because more customers arrived than both counters could serve. Consider a shop that serves thirty customers per hour. If thirty-six people arrive in the same hour, six people are still waiting when the hour ends, even though both counters worked continuously.";
+  const tail = Array.from({ length: 75 }, () => "Next, compare a busy hour with a quiet one to see when the queue shrinks.").join(" ");
+  const source = first + "\n\n" + tail;
+  const closing = "Next, see what changes when fewer customers arrive.";
+  const fetcher = vi.fn().mockResolvedValueOnce(proseReply(source))
+    .mockResolvedValueOnce(proseReply({end:first.length+2,closing}));
+  const writer = createWriter(fetcher);
+  const full = await writer({action:"story_full_scope",format:"whiteboard",explainerBrief:"Explain service queues."},mockEnv);
+  expect(full).toMatchObject({status:200,data:{narration:source}});
+  const wholePrompt = JSON.parse(fetcher.mock.calls[0][1].body).messages.map(({content}:{content:string})=>content).join(" ");
+  expect(wholePrompt).toContain("no video runtime or word target");
+  const cut = await writer({action:"story_excerpt",format:"whiteboard",seconds:30,fullScopeNarration:source},mockEnv);
+  expect(cut).toEqual({status:200,data:{narration:first+"\n\n"+closing,remainder:tail}});
+  expect(spokenCount(cut.data.narration)).toBeLessThanOrEqual(targetNarrationWords(30));
+  expect(fetcher).toHaveBeenCalledTimes(2);
+});
+
+it("keeps the whole script without a continuation line when it fits the budget", async () => {
+  const fetcher = vi.fn();
+  const narration = "The larger counter serves five more people each hour.";
+  const result = await createWriter(fetcher)({action:"story_excerpt",format:"whiteboard",seconds:30,fullScopeNarration:narration},mockEnv);
+  expect(result).toEqual({status:200,data:{narration,remainder:""}});
+  expect(fetcher).not.toHaveBeenCalled();
+});
+
+it("checkpoints the full manuscript, resumes a failed cut without redrafting, and maps only the cut", async () => {
+  const source = "The opening is short. The rest explains a different concept in depth.";
+  const cut = "The opening is short. Next, we will examine the other concept.";
+  const current: ExplainerDraft = {scenes:[]};
+  const calls: Record<string,unknown>[] = [];
+  let fail = true;
+  const options = {current,count:3,seconds:30,brief:{format:"illustrated"},narrationMode:"full_scope" as const,
+    progress:vi.fn(),checkpoint:vi.fn(),isScene:()=>true,context:()=>({}),request:async (body:Record<string,unknown>)=>{
+      calls.push(body);
+      if (body.action==="story_full_scope") return {narration:source};
+      if (body.action==="story_excerpt") {
+        if (fail) throw new Error("Cut failed");
+        return {narration:cut,remainder:"The rest explains a different concept in depth."};
+      }
+      return {scenes:(body.visualLines as string[]).map(line=>({line,prompt:"Illustrate the concept",label:"Concept"}))};
+    }};
+  await expect(draftExplainer(options)).rejects.toThrow("Cut failed");
+  expect(current.story?.fullScopeNarration).toBe(source);
+  fail = false;
+  await draftExplainer(options);
+  expect(calls.map(call=>call.action)).toEqual(["story_full_scope","story_excerpt","story_excerpt",undefined]);
+  expect(calls[0]).not.toHaveProperty("seconds");
+  expect(narrationFromScenes(current.scenes)).toBe(cut);
+  expect(current.story).toMatchObject({narration:cut,fullScopeNarration:source,fullScopeRemainder:"The rest explains a different concept in depth."});
 });
