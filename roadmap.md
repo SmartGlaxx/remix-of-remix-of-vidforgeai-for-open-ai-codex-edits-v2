@@ -631,3 +631,4 @@
 - [x] Signed-in browser checks with sample data and stubbed clip status (no paid generation): create, type choice, reload, resume without resubmitting, captions in player, phone-size Director project, delete.
 - [ ] Link finished videos of the other explainer types to their project (waits on the owner: needs a change to the paid export records).
 - [x] Owner-requested rollout (Dec 31): timing column applied and confirmed in the database; generate-script and explainer-bridge deployed. Worker rebuild (Muse) and the legacy-reassembly fix remain open.
+- [x] PR #161 rollout (Jan 1): generate-script deployed and frontend published from bd01c4a; 139 focused tests pass. Explainer worker rebuild from bd01c4a waits on Muse (no host access here).
