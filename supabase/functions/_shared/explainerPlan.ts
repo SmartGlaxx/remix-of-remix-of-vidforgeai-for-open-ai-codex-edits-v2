@@ -21,7 +21,7 @@ export type StoryOutline = {
 };
 export type SpokenChapter = { text: string; summary: string; openingStrategy: string };
 export type ChapterDraft = { outline: StoryOutline; chapters: SpokenChapter[]; warnings?: string[]; narration?: never };
-export type NarrationDraft = { narration: string; outline?: never; chapters?: never; warnings?: never };
+export type NarrationDraft = { narration: string; outline?: never; chapters?: never; warnings?: string[] };
 type PendingStory = { narration?: never; outline?: never; chapters?: never; warnings?: never };
 export type StoryDraft = (ChapterDraft | NarrationDraft | PendingStory) & {
   hookPlan?: HookPlan; hookProgress?: HookProgress; sceneCount?: number; monetizationPlatform?: MonetizationPlatform; conceptEnds?: number[][];

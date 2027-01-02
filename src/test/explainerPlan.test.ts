@@ -1,4 +1,6 @@
-import { whiteboardNarrationDirection } from "../../supabase/functions/_shared/whiteboardEditorial";
+import { countSpokenWords as spokenCount } from "../../supabase/functions/_shared/narrationPerformance";
+import { EXPLAINER_WRITING_STYLE_V1_PROVISIONAL, isConceptExplainer } from "../../supabase/functions/_shared/explainerWritingStyle";
+import { explainerWritingChecks, reviseExplainerWriting, writingWarnings } from "../../supabase/functions/_shared/explainerWritingChecks";
 import { firstBeatRules, hookCriteria, hookLabels, hookStrategies } from "../../supabase/functions/_shared/hookIntelligence";
 import { readFileSync } from "node:fs";
 import ts from "typescript";
@@ -30,8 +32,8 @@ const writerSource = readFileSync("supabase/functions/generate-script/explainerW
 const writerCode = ts.transpile(writerSource, { target: ts.ScriptTarget.ES2022 });
 const createWriter = (fetch: typeof globalThis.fetch, timeout = (_ms: number) => new AbortController().signal) =>
   new Function("z", "chapterBudget", "chapterFeedbackKinds", "conceptLines", "lockedVoicePrefix", "sceneSlices", "narrationMaxCharacters", "maxChapterCharacters",
-    "targetNarrationWords", "fetch", "AbortSignal", "firstBeatRules", "hookCriteria", "hookLabels", "hookStrategies", "whiteboardNarrationDirection", "const {candidateSchema,hookGeneration,hookReview,retentionLimits,retentionSchema,retentionWire,writeHooks}=(()=>{"+hookWriterCode+";return {candidateSchema,hookGeneration,hookReview,retentionLimits,retentionSchema,retentionWire,writeHooks};})();\n"+writerCode+"\nreturn writeExplainer;")(
-    z, chapterBudget, chapterFeedbackKinds, conceptLines, lockedVoicePrefix, sceneSlices, narrationMaxCharacters, maxChapterCharacters, targetNarrationWords, fetch, {timeout}, firstBeatRules, hookCriteria, hookLabels, hookStrategies, whiteboardNarrationDirection,
+    "targetNarrationWords", "fetch", "AbortSignal", "firstBeatRules", "hookCriteria", "hookLabels", "hookStrategies", "EXPLAINER_WRITING_STYLE_V1_PROVISIONAL", "isConceptExplainer", "explainerWritingChecks", "reviseExplainerWriting", "writingWarnings", "countSpokenWords",  "const {candidateSchema,hookGeneration,hookReview,retentionLimits,retentionSchema,retentionWire,writeHooks}=(()=>{"+hookWriterCode+";return {candidateSchema,hookGeneration,hookReview,retentionLimits,retentionSchema,retentionWire,writeHooks};})();\n"+writerCode+"\nreturn writeExplainer;")(
+    z, chapterBudget, chapterFeedbackKinds, conceptLines, lockedVoicePrefix, sceneSlices, narrationMaxCharacters, maxChapterCharacters, targetNarrationWords, fetch, {timeout}, firstBeatRules, hookCriteria, hookLabels, hookStrategies, EXPLAINER_WRITING_STYLE_V1_PROVISIONAL, isConceptExplainer, explainerWritingChecks, reviseExplainerWriting, writingWarnings, spokenCount,
   );
 
 it("balances chapter budgets around the tunable word limit", () => {
@@ -181,14 +183,15 @@ it("passes validated repetition feedback and the original language to the prose 
 });
 
 it.each([false, true])("uses the configured chapter prose provider, ignores Claude configuration: %s", async anthropic => {
-  const content = JSON.stringify(chapters[0]);
+  const chapter = { ...chapters[0], text: "One phone served the whole village, yet the post office rarely closed. When a call came in, the clerk rang a bell." };
+  const content = JSON.stringify(chapter);
   const fetch = vi.fn().mockResolvedValue(new Response(JSON.stringify({choices:[{message:{content}}]})));
   const writer = createWriter(fetch);
   const result = await writer({
     action:"story_chapter", format:"whiteboard", explainerBrief:"Explain the changes in telephone access.", outline,
     chapterIndex:0, continuity:{previousEnding:"",covered:"",openings:[]},
   }, (name: string) => name === "OPENAI_API_KEY" || (anthropic && name === "ANTHROPIC_API_KEY") ? "test-only" : undefined);
-  expect(result).toMatchObject({status:200,data:{chapter:chapters[0]}});
+  expect(result).toMatchObject({status:200,data:{chapter}});
   expect(fetch).toHaveBeenCalledOnce();
   const [url, options] = fetch.mock.calls[0];
   expect(url).toBe("https://api.openai.com/v1/chat/completions");
@@ -198,6 +201,7 @@ it.each([false, true])("uses the configured chapter prose provider, ignores Clau
     reasoning_effort: "low", max_completion_tokens: 12_000, response_format: { type: "json_object" },
   });
   expect(payload.messages[0].content).toContain(lockedVoicePrefix(outline.voice));
+  expect(payload.messages[0].content).toContain(EXPLAINER_WRITING_STYLE_V1_PROVISIONAL.narration);
   const included = payload.messages.at(-1).content.split("Full locked outline: ")[1].split("\nHandoff:")[0];
   expect(JSON.parse(included)).toEqual(outline);
 });
@@ -318,7 +322,7 @@ it("returns the existing 502 error after two structurally invalid outlines", asy
 const longNarration = Array.from({length:180}, (_,i) => `At point ${i+1}, the author gives listeners a specific example so they can connect each practical idea to an experience they remember.`).join(" ");
 
 it.each([false, true])("gets short narration in one plain response, ignores Claude configuration: %s", async anthropic => {
-  const shortNarration = "A single telephone once served the village. It became a lifeline for everyone.";
+  const shortNarration = "One telephone served the entire village, yet the post office was rarely empty. When calls arrived, the clerk rang a bell so people knew the line was free.";
   const response = (complete: boolean) => new Response(JSON.stringify({choices:[{finish_reason:complete?"stop":"length",message:{content:shortNarration}}]}));
   const fetch = vi.fn().mockResolvedValueOnce(response(true)).mockResolvedValueOnce(response(false));
   const timeout = vi.fn(() => new AbortController().signal);
@@ -334,7 +338,7 @@ it.each([false, true])("gets short narration in one plain response, ignores Clau
   expect(payload.reasoning_effort).toBe("low");
   expect(timeout).toHaveBeenCalledWith(135_000);
   expect(payload.messages.at(-1).content).toContain("about 999 words");
-  expect(payload.messages.at(-1).content).toContain(whiteboardNarrationDirection);
+  expect(payload.messages[0].content).toContain(EXPLAINER_WRITING_STYLE_V1_PROVISIONAL.narration);
   expect(payload.response_format).toBeUndefined();
   expect(await writer(body,env)).toMatchObject({status:502,data:{error:expect.stringContaining("did not finish")}});
   expect(fetch).toHaveBeenCalledTimes(2);
@@ -545,4 +549,99 @@ it("validates a locked opening against the actual short narration and corrects i
   const result=await createWriter(fetch)({ action:"story_narration",explainerBrief:"Train signals",format:"illustrated",seconds:60,openingHook:hook },()=>"mock-key");
   expect(fetch).toHaveBeenCalledTimes(2);
   expect(result).toMatchObject({status:200,data:{narration:"The train stops abruptly. The brakes respond to the signal."}});
+});
+
+const conceptBrief = { format: "whiteboard", explainerBrief: "Explain how queues form.", seconds: 60 };
+const conceptRead = "A second counter is open, yet the line is longer. When customers arrive faster than both counters can serve them, waiting customers accumulate.";
+const weakRead = "In this explanation we study the queues that form in the building. I learned from my clients that people will wait near the desk.";
+const proseReply = (content: unknown, plain = typeof content === "string") => new Response(JSON.stringify({
+  choices: [{ finish_reason: "stop", message: { content: plain ? content : JSON.stringify(content) } }],
+}));
+
+it("retries a flagged short narration once with concrete feedback and saves the improved read", async () => {
+  const fetch = vi.fn().mockResolvedValueOnce(proseReply(weakRead)).mockResolvedValueOnce(proseReply(conceptRead));
+  const result = await createWriter(fetch)({ ...conceptBrief, action: "story_narration" }, mockEnv);
+  expect(result).toEqual({ status: 200, data: { narration: conceptRead } });
+  expect(fetch).toHaveBeenCalledTimes(2);
+  expect(JSON.parse(fetch.mock.calls[1][1].body).messages.at(-1).content).toContain('"check":"narrator_experience"');
+});
+
+it("keeps a structurally usable chapter when an optional rewrite times out", async () => {
+  const original = { ...chapters[0], text: weakRead };
+  const fetch = vi.fn().mockResolvedValueOnce(proseReply(original)).mockResolvedValueOnce(new Response("", { status: 504 }));
+  const result = await createWriter(fetch)(chapterRequest, mockEnv);
+  expect(result).toMatchObject({ status: 200, data: { chapter: original,
+    warnings: [expect.stringContaining("[opening_pattern]"), expect.stringContaining("[narrator_experience]")],
+  } });
+  expect(fetch).toHaveBeenCalledTimes(2);
+});
+
+it("retains the selected spoken opening even when the optional rewrite removes it", async () => {
+  const { hookCandidates } = await import("./hookFixtures");
+  const opening = "The purpose of this video is to explain the queues.";
+  const original = `${opening} Customers arrive faster than the clerk can serve them.`;
+  const fetch = vi.fn().mockResolvedValueOnce(proseReply(original)).mockResolvedValueOnce(proseReply(conceptRead));
+  const result = await createWriter(fetch)({ ...conceptBrief, action: "story_narration",
+    openingHook: { ...hookCandidates[0], openingNarration: opening },
+  }, mockEnv);
+  expect(result).toMatchObject({ status: 200, data: { narration: original, warnings: [expect.stringContaining("[opening_pattern]")] } });
+  expect(fetch).toHaveBeenCalledTimes(2);
+});
+
+it.each(["data", "whiteboard", "comic", "character", "stick-figure", "illustrated"])(
+  "uses the same editorial source for the outline and opening only in concept formats (%s)", async format => {
+    const { hookCandidates, hookRatings } = await import("./hookFixtures");
+    const isConcept = format === "data" || format === "whiteboard";
+    const fetch = vi.fn()
+      .mockResolvedValueOnce(proseReply({ hook: outline.hook, voice: outline.voice, takeaway: outline.takeaway,
+        chapters: [{ title: outline.chapters[0].title, beats: outline.chapters[0].beats, transition: outline.chapters[0].transition }],
+      }))
+      .mockResolvedValueOnce(proseReply({ candidates: hookCandidates }))
+      .mockResolvedValueOnce(proseReply({ reviews: hookCandidates.map(() => hookRatings()) }));
+    const writer = createWriter(fetch);
+    const brief = { ...conceptBrief, format };
+    expect((await writer({ ...brief, action: "story_outline", totalScenes: 2 }, mockEnv)).status).toBe(200);
+    expect((await writer({ ...brief, action: "story_hooks" }, mockEnv)).status).toBe(200);
+    expect((await writer({ ...brief, action: "story_hook_review", candidates: hookCandidates }, mockEnv)).status).toBe(200);
+    const [outlinePayload, hookPayload, criticPayload] = fetch.mock.calls.map(([, options]) => JSON.parse(options.body));
+    for (const payload of [outlinePayload, hookPayload]) {
+      expect(payload.messages[0].content.includes(EXPLAINER_WRITING_STYLE_V1_PROVISIONAL.narration)).toBe(isConcept);
+    }
+    expect(criticPayload.messages[0].content.includes(EXPLAINER_WRITING_STYLE_V1_PROVISIONAL.opening)).toBe(isConcept);
+    expect(hookPayload.messages[1].content.includes(EXPLAINER_WRITING_STYLE_V1_PROVISIONAL.whiteboardOpening)).toBe(format === "whiteboard");
+    expect(JSON.stringify(fetch.mock.calls)).not.toContain("Carry one recurring human perspective");
+  },
+);
+
+it("persists narrator warnings through a scene-count checkpoint without rewriting existing narration", async () => {
+  const warning = "Provisional V1 [number_context]: Provide scale for the figure.";
+  const current: ExplainerDraft = { scenes: [] };
+  const save = vi.fn();
+  const request = vi.fn(async (body: Record<string, unknown>) => {
+    if (body.action === "story_narration") return { narration: conceptRead, warnings: [warning] };
+    return { scenes: (body.visualLines as string[]).map(line => ({ line, label: "Queue", prompt: "Two counters." })) };
+  });
+  const options = { current, count: 2, seconds: 30, brief: { format: "data" }, checkpoint: save,
+    request, progress: vi.fn(), context: () => ({}), isScene: () => true,
+  };
+  await draftExplainer({ ...options, narrationOnly: true });
+  expect(current.story?.warnings).toEqual([warning]);
+  if (!current.story) throw new Error("Narration was not saved");
+  delete current.story.sceneCount;
+  request.mockClear();
+  await draftExplainer(options);
+  expect(current.story).toMatchObject({ narration: conceptRead, warnings: [warning], sceneCount: 2 });
+  expect(request).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ visualLines: expect.any(Array) }), expect.any(String));
+});
+
+it("checkpoints the selected chapter's warning with its chapter number", async () => {
+  const current: ExplainerDraft = { scenes: [], story: { outline, chapters: [chapters[0]] } };
+  const warning = "Provisional V1 [missing_mechanism]: Explain the intermediate step.";
+  const request = vi.fn().mockResolvedValue({ chapter: chapters[1], warnings: [warning] });
+  const complete = await draftExplainer({ current, seconds: 900, count: 4, brief: { format: "whiteboard" },
+    narrationOnly: true, request, checkpoint: vi.fn(), progress: vi.fn(), context: () => ({}), isScene: () => true,
+  });
+  expect(request).toHaveBeenCalledOnce();
+  expect(complete.story?.chapters).toEqual(chapters);
+  expect(complete.story?.warnings).toContain(`Chapter 2 · ${warning}`);
 });

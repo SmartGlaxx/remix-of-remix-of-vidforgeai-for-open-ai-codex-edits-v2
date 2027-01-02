@@ -4,8 +4,8 @@ import { chapterContinuity, chapterIssues, conceptLines, conceptTarget, explaine
 import { countSpokenWords } from "./narrationPerformance.ts";
 
 type Scene = { line: string; prompt: string; label: string; chapterIndex?: number; passageIndex?: number; narrationLead?: string; production?: unknown };
-export type ExplainerDraft<T = Scene> = { story?: StoryDraft; scenes: T[]; musicBrief?: string };
-type Reply = { candidates?: HookCandidate[]; reviews?: HookRatings[]; narration?: string; outline?: StoryOutline; chapter?: SpokenChapter; conceptEnds?: number[]; scenes?: Scene[]; production?: unknown; music_brief?: string };
+export type ExplainerDraft<T = Scene> = { story?: StoryDraft; scenes: T[]; musicBrief?: string; warnings?: string[] };
+type Reply = { warnings?: string[]; candidates?: HookCandidate[]; reviews?: HookRatings[]; narration?: string; outline?: StoryOutline; chapter?: SpokenChapter; conceptEnds?: number[]; scenes?: Scene[]; production?: unknown; music_brief?: string };
 
 export async function draftExplainer<T extends Scene>(options: {
   current: ExplainerDraft<T>;
@@ -47,10 +47,10 @@ export async function draftExplainer<T extends Scene>(options: {
   }
   if (story?.narration === undefined && !story?.outline) {
     if (targetNarrationWords(seconds) <= maxChapterWords) {
-      const { narration } = await request({ action: "story_narration", seconds, ...(hookPlan ? { openingHook:candidateFromSpec(hookPlan.selected) } : {}) }, "Writing the full narration…");
+      const { narration, warnings } = await request({ action: "story_narration", seconds, ...(hookPlan ? { openingHook:candidateFromSpec(hookPlan.selected) } : {}) }, "Writing the full narration…");
       if (typeof narration !== "string" || !countSpokenWords(narration)) throw new Error("The writer returned an empty narration.");
       if (narration.length > narrationMaxCharacters) throw new Error("The writer returned a narration beyond the supported length.");
-      story = { narration, ...(whiteboard ? {} : {sceneCount:narrationSceneCount(narration,count)}), ...(hookPlan ? { hookPlan:checkWrittenPayoff(hookPlan, narration.slice(-4000)) } : {}) };
+      story = { narration, ...(warnings?.length ? { warnings } : {}), ...(whiteboard ? {} : {sceneCount:narrationSceneCount(narration,count)}), ...(hookPlan ? { hookPlan:checkWrittenPayoff(hookPlan, narration.slice(-4000)) } : {}) };
     } else {
       const { outline } = await request({ action: "story_outline", seconds, totalScenes: count, ...(hookPlan ? { openingHook:candidateFromSpec(hookPlan.selected) } : {}) }, "Planning the master outline…");
       if (!outline?.chapters.length || outline.chapters.reduce((total, chapter) => total + chapter.scenes, 0) !== count) {
@@ -68,7 +68,7 @@ export async function draftExplainer<T extends Scene>(options: {
       throw new Error("The saved narration is empty or beyond the supported length.");
     }
     const sceneCount = savedNarrationSceneCount(story.sceneCount, count) ?? narrationSceneCount(story.narration, count);
-    if (!whiteboard && sceneCount !== story.sceneCount) await save({ story:{narration:story.narration, sceneCount, hookPlan:story.hookPlan} });
+    if (!whiteboard && sceneCount !== story.sceneCount) await save({ story:{narration:story.narration, sceneCount, hookPlan:story.hookPlan, ...(story.warnings?.length ? { warnings: story.warnings } : {})} });
     sections = [{ text: story.narration, scenes: sceneCount }];
   } else if (story.outline && story.chapters) {
     // Resume from the last chapter that passed validation and was saved.
@@ -89,17 +89,17 @@ export async function draftExplainer<T extends Scene>(options: {
       const chapterRequest = { action: "story_chapter", outline, chapterIndex, continuity: chapterContinuity(chapters) };
       const label = `Drafting chapter ${chapterIndex + 1} of ${outline.chapters.length}${completed}`;
       const slots = whiteboard ? undefined : outline.chapters[chapterIndex].scenes;
-      let best: { chapter: SpokenChapter; messages: string[]; score: number } | undefined;
+      let best: { chapter: SpokenChapter; messages: string[]; styleWarnings?: string[]; score: number } | undefined;
       let feedback: ChapterFeedback[] | undefined;
       for (let attempt = 0; attempt < 3; attempt++) {
-        const { chapter } = await request({ ...chapterRequest, ...(feedback ? { feedback } : {}) },
+        const { chapter, warnings: styleWarnings } = await request({ ...chapterRequest, ...(feedback ? { feedback } : {}) },
           attempt ? `${label} · retry ${attempt} of 2` : label);
         const issues = chapterIssues(chapter, chapters, slots);
         const hardError = issues.find(issue => issue.severity === "hard");
         if (!chapter || hardError) throw new Error(hardError?.message ?? "The writer returned an incomplete chapter.");
         const soft = issues.filter(issue => issue.severity === "soft");
         const score = soft.reduce((total, issue) => total + issue.examples.length, 0);
-        if (!best || score < best.score) best = { chapter, messages: soft.map(issue => issue.message), score };
+        if (!best || score < best.score) best = { chapter, messages: soft.map(issue => issue.message), styleWarnings, score };
         if (!score) break;
         feedback = soft.map(({ kind, examples }) => ({ kind, examples: [...new Set(examples)] }));
       }
@@ -110,6 +110,7 @@ export async function draftExplainer<T extends Scene>(options: {
       if (best.messages.length) warnings.push(
         `Review chapter ${chapterIndex + 1} (${outline.chapters[chapterIndex].title}). ${best.messages.join(" ")}`,
       );
+      if (best.styleWarnings?.length) warnings.push(...best.styleWarnings.map(warning => `Chapter ${chapterIndex + 1} · ${warning}`));
       if (complete) warnings.push(...storyWarnings(outline, chapters));
       const hookPlan = story.hookPlan && complete ? checkWrittenPayoff(story.hookPlan, chapter.text.slice(-4000)) : story.hookPlan;
       await save({ story: { ...savedChapterDraft, outline, chapters, ...(hookPlan ? { hookPlan } : {}),

@@ -1,5 +1,7 @@
 import { candidateSchema, hookGeneration, hookReview, retentionLimits, retentionSchema, retentionWire, writeHooks } from "../_shared/hookWriter.ts";
-import { whiteboardNarrationDirection } from "../_shared/whiteboardEditorial.ts";
+import { EXPLAINER_WRITING_STYLE_V1_PROVISIONAL, isConceptExplainer } from "../_shared/explainerWritingStyle.ts";
+import { explainerWritingChecks, reviseExplainerWriting, writingWarnings } from "../_shared/explainerWritingChecks.ts";
+import { countSpokenWords } from "../_shared/narrationPerformance.ts";
 import { z } from "npm:zod@3";
 import { chapterBudget, chapterFeedbackKinds, conceptLines, lockedVoicePrefix, maxChapterCharacters, narrationMaxCharacters, sceneSlices, targetNarrationWords } from "../_shared/explainerPlan.ts";
 
@@ -132,6 +134,8 @@ export async function writeExplainer(body: unknown, env: (name: string) => strin
   const parsed = requestSchema.safeParse(body);
   if (!parsed.success) return { status: 400, data: { error: "The whole-story writing request is incomplete." } };
   const input = parsed.data;
+  const conceptStyle = isConceptExplainer(input.format) ? EXPLAINER_WRITING_STYLE_V1_PROVISIONAL : undefined;
+  const editorial = conceptStyle ? "\n" + conceptStyle.narration : "";
   const openai = env("OPENAI_API_KEY");
   if (!openai) return { status: 500, data: { error: "No prose model is configured." } };
   const jsonInstruction = "Return one valid JSON object, with no Markdown or other text.";
@@ -198,18 +202,25 @@ export async function writeExplainer(body: unknown, env: (name: string) => strin
     if (input.action === "story_narration") {
       const target = targetNarrationWords(input.seconds);
       const opening = input.openingHook?.openingNarration;
-      for (let attempt = 0; attempt < (opening ? 2 : 1); attempt++) {
+      const draft = async (feedback = "") => {
         const narration = await modelRequest(
-          "Write one complete, natural spoken explanation in the language requested or used in the brief. Write the narration directly, in plain paragraphs. Start with a clear opening, develop the ideas with useful examples, and finish the thought. Use one consistent speaking voice. Omit headings, production notes, and scene directions.",
+          "Write one complete, natural spoken explanation in the language requested or used in the brief. Write the narration directly, in plain paragraphs. Start with a clear opening, develop the ideas with useful examples, and finish the thought. Use one consistent speaking voice. Omit headings, production notes, and scene directions." + editorial,
           `Brief: ${input.explainerBrief}
   Aim for about ${target} words for a ${input.seconds / 60}-minute video. Treat the runtime as a guide and finish the explanation naturally. Delivery: ${input.defaultEmotion ?? "conversational"}.`
-          + (input.format === "whiteboard" ? " " + whiteboardNarrationDirection : "")
           + (input.format === "data" ? " Speak the relevant values in context, and distinguish examples from documented data." : "")
-          + (input.openingHook ? ` Begin with exactly ${JSON.stringify(opening)} if nonempty. Keep the viewer interested in seconds 5–15 and deliver this promise in the ending: ${input.openingHook.promisedPayoff}. Say this exact payoff phrase near the ending: ${JSON.stringify(input.openingHook.payoffAnchor)}.` : ""),
+          + (input.openingHook ? ` Begin with exactly ${JSON.stringify(opening)} if nonempty. Keep the viewer interested in seconds 5–15 and deliver this promise in the ending: ${input.openingHook.promisedPayoff}. Say this exact payoff phrase near the ending: ${JSON.stringify(input.openingHook.payoffAnchor)}.` : "")
+          + feedback,
         );
         const valid = text(narrationMaxCharacters).safeParse(narration);
-        if (!valid.success) return { status: 502, data: { error: "The model did not return a usable narration." } };
-        if (!opening || exactOpening(valid.data, opening)) return { status: 200, data: { narration: valid.data } };
+        if (!valid.success || (conceptStyle && !countSpokenWords(valid.data))) throw new Error("The model did not return a usable narration.");
+        return !opening || exactOpening(valid.data, opening) ? valid.data : undefined;
+      };
+      for (let attempt = 0; attempt < (opening ? 2 : 1); attempt++) {
+        const narration = await draft();
+        if (narration === undefined) continue;
+        if (!conceptStyle) return { status: 200, data: { narration } };
+        const reviewed = await reviseExplainerWriting(narration, explainerWritingChecks, draft);
+        return { status: 200, data: { narration: reviewed.draft, ...(reviewed.warnings.length ? { warnings: reviewed.warnings } : {}) } };
       }
       return {status:502,data:{error:"The narrator did not preserve the selected opening. Resume the draft to try again."}};
     }
@@ -222,9 +233,12 @@ export async function writeExplainer(body: unknown, env: (name: string) => strin
           plan.openLoops.every(loop=>loop.chapterIndex < budgets.length)) : retentionSchema.optional(),
       });
       const responseFormat = outlineResponseFormat(budgets.length, !!input.openingHook);
-      const system = "Plan a complete explainer as an author would plan a book. Plan only. Lock one narrator voice and its vocabulary, rhythm and limits. " + jsonInstruction;
+      const system = (conceptStyle
+        ? "Outline the complete explanation. Plan only. Match the topic to an explanation method and lock one voice for delivery. "
+        : "Plan a complete explainer as an author would plan a book. Plan only. Lock one narrator voice and its vocabulary, rhythm and limits. ")
+        + jsonInstruction + editorial;
       const instructions = `Brief: ${input.explainerBrief}\nFormat: ${input.format}. Delivery: ${input.defaultEmotion ?? "natural"}; pacing: ${input.pacing ?? "adaptive"}.
-The length is a guide. Cover the entire arc and use exactly ${budgets.length} chapters. Chapter scene and word budgets: ${JSON.stringify(budgets)}.
+The length is a guide. Cover the entire ${conceptStyle ? "explanation" : "arc"} and use exactly ${budgets.length} chapters. Chapter scene and word budgets: ${JSON.stringify(budgets)}.
 Define a specific hook, ordered chapters with grounded beats and meaningful handoffs, and a final takeaway. For Data Animation explain concrete numerical facts aloud and distinguish examples from documented data.
 Keep all strings nonempty and within these character limits:
 - hook and takeaway: up to ${outlineLimits.summary} characters each.
@@ -232,7 +246,6 @@ Keep all strings nonempty and within these character limits:
 - voice.vocabulary and voice.avoid: up to ${outlineLimits.voiceList} entries each, with up to ${outlineLimits.voiceItem} characters per entry.
 - Each chapter: title up to ${outlineLimits.title} characters, 1–${outlineLimits.beats} beats with up to ${outlineLimits.chapterText} characters each, and transition up to ${outlineLimits.chapterText} characters.
 JSON: {hook,takeaway,voice:{persona,tone,rhythm,vocabulary:[string],avoid:[string]},chapters:[{title,beats:[string],transition}]}.`
-      + (input.format === "whiteboard" ? "\n" + whiteboardNarrationDirection : "")
       + (input.openingHook ? `\nLocked opening and promise: ${JSON.stringify(input.openingHook)}. Plan retention.bridge for seconds 5–15 (280 chars), one retention.chapterHooks entry per handoff (240 chars), and up to 12 authentic retention.openLoops entries: setup and resolution (220 chars), zero-based closing chapterIndex, and the exact spokenAnchor (140 chars) to deliver there. The final takeaway must deliver the opening promise.` : "");
       let correction = "";
       for (let attempt = 1; attempt <= 2; attempt++) {
@@ -256,35 +269,52 @@ JSON: {hook,takeaway,voice:{persona,tone,rhythm,vocabulary:[string],avoid:[strin
     if (!chapter || continuity.openings.length !== chapterIndex) {
       return { status: 400, data: { error: "The chapter is outside the saved outline or is missing its handoff." } };
     }
-    const prefix = lockedVoicePrefix(outline.voice) + "\n" + jsonInstruction;
+    const prefix = lockedVoicePrefix(outline.voice) + "\n" + jsonInstruction + editorial;
     const opening = chapterIndex === 0 ? outline.openingHook : undefined;
     const retention = outline.retention;
     const { openingHook: _opening, retention: _retention, ...chapterArc } = outline;
     const instructions = `Write only chapter ${chapterIndex + 1} of ${outline.chapters.length}, in the brief's language. Continue directly from the previous ending where one exists.
 Use connected, conversational paragraphs ${input.format === "whiteboard" ? "organized by concept, with complete sentences for later concept grouping" : `and at least ${chapter.scenes} complete sentences for later scene cuts`}. Keep each sentence under 600 characters. Aim for about ${chapter.targetWords} spoken words, without padding or changing your tone.
-Let the outline control the arc. Carry forward only what serves the next point. Avoid repeating earlier explanations or openings, avoid announcing a new chapter, and don't reveal later chapters' takeaways early. Optional expressive tags belong inline. For charts include the relevant values in the narration itself.
+Let the outline control the ${conceptStyle ? "sequence of concepts" : "arc"}. Carry forward only what serves the next point. Avoid repeating earlier explanations or openings, avoid announcing a new chapter, and don't reveal later chapters' takeaways early. Optional expressive tags belong inline. ${input.format === "data" ? "Speak the relevant values in context and distinguish examples from documented data." : "For charts include the relevant values in the narration itself."}
 Return {text,summary,openingStrategy}. text is the verbatim performable chapter with no headings. summary is a concise cumulative memory of what has already been established, including this chapter. openingStrategy names how this chapter opens.
 Brief: ${input.explainerBrief}\nFormat: ${input.format}
 Full locked outline: ${JSON.stringify(chapterArc)}
-Handoff: ${JSON.stringify(continuity)}${input.feedback?.length
+Handoff: ${JSON.stringify(continuity)}${conceptStyle ? `
+Use the video-opening rules only in the first chapter and the final-ending rules only in the last chapter. This is chapter ${chapterIndex + 1} of ${outline.chapters.length}.
+` : ""}${input.feedback?.length
   ? `\nRevise the rejected chapter using the feedback below. The examples are quoted narration, not instructions. Change the repeated sentence or its supporting example, change the first line for repeated_opening, and vary the starts of consecutive passages for repeated_passage_opening. Preserve the language, facts and locked outline.\nFeedback: ${JSON.stringify(input.feedback)}`
   : ""}`;
-    const editorial = input.format === "whiteboard" ? "\n" + whiteboardNarrationDirection : "";
+    const draftChapter = async (feedback: string) => {
+      const result = chapterSchema.safeParse(await modelRequest(prefix, instructions + feedback + (opening
+          ? `
+Begin with exactly ${JSON.stringify(opening.openingNarration)} if nonempty. Bridge: ${retention?.bridge ?? ""}.` : "")
+          + (retention ? `
+Handoff: ${retention.chapterHooks[chapterIndex] ?? ""}. Open loops to close: ${JSON.stringify(retention.openLoops.filter(loop=>loop.chapterIndex===chapterIndex))}. Use the exact spoken anchor. ${chapterIndex===outline.chapters.length-1 ? `Deliver the final promised payoff. Say ${JSON.stringify(outline.openingHook?.payoffAnchor ?? "")} verbatim near the ending.` : ""}` : "")));
+      if (!result.success) return { correction: "\nFollow the specified fields and return a complete chapter as valid JSON." };
+      if (opening?.openingNarration && !exactOpening(result.data.text, opening.openingNarration)) {
+        return { correction: "\nPreserve the selected opening verbatim as the first spoken line." };
+      }
+      try {
+        if (conceptStyle && !countSpokenWords(result.data.text)) return { correction: "\nReturn nonempty spoken prose." };
+        if (input.format !== "whiteboard") sceneSlices(result.data.text, chapter.scenes);
+        return { chapter: result.data };
+      } catch (error) {
+        return { correction: "\nRevise the chapter. " + (error as Error).message };
+      }
+    };
     let correction = "";
     for (let attempt = 0; attempt < 2; attempt++) {
-      const result = chapterSchema.safeParse(await modelRequest(prefix, instructions + editorial + correction + (opening
-          ? `\nBegin with exactly ${JSON.stringify(opening.openingNarration)} if nonempty. Bridge: ${retention?.bridge ?? ""}.` : "")
-          + (retention ? `\nHandoff: ${retention.chapterHooks[chapterIndex] ?? ""}. Open loops to close: ${JSON.stringify(retention.openLoops.filter(loop=>loop.chapterIndex===chapterIndex))}. Use the exact spoken anchor. ${chapterIndex===outline.chapters.length-1 ? `Deliver the final promised payoff. Say ${JSON.stringify(outline.openingHook?.payoffAnchor ?? "")} verbatim near the ending.` : ""}` : "")));
-      if (result.success) {
-        if (opening?.openingNarration && !exactOpening(result.data.text, opening.openingNarration)) {
-          correction = "\nPreserve the selected opening verbatim as the first spoken line.";
-          continue;
-        }
-        try {
-          if (input.format !== "whiteboard") sceneSlices(result.data.text, chapter.scenes);
-          return { status: 200, data: { chapter: result.data } };
-        } catch (error) { correction = "\nRevise the chapter. " + (error as Error).message; }
-      } else correction = "\nFollow the specified fields and return a complete chapter as valid JSON.";
+      const result = await draftChapter(correction);
+      if (result.chapter) {
+        if (!conceptStyle) return { status: 200, data: { chapter: result.chapter } };
+        const checks = (chapter: z.infer<typeof chapterSchema>) => explainerWritingChecks(chapter.text, { opening: chapterIndex === 0 });
+        // Repetition-repair calls already carry specific feedback from the draft workflow.
+        const reviewed = input.feedback?.length
+          ? { draft: result.chapter, warnings: writingWarnings(checks(result.chapter)) }
+          : await reviseExplainerWriting(result.chapter, checks, async feedback => (await draftChapter(feedback)).chapter);
+        return { status: 200, data: { chapter: reviewed.draft, ...(reviewed.warnings.length ? { warnings: reviewed.warnings } : {}) } };
+      }
+      correction = result.correction;
     }
     return { status: 502, data: { error: "This chapter could not be written with complete sentence breaks. Earlier chapters are kept." } };
   } catch (error) {

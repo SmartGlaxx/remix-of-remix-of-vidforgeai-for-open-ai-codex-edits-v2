@@ -476,6 +476,7 @@ function ExportForm({owner,format,project,projectTitle,stage,sending,setSending}
     setDraftProgress("Preparing manuscript…");
     const scenes: ManuscriptScene[] = resume && (!options.map || canResumeDraft) ? [...manuscript!.scenes] : [];
     let musicBrief = resume ? manuscript?.musicBrief : undefined;
+    const legacyWarnings = new Set(resume ? manuscript?.warnings : undefined);
     let checkpointed = false;
     setDraftedScenes([...scenes]);
     setDraftElapsed(0);
@@ -540,9 +541,12 @@ function ExportForm({owner,format,project,projectTitle,stage,sending,setSending}
         }
         if (!context.production && data.production) data.scenes[0].production = data.production;
         musicBrief ??= data.music_brief;
+        if (Array.isArray(data.warnings)) {
+          for (const warning of data.warnings) if (typeof warning === "string") legacyWarnings.add(warning);
+        }
         scenes.push(...data.scenes);
         setDraftedScenes([...scenes]);
-        await keepAndSave({ scenes: [...scenes], musicBrief });
+        await keepAndSave({ scenes: [...scenes], musicBrief, ...(legacyWarnings.size ? { warnings: [...legacyWarnings] } : {}) });
       }
       return !controller.signal.aborted && scenes.length === count;
     } catch (error) {
@@ -583,7 +587,7 @@ function ExportForm({owner,format,project,projectTitle,stage,sending,setSending}
         warnings:original.warnings, sceneCount:original.sceneCount, conceptEnds:original.conceptEnds,
         outline:{ ...original.outline, openingHook:candidateFromSpec(next) },
         chapters:original.chapters.map((chapter,i)=>i ? chapter : { ...chapter,text:replace(chapter.text) }),
-      } : original.narration !== undefined ? { narration:replace(original.narration),sceneCount:scenes.length ? original.sceneCount : undefined,
+      } : original.narration !== undefined ? { narration:replace(original.narration),warnings:original.warnings,sceneCount:scenes.length ? original.sceneCount : undefined,
         conceptEnds:scenes.length ? original.conceptEnds : undefined } : original;
       const selectedPlan = { ...original.hookPlan, selected:next, reviewedGuide:guide, needsAuthoredReview:false,
         sceneNeedsRegeneration:!!video?.scenes?.[0]?.image || !!video?.scenes?.[0]?.audio || original.hookPlan.sceneNeedsRegeneration };
@@ -922,7 +926,9 @@ function ExportForm({owner,format,project,projectTitle,stage,sending,setSending}
             </GuidedButton>}
             {resumeProse&&!drafting&&<p role="status" className="ws-note">{story?.outline ? `${story.chapters.length} of ${story.outline.chapters.length} chapters written · ` : ""}{manuscript.scenes.length} of {count} visual guides ready. Resume drafting before generating your video.</p>}
             {!draftIsCurrent&&<p role="status" className="ws-note">Your title, prompt, length, pacing or emotion changed since this manuscript was drafted. {project ? "Use Review changes to redraft or restore the earlier settings." : "Redraft the manuscript or restore the earlier settings."}</p>}
-            {!!manuscript.story?.warnings?.length&&<ul className="space-y-1 text-xs text-muted-foreground">{manuscript.story.warnings.map(warning=><li key={warning}>{warning}</li>)}</ul>}
+            {(manuscript.story?.warnings?.length || manuscript.warnings?.length) ? <ul className="space-y-1 text-xs text-muted-foreground">
+              {(manuscript.story?.warnings ?? manuscript.warnings)?.map(warning=><li key={warning}>{warning}</li>)}
+            </ul> : null}
             {chapterReads?.map((text,i)=><details key={i} className="rounded-lg border border-border p-3">
               <summary className="cursor-pointer font-medium">{manuscript.story!.outline.chapters[i].title} · {countSpokenWords(text).toLocaleString()} words</summary>
               <p className="mt-2 whitespace-pre-wrap text-sm">{text}</p>

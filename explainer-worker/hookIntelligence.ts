@@ -1,3 +1,4 @@
+import { EXPLAINER_WRITING_STYLE_V1_PROVISIONAL } from "../supabase/functions/_shared/explainerWritingStyle.ts";
 import { countSpokenWords } from "../supabase/functions/_shared/narrationPerformance.ts";
 import { targetNarrationWords } from "../supabase/functions/_shared/explainerPlan.ts";
 
@@ -76,7 +77,7 @@ export type HookReport = {
 
 export const firstBeatRules: Record<string, string> = {
   director:"Open on a cinematic action, visible consequence, or revealing detail. Motivate all camera movement and preserve the cut’s dialogue and continuity.",
-  whiteboard:"Open on a partly drawn or immediately revealed hero drawing. Reveal a meaningful clue within the first second.",
+  whiteboard:EXPLAINER_WRITING_STYLE_V1_PROVISIONAL.whiteboardOpening,
   character:"Start on a readable, expressive pose in the middle of a purposeful action.",
   "stick-figure":"Open mid-action with a distinctive silhouette and use facial expression or props to show the stakes.",
   illustrated:"Open on a decisive storybook moment with a readable gesture and a visible consequence.",
