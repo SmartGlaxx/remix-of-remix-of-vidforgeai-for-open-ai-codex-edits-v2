@@ -1,3 +1,10 @@
+# PR #162 Research and Full Depth release
+
+- [x] Released merged main `822016d`: 123 focused offline tests and Deno checks for social-intelligence, generate-script and visual-director pass; no database migration or paid video generation.
+- [x] Deployed social-intelligence, generate-script and visual-director; all three OPTIONS checks return 200. Published frontend serves `/assets/index-Bl0B-LsO.js` with Research and Full Depth present.
+- [x] Signed-in preview verified Full Depth guidance and one live Research search with dated source links; the attempted project settings save was blocked and no research notes were added. Saved narration and story-format regressions pass.
+- [ ] Muse must rebuild and roll out the external explainer-worker from `822016d` with current configuration preserved; no external-host access is available here.
+
 # PR #159 release
 
 - [x] Fixed one deployment-blocking shared argument type mismatch; backend typecheck, 53 focused offline tests and build pass. Independent review clean.
