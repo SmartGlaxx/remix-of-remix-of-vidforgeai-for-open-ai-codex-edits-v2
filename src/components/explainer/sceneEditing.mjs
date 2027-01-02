@@ -70,7 +70,7 @@ export function boardDescription(scenes,index, continueWhiteboard = false) {
   const membersForLayout = range ? scenes.slice(index).filter(scene => scene.boardRange?.source === index) : [scenes[index]];
   const islands = membersForLayout.flatMap(layout);
   const placements = !islands.length ? "" : scenes[index].whiteboardAction && !range
-    ? " Keep the lead and anything they are touching or using together. These are attention cues within one composition: " + islands.join("; ") + "."
+    ? " Keep each person together with what they touch or use. These are attention cues within one composition: " + islands.join("; ") + "."
     : " Keep these independent ink islands separated by white space: " + islands.join("; ") + ".";
   if (!range) return placements ? placements.trimStart() + " " + foreground : foreground;
   if (continueWhiteboard) {

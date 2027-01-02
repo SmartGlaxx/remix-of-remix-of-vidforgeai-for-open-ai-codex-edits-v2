@@ -13,15 +13,22 @@ export const formatArt = {
   data: "One continuous borderless data visualization with precise geometric shapes, sharp contrast, neon cyan and amber accents. No dashboard boxes, tiled charts or separate image panels.",
 };
 
+// Legacy boards used every action as a reference to the opening role.
+// New compositions only opt in when the planner bound a recurring identity.
+function usesOpeningRole(scene) {
+  const type = scene?.direction?.before?.match(/^\[(person|group|recurring|objects|hands) · /u)?.[1];
+  return type ? type === "recurring" : !!scene?.whiteboardAction;
+}
+
 // The first saved illustration doubles as the film's visual reference. No extra generation.
 export function usesArtReference(format, scenes = []) {
-  if (format === "whiteboard") return !!scenes[0]?.whiteboardAction;
+  if (format === "whiteboard") return usesOpeningRole(scenes[0]);
   return ["illustrated", "comic", "silhouette", "papercut"].includes(format);
 }
 
 export function referenceOptions(format, scenes, index = 0) {
   if (!usesArtReference(format, scenes)) return {};
-  if (format === "whiteboard" && (index === 0 || !scenes[index]?.whiteboardAction)) return {};
+  if (format === "whiteboard" && (index === 0 || !usesOpeningRole(scenes[index]))) return {};
   const reference = scenes[0]?.image ?? scenes[0]?.image_url;
   return reference ? { reference_image_url: reference } : {};
 }

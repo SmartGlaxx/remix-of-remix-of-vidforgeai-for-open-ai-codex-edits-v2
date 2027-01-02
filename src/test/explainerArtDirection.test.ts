@@ -85,3 +85,12 @@ it("anchors recurring Whiteboard leads while leaving object-only shots and saved
   expect(referenceOptions("whiteboard", scenes, 2)).toEqual({ reference_image_url: "lead-picture" });
   expect(usesArtReference("whiteboard", [{ image: "saved-legacy" }])).toBe(false);
 });
+
+it("does not carry the opening face onto other people or groups", () => {
+  const shot = (type:string) => ({whiteboardAction:"A visible pose",direction:{before:`[${type} · contact · wide] frozen pose`}});
+  const scenes=[{...shot("recurring"),image:"first"},shot("person"),shot("group"),shot("recurring")];
+  expect(referenceOptions("whiteboard",scenes,1)).toEqual({});
+  expect(referenceOptions("whiteboard",scenes,2)).toEqual({});
+  expect(referenceOptions("whiteboard",scenes,3)).toEqual({reference_image_url:"first"});
+  expect(usesArtReference("whiteboard",[shot("person")])).toBe(false);
+});
