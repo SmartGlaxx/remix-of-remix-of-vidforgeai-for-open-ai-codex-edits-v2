@@ -1,3 +1,9 @@
+# GPT-6.3 Astra model floor
+
+- [x] Upgraded every older OpenAI text/vision call to GPT-6.3 Astra, including shared continuity, image-layout, research, storyboard, title, topic and thumbnail helpers; image-generation models are unchanged.
+- [x] Added a production-source regression guard; 170 focused tests, Deno checks and the build pass.
+- [x] Deployed all 15 affected functions. Availability checks returned 200 for 13; explainer-bridge requires auth (401) and refresh-monetization-policy rejects OPTIONS (405). No paid AI generation was run.
+
 # PR #162 Research and Full Depth release
 
 - [x] Released merged main `822016d`: 123 focused offline tests and Deno checks for social-intelligence, generate-script and visual-director pass; no database migration or paid video generation.

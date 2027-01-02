@@ -21,12 +21,12 @@ Deno.serve(async (req) => {
       `Return 3 DISTINCT thumbnail scene description options (each 1-2 sentences, vivid, concrete subjects/lighting/composition — NO text mentions) and ONE bold short text overlay (1-4 words, ALL CAPS, punchy, derived from the title).`,
     ].filter(Boolean).join(" ");
 
-    const tools = [{
-      type: "function",
-      function: {
+    const responseFormat = {
+      type: "json_schema",
+      json_schema: {
         name: "suggest_thumbnail",
-        description: "Return thumbnail descriptions and overlay text.",
-        parameters: {
+        strict: true,
+        schema: {
           type: "object",
           properties: {
             descriptions: { type: "array", minItems: 3, maxItems: 3, items: { type: "string" } },
@@ -36,24 +36,22 @@ Deno.serve(async (req) => {
           additionalProperties: false,
         },
       },
-    }];
+    };
 
     const r = await fetch(LOVABLE_AI, {
       method: "POST",
       headers: { Authorization: `Bearer ${LOVABLE_API_KEY}`, "Content-Type": "application/json" },
       body: JSON.stringify({
-        model: "gpt-4.1-mini",
+        model: "gpt-6.3-astra",
         messages: [{ role: "system", content: sys }, { role: "user", content: user }],
-        tools,
-        tool_choice: { type: "function", function: { name: "suggest_thumbnail" } },
+        response_format: responseFormat,
       }),
     });
     if (r.status === 429) return json({ error: "Rate limited, try again shortly." }, 429);
     if (r.status === 402) return json({ error: "AI credits exhausted." }, 402);
     const data = await r.json();
     if (!r.ok) return json({ error: "AI gateway error", details: data }, 500);
-    const args = data?.choices?.[0]?.message?.tool_calls?.[0]?.function?.arguments;
-    const parsed = typeof args === "string" ? JSON.parse(args) : args;
+    const parsed = JSON.parse(data?.choices?.[0]?.message?.content ?? "{}");
     return json({
       descriptions: parsed?.descriptions ?? [],
       text_overlay: parsed?.text_overlay ?? "",

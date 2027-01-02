@@ -9,7 +9,7 @@ import {
 } from "../_shared/socialIntelligence.ts";
 
 const hour = 3_600_000;
-const socialModel = () => Deno.env.get("SOCIAL_RESEARCH_OPENAI_MODEL") || "gpt-5.4-mini";
+const socialModel = "gpt-6.3-astra";
 type Snapshot<T> = { payload: T; fetched_at: string; cached: boolean };
 
 async function cachedResearch<T>(
@@ -132,7 +132,7 @@ export async function openAIJson(key: string, instructions: string, input: objec
     method:"POST", signal:AbortSignal.timeout(web ? 40_000 : 25_000),
     headers:{Authorization:"Bearer " + key,"Content-Type":"application/json"},
     body:JSON.stringify({
-      model:socialModel(), reasoning:{effort:"low"}, store:false, max_output_tokens:web ? 2400 : 5500,
+      model:socialModel, reasoning:{effort:"low"}, store:false,
       // JSON mode needs the word JSON inside the input messages, so the instructions travel there.
       input:[{role:"developer",content:instructions},{role:"user",content:JSON.stringify(input)}],
       // Web search is refused together with JSON mode; a strict schema is accepted.

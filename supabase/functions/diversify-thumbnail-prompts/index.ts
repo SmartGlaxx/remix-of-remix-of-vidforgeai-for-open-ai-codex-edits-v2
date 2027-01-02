@@ -25,12 +25,12 @@ Deno.serve(async (req) => {
       `Produce ${count} DIFFERENT scene directions. Each must vary in: framing (close-up/wide/over-the-shoulder/top-down/etc), camera angle, focal subject placement, lighting (golden hour/blue hour/neon/studio/dramatic shadow/etc), color palette, mood, and composition. Every direction MUST reference the title's subject, complement the description, and leave clear space for the overlay text. Each direction: 1-2 sentences, concrete and vivid, no text-on-image instructions.`,
     ].filter(Boolean).join(" ");
 
-    const tools = [{
-      type: "function",
-      function: {
+    const responseFormat = {
+      type: "json_schema",
+      json_schema: {
         name: "diversify",
-        description: "Return distinct scene directions.",
-        parameters: {
+        strict: true,
+        schema: {
           type: "object",
           properties: {
             directions: { type: "array", minItems: count, maxItems: count, items: { type: "string" } },
@@ -39,24 +39,22 @@ Deno.serve(async (req) => {
           additionalProperties: false,
         },
       },
-    }];
+    };
 
     const r = await fetch(LOVABLE_AI, {
       method: "POST",
       headers: { Authorization: `Bearer ${LOVABLE_API_KEY}`, "Content-Type": "application/json" },
       body: JSON.stringify({
-        model: "gpt-4.1-mini",
+        model: "gpt-6.3-astra",
         messages: [{ role: "system", content: sys }, { role: "user", content: user }],
-        tools,
-        tool_choice: { type: "function", function: { name: "diversify" } },
+        response_format: responseFormat,
       }),
     });
     if (r.status === 429) return json({ error: "Rate limited, try again shortly." }, 429);
     if (r.status === 402) return json({ error: "AI credits exhausted." }, 402);
     const data = await r.json();
     if (!r.ok) return json({ error: "AI gateway error", details: data }, 500);
-    const args = data?.choices?.[0]?.message?.tool_calls?.[0]?.function?.arguments;
-    const parsed = typeof args === "string" ? JSON.parse(args) : args;
+    const parsed = JSON.parse(data?.choices?.[0]?.message?.content ?? "{}");
     return json({ directions: parsed?.directions ?? [] });
   } catch (e) {
     console.error("diversify-thumbnail-prompts error:", e);

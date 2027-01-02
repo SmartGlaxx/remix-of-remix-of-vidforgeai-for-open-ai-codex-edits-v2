@@ -49,7 +49,7 @@ Generate 4 title candidates and SEO insights. Reply with ONLY this JSON shape:
         Authorization: `Bearer ${LOVABLE_API_KEY}`,
       },
       body: JSON.stringify({
-        model: "gpt-4.1-mini",
+        model: "gpt-6.3-astra",
         messages: [
           { role: "system", content: SYSTEM },
           { role: "user", content: userPrompt },

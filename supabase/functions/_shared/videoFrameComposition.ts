@@ -117,9 +117,7 @@ export async function verifyVideoFrame(
       headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
       signal: controller.signal,
       body: JSON.stringify({
-        model: "gpt-4.1-mini",
-        temperature: 0,
-        max_completion_tokens: 12,
+        model: "gpt-6.3-astra",
         messages: [
           {
             role: "system",

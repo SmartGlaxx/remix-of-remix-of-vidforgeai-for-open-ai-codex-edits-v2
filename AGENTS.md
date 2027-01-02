@@ -1,5 +1,7 @@
 # Project rules
 
+- Use `gpt-6.3-astra` or newer for every OpenAI text/vision call (`openai/gpt-6.3-astra` through the Gateway); keep image-generation model selection separate. The owner requires this global model floor.
+
 - Keep explainer format unions in application code, not generated database types, so schema regeneration cannot break renderer imports.
 
 - Normalize character uploads and host references to PNG with the shared browser converter before storage; validate PNG signatures before masked decoding so JPEG/WebP inputs cannot reach the PNG-only decoder.
