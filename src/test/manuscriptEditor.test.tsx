@@ -527,3 +527,37 @@ it("keeps full-depth text and the remainder separately from the editable video c
   expect(calls[2].visualLines).toEqual(["Here is the first concept."]);
   expect(screen.getByLabelText("Saved remainder")).toHaveValue(remainder);
 });
+
+it("regenerates completed guides without rewriting edited speech or losing a plan on failure",async()=>{
+  let fail=true;
+  db.invoke.mockImplementation(async(name,{body})=>{
+    if(name!=="generate-script")return {data:{voices:[]}};
+    if(body.previousVisuals){
+      if(fail && body.productionContext.start>0)return {data:{error:"Planning interrupted"}};
+      return {data:{scenes:body.visualLines.map((line:string)=>({line,label:"New shot",prompt:"New composition"}))}};
+    }
+    return {data:storyReply(body,i=>"A complete explanation of step "+(i+1)+".")};
+  });
+  render(<MemoryRouter initialEntries={["/?format=illustrated"]}><FormatStudio/></MemoryRouter>);
+  fireEvent.change(screen.getByLabelText("Title"),{target:{value:"A process"}});
+  fireEvent.change(screen.getByLabelText("Length"),{target:{value:"180"}});
+  fireEvent.click(screen.getByRole("button",{name:"Draft Manuscript"}));
+  fireEvent.click(await screen.findByRole("button",{name:"Approve narration and plan scenes"}));
+  fireEvent.change(await screen.findByLabelText("Scene 2 narration"),{target:{value:"変更した説明です。"}});
+  const regenerate=()=>screen.getByRole("button",{name:"Regenerate visuals"});
+  expect(regenerate()).toBeEnabled();
+  fireEvent.click(screen.getByRole("link",{name:"Continue to Visuals"}));
+  fireEvent.click(regenerate());
+  await screen.findByText("Planning interrupted");
+  expect(screen.queryAllByText("New composition")).toHaveLength(0);
+  fail=false;
+  fireEvent.click(regenerate());
+  await waitFor(()=>expect(screen.getAllByText("New composition").length).toBeGreaterThanOrEqual(18));
+  expect(regenerate()).toBeEnabled();
+  const requests=db.invoke.mock.calls.map(([,args])=>args.body).filter(body=>body?.previousVisuals);
+  expect(requests.map(b=>b.productionContext.start)).toEqual([0,6,0,6,12]);
+  expect(requests[2].visualLines[1]).toBe("変更した説明です。");
+  expect(screen.getByLabelText("Scene 2 narration")).toHaveValue("変更した説明です。");
+  expect(screen.getByText("Alternative scripts you kept")).toBeInTheDocument();
+  expect(db.insert).not.toHaveBeenCalled();
+},20000);

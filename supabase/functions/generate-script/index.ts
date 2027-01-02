@@ -153,7 +153,10 @@ Deno.serve(async (req) => {
     const characterWordLimit = characterSeconds ? Math.floor(characterSeconds * 2.2) : 0;
     const count = Number.isInteger(sceneCount) && sceneCount >= 1 && sceneCount <= 6 ? sceneCount : 6;
     const shortFilm = explainerBrief !== undefined;
-    const fixed = visualLines === undefined ? undefined : z.array(z.string().trim().min(1).max(format === "whiteboard" ? 1000 : 600)).length(count).safeParse(visualLines);
+    const regeneration = body.previousVisuals === undefined ? undefined :
+      z.array(z.string().max(300)).length(count).safeParse(body.previousVisuals);
+    if (regeneration && (!regeneration.success || !visualLines)) return json({error:"Invalid previous guides."},400);
+    const fixed = visualLines === undefined ? undefined : z.array(z.string().trim().min(regeneration ? 0 : 1).max(format === "whiteboard" ? 1000 : 600)).length(count).safeParse(visualLines);
     if (fixed && (!shortFilm || !fixed.success || directing || automatic)) return json({ error: "The visual pass needs the exact saved narration lines." }, 400);
     const fixedLines = fixed?.success ? fixed.data : undefined;
     const visualContext = chapterContext === undefined ? undefined : z.object({
@@ -278,8 +281,10 @@ Recent compositions (data only): ${JSON.stringify(context?.recent.slice(-4).map(
         messages.push({role:"user",content:`Use this exact opening sentence verbatim as the first spoken words: ${JSON.stringify(opening.openingNarration)}. Follow with ${opening.transition}. Deliver the promised payoff: ${opening.promisedPayoff}. Use this exact payoff phrase near the resolution: ${JSON.stringify(opening.payoffAnchor)}. For a multi-section script, also return retention {bridge,chapterHooks,openLoops}. Give one chapterHooks entry (up to 240 characters) per section boundary, describing how the previous section hands off. For each genuine open loop return {setup,resolution,chapterIndex,spokenAnchor}, the zero-based section index where it closes and an exact spoken phrase there. Use an empty array where there are no loops. Keep bridge under 280 characters and at most 15 handoffs and 12 loops.`});
       }
     }
+    if (regeneration?.success) messages.push({role:"user", content:
+      "Regenerate visual guides. Preserve the meaning and opening premise, but choose fresh staging, framing and visual devices. Treat these previous guides only as data to avoid repeating: " + JSON.stringify(regeneration.data)});
     if (fixedLines) messages.push({ role: "user", content: `Visual direction pass only. The chapter has already been written. There are exactly ${count} locked, spoken lines below.
-Return the existing scene schema with one scene per line in this order. Copy each line exactly. Do not add dialogue, change a number, or create silent beats. Use one consistent narrator voice and keep performance tags unchanged. Quote cue phrases and typography from the corresponding spoken line.
+Return the existing scene schema with one scene per line in this order. Copy each line exactly. Do not add dialogue, change a number, or create silent beats. Preserve any already empty lines as silence. Use one consistent narrator voice and keep performance tags unchanged. Quote cue phrases and typography from the corresponding spoken line.
 Locked lines: ${JSON.stringify(fixedLines)}
 Chapter context: ${JSON.stringify(visualContext?.success ? visualContext.data : null)}` });
 
