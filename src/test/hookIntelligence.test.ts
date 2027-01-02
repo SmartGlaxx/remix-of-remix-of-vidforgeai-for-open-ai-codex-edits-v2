@@ -90,14 +90,15 @@ it.each([0, 47, 7999, 8000, 11999, 12000, 12001, 1000000])("reviews a %i-charact
 });
 
 it("prepares hooks before prose and sends its visual directions only to the first batch", async()=>{
-  const narration = Array.from({length:7},(_,i)=>`The train reaches station ${i+1}.`).join(" ");
+  const narration = Array.from({length:14},(_,i)=>`The train reaches station ${i+1} and a signal at the crossing confirms that the track ahead is clear before it can move onward again and reach the next platform safely.`).join(" ");
   const request=vi.fn(async body=>mockHookReply(body) ?? (body.action==="story_narration"
-    ? {narration} : {scenes:body.visualLines.map((line:string)=>({line,prompt:"A train",label:"Train"}))}));
-  const result=await draftExplainer({current:{scenes:[]},seconds:70,count:7,brief:{format:"whiteboard"},enableHooks:true,
+    ? {narration} : body.action==="story_concepts" ? {conceptEnds:[2,4,6,8,10,12,14]}
+      : {scenes:body.visualLines.map((line:string)=>({line,prompt:"A train",label:"Train"}))}));
+  const result=await draftExplainer({current:{scenes:[]},seconds:160,count:7,brief:{format:"whiteboard"},enableHooks:true,
     checkpoint:vi.fn(),progress:vi.fn(),request,context:()=>({}),isScene:()=>true});
-  expect(request.mock.calls.map(([body])=>body.action)).toEqual(["story_hooks","story_hook_review","story_narration",undefined,undefined]);
-  expect(request.mock.calls[3][0].openingHook).toEqual(hookCandidates[0]);
-  expect(request.mock.calls[4][0].openingHook).toBeUndefined();
+  expect(request.mock.calls.map(([body])=>body.action)).toEqual(["story_hooks","story_hook_review","story_narration","story_concepts",undefined,undefined]);
+  expect(request.mock.calls[4][0].openingHook).toEqual(hookCandidates[0]);
+  expect(request.mock.calls[5][0].openingHook).toBeUndefined();
   expect(result.story?.hookPlan?.selected.status).toBe("weak");
   expect(result.scenes).toHaveLength(7);
 });

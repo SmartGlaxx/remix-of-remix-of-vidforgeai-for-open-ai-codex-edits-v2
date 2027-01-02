@@ -1,4 +1,6 @@
-import { whiteboardNarrationDirection, whiteboardPeopleSlots } from "../../supabase/functions/_shared/whiteboardEditorial";
+import { EXPLAINER_WRITING_STYLE_V1_PROVISIONAL, isConceptExplainer } from "../../supabase/functions/_shared/explainerWritingStyle";
+import { explainerWritingChecks, reviseExplainerWriting } from "../../supabase/functions/_shared/explainerWritingChecks";
+import { whiteboardPeopleSlots } from "../../supabase/functions/_shared/whiteboardEditorial";
 import { maxChapterCharacters } from "../../supabase/functions/_shared/explainerPlan";
 import { whiteboardTransitionModes } from "../../supabase/functions/_shared/whiteboardTransitions.mjs";
 import { defaultVoice, elevenVoicePattern } from "../../supabase/functions/_shared/narrationVoice";
@@ -27,9 +29,9 @@ async function runPlanner(plans: unknown[], sceneCount = 1, format = "illustrate
   let handler: ((request: Request) => Promise<Response>) | undefined;
   const fetchMock = vi.fn();
   for (const plan of plans) fetchMock.mockResolvedValueOnce(new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify(plan) } }] })));
-  new Function("countSpokenWords", "narrationTokens", "performanceTagBrief", "narrationEmotions", "normalizeNarrationEmotion", "emotionDirection", "defaultDeliveryBrief", "Deno", "z", "corsHeaders", "directingBrief", "performanceBrief", "paceBeats", "treatments", "resolveTreatment", "reconcileSceneDirection", "pacingBrief", "whiteboardTransitionModes", "maxChapterCharacters", "whiteboardNarrationDirection", "whiteboardPeopleSlots", "fetch", plannerCode)(
+  new Function("countSpokenWords", "narrationTokens", "performanceTagBrief", "narrationEmotions", "normalizeNarrationEmotion", "emotionDirection", "defaultDeliveryBrief", "Deno", "z", "corsHeaders", "directingBrief", "performanceBrief", "paceBeats", "treatments", "resolveTreatment", "reconcileSceneDirection", "pacingBrief", "whiteboardTransitionModes", "maxChapterCharacters", "EXPLAINER_WRITING_STYLE_V1_PROVISIONAL", "isConceptExplainer", "explainerWritingChecks", "reviseExplainerWriting", "whiteboardPeopleSlots", "fetch", plannerCode)(
     countSpokenWords, narrationTokens, performanceTagBrief, narrationEmotions, normalizeNarrationEmotion, emotionDirection, defaultDeliveryBrief, { env: { get: (name: string) => name === "OPENAI_API_KEY" ? "test-only-not-a-key" : undefined }, serve: (fn: typeof handler) => { handler = fn; } },
-    z, {}, directingBrief, performanceBrief, paceBeats, treatments, resolveTreatment, reconcileSceneDirection, pacingBrief, whiteboardTransitionModes, maxChapterCharacters, whiteboardNarrationDirection, whiteboardPeopleSlots, fetchMock,
+    z, {}, directingBrief, performanceBrief, paceBeats, treatments, resolveTreatment, reconcileSceneDirection, pacingBrief, whiteboardTransitionModes, maxChapterCharacters, EXPLAINER_WRITING_STYLE_V1_PROVISIONAL, isConceptExplainer, explainerWritingChecks, reviseExplainerWriting, whiteboardPeopleSlots, fetchMock,
   );
   if (!handler) throw new Error("Planner handler not installed");
   const response = await handler(new Request("https://test.invalid", { method: "POST", body: JSON.stringify({ explainerBrief: "Explain a lever", sceneCount, format, provider, visualLines, chapterContext, productionContext }) }));
@@ -342,4 +344,43 @@ describe("Explainer direction reconciliation through the actual planner", () => 
     reconcileSceneDirection(plan);
     expect(plan.scenes[0]).toEqual({ prompt: "Lever", line: "Spoken words" });
   });
+});
+
+it("uses concept guidance when writing and never rewrites a locked scene line", async () => {
+  const plan = fixture();
+  Object.assign(plan.production, { whiteboardLead: { name: "the clerk", appearance: lead.appearance } });
+  Object.assign(plan.scenes[0], { whiteboardAction: "Moves a request from the first counter to the second." });
+  plan.scenes[0].line = "The line is longer, yet the office opened a second counter. When requests arrive faster than staff can serve them, the waiting line grows.";
+  const prompt = async (fixedLines?: string[]) => {
+    const result = await runPlanner([plan], 1, "whiteboard", undefined, fixedLines);
+    expect(result.response.status).toBe(200);
+    expect(result.fetchMock).toHaveBeenCalledOnce();
+    return { ...result, prompt: JSON.parse(String(result.fetchMock.mock.calls[0][1]?.body)).messages.map(({ content }: { content: string }) => content).join("\n") };
+  };
+  const unlocked = await prompt();
+  expect(unlocked.prompt).toContain(EXPLAINER_WRITING_STYLE_V1_PROVISIONAL.narration);
+  expect(unlocked.prompt).toContain("anonymous everyday actor");
+  expect(unlocked.prompt).not.toMatch(/Carry one recurring human perspective|unresolved threads|eventual payoff|choice or discovery/);
+  const locked = await prompt(["Keep this narration exactly as written."]);
+  expect(locked.prompt).not.toContain(EXPLAINER_WRITING_STYLE_V1_PROVISIONAL.narration);
+  expect(locked.body.scenes[0].line).toBe("Keep this narration exactly as written.");
+
+  const story = await runPlanner([fixture()]);
+  expect(story.response.status).toBe(200);
+  expect(JSON.stringify(story.fetchMock.mock.calls)).toContain("unresolved threads and eventual payoff");
+});
+
+it("returns the best unlocked plan with advisory warnings after one style revision", async () => {
+  const plan = fixture();
+  Object.assign(plan.production, { whiteboardLead: lead });
+  Object.assign(plan.scenes[0], { whiteboardAction: "Shifts the lever toward the load to show what changes." });
+  plan.scenes[0].line = "The subject of the video is the lever. The pivot sits close to the block so the worker can lift the heavy side of it.";
+  const revised = structuredClone(plan);
+  revised.scenes[0].line = "Welcome back. I worked with my clients before I bought this equipment. You should buy a lever and sign the agreement with the supplier now.";
+  const result = await runPlanner([plan, revised], 1, "whiteboard");
+  expect(result.response.status).toBe(200);
+  expect(result.fetchMock).toHaveBeenCalledTimes(2);
+  expect(result.body.scenes[0].line).toBe(plan.scenes[0].line);
+  expect(result.body.warnings).toEqual([expect.stringContaining("[opening_pattern]")]);
+  expect(JSON.parse(String(result.fetchMock.mock.calls[1][1]?.body)).messages.at(-1).content).toContain('"check":"opening_pattern"');
 });

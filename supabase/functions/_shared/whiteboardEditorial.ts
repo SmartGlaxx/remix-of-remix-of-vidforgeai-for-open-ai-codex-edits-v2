@@ -7,5 +7,3 @@ export function whiteboardPeopleSlots(start: number, count: number, total: numbe
     return scene === 0 || pace(scene) > pace(scene - 1);
   });
 }
-
-export const whiteboardNarrationDirection = "Write for a person who wants to understand why this matters in their life. Carry one recurring human perspective through the explanation. Let that person make a concrete choice, test an assumption, or experience a consequence. Explain the underlying cause and a meaningful trade-off or limit where relevant. Earn a specific insight the audience can apply. Simple language is welcome; generic advice, empty inspiration, and a list of facts or props are insufficient. Treat an invented example as an illustration and never invent factual claims.";

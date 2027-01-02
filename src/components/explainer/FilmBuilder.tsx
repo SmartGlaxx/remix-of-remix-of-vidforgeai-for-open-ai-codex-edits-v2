@@ -43,12 +43,13 @@ const sceneSchema = z.object({
   image: z.string().url().optional(),
   audio: z.string().url().optional(), job_id: z.string().optional(), endpoint_id: z.string().optional(),
 });
-const draftSchema = z.object({brief: z.string(), whiteboardStyle: z.string().optional(), production:z.object({style:z.string(),world:z.string()}).optional(), scenes: z.array(sceneSchema).length(6)});
+const draftSchema = z.object({brief: z.string(), warnings: z.array(z.string()).optional(), whiteboardStyle: z.string().optional(), production:z.object({style:z.string(),world:z.string()}).optional(), scenes: z.array(sceneSchema).length(6)});
 const scenePlanSchema = z.object({
+  warnings: z.array(z.string()).optional(),
   scenes: z.array(sceneSchema.pick({boardCues:true,boardTransition:true,whiteboardAction:true,direction:true,technical:true,depth:true,typography:true,map:true,line: true, prompt: true, label: true, chart:true,dataBeat:true, diagram: true,endPrompt:true,transitionText:true})).length(6),
 });
 const plannerDeploymentError = "The deployed script function needs the Explainer update. Deploy generate-script from the latest main branch, then retry.";
-type Draft = {brief: string; whiteboardStyle?: string; production?: {world?:string;style?:string}; scenes: FilmScene[]};
+type Draft = {brief: string; warnings?: string[]; whiteboardStyle?: string; production?: {world?:string;style?:string}; scenes: FilmScene[]};
 
 function load(key: string): Draft {
   try { return draftSchema.parse(JSON.parse(localStorage.getItem(key) || "")) as Draft; }
@@ -148,6 +149,7 @@ function Builder({storageKey,format: choice,initialWhiteboardStyle}: {storageKey
         const plan = scenePlanSchema.safeParse(response);
         if (!plan.success) throw new Error("The planner returned an incomplete scene list. Click Generate film to try again.");
         film.scenes = plan.data.scenes as FilmScene[];
+        film.warnings = plan.data.warnings;
         film.production = response.production;
         film.brief = brief.trim();
         setResult(undefined);
@@ -209,6 +211,9 @@ function Builder({storageKey,format: choice,initialWhiteboardStyle}: {storageKey
     {automatic && <p className="text-sm text-muted-foreground">{brief.trim() ? (format === "whiteboard" ? "Whiteboard / Hand Reveal" : "Illustrated Stories") + " · " : ""}1 minute · 6 narrated scenes. Generation uses your connected services. Keep this tab open through export.</p>}
     <Button disabled={busy || !brief.trim()} onClick={() => run(ready)}>{automatic ? (busy ? "Creating explainer…" : ready ? "Export again" : resume ? "Resume explainer" : "Create explainer") : ready ? "Render video" : resume ? "Resume generation" : "Generate film"}</Button>
     <p role="status">{status}</p>
+    {resume && !!draft.warnings?.length && <ul className="space-y-1 text-xs text-muted-foreground" aria-label="Narration notes">
+      {draft.warnings.map(warning => <li key={warning}>{warning}</li>)}
+    </ul>}
     {!!draft.scenes.length && <section className="grid gap-4 rounded-xl border p-4 sm:grid-cols-2">
       <div className="space-y-2"><label className="text-sm">Storyboard scene <select className="rounded border bg-background px-2 py-1" value={selected} onChange={e=>setSelected(Number(e.target.value))}>{draft.scenes.map((s,i)=><option key={i} value={i}>{i+1} · {s.label}</option>)}</select></label>
       <p className="text-sm">{draft.scenes[selected].line}</p><p className="text-xs text-muted-foreground">{draft.scenes[selected].transitionText}</p></div>
