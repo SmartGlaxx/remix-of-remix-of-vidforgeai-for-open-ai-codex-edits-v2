@@ -15,7 +15,8 @@ Reply with ONLY this JSON: { "topics": [string, string, string] }`;
       method: "POST",
       headers: { "Content-Type": "application/json", Authorization: `Bearer ${LOVABLE_API_KEY}` },
       body: JSON.stringify({
-        model: "gpt-4.1-mini",
+        model: "gpt-6.3-astra",
+        reasoning_effort: "low",
         messages: [{ role: "user", content: userPrompt }],
         response_format: { type: "json_object" },
       }),

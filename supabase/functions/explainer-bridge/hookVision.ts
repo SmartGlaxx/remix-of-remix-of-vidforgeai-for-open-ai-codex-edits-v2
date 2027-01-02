@@ -20,7 +20,7 @@ export async function gradeHookStills(points: z.infer<typeof hookPointSchema>[],
   const response = await send("https://api.openai.com/v1/chat/completions", {
     method:"POST", signal:AbortSignal.timeout(24_000),
     headers:{Authorization:`Bearer ${key}`,"Content-Type":"application/json"},
-    body:JSON.stringify({model:"gpt-4.1-mini",response_format:{type:"json_object"},max_completion_tokens:2500,
+    body:JSON.stringify({model:"gpt-6.3-astra",reasoning_effort:"low",response_format:{type:"json_object"},
       messages:[{role:"user",content}]}),
   });
   if (!response.ok) throw new Error("The hook video critic is unavailable.");

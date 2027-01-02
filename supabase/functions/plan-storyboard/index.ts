@@ -141,14 +141,13 @@ Plan the Visual Bible and segment the script by IDEA SHIFTS. Return STRICT JSON 
         "Content-Type": "application/json",
       },
       body: JSON.stringify({
-        model: "gpt-4.1-mini",
+        model: "gpt-6.3-astra",
+        reasoning_effort: "low",
         messages: [
           { role: "system", content: sys + (body.monetizationPlatform ? monetizationPrompt(body.monetizationPlatform) : "") },
           { role: "user", content: user },
         ],
         response_format: { type: "json_object" },
-        max_tokens: 16384,
-        temperature: 0.75,
       }),
     });
     if (r.status === 402) return json({ error: "AI credits exhausted." }, 402);

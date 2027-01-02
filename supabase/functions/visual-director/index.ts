@@ -88,7 +88,7 @@ async function addEndKeyframes(key: string, p: VisualDirectorPlan, audioMode: St
   return completeEndKeyframes(p, targets, async (openers, remaining, attempt) => {
     let r: Response;
     try {
-      r = await fetchOpenAI(key, { model: "gpt-4.1", messages: [
+      r = await fetchOpenAI(key, { model: "gpt-6.3-astra", reasoning_effort: "low", messages: [
         { role: "system", content: VISUAL_DIRECTOR_SYSTEM },
         { role: "user", content: `Visual style: ${pictureStyle(p)}\n${castDirection(p.stick_figures)}\n${audioDirection(audioMode)}\nEach picture guide below starts a clip that needs a dedicated end keyframe before the next cut. Return EXACTLY ${remaining.length} item${remaining.length === 1 ? "" : "s"} in "keyframes", one for each of these exact after_shot_index values: ${remaining.join(", ")}. For each one, write one END keyframe guide: an edit_previous of that exact image a few seconds later in the same location and camera, showing where the action on its narration line naturally ends (a step taken, a hand reaching, a head turning, an object moved). Set after_shot_index to the opener's shot_index. Follow the DELTA-FIRST rule, give a physical motion_direction and fill object_ledger against the ledger of the opener.\n${JSON.stringify(openers)}` },
       ], response_format: { type: "json_schema", json_schema: { name: "end_keyframes", strict: true, schema: endKeyframesSchema(castIds) } } }, END_KEYFRAME_TIMEOUT_MS);
@@ -159,7 +159,7 @@ async function planLines(key: string, lines: string[], audioMode: StoryAudioMode
   for (let attempt = 0; attempt < 2; attempt++) {
     let r: Response;
     try {
-      r = await fetchOpenAI(key, { model: "gpt-4.1", messages, response_format: { type: "json_schema", json_schema: { name: "visual_director_plan", strict: true, schema: visualDirectorSchema(castIds, timed) } } });
+      r = await fetchOpenAI(key, { model: "gpt-6.3-astra", reasoning_effort: "low", messages, response_format: { type: "json_schema", json_schema: { name: "visual_director_plan", strict: true, schema: visualDirectorSchema(castIds, timed) } } });
     } catch (e) {
       if (e instanceof DOMException && e.name === "AbortError") {
         return { error: "The picture planner timed out on this batch. Completed batches are kept — click Continue planning to resume.", status: 504 };

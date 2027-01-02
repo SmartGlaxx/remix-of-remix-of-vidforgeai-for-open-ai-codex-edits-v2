@@ -384,8 +384,7 @@ Chapter context: ${JSON.stringify(visualContext?.success ? visualContext.data : 
     if (speedShots) Object.assign(plannerOutput.properties.shots as Record<string,unknown>, {minItems:shotAllowance,maxItems:shotAllowance});
     if (shotGoal) Object.assign((plannerOutput as unknown as { properties: { shots: Record<string, unknown> } }).properties.shots, { minItems: shotGoal.minimum, maxItems: shotAllowance });
     // A fixed visual pass and directed shots already receive narration.
-    const narrationModel = !directing && !fixedLines ? "gpt-6.3-astra" : undefined;
-    const solNarration = narrationModel === "gpt-6.3-astra";
+    const writesNarration = !directing && !fixedLines;
     async function completion(options: {messages?: typeof messages; schema?: unknown; timeoutMs?: number; stage?: string} = {}){
       // Bound each completion by the time left before the platform's 150s idle limit.
       const remaining = 135_000 - (Date.now() - startTime);
@@ -399,8 +398,9 @@ Chapter context: ${JSON.stringify(visualContext?.success ? visualContext.data : 
       method: "POST",
       headers: { "Content-Type": "application/json", Authorization: `Bearer ${LOVABLE_API_KEY}` },
       body: JSON.stringify({
-        model: narrationModel ?? "gpt-4.1-mini",
-        ...(solNarration ? { reasoning_effort: "low", max_completion_tokens: 24_000 } : {}),
+        model: "gpt-6.3-astra",
+        reasoning_effort: "low",
+        ...(writesNarration ? { max_completion_tokens: 24_000 } : {}),
         messages: (options.messages ?? (stage && chainMode ? spatialMessages(stage, sceneRecords[0], slots, chainMode, defaultEmotion) : messages))
           .map((message, index) => index === 0 && publishingGuidance ? { ...message, content: message.content + publishingGuidance } : message),
         response_format: automatic ? { type: "json_schema", json_schema: {
